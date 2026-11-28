@@ -14,7 +14,7 @@ or LOC subtotal alone does not establish a component boundary. Cross-component
 integration tests are additional coverage, not the component's only test suite.
 The tests/models/tooling row is a shared accounting group, not a component.
 
-The table now has twelve implementation components and one shared support
+The table now has eleven implementation components and one shared support
 group. Distributed STO owns reusable transaction behavior, and the node runtime
 owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
@@ -23,17 +23,16 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
 | Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 13,283 | 22,775 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
-| Masstree transaction support and wrapper | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,270 | 8,264 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,997 | 33,178 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
-| Masstree | Native concurrent ordered index and its own tests/tools | 24,931 | 33,935 |
-| Masstree integration and native support | Rust index wrapper, mtree ABI, allocator, RCU and thread registration | 12,888 | 13,981 |
+| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,399 |
-| **Total** | | 148,382 | 294,611 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,507 |
+| **Total** | | 148,610 | 295,070 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -71,6 +70,21 @@ crates/Cargo.toml -p sto-rocksdb`. Run its component tests with `cargo test
 --features test-hooks -- --test-threads=1`. These commands compile RocksDB
 and STO dependencies without the node runtime or Masstree.
 
+## Masstree engine
+
+The engine owns `src/masstree`, `masstree`, `mtree-sys` and generic native
+support. ABI, allocator, RCU and thread registration are internal support for
+this component, not a separate component. The `MASSTREE_ENGINE` profile excludes
+`mtree_rows.cc` and all STO packages. Run `./docker_build.sh ci masstreeEngine 32`
+for isolated compilation, dependency/symbol audits, engine tests and strict
+Clippy. Use `masstree_engine_build` for compilation without tests. Preserve
+engine tests separately from transaction adapter tests.
+
+The adapter borrows checked native tree/worker handles through `masstree::ffi`.
+It retains the tree and uses workers only on their attaching thread. C++ row
+operations call the C++ index directly through `mtree_index.h`; they never call
+back into Rust. Do not introduce a second value index or nested language bridge.
+
 ## Masstree transaction component
 
 `sto-masstree` and `sto-masstree-api` compile and test independently through
@@ -93,10 +107,10 @@ sharding, runtime, RPC, Raft or workloads. Core OCC tests and
 Masstree index tests remain separate suites. See the
 [book](docs/mako-book.md#masstree-transaction-component) for commands and boundaries.
 
-The native row accounting unit includes `src/mako/storage/mtree_rows.{cc,h}`,
-`crates/masstree/src/native_rows.rs` and its native tests. Count these with the
-transaction component even though the safe FFI module compiles in `masstree`.
-The generic integer index and RCU/thread ABI remain index dependencies.
+The native row accounting unit includes `src/mako/storage/mtree_rows.{cc,h}`.
+The safe bindings live in `crates/sto-masstree/src/rows.rs`, and their tests in
+`crates/sto-masstree/tests/native_rows.rs`. They compile with the transaction
+adapter. The generic index and RCU/thread ABI belong to the Masstree engine.
 The old Rust row registry, alternative layouts, fixed-u64 store, resolved caches
 and Rust C storage ABI are retired. Frozen redo comes from STO items and retains
 native buffers until serialization. Keep this boundary free of a second
@@ -164,13 +178,12 @@ local/integration suite; performance measurement stays weekly/manual.
 - Distributed STO: `sto-core`.
 - Mako node runtime: `mako-runtime`, `mako-storage-api`, `mako-storage-masstree`, `mako-storage-rocksdb`.
 - RocksDB transaction support: `sto-rocksdb`.
-- Masstree transaction support and wrapper: `sto-masstree`, `sto-masstree-api`, `native-masstree-rows`.
+- Masstree transaction adapter: `sto-masstree`, `sto-masstree-api`, `native-masstree-rows`.
 - RocksDB-compatible Rust API: `mako-rocksdb`.
 - Sharding and migration: `mako-sharding`, `shard-host-core`.
 - Raft and durable log: `raft-core`, `raft-host`, `raft-store`.
 - SRPC: `srpc`, `srpc-native`.
-- Masstree: `native-masstree`.
-- Masstree integration and native support: `masstree`, `mtree-sys`, `native-storage-support`.
+- Masstree engine: `native-masstree`, `masstree`, `mtree-sys`, `native-storage-support`.
 - RocksDB storage contracts: `mako-rocksdb-store`.
 - Rust workloads: `mako-workloads`.
 - Tests, models and tooling: `mako-history`, `sto-test-datatypes`, `raft-replay`, `srpc-bench`, `srpc-rust-source-audit`, `srpc-verify`, `historical-models`, `protocol-models`, `system-tests`, `repository-tooling`.

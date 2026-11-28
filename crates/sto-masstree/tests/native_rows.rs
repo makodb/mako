@@ -1,15 +1,13 @@
 #![cfg(mtree_native_integration)]
-use masstree::{
-    rows::{Rows, Value, Visibility},
-    Error, NativeStatus, Runtime, RuntimeConfig, ScanDirection, ScanRequest,
-};
+use masstree::{Error, NativeStatus, Runtime, RuntimeConfig, ScanDirection, ScanRequest};
+use sto_masstree::rows::{Rows, Value, Visibility};
 fn setup() -> (Runtime, masstree::Worker, Rows) {
     let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
     let worker = runtime.attach().unwrap();
     let rows = Rows::new(&runtime, &worker, 16, 4096).unwrap();
     (runtime, worker, rows)
 }
-fn publish(row: &masstree::rows::Row, bytes: Option<&[u8]>, version: u64, time: u32) {
+fn publish(row: &sto_masstree::rows::Row, bytes: Option<&[u8]>, version: u64, time: u32) {
     let value = Value::new(bytes).unwrap();
     let mut guard = row.lock(0).unwrap();
     let mut write = guard.prepare(&value).unwrap();
@@ -132,11 +130,11 @@ fn abandoning_a_native_lock_fences_the_table() {
 fn exhausted_budget_rejects_before_directory_allocation_and_reclaims_row_owners() {
     let (runtime, worker, _) = setup();
     let before = runtime.created_tree_count();
-    let tiny = masstree::rows::Budget::new(1).unwrap();
+    let tiny = sto_masstree::rows::Budget::new(1).unwrap();
     assert!(Rows::with_budget(&runtime, &worker, 10, 100, &tiny).is_err());
     assert_eq!(runtime.created_tree_count(), before);
     assert_eq!(tiny.used(), 0);
-    let budget = masstree::rows::Budget::new(8192).unwrap();
+    let budget = sto_masstree::rows::Budget::new(8192).unwrap();
     let rows = Rows::with_budget(&runtime, &worker, 10, 100, &budget).unwrap();
     let (row, _) = rows.resolve(&worker, b"key").unwrap();
     publish(&row, Some(b"snapshot"), 2, 100);
@@ -296,12 +294,106 @@ fn copy_reads_resize_and_distinguish_empty_values_from_tombstones() {
 }
 
 #[test]
+fn fused_point_reads_preserve_absence_buffers_history_and_deferred_errors() {
+    use sto_masstree::rows::Located;
+    let (_, worker, rows) = setup();
+    let missing = rows.locate_read(&worker, b"binary\0key", None).unwrap();
+    assert!(matches!(missing.location, Located::Missing(..)));
+    assert!(missing.read.unwrap().is_none());
+    assert_eq!(rows.len(), 0);
+    let mut buffer = Vec::with_capacity(32);
+    buffer.extend_from_slice(b"stale");
+    let missing = rows.locate_copy(&worker, b"absent", &mut buffer).unwrap();
+    assert!(matches!(missing.location, Located::Missing(..)));
+    assert!(buffer.is_empty());
+    let (row, _) = rows.resolve(&worker, b"binary\0key").unwrap();
+    publish(&row, Some(b"old"), 2, 100);
+    let pinned = rows
+        .locate_read(&worker, b"binary\0key", None)
+        .unwrap()
+        .read
+        .unwrap()
+        .unwrap();
+    for (n, bytes) in [Some(b"".as_slice()), None, Some(b"new".as_slice())]
+        .into_iter()
+        .enumerate()
+    {
+        publish(&row, bytes, n as u64 + 3, (n as u32 + 2) * 100);
+        let copied = rows
+            .locate_copy(&worker, b"binary\0key", &mut buffer)
+            .unwrap();
+        assert!(matches!(copied.location, Located::Row(_)));
+        assert_eq!(copied.read.unwrap(), (bytes.is_some(), n as u64 + 3));
+        assert_eq!(buffer, bytes.unwrap_or_default());
+        let owned = rows
+            .locate_read(&worker, b"binary\0key", None)
+            .unwrap()
+            .read
+            .unwrap()
+            .unwrap();
+        assert_eq!(owned.value.bytes(), bytes);
+        assert_eq!(owned.version, n as u64 + 3);
+    }
+    let mut visibility = Visibility {
+        term: 1,
+        stable: [u32::MAX; 10],
+        failed: u32::MAX,
+    };
+    visibility.stable[0] = 10;
+    let historical = rows
+        .locate_read(&worker, b"binary\0key", Some(visibility))
+        .unwrap()
+        .read
+        .unwrap()
+        .unwrap();
+    assert_eq!(historical.value.bytes(), Some(b"old".as_slice()));
+    assert_eq!(historical.version, 5); // Current OCC version covers old history.
+    let large = vec![0x91; 65537];
+    publish(&row, Some(&large), 6, 500);
+    let short = rows
+        .locate_copy(&worker, b"binary\0key", &mut buffer)
+        .unwrap();
+    assert_eq!(short.read, Err(Error::Native(NativeStatus::BufferTooSmall)));
+    assert_eq!(short.required, large.len());
+    assert!(buffer.is_empty());
+    buffer.reserve(short.required);
+    assert_eq!(
+        rows.locate_copy(&worker, b"binary\0key", &mut buffer)
+            .unwrap()
+            .read
+            .unwrap(),
+        (true, 6)
+    );
+    assert_eq!(buffer, large);
+    let mut lock = row.lock(7).unwrap();
+    let blocked = rows.locate_read(&worker, b"binary\0key", None).unwrap();
+    assert!(matches!(blocked.location, Located::Row(_)));
+    assert!(matches!(
+        blocked.read,
+        Err(Error::Native(NativeStatus::Busy))
+    ));
+    assert_eq!(
+        rows.locate_copy(&worker, b"binary\0key", &mut buffer)
+            .unwrap()
+            .read,
+        Err(Error::Native(NativeStatus::Busy))
+    );
+    assert!(buffer.is_empty());
+    lock.release(0).unwrap();
+    drop(lock);
+    drop(row);
+    drop(rows);
+    assert_eq!(pinned.value.bytes(), Some(b"old".as_slice()));
+}
+
+#[test]
 fn protocol_tickets_validate_table_lifetime_and_write_identity() {
     let (runtime, worker, rows) = setup();
     let other = Rows::new(&runtime, &worker, 16, 4096).unwrap();
     let (row, _) = rows.resolve(&worker, b"ticket").unwrap();
     let token = row.token();
-    let masstree::rows::Located::Missing(leaf, version) = rows.locate(&worker, b"missing").unwrap()
+    let sto_masstree::rows::Located::Missing(leaf, version) =
+        rows.locate(&worker, b"missing").unwrap()
     else {
         panic!("unexpected row");
     };
@@ -358,27 +450,53 @@ fn optimistic_copies_never_mix_versions_across_inline_and_heap_updates() {
     fn payload(n: u64) -> Vec<u8> {
         let word = n.wrapping_mul(0x9e3779b97f4a7c15);
         let mut value = Vec::new();
-        for _ in 0..if n % 8 == 0 { 16 } else { 1 } {
+        for _ in 0..if n.is_multiple_of(8) { 16 } else { 1 } {
             value.extend_from_slice(&word.to_le_bytes());
             value.extend_from_slice(&(!word).to_le_bytes());
         }
         value
     }
-    let (_, worker, rows) = setup();
+    let (runtime, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"seqlock").unwrap();
     publish(&row, Some(&payload(0)), 2, 0);
     let row = Arc::new(row);
+    let rows = Arc::new(rows);
     let start = Arc::new(Barrier::new(4));
     let finished = Arc::new(AtomicBool::new(false));
     let readers: Vec<_> = (0..3)
-        .map(|_| {
-            let (row, start, finished) = (row.clone(), start.clone(), finished.clone());
+        .map(|reader| {
+            let (row, rows, runtime, start, finished) = (
+                row.clone(),
+                rows.clone(),
+                runtime.clone(),
+                start.clone(),
+                finished.clone(),
+            );
             std::thread::spawn(move || {
-                let mut bytes = Vec::new();
+                let worker = runtime.attach().unwrap();
+                let mut bytes = Vec::with_capacity(256);
                 let mut successes = 0;
                 start.wait();
                 while !finished.load(Ordering::Acquire) || successes < 100 {
-                    match row.read_into(&mut bytes) {
+                    let read = match reader {
+                        0 => row.read_into(&mut bytes),
+                        1 => {
+                            rows.locate_copy(&worker, b"seqlock", &mut bytes)
+                                .unwrap()
+                                .read
+                        }
+                        _ => rows
+                            .locate_read(&worker, b"seqlock", None)
+                            .unwrap()
+                            .read
+                            .map(|snapshot| {
+                                let snapshot = snapshot.unwrap();
+                                bytes.clear();
+                                bytes.extend_from_slice(snapshot.value.bytes().unwrap());
+                                (true, snapshot.version)
+                            }),
+                    };
+                    match read {
                         Ok((true, version)) => {
                             assert_eq!(bytes, payload(version - 2));
                             successes += 1;

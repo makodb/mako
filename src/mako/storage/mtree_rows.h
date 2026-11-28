@@ -2,7 +2,7 @@
 // All handles are native allocations, never IDs into a second row index.
 #pragma once
 #pragma GCC visibility push(hidden)
-#include "mtree_abi.h"
+#include "mtree_index.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,32 +19,6 @@ struct mt_row_view {
   uint32_t time_term;
   uint32_t present;
 };
-// Leaf addresses are private observation handles. Row directories only insert:
-// leaves are never removed, and the owning tree stays alive until every Rust
-// row/predicate handle is gone. No RCU guard crosses a transaction/RPC wait.
-struct mt_leaf_stamp {
-  const void *leaf;
-  uint64_t version;
-};
-enum { MT_ROW_NEW_LEAVES = 130 }; // 1024-byte key / 8-byte trie slices + split
-struct mt_row_insertion {
-  struct mt_leaf_stamp before, after;
-  size_t new_count;
-  struct mt_leaf_stamp new_leaves[MT_ROW_NEW_LEAVES];
-};
-// Private index operations, implemented beside the native worker/RCU ownership.
-mt_status mako_row_index_find(mt_tree *, mt_thread *, const void *, size_t,
-                              uint64_t *, struct mt_leaf_stamp *) noexcept;
-mt_status mako_row_index_insert(mt_tree *, mt_thread *, const void *, size_t,
-                                void *, mt_status (*)(void *, uint64_t *),
-                                uint64_t *, struct mt_row_insertion *) noexcept;
-mt_status mako_row_index_check(struct mt_leaf_stamp) noexcept;
-mt_status mako_row_index_seal(mt_tree *) noexcept;
-mt_status mako_row_index_scan(mt_tree *, mt_thread *, mt_scan_direction,
-                              const struct mt_scan_bound *,
-                              const struct mt_scan_bound *, uint64_t *, size_t,
-                              size_t, struct mt_leaf_stamp *, size_t, size_t *,
-                              size_t *, uint32_t *) noexcept;
 struct mt_visibility {
   uint32_t term;
   uint32_t stable[10]; // UINT32_MAX denotes unknown.
@@ -62,6 +36,14 @@ mt_status mako_rows_resolve(struct mt_rows *, mt_thread *, const void *, size_t,
                             struct mt_row_insertion *) noexcept;
 mt_status mako_rows_find(struct mt_rows *, mt_thread *, const void *, size_t,
                          struct mt_row **, struct mt_leaf_stamp *) noexcept;
+// Lookup failures are returned directly. A row-read failure is deferred so STO
+// can honor an existing transaction-local write before consulting native bytes.
+mt_status mako_rows_lookup_read(struct mt_rows *, mt_thread *, const void *, size_t,
+    const struct mt_visibility *, struct mt_row **, struct mt_leaf_stamp *,
+    struct mt_value **, struct mt_row_view *, mt_status *) noexcept;
+mt_status mako_rows_lookup_copy(struct mt_rows *, mt_thread *, const void *, size_t,
+    unsigned char *, size_t, struct mt_row **, struct mt_leaf_stamp *,
+    struct mt_row_view *, mt_status *) noexcept;
 uint64_t mako_rows_generation(const struct mt_rows *) noexcept;
 uint64_t mako_rows_count(const struct mt_rows *) noexcept;
 void mako_rows_floor(struct mt_rows *, uint32_t) noexcept;

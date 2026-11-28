@@ -49,10 +49,12 @@ def select(paths, event='pull_request'):
             gates['replication']=gates['integration']=True
         elif path.startswith(('crates/mako-runtime/','crates/mako-workloads/','examples/','tests/')):
             gates['integration']=True
-        elif path.startswith(('crates/sto-masstree/','crates/sto-masstree-api/',
-                              'ci/masstree_tx.sh','cmake/MasstreeTransaction.cmake',
+        elif path.startswith(('ci/masstree_engine.sh', 'cmake/MasstreeEngine.cmake',
                               'scripts/check_masstree_tx_component.py',
                               'scripts/tests/test_masstree_tx_component.py')):
+            gates['components']=gates['masstree_tx']=gates['integration']=True
+        elif path.startswith(('crates/sto-masstree/','crates/sto-masstree-api/',
+                              'ci/masstree_tx.sh','cmake/MasstreeTransaction.cmake')):
             gates['masstree_tx']=gates['integration']=True
         elif path.startswith(('crates/sto-','crates/masstree/','crates/mtree-sys/',
                               'src/masstree/','src/sto/')):

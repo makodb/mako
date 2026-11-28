@@ -18,8 +18,11 @@
 //! Native cursors never escape; an optional worker-owned RCU region may cover
 //! several synchronous accesses but must close before a wait or commit phase.
 #![allow(unsafe_code)]
-use super::*;
-use crate::{Runtime, ScanRequest, Tree, Worker};
+use masstree::ffi as mtree_sys;
+use masstree::{
+    ffi::{self, status_result},
+    Error, NativeStatus, Runtime, ScanDirection, ScanRequest, Tree, Worker,
+};
 use std::{
     cmp::Ordering,
     hash::{Hash, Hasher},
@@ -28,6 +31,7 @@ use std::{
         Arc,
     },
 };
+use std::{ffi::c_void, num::NonZeroUsize, ptr};
 
 #[repr(C)]
 #[derive(Default)]
@@ -91,6 +95,30 @@ unsafe extern "C" {
         size: usize,
         row: *mut *mut c_void,
         stamp: *mut LeafStamp,
+    ) -> i32;
+    fn mako_rows_lookup_read(
+        table: *mut c_void,
+        worker: *mut mtree_sys::Thread,
+        key: *const u8,
+        size: usize,
+        visibility: *const Visibility,
+        row: *mut *mut c_void,
+        stamp: *mut LeafStamp,
+        value: *mut *mut c_void,
+        view: *mut View,
+        read_status: *mut i32,
+    ) -> i32;
+    fn mako_rows_lookup_copy(
+        table: *mut c_void,
+        worker: *mut mtree_sys::Thread,
+        key: *const u8,
+        size: usize,
+        buffer: *mut u8,
+        capacity: usize,
+        row: *mut *mut c_void,
+        stamp: *mut LeafStamp,
+        view: *mut View,
+        read_status: *mut i32,
     ) -> i32;
     fn mako_row_index_check(stamp: LeafStamp) -> i32;
     fn mako_row_index_seal(tree: *mut mtree_sys::Tree) -> i32;
@@ -172,7 +200,7 @@ fn verify_abi() -> Result<(), Error> {
     // The linked private ABI cannot change during this process. Cache both a
     // match and a mismatch before allowing any allocation through that ABI.
     static MATCHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let expected = (4u64 << 48)
+    let expected = (5u64 << 48)
         | ((std::mem::size_of::<View>() as u64) << 32)
         | ((std::mem::align_of::<View>() as u64) << 24)
         | ((std::mem::size_of::<Visibility>() as u64) << 8)
@@ -262,7 +290,7 @@ impl Rows {
                 return Err(e);
             }
         };
-        unsafe { mako_rows_bind(raw, tree.inner.raw.as_mut_ptr()) };
+        unsafe { mako_rows_bind(raw, ffi::tree_handle(&tree)) };
         Ok(Self(Arc::new(Store {
             identity,
             raw: NonZeroUsize::new(raw.expose_provenance()).expect("native rows"),
@@ -271,36 +299,121 @@ impl Rows {
     }
     #[inline]
     pub fn locate(&self, worker: &Worker, key: &[u8]) -> Result<Located, Error> {
-        worker.ensure(&self.0.tree.inner.runtime)?;
+        let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
         let mut raw = ptr::null_mut();
         let mut stamp = LeafStamp::default();
         status_result(unsafe {
             mako_rows_find(
                 self.0.ptr(),
-                worker.raw.as_mut_ptr(),
+                native_worker,
                 key.as_ptr(),
                 key.len(),
                 &mut raw,
                 &mut stamp,
             )
         })?;
-        Ok(
-            if let Some(raw) = NonZeroUsize::new(raw.expose_provenance()) {
-                Located::Row(RowToken {
-                    raw,
+        Ok(self.located(raw, stamp))
+    }
+    #[inline]
+    fn located(&self, raw: *mut c_void, stamp: LeafStamp) -> Located {
+        if let Some(raw) = NonZeroUsize::new(raw.expose_provenance()) {
+            Located::Row(RowToken {
+                raw,
+                table: self.0.identity,
+            })
+        } else {
+            Located::Missing(
+                LeafToken {
+                    raw: NonZeroUsize::new(stamp.leaf.expose_provenance()).expect("native leaf"),
                     table: self.0.identity,
-                })
-            } else {
-                Located::Missing(
-                    LeafToken {
-                        raw: NonZeroUsize::new(stamp.leaf.expose_provenance())
-                            .expect("native leaf"),
-                        table: self.0.identity,
-                    },
-                    stamp.version,
-                )
-            },
-        )
+                },
+                stamp.version,
+            )
+        }
+    }
+    /// A single native lookup/read. Read errors are deferred: transaction-local
+    /// writes take precedence over native row locks and committed versions.
+    #[inline]
+    pub fn locate_read(
+        &self,
+        worker: &Worker,
+        key: &[u8],
+        visibility: Option<Visibility>,
+    ) -> Result<PointSnapshot, Error> {
+        let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
+        let (mut row, mut value) = (ptr::null_mut(), ptr::null_mut());
+        let mut stamp = LeafStamp::default();
+        let mut view = View::default();
+        let mut read_status = 0;
+        status_result(unsafe {
+            mako_rows_lookup_read(
+                self.0.ptr(),
+                native_worker,
+                key.as_ptr(),
+                key.len(),
+                visibility.as_ref().map_or(ptr::null(), |v| v),
+                &mut row,
+                &mut stamp,
+                &mut value,
+                &mut view,
+                &mut read_status,
+            )
+        })?;
+        let read = status_result(read_status).map(|()| {
+            (!row.is_null()).then(|| Snapshot {
+                version: view.version,
+                time_term: view.time_term,
+                value: Value::from_view(value, view),
+            })
+        });
+        Ok(PointSnapshot {
+            location: self.located(row, stamp),
+            read,
+        })
+    }
+    /// Copy a point value into reusable storage in the same call as lookup.
+    /// Insufficient capacity reports the required size without allocating.
+    #[inline]
+    pub fn locate_copy(
+        &self,
+        worker: &Worker,
+        key: &[u8],
+        buffer: &mut Vec<u8>,
+    ) -> Result<PointCopy, Error> {
+        buffer.clear();
+        let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
+        let mut row = ptr::null_mut();
+        let mut stamp = LeafStamp::default();
+        let mut view = View::default();
+        let mut read_status = 0;
+        status_result(unsafe {
+            mako_rows_lookup_copy(
+                self.0.ptr(),
+                native_worker,
+                key.as_ptr(),
+                key.len(),
+                buffer.as_mut_ptr(),
+                buffer.capacity(),
+                &mut row,
+                &mut stamp,
+                &mut view,
+                &mut read_status,
+            )
+        })?;
+        let read = status_result(read_status).map(|()| {
+            assert!(view.size <= buffer.capacity());
+            // SAFETY: success initialized exactly view.size bytes. Failed or
+            // short-buffer reads leave the vector empty.
+            unsafe {
+                buffer.set_len(view.size);
+            }
+            (view.present != 0, view.version)
+        });
+        Ok(PointCopy {
+            location: self.located(row, stamp),
+            read,
+            required: view.size,
+        })
     }
     #[inline]
     pub fn lookup(&self, worker: &Worker, key: &[u8]) -> Result<Lookup<'_>, Error> {
@@ -336,11 +449,12 @@ impl Rows {
             return Ok((row, None));
         }
         let mut raw = ptr::null_mut();
+        let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
         let mut change = Insertion::default();
         status_result(unsafe {
             mako_rows_resolve(
                 self.0.ptr(),
-                worker.raw.as_mut_ptr(),
+                native_worker,
                 key.as_ptr(),
                 key.len(),
                 &mut raw,
@@ -455,14 +569,12 @@ impl Rows {
         unsafe { mako_rows_floor(self.0.ptr(), floor) }
     }
     pub fn seal(&self) -> Result<(), Error> {
-        status_result(unsafe { mako_row_index_seal(self.0.tree.inner.raw.as_mut_ptr()) })
+        status_result(unsafe { mako_row_index_seal(ffi::tree_handle(&self.0.tree)) })
     }
     /// Returns native row owners and leaf observations without copying keys.
     pub fn scan(&self, worker: &Worker, request: ScanRequest<'_>) -> Result<RowChunk, Error> {
-        worker.ensure(&self.0.tree.inner.runtime)?;
-        self.0.tree.check_bound(request.lower)?;
-        self.0.tree.check_bound(request.upper)?;
-        let capacity = request.entry_capacity;
+        let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
+        let capacity = request.entry_capacity();
         let leaf_capacity = capacity
             .checked_mul(2)
             .and_then(|n| n.checked_add(130))
@@ -477,23 +589,23 @@ impl Rows {
             .map_err(|_| Error::Native(NativeStatus::OutOfMemory))?;
         addresses.resize(capacity, 0u64);
         stamps.resize(leaf_capacity, LeafStamp::default());
-        let lower = encode_bound(request.lower);
-        let upper = encode_bound(request.upper);
-        let direction = match request.direction {
+        let lower = ffi::scan_bound(&self.0.tree, request.lower())?;
+        let upper = ffi::scan_bound(&self.0.tree, request.upper())?;
+        let direction = match request.direction() {
             ScanDirection::Forward => 1,
             ScanDirection::Reverse => 2,
         };
         let (mut count, mut leaf_count, mut end) = (0, 0, 0);
         status_result(unsafe {
             mako_row_index_scan(
-                self.0.tree.inner.raw.as_mut_ptr(),
-                worker.raw.as_mut_ptr(),
+                ffi::tree_handle(&self.0.tree),
+                native_worker,
                 direction,
                 &lower,
                 &upper,
                 addresses.as_mut_ptr(),
                 capacity,
-                request.key_arena_capacity,
+                request.key_arena_capacity(),
                 stamps.as_mut_ptr(),
                 leaf_capacity,
                 &mut count,
@@ -524,6 +636,15 @@ pub struct RowChunk {
 pub enum Located {
     Row(RowToken),
     Missing(LeafToken, u64),
+}
+pub struct PointSnapshot {
+    pub location: Located,
+    pub read: Result<Option<Snapshot>, Error>,
+}
+pub struct PointCopy {
+    pub location: Located,
+    pub read: Result<(bool, u64), Error>,
+    pub required: usize,
 }
 pub struct Lookup<'a> {
     pub row: Option<RowRef<'a>>,
@@ -823,7 +944,7 @@ impl Hash for RowRef<'_> {
 /// An owning native buffer handle. A borrowed slice cannot outlive its owner.
 /// ```compile_fail
 /// let bytes = {
-///     let value = masstree::rows::Value::new(Some(b"owned")).unwrap();
+///     let value = sto_masstree::rows::Value::new(Some(b"owned")).unwrap();
 ///     value.bytes().unwrap()
 /// };
 /// assert_eq!(bytes, b"owned");

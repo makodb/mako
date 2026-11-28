@@ -18,7 +18,9 @@ class Selection(unittest.TestCase):
                      'ci/masstree_tx.sh', 'cmake/MasstreeTransaction.cmake'):
             self.assertEqual({k for k,v in select([path]).items() if v}, {'masstree_tx','integration'})
     def test_shared_core_and_index_changes_check_the_adapter(self):
-        for path in ('crates/sto-core/src/transaction.rs','crates/masstree/src/lib.rs','src/masstree/masstree.hh'):
+        for path in ('crates/sto-core/src/transaction.rs','crates/masstree/src/lib.rs','src/masstree/masstree.hh',
+                     'ci/masstree_engine.sh', 'cmake/MasstreeEngine.cmake',
+                     'scripts/check_masstree_tx_component.py'):
             result=select([path])
             for name in ('components','masstree_tx','integration'): self.assertTrue(result[name])
     def test_moved_canonical_sources_keep_their_upper_proofs_and_scenarios(self):

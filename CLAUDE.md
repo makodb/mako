@@ -16,7 +16,7 @@ Default CMake profile: `NATIVE_RUST`. The other production profile is
 Do not compile SRPC or Lion into C++.
 
 Keep production C++ confined to `cmake/native-storage-sources.txt` and its
-reviewed header closure. Masstree component tests have their own CMake profile,
+reviewed header closure. C++ index tests have their own CMake profile,
 `MAKO_STORAGE_TESTS_ONLY=ON`. RocksDB is an external storage dependency.
 SRPC's small C/assembly platform kernel has a pinned inventory and negative
 controls under `src/srpc/scripts`.
@@ -31,7 +31,7 @@ controls under `src/srpc/scripts`.
 - `crates/sto-masstree`, `sto-masstree-api`: Masstree transaction component. Owns
   native C++ byte rows/locks/history and thin Rust STO callbacks, safe database/worker/table/transaction API and retained local participant support. The redundant Rust C storage ABI is retired.
   Native row ownership is in `src/mako/storage/mtree_rows.{cc,h}`; safe FFI handles
-  are in `crates/masstree/src/native_rows.rs`, counted with this component.
+  are in `crates/sto-masstree/src/rows.rs`, compiled and tested with this component.
 - `src/cluster`: native sharding and migration actors and proofs.
 - `crates/shard-host-core`: storage-independent host rules and proofs.
 - `crates/mako-runtime`: workers, participants, native SRPC, migration host,
@@ -56,6 +56,10 @@ RocksDB runtime, including one-shard transactions and failure recovery.
 Masstree transaction component. Its `MASSTREE_TX` profile and dedicated Cargo
 directory exclude RocksDB, SRPC, Raft and application packages. Preserve the
 dependency audit; use `masstree_tx_build` for compilation without tests.
+
+`./docker_build.sh ci masstreeEngine [jobs]` compiles and tests the index, generic
+ABI and native support without transactional rows or STO. Preserve its source,
+symbol and Cargo dependency audits. C++ rows call the C++ index directly.
 
 Keep transaction-manager tests independent of Masstree. Test Masstree and its
 ABI separately, and use real storage only for adapter/application integration.

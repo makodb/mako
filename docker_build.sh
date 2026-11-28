@@ -666,7 +666,7 @@ case "$ACTION" in
             exit 1
         fi
         case "${CI_TEST}" in
-            compile|cleanup|upper|masstreeTx|nativeRust|nativeRuntime|rustStorageGates|nativeShardingProof|nativeShardingSmoke|replication|rustStoBoundaryBinaries|simpleTransaction|shardNoReplication|shard1ReplicationRaft|shard2ReplicationRaft|shard1ReplicationSimpleRaft|shard2ReplicationSimpleRaft|rocksdbTests|multiShardSingleProcess|shard2SingleProcess|srpcTests|cpuThrottlingScaling|clientServer|all)
+            compile|cleanup|upper|masstreeEngine|masstreeTx|nativeRust|nativeRuntime|rustStorageGates|nativeShardingProof|nativeShardingSmoke|replication|rustStoBoundaryBinaries|simpleTransaction|shardNoReplication|shard1ReplicationRaft|shard2ReplicationRaft|shard1ReplicationSimpleRaft|shard2ReplicationSimpleRaft|rocksdbTests|multiShardSingleProcess|shard2SingleProcess|srpcTests|cpuThrottlingScaling|clientServer|all)
                 ;;
             *)
                 echo -e "${RED}Error: Unknown CI test '${CI_TEST}'.${NC}"
@@ -684,10 +684,10 @@ case "$ACTION" in
                     -v "${WORKSPACE_ROOT}:/workspace" -w /workspace "${IMAGE_NAME}" \
                     bash ./ci/ci.sh replication
                 ;;
-            masstreeTx)
+            masstreeEngine|masstreeTx)
                 docker run --rm "${DOCKER_SCRIPT_USER_OPTS[@]}" "${DOCKER_SECURITY_OPTS[@]}" "${DOCKER_ENV_OPTS[@]}" \
                     -e "CI_BUILD_JOBS=${CI_JOBS}" -v "${WORKSPACE_ROOT}:/workspace" -w /workspace "${IMAGE_NAME}" \
-                    bash ./ci/ci.sh masstreeTx
+                    bash ./ci/ci.sh "${CI_TEST}"
                 ;;
             compile|all|nativeRust)
                 # ci.sh compile/all already performs compilation; avoid redundant outer build.
@@ -734,7 +734,7 @@ case "$ACTION" in
         fi
         CI_TEST=${2:-shardNoReplication}
         case "${CI_TEST}" in
-            compile|cleanup|all|srpcTests|nativeShardingProof|masstreeTx|replication|rocksdbTests)
+            compile|cleanup|all|srpcTests|nativeShardingProof|masstreeEngine|masstreeTx|replication|rocksdbTests)
                 echo -e "${RED}Error: ci-quick does not support '${CI_TEST}'.${NC}"
                 echo -e "${YELLOW}Use './docker_build.sh ci ${CI_TEST}' instead.${NC}"
                 exit 1
@@ -1354,6 +1354,7 @@ case "$ACTION" in
         echo "  enter        - Enter existing '${CONTAINER_NAME}' container (auto-starts if stopped unless compose duplicate-avoidance applies)"
         echo "  test         - Build native Rust and run shardNoReplication smoke test"
         echo "  ci [test] [jobs] - Build and run CI test (default: all, jobs: 32)"
+        echo "  ci masstreeEngine [jobs] - Build/test the index without transactional rows or STO"
         echo "  ci masstreeTx [jobs] - Build and test the isolated Masstree transaction component"
         echo "  ci upper [cpus] - Verify upper protocol with a CPU budget (default: 4)"
         echo "  ci-quick [test] - Run CI test without rebuild (default: shardNoReplication)"

@@ -2,7 +2,7 @@
 
 #define MAKO_MTREE_ABI_TRUSTED_RUST_BRIDGE 1
 #include "mako/storage/mtree_abi.h"
-#include "mako/storage/mtree_rows.h"
+#include "mako/storage/mtree_index.h"
 
 #include "mako/core.h"
 #include "mako/masstree_btree.h"

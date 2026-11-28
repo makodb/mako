@@ -34,6 +34,11 @@ mako_configure_allocator()
 
 file(STRINGS "${CMAKE_SOURCE_DIR}/cmake/native-storage-sources.txt" _native_sources
     REGEX "^[^#].*[^ ]$")
+set(_native_audit_flags)
+if(MAKO_BUILD_PROFILE STREQUAL "MASSTREE_ENGINE")
+    list(REMOVE_ITEM _native_sources "src/mako/storage/mtree_rows.cc")
+    list(APPEND _native_audit_flags --engine-only)
+endif()
 add_library(mako_native_storage STATIC ${_native_sources})
 set_target_properties(mako_native_storage PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(mako_native_storage BEFORE PUBLIC
@@ -77,7 +82,7 @@ endif()
 add_custom_target(native_storage_source_audit ALL
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/check_native_rust_build.py"
         --build "${CMAKE_BINARY_DIR}" --archive "$<TARGET_FILE:mako_native_storage>"
-        --nm "${CMAKE_NM}"
+        --nm "${CMAKE_NM}" ${_native_audit_flags}
     DEPENDS mako_native_storage
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     VERBATIM)
@@ -121,6 +126,11 @@ else()
     message(FATAL_ERROR "Unknown MAKO_NATIVE_CARGO_PROFILE: ${MAKO_NATIVE_CARGO_PROFILE}")
 endif()
 
+include("${CMAKE_SOURCE_DIR}/cmake/MasstreeEngine.cmake")
+if(MAKO_BUILD_PROFILE STREQUAL "MASSTREE_ENGINE")
+    message(STATUS "MASSTREE_ENGINE: index, ABI and native support; no transactional rows or STO")
+    return()
+endif()
 include("${CMAKE_SOURCE_DIR}/cmake/MasstreeTransaction.cmake")
 if(MAKO_BUILD_PROFILE STREQUAL "MASSTREE_TX")
     message(STATUS "MASSTREE_TX: transaction adapter and wrapper; no application, RocksDB, SRPC or Raft build")
@@ -227,7 +237,7 @@ add_custom_target(rust_native_dependency_audit
     COMMAND "${CMAKE_COMMAND}" -E env ${MAKO_NATIVE_CARGO_ENV}
         "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/audit_native_dependencies.py"
         --build "${CMAKE_BINARY_DIR}" --cargo "${MAKO_NATIVE_CARGO}"
-        --nm "${CMAKE_NM}"
+        --nm "${CMAKE_NM}" ${_native_audit_flags}
     DEPENDS mako_native_storage
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)
 add_custom_target(rust_native_quality
@@ -243,7 +253,7 @@ add_custom_target(rust_native_quality
 add_test(NAME native_storage_source_audit
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/check_native_rust_build.py"
         --build "${CMAKE_BINARY_DIR}" --archive "$<TARGET_FILE:mako_native_storage>"
-        --nm "${CMAKE_NM}")
+        --nm "${CMAKE_NM}" ${_native_audit_flags})
 set_tests_properties(native_storage_source_audit rust_shard_integration PROPERTIES
     LABELS "native-rust" TIMEOUT 900)
 

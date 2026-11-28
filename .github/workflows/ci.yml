@@ -96,8 +96,8 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Shared transaction machinery without Masstree
         run: cmake --build build --target rust_sto_transaction_tests rust_support_tests --parallel 4
-      - name: Masstree components
-        run: cmake --build build --target rust_masstree_tests --parallel 4
+      - name: Independently compiled Masstree engine
+        run: CI_BUILD_JOBS=4 bash ci/masstree_engine.sh
       - name: C++ storage component tests
         run: bash ci/native_rust.sh storage
 

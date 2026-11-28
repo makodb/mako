@@ -9,6 +9,12 @@ SPEC.loader.exec_module(audit)
 
 
 class ComponentBoundary(unittest.TestCase):
+    def test_engine_rejects_transaction_and_application_dependencies(self):
+        self.assertEqual(audit.parse_tree('masstree v0.0.0\nmtree-sys v0.0.0\n', engine=True), audit.ENGINE_PACKAGES)
+        for dependency in ('sto-core', 'sto-masstree', 'sto-masstree-api', 'mako-runtime', 'rocksdb', 'srpc'):
+            with self.subTest(dependency=dependency), self.assertRaises(RuntimeError):
+                audit.validate_packages(audit.ENGINE_PACKAGES | {dependency}, engine=True)
+
     def test_shared_core_and_native_index_are_allowed(self):
         tree = 'sto-masstree v0.0.0\nsto-masstree-api v0.0.0\nsto-core v0.0.0 (*)\nmasstree v0.0.0\n'
         self.assertEqual(audit.parse_tree(tree), {'sto-masstree','sto-masstree-api','sto-core','masstree'})

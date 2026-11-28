@@ -12,6 +12,7 @@ case "${1:-}" in
     compile) bash ci/native_rust.sh compile ;;
     nativeRust) bash ci/native_rust.sh all ;;
     upper) bash ci/upper.sh ;;
+    masstreeEngine) bash ci/masstree_engine.sh ;;
     masstreeTx) bash ci/masstree_tx.sh ;;
     rustStorageGates|rustStoBoundaryBinaries) bash ci/native_rust.sh components ;;
     nativeRuntime|nativeShardingSmoke|clientServer|raftKillTest|shard1ReplicationRaftRestart)
@@ -36,5 +37,5 @@ case "${1:-}" in
         bash ci/native_rust.sh all
         bash ci/replication.sh
         ;;
-    *) echo "Unknown CI target: ${1:-}. Use nativeRust, nativeRuntime, nativeShardingProof, srpcTests, masstreeTx, replication, compile or all." >&2; exit 2 ;;
+    *) echo "Unknown CI target: ${1:-}. Use nativeRust, nativeRuntime, nativeShardingProof, srpcTests, masstreeEngine, masstreeTx, replication, compile or all." >&2; exit 2 ;;
 esac

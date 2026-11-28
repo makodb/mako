@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "roots": [
+    "masstree"
+  ],
+  "dependencies_including_tests": [
+    "masstree",
+    "mtree-sys"
+  ],
+  "compiled_packages": [
+    "masstree",
+    "mtree-sys"
+  ],
+  "native_libraries": [
+    "c++",
+    "c++abi",
+    "jemalloc",
+    "mako_native_storage",
+    "numa",
+    "pthread"
+  ],
+  "dependency_tree": [
+    "masstree v0.0.0 (/var/tmp/mako-shard-rust/crates/masstree)",
+    "mtree-sys v0.0.0 (/var/tmp/mako-shard-rust/crates/mtree-sys)"
+  ]
+}

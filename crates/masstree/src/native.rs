@@ -1287,6 +1287,35 @@ pub(crate) fn decode_fixed_insert_result(
     .map_err(|()| Error::InvalidPublication)
 }
 
+/// Native extension contract for independently compiled adapters.
+///
+/// # Safety
+/// Retain the exact Tree for every use of this pointer. Never release it through
+/// the raw ABI, mix scalar and pointer-valued entries, or bypass its RCU rules.
+#[inline]
+pub unsafe fn tree_handle(tree: &crate::Tree) -> *mut mtree_sys::Tree {
+    tree.inner.raw.as_mut_ptr()
+}
+/// Check thread/runtime ownership before a native adapter operation.
+///
+/// # Safety
+/// Use the returned handle synchronously on the attaching thread while both
+/// borrows remain live. Do not retain an RCU region across a blocking operation.
+#[inline]
+pub unsafe fn worker_handle(
+    tree: &crate::Tree,
+    worker: &crate::Worker,
+) -> Result<*mut mtree_sys::Thread, Error> {
+    worker.ensure(&tree.inner.runtime)?;
+    Ok(worker.raw.as_mut_ptr())
+}
+/// Check a scan bound and borrow its bytes for the duration of a native call.
+#[inline]
+pub fn scan_bound(tree: &crate::Tree, bound: KeyBound<'_>) -> Result<mtree_sys::ScanBound, Error> {
+    tree.check_bound(bound)?;
+    Ok(encode_bound(bound))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1643,6 +1672,3 @@ mod tests {
         ));
     }
 }
-
-#[path = "native_rows.rs"]
-pub mod rows;

@@ -1,0 +1,20 @@
+scope=native rows, index and thin STO adapters; dirty worktree
+sanitizer=thread
+rustflags=-Zsanitizer=thread -Zexternal-clangrt --sysroot=/var/tmp/mako-shard-rust/build_native_san_thread_05/rust-sanitizer-sysroot -C force-frame-pointers=yes -C link-arg=-fsanitize=thread -C link-arg=--config=/var/tmp/mako-shard-rust/build_native_san_thread_05/clang-gnu-unwind.cfg
+rustc=rustc 1.99.0-nightly (3d6c19bb9 2026-08-11)
+08bacd76bb66842616308fb21f7cac02d09b96712240c0130e47ad9a17ef37a3  src/mako/storage/mtree_rows.cc
+3f3a7e70bf89067159f91ab30f78927a4165f1cbfe7ca784fc0455d4ad35e666  src/mako/storage/mtree_rows.h
+80b762ab36ea3d78df4bc3e213bf6b65d1e93650292b9a8ea6d8f58be7f53ff3  src/mako/storage/mtree_index.h
+4fa7a9c63b421e638626adb7d7103fe09dd2f02e71570769b43f206ef1745da9  crates/masstree/src/lib.rs
+6b1d01360cdc80d9d9bbef61a822b34a06c9bef0dfa69591ef32f6710264d749  crates/masstree/src/native.rs
+bfd09725775d30f239ef2c30e90a445d4b977739b2c9b8e2b77610bb31e2e16d  crates/sto-masstree/src/rows.rs
+37aac856f5b658b5992d9e886df56529f16a65e650eb0fc1dcf40f285ee54e40  crates/sto-masstree/src/lib.rs
+ed367dbff85d38141c5e603304d089156baabae16907dcba4f017a5c382b30cd  crates/sto-masstree-api/src/lib.rs
+2b9a269c15236100a069ba3614ac7239b9053b9361cac8cfd6bfde8f9261f68e  crates/sto-masstree-api/src/native.rs
+0eaac6814aa776031208b9e1517692670dfca0c1d608f38e5175bb5ce9c30150  crates/sto-masstree-api/src/owner.rs
+485e9ba590038b92c613da2ea0375a8e204ee5c6ccb019de98e18b5a13be760f  src/masstree/lsan_suppressions.txt
+4e7732e7e0d74850e9d3510f211f3fc6999de91af72e018e48dfbc68d284cfe8  src/masstree/tsan_suppressions.txt
+7606363e50e8c716def2b75545c241567db0eb2ae0dd515ae7aa1372e50873fb  src/masstree/ubsan_suppressions.txt
+3aa4e8ea3ece53e807eed2f26f52b06771053b033f5dc15a2a24feaebd1e3c8a  scripts/ci/native-adapter-quarantine-tests.txt
+0203be88119ab9b3761a0e3d075d69d739590361cd2b3bcb4527ea2ab82b527b  /var/tmp/mako-shard-rust/build_native_san_thread_05/rust-sanitizer-sysroot/lib/rustlib/x86_64-unknown-linux-gnu/lib/libstd-d2acf5c44c095d53.rlib
+gate_exit=0

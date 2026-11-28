@@ -42,12 +42,11 @@ SUPPORT = {
     'repository-tooling': '.',
     'srpc-native': 'src/srpc',
 }
-# These files implement the transaction component's native row contract even
-# though its safe FFI module is compiled inside the low-level Masstree crate.
+# Native transactional rows belong to the adapter. Their Rust bindings and
+# contract tests compile in sto-masstree.
 # Explicit ownership prevents a language move from hiding component size.
 FILE_OWNERS = {path: 'native-masstree-rows' for path in (
     'src/mako/storage/mtree_rows.cc', 'src/mako/storage/mtree_rows.h',
-    'crates/masstree/src/native_rows.rs', 'crates/masstree/tests/native_rows.rs',
 )}
 CONTRACTS = {
     'src/cluster/manager.rs': ['Host'],

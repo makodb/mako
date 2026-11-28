@@ -12,7 +12,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 ```
 
-`MAKO_BUILD_PROFILE=NATIVE_RUST` compiles the 15 explicitly listed Masstree
+`MAKO_BUILD_PROFILE=NATIVE_RUST` compiles the 16 explicitly listed Masstree
 storage support files and builds the Rust applications with Cargo. The native
 archive is linked explicitly; first-party Rust archives must not bundle C++ objects.
 The maintained `rocksdb` crate builds its pinned native engine and compression
@@ -34,6 +34,24 @@ ctest --test-dir build_storage --output-on-failure
 The production source audit deliberately excludes these test objects.
 `BUILD_DIR=build bash ci/native_rust.sh storage` manages the same separate
 profile under `build/storage-tests`.
+
+### Masstree engine component
+
+The engine includes the index, Rust bindings, generic native ABI, allocator,
+RCU and thread registration. It builds without STO or native transactional rows:
+
+```sh
+./docker_build.sh ci masstreeEngine 32
+# Or inside the container:
+CI_BUILD_JOBS=32 bash ci/masstree_engine.sh
+```
+
+This uses `MAKO_BUILD_PROFILE=MASSTREE_ENGINE`, `build_masstree_engine/cargo`
+and audited engine-only native sources. Set `MASSTREE_ENGINE_BUILD_DIR` to
+choose another build directory. `masstree_engine_build` compiles without tests;
+`masstree_engine_tests` and `masstree_engine_quality` run fresh-process engine
+cases, doctests and strict Clippy. The archive audit rejects transactional row
+symbols, and the Cargo audit permits only `masstree` and `mtree-sys`.
 
 ### Masstree transaction component
 
@@ -61,10 +79,11 @@ cmake --build build_masstree_tx --parallel 32 --target masstree_tx_tests masstre
 
 The default build compiles the two libraries and audits their dependency graph
 and actual artifacts. No application targets, RocksDB, SRPC or Raft are built.
-The only native archive is the audited Masstree/index support closure. Only STO and clock cores are shared dependencies. The wrapper does not depend
+The only native archive is the audited Masstree/index support closure. Distributed STO supplies the shared transaction contracts. The wrapper does not depend
 on sharding, protocol decisions, node runtime or workloads.
 
-Local tests cover both adapter packages, including native byte rows and retained participant cases,
+The safe row bindings and native row tests live in `sto-masstree`, not the
+engine crate. Local tests cover both adapter packages, including native byte rows and retained participant cases,
 owned lifetimes, local participant transitions and replay/checkpoints. Native cases run in fresh processes. Doctests and the wrapper's
 strict Clippy check retain their existing coverage. Core OCC tests, Rust/native
 index tests and distributed runtime integration remain separate suites. The

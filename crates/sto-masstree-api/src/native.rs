@@ -109,7 +109,7 @@ pub struct TableConfig {
 struct DatabaseInner {
     core: Arc<sto_core::Runtime>,
     native: masstree::Runtime,
-    budget: masstree::rows::Budget,
+    budget: sto_masstree::rows::Budget,
 }
 #[derive(Clone)]
 pub struct Database {
@@ -136,7 +136,7 @@ impl Database {
             inner: Arc::new(DatabaseInner {
                 core: sto_core::Runtime::new(core).map_err(invalid)?,
                 native: masstree::Runtime::new(native).map_err(invalid)?,
-                budget: masstree::rows::Budget::new(if config.max_native_row_bytes == 0 {
+                budget: sto_masstree::rows::Budget::new(if config.max_native_row_bytes == 0 {
                     8 * 1024 * 1024 * 1024
                 } else {
                     config.max_native_row_bytes

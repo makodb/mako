@@ -53,6 +53,12 @@ fn native_distributed_history_replay_and_retained_participant() {
         participant.lock_writes().unwrap();
         participant
             .with_transaction(|txn| {
+                // The fused native read sees a locked row. The existing STO
+                // intent must still provide read-your-writes for both APIs.
+                assert_eq!(table.get(txn, &native_worker, b"key")?.unwrap().as_ref(), b"first");
+                let mut buffer = Vec::new();
+                assert!(table.get_into(txn, &native_worker, b"key", &mut buffer)?);
+                assert_eq!(buffer, b"first");
                 table.put(txn, &native_worker, b"key", b"final")?;
                 Ok(())
             })

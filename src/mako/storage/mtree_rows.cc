@@ -468,6 +468,30 @@ extern "C" mt_status mako_row_copy(mt_rows *t, mt_row *r, unsigned char *data,
     std::memcpy(data, value->data(), result->size);
   return MT_OK;
 }
+extern "C" mt_status mako_rows_lookup_read(mt_rows *table, mt_thread *worker,
+    const void *key, size_t size, const mt_visibility *visibility, mt_row **row,
+    mt_leaf_stamp *stamp, mt_value **value, mt_row_view *view,
+    mt_status *read_status) noexcept {
+  *value = nullptr;
+  *view = {};
+  *read_status = MT_OK;
+  auto status = mako_rows_find(table, worker, key, size, row, stamp);
+  if (status == MT_OK && *row)
+    *read_status = mako_row_read(table, *row, 0, visibility, 0, value, view);
+  return status;
+}
+extern "C" mt_status mako_rows_lookup_copy(mt_rows *table, mt_thread *worker,
+    const void *key, size_t size, unsigned char *buffer, size_t capacity,
+    mt_row **row, mt_leaf_stamp *stamp, mt_row_view *view,
+    mt_status *read_status) noexcept {
+  *view = {};
+  *read_status = MT_OK;
+  auto status = mako_rows_find(table, worker, key, size, row, stamp);
+  if (status == MT_OK && *row)
+    *read_status = mako_row_copy(table, *row, buffer, capacity, view);
+  return status;
+}
+
 extern "C" mt_status mako_value_new(const void *bytes, size_t n,
                                     uint32_t present, mt_value **out,
                                     mt_row_view *result) noexcept {
@@ -667,7 +691,7 @@ extern "C" void mako_row_key(const mt_row *r, const unsigned char **p,
 }
 
 extern "C" uint64_t mako_rows_abi(void) noexcept {
-  return (UINT64_C(4) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
+  return (UINT64_C(5) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
          (uint64_t(alignof(mt_row_view)) << 24) |
          (uint64_t(sizeof(mt_visibility)) << 8) |
          uint64_t(alignof(mt_visibility));

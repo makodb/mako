@@ -21,7 +21,7 @@ The transaction manager uses the same OCC + 2PC driver for application
 transactions with one participant and transactions with several participants.
 Distributed STO owns OCC, clocks, verified decisions and the generic coordinator.
 The node runtime supplies concrete effects and services.
-Masstree transaction support and its wrapper form a separate component above
+The Masstree transaction adapter forms a separate component above
 the index. The rows below locate implementation responsibilities; not every
 crate is a separate logical component.
 
@@ -34,7 +34,7 @@ crate is a separate logical component.
 | Sharding and migration | `src/cluster` | Immutable routing snapshots, admission, range transfer, receipts and publication |
 | Storage-host decisions | `crates/shard-host-core` | Checked translation between migration effects and physical storage |
 | Transaction manager: shared OCC machinery | `crates/sto-core` | Read/write sets, locking, validation and terminal cleanup shared by participant execution |
-| Masstree transaction support and wrapper | `crates/sto-masstree`, `crates/sto-masstree-api` | Masstree adapter, versioned rows, scans, retained affine workers and owned redo |
+| Masstree transaction adapter | `crates/sto-masstree`, `crates/sto-masstree-api` | Masstree adapter, versioned rows, scans, retained affine workers and owned redo |
 | Log persistence | `src/deptran/raft/store/src/journal.rs` | Shared RocksDB entries, commit prefix, identity and snapshot format for local and Raft ordering |
 | Applied storage | `crates/mako-storage-rocksdb`, `crates/sto-rocksdb`, runtime `log/materialization.rs` | Common RocksDB rows and protocol state, direct or batched from the optional Masstree layer |
 | Replication | `crates/raft-host`, `src/deptran/raft` | Raft authority, committed prefixes, read barriers, snapshots and recovery |
@@ -180,9 +180,9 @@ Rust workloads (TPC-C / micro / mako_bench) [leaf application]
  |     |     +--> Distributed STO
  |     |     `--> RocksDB storage contracts
  |     |           `--> upstream rocksdb crate --> RocksDB
- |     `--> Masstree transaction support and wrapper [optional]
+ |     `--> Masstree transaction adapter [optional]
  |           +--> Distributed STO
- |           `--> Masstree integration and native support --> Masstree
+ |           `--> Masstree engine [index + ABI/RCU/allocator]
  `--> SRPC [workload process helpers]
 
 RocksDB-compatible Rust API --> Mako node runtime
@@ -197,7 +197,7 @@ migration I/O. Raft owns checkpoint-based log retention and does not import STO.
 
 The generic Masstree wrapper supplies owned handles, row operations and retained
 participant phases. `mako-storage-masstree` binds that API to the node's storage
-contracts. Its only engine dependency is STO. The RocksDB wrapper follows the
+contracts. Its transaction protocol dependency is Distributed STO. The RocksDB wrapper follows the
 same direction. Neither wrapper imports node services or workload code.
 
 The RocksDB facade uses `mako-runtime`, `mako-storage-api` and STO's protocol
@@ -247,9 +247,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,040 owned source files:
-**294,611 nonblank lines**
-and 315,873 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,043 owned source files:
+**295,070 nonblank lines**
+and 316,335 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -264,17 +264,17 @@ and 315,873 physical lines including blanks. Excluded
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
 | `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
-| `masstree` | 4,095 | 3,014 | 620 | 0 | 461 | 0 | 1 / 2 | 109 |
+| `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,935 | 24,931 | 7,983 | 0 | 1,021 | 0 | 0 / 0 | 0 |
-| `native-masstree-rows` | 2,181 | 1,736 | 445 | 0 | 0 | 0 | 0 / 0 | 53 |
-| `native-storage-support` | 9,391 | 9,379 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
+| `native-masstree-rows` | 772 | 772 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,907 | 0 | 0 | 18,242 | 665 | 0 | 0 / 0 | 0 |
 | `raft-core` | 14,372 | 9,112 | 1,061 | 4,199 | 0 | 0 | 0 / 2 | 441 |
 | `raft-host` | 6,708 | 5,046 | 1,662 | 0 | 0 | 0 | 3 / 1 | 60 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,636 | 3,419 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,204 | 0 | 1,255 | 0 | 19,949 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,312 | 0 | 1,264 | 0 | 20,048 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,694 | 19,992 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,205 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -282,12 +282,12 @@ and 315,873 physical lines including blanks. Excluded
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
 | `sto-core` | 34,940 | 22,032 | 11,802 | 201 | 905 | 0 | 0 / 8 | 707 |
-| `sto-masstree` | 4,089 | 1,397 | 2,375 | 0 | 317 | 0 | 2 / 1 | 56 |
+| `sto-masstree` | 5,778 | 2,518 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 4,641 | 3,417 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **294,611** | **148,382** | **72,051** | **46,778** | **27,284** | **116** | | |
+| **Total** | **295,070** | **148,610** | **72,183** | **46,778** | **27,383** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -380,11 +380,11 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,884 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
-| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,546 |
+| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,572 |
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
-| [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,468 |
+| [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,475 |
 | [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | 1,437 |
-| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,397 |
+| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,428 |
 
 <!-- component-inventory:end -->
 
@@ -400,17 +400,16 @@ The same protocol handles one participant and many participants.
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
 | Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 13,283 | 22,775 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
-| Masstree transaction support and wrapper | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,270 | 8,264 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,997 | 33,178 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
-| Masstree | Native concurrent ordered index and its own tests/tools | 24,931 | 33,935 |
-| Masstree integration and native support | Rust index wrapper, mtree ABI, allocator, RCU and thread registration | 12,888 | 13,981 |
+| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,399 |
-| **Total** | | 148,382 | 294,611 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,507 |
+| **Total** | | 148,610 | 295,070 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -442,27 +441,47 @@ Distributed STO: one live read/write set, OCC and participant phases
 Rust TObject adapter and safe native handles
         |
 C++ row operations: lookup, locks, snapshots, history, install, reclamation
-        |
-Masstree ordered index
+        |  C++ calls C++ directly (no callback into Rust)
+Masstree engine: ordered index, native ABI, allocator, RCU and threads
 ```
 
 | Owned unit | Responsibility | Source LOC | Total LOC |
 |---|---|---:|---:|
-| `sto-masstree` | STO observations, predicate tracking and callback forwarding | 1,397 | 4,089 |
+| `sto-masstree` | STO callbacks, safe native row bindings and row contract tests | 2,518 | 5,778 |
 | `sto-masstree-api` | Safe database/table/worker API and retained participant ownership | 1,137 | 1,994 |
-| `native-masstree-rows` | C++ row storage, safe FFI handles and native contract tests | 1,736 | 2,181 |
+| `native-masstree-rows` | C++ row storage, buffers, locks and history | 772 | 772 |
 
 `native-masstree-rows` is an accounting unit in this same logical component.
-Its files are `src/mako/storage/mtree_rows.{cc,h}`,
-`crates/masstree/src/native_rows.rs` and `crates/masstree/tests/native_rows.rs`.
-The generic index, integer ABI, allocator, RCU and thread support keep their
-separate ownership. `mako-storage-masstree` remains a runtime adapter.
+Its files are `src/mako/storage/mtree_rows.{cc,h}`. The safe row bindings and
+native contract tests compile in `sto-masstree`, at `src/rows.rs` and
+`tests/native_rows.rs`. `mako-storage-masstree` remains a runtime adapter.
+
+The **Masstree engine** includes the ordered index and its Rust bindings, generic
+ABI, allocator, RCU and thread registration. These support functions are one
+component with the index. `MASSTREE_ENGINE` builds without transactional rows or
+STO; its source, symbol and Cargo audits enforce that separation. Run
+`./docker_build.sh ci masstreeEngine 32` for engine tests and
+`./docker_build.sh ci masstreeTx 32` for transaction adapter tests.
+
+There is one Rust-to-C++ boundary on a row operation. `masstree::ffi` supplies
+checked native handles to the Rust adapter, which retains their owners.
+`mtree_rows.cc` calls the C++ index directly through `mtree_index.h`. The engine
+has no dependency on the transaction adapter and makes no callback into Rust.
+The earlier three-row accounting did not represent nested language crossings.
+
+Point reads now fuse lookup and value access in one native call. Copied reads
+use caller-owned capacity; a buffer-growth retry still makes another call.
+Native row-read errors are deferred until STO checks for a transaction-local
+write. Missing-key predicates, history visibility and current OCC versions keep
+their existing contracts. This reduces boundary calls, but no throughput gain
+has been measured. See the [plan](plans/masstree-two-components.md) and
+[qualification](testing/masstree-two-components/README.md).
 
 | Boundary | Contract |
 |---|---|
 | STO ↔ transaction adapter | `TObject` registers observations and deferred intents, acquires write locks, validates reads, installs and releases. STO is the only transaction manager. |
 | Adapter → native rows | Safe handles retain C++ allocations. Native snapshots pin immutable buffers, validation covers the current OCC generation, and native guards retain locks across 2PC waits. No short RCU guard crosses a wait. |
-| Native rows → index | A private append-only directory stores native row addresses. Native thread checks and operation-scoped RCU protect index calls. Missing keys and scans record native leaf versions; unrelated leaves do not invalidate them. Own insertions update exactly matching observations and register split leaves. |
+| Native rows → index | `mtree_index.h` defines a private append-only directory stores native row addresses. Native thread checks and operation-scoped RCU protect index calls. Missing keys and scans record native leaf versions; unrelated leaves do not invalidate them. Own insertions update exactly matching observations and register split leaves. |
 | Runtime → wrapper | `sto_masstree_api::native::{Database, Worker, Table, Transaction, Participant}` provides thread-affine execution, frozen prepare rows, replay and checkpoints. |
 | Runtime → durability | The LocalLog or ReplicatedLog records the distributed decision. RocksDB persists rows/checkpoints. Masstree recovery replays the committed gap, as before. |
 
@@ -560,22 +579,24 @@ old optimizations were retired and where their supported behavior is tested.
 #### Possible future Masstree optimizations
 
 The November 27 comparison with original C++ MassTrans at `0d26e2e0b`
-identified the following remaining opportunities. These are proposals; their
-gains have not been measured. The completed
-[80% qualification](testing/sto-80/README.md) covers the current implementation
-and its eight-byte point workloads.
+identified the candidates below. Their gains have not been measured. The completed
+[80% qualification](testing/sto-80/README.md) covers the November 27 implementation
+and its eight-byte point workloads. Subsequent boundary changes have correctness
+qualification only.
 
 | Candidate | Original behavior and current difference | Possible change | Workloads to measure |
 |---|---|---|---|
 | Transaction scratch allocation | Original STO packs staged objects into a reusable transaction arena. The current wrapper uses separate pooled, reference-counted value and publication objects. | Evaluate native transaction arenas or combined preparation objects to reduce bookkeeping and improve locality. Preserve ownership when prepared state or snapshots outlive execution. | Mixed writes, including the current point benchmark |
 | First write without a preceding read | Original MassTrans can observe the version of an existing row without retaining its value. The first current `set` still pins and drops an old-value snapshot to establish its observation. | Add a metadata-only observation for this path, retaining any earlier read observation and the same conflict rules. | Blind puts; little expected benefit for read-modify-write transactions |
 | In-place updates beyond 16 bytes | Original `stuffed_str` retains capacity and overwrites values that fit. Current in-place updates cover at most 16 bytes; larger values use replacement buffers. | Evaluate capacity reuse for larger unshared values, with copy-on-write for pinned snapshots and safe concurrent copied reads. | Larger values and repeated updates within retained capacity |
-| Fewer Rust/C++ calls | Original C++ combines lookup, value access and version handling within one compiled implementation. Current lookup and copied read cross the native boundary separately. | Evaluate fused native storage operations, such as lookup plus copied read. Keep read-your-writes and authoritative transaction observations in STO. | Point reads and updates |
 | Instruction-cache placement | Original `MassTrans::install` explicitly aligns its entry to keep the generated byte-copy loop within an instruction-cache line. Current native installation has no equivalent explicit layout treatment. | Inspect generated code and measure function or loop placement. The useful alignment depends on the current compiler and instruction layout. | The current small-value benchmark, with repeated paired trials |
 
 For the current point benchmark, first inspect instruction placement, then
-evaluate preparation-object overhead and FFI calls. Blind writes and larger
-values need separate workload cases to establish their benefits. Measure one
+evaluate preparation-object overhead. Fused owned and copied point reads are
+implemented; measure their effect before considering further fusion. The common
+copy path needs one call when the buffer fits; growth retries need additional
+calls, and read-your-writes may discard an eagerly read native value. Blind
+writes and larger values need separate workload cases to establish their benefits. Measure one
 change at a time against the pinned reference and retain failed results.
 Performance checks remain manual or weekly, separate from ordinary compilation.
 
@@ -585,7 +606,7 @@ The original source references are `src/mako/sto/Packer.hh` for
 `0d26e2e0b`. The [reference build recipe](testing/sto-80/README.md#build-and-reproduce)
 explains how to extract that source. Current implementation points are
 [native row storage](../src/mako/storage/mtree_rows.cc),
-[safe native handles](../crates/masstree/src/native_rows.rs) and the
+[safe native handles](../crates/sto-masstree/src/rows.rs) and the
 [STO adapter](../crates/sto-masstree/src/lib.rs).
 
 Keep storage-specific work in C++ behind safe Rust handles, with one

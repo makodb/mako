@@ -37,7 +37,7 @@ ADAPTERS = {
         '.install(', 'fn intents(', 'txn.visit_items('],
     'src/mako/storage/mtree_rows.cc': ['mako_row_read(', 'mako_row_check(', 'mako_row_lock(',
         'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock('],
-    'crates/masstree/src/native_rows.rs': ['mako_rows_abi()', 'mako_row_read(',
+    'crates/sto-masstree/src/rows.rs': ['mako_rows_abi()', 'mako_rows_lookup_read(', 'mako_rows_lookup_copy(', 'mako_row_read(',
         'mako_row_lock(', 'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock('],
     'crates/sto-core/src/protocol/admission.rs': [
         'core::admit(', 'core::claim(', 'core::completed(',
