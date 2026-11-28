@@ -96,6 +96,10 @@ pub struct Peer {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupConfig {
+    /// Bootstrap voters within the peer directory. Omission means all peers.
+    /// A process outside this set starts as a nonvoting joiner.
+    #[serde(default)]
+    pub initial_voters: Option<Vec<u16>>,
     pub id: u64,
     pub data_path: PathBuf,
     pub raft_path: PathBuf,
@@ -365,6 +369,14 @@ impl Config {
                     || peer.client.is_empty()
                 {
                     return Err(invalid("invalid duplicate Raft peer"));
+                }
+            }
+            if let Some(voters) = &g.initial_voters {
+                let unique = voters.iter().copied().collect::<BTreeSet<_>>();
+                if voters.is_empty() || unique.len() != voters.len() || !unique.is_subset(&ids) {
+                    return Err(invalid(
+                        "initial_voters must be a nonempty unique subset of group peers",
+                    ));
                 }
             }
             let own = g

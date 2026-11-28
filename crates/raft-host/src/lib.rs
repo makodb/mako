@@ -3,6 +3,8 @@
 //! Admission is not commitment. Only `Applied` is a successful write; losing
 //! leadership after an append yields `Unknown`, never an invented abort.
 mod durable;
+mod membership;
+pub use membership::{Membership, MembershipChange};
 mod runtime;
 mod snapshot;
 mod transport;
@@ -41,7 +43,7 @@ pub trait StateMachine: Send + Sync + 'static {
     fn publish_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub id: u16,
     pub address: String,
@@ -51,7 +53,8 @@ pub struct Peer {
 pub struct Config {
     pub group: u64,
     pub node: u16,
-    /// Complete membership, including this node. Ids are stable, not ordinals.
+    /// Initial voters and seed addresses. Exclude this node to start a joining
+    /// nonvoter. After bootstrap, durable membership overrides these seeds.
     pub peers: Vec<Peer>,
     pub listen: String,
     pub directory: PathBuf,
@@ -93,6 +96,7 @@ impl Default for Config {
 
 #[derive(Clone, Debug, Default)]
 pub struct Status {
+    pub membership: Membership,
     pub term: u64,
     pub leader: Option<u16>,
     pub is_leader: bool,
@@ -109,6 +113,9 @@ pub enum AdmissionError {
     },
     Unavailable(String),
     TooLarge,
+    MembershipPending,
+    LearnerNotCaughtUp,
+    InvalidMembership(String),
     /// The event reached admission but its result was lost. It is not abortable.
     Unknown,
 }
@@ -245,12 +252,34 @@ impl Host {
             .tx
             .try_send(runtime::Message::Propose {
                 term: expected_term,
-                command: wire::Command(Some(Arc::from(bytes))),
+                command: wire::Command::Data(Arc::from(bytes)),
                 reply: tx,
             })
             .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
         rx.recv().unwrap_or(Err(AdmissionError::Unknown))
     }
+    /// Admit one replicated configuration change. Wait for `Applied` on the
+    /// returned proposal before treating it as complete. A timeout or loss of
+    /// leadership is an unknown outcome; inspect `status().membership` before retrying.
+    /// Add a learner first, then promote it after it has caught up. Removing
+    /// the last voter and reusing removed node IDs are refused.
+    pub fn change_membership(
+        &self,
+        expected_term: u64,
+        change: MembershipChange,
+    ) -> Result<Proposal, AdmissionError> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.shared
+            .tx
+            .try_send(runtime::Message::Membership {
+                term: expected_term,
+                change,
+                reply,
+            })
+            .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
+        receiver.recv().unwrap_or(Err(AdmissionError::Unknown))
+    }
+
     /// Confirms a fresh current-term quorum after this invocation, then waits
     /// for the committed prefix to be applied. This is not a cached lease:
     /// callers arriving after a heartbeat launch must await a later generation.

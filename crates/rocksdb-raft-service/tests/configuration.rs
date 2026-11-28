@@ -59,6 +59,17 @@ fn nonexistent_owners_and_changed_replica_membership_are_rejected() {
     config.groups[0].peers[0].client = "127.0.0.1:24999".into();
     assert!(config.validate().is_err());
 }
+
+#[test]
+fn initial_voters_are_a_nonempty_subset_of_the_service_directory() {
+    let mut config = configured();
+    config.groups[0].initial_voters = Some(vec![1]);
+    config.validate().unwrap();
+    for invalid in [vec![], vec![1, 1], vec![2]] {
+        config.groups[0].initial_voters = Some(invalid);
+        assert!(config.validate().is_err());
+    }
+}
 #[test]
 fn binary_wire_and_limits_preserve_exact_key_identity() {
     let request = Request::Execute {

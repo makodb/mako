@@ -95,6 +95,11 @@ impl Operation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    ChangeMembership {
+        group: u64,
+        expected_term: u64,
+        change: raft_host::MembershipChange,
+    },
     Status {
         group: u64,
     },
@@ -168,7 +173,8 @@ impl Request {
             Self::Commit { handle } | Self::Rollback { handle } | Self::Execute { handle, .. } => {
                 handle.group
             }
-            Self::Status { group }
+            Self::ChangeMembership { group, .. }
+            | Self::Status { group }
             | Self::Begin { group, .. }
             | Self::CreateTable { group, .. }
             | Self::ListTables { group }
@@ -239,8 +245,13 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Response {
+    MembershipChanged {
+        position: Position,
+        membership: raft_host::Membership,
+    },
     Status {
         group: u64,
+        membership: raft_host::Membership,
         node: u16,
         term: u64,
         leader: Option<u16>,

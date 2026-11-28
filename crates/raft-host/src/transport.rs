@@ -101,6 +101,17 @@ pub(crate) fn listen(
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Tag {
+    LearnerAppend {
+        peer: u16,
+        term: u64,
+        end: u64,
+    },
+    LearnerSnapshot {
+        peer: u16,
+        term: u64,
+        position: Position,
+    },
+    Retired,
     Vote {
         campaign: u64,
         peer: u16,
@@ -132,6 +143,7 @@ pub(crate) fn peer_thread(
     tx: mpsc::SyncSender<Message>,
     poll: Arc<PollThread>,
     isolation: crate::Isolation,
+    membership_index: u64,
 ) -> (mpsc::SyncSender<Job>, std::thread::JoinHandle<()>) {
     let (jobs, incoming) = mpsc::sync_channel::<Job>(8);
     let thread = std::thread::Builder::new()
@@ -179,7 +191,10 @@ pub(crate) fn peer_thread(
                     client.close();
                     connected = false;
                 }
-                if tx.send(Message::Network(tag, result)).is_err() {
+                if tx
+                    .send(Message::Network(membership_index, tag, result))
+                    .is_err()
+                {
                     break;
                 }
             }

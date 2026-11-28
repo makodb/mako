@@ -1321,3 +1321,13 @@ Full evidence:
 The aggregate files include each policy's guarantee, matching RocksDB options,
 latency distributions, process CPU/RSS, storage growth and process-write
 amplification. `comparison.json` pairs all 80 case identities explicitly.
+
+## Live replication membership
+
+The host supports live learner addition, promotion and member removal. The service
+exposes `change_membership` and reports committed membership in `status`. The
+optional group field `initial_voters` selects bootstrap voters from the fixed peer
+directory, allowing other configured processes to join as learners. See
+[Live Raft membership](../dev/raft_live_membership.md) for requests, joining,
+recovery, compatibility and proof coverage. Shard ownership and the client endpoint
+directory remain separate from Raft voting membership.

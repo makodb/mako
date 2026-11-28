@@ -1,6 +1,6 @@
 use crate::{
     wire::{Command, CommandCodec},
-    Config, Position,
+    Config, Membership, Position,
 };
 use raft_core::{CoreOutput, RaftCore};
 use raft_store::{
@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(crate) struct Disk {
+    pub bootstrap: Membership,
     pub wal: Wal,
     pub sequence: u64,
     pub state: SavedState<Command>,
@@ -23,6 +24,26 @@ pub(crate) struct Disk {
 }
 impl Disk {
     pub fn open(cfg: &Config) -> Result<Self, String> {
+        // Preserve the WAL's original fingerprint across live changes. Seeds
+        // only establish membership on first creation or legacy-store upgrade.
+        let bootstrap_path = cfg.directory.join("BOOTSTRAP_MEMBERSHIP");
+        let bootstrap = if bootstrap_path.exists() {
+            let bytes = std::fs::read(&bootstrap_path).map_err(|e| e.to_string())?;
+            let membership: Membership = crate::wire::decode(&bytes)?;
+            membership.validate()?;
+            if membership.index != 0
+                || !membership.learners.is_empty()
+                || !membership.removed.is_empty()
+            {
+                return Err("invalid bootstrap membership".into());
+            }
+            membership
+        } else {
+            Membership::bootstrap(cfg.peers.clone())?
+        };
+        let mut identity_cfg = cfg.clone();
+        identity_cfg.peers = bootstrap.voters.clone();
+        let cfg = &identity_cfg;
         let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(cfg.sync_writes));
         // Both halves of the full-width group identity participate in WAL
         // identity. A separate immutable identity file records exact membership.
@@ -62,22 +83,56 @@ impl Disk {
             "{legacy}durability={}\n",
             if cfg.sync_writes { "sync" } else { "async" }
         );
+        // Version 2 prevents old hosts from silently restoring the bootstrap
+        // voters after a membership entry has been compacted into a snapshot.
+        let current = exact.replacen("raft-host/1", "raft-host/2", 1);
         let identity_path = cfg.directory.join("HOST_IDENTITY");
-        if opened.created && !identity_path.exists() {
-            let mut file = fs.create_new(&identity_path).map_err(|e| e.to_string())?;
-            file.write_all(exact.as_bytes())
-                .and_then(|_| file.sync_data())
-                .map_err(|e| e.to_string())?;
-            fs.sync_dir(&cfg.directory).map_err(|e| e.to_string())?;
+        let stored = if opened.created && !identity_path.exists() {
+            None
         } else {
-            let stored = fs.read(&identity_path).map_err(|e| e.to_string())?;
-            // Pre-policy stores were always synchronous. Never accept their
-            // identity in async mode, or an async identity in sync mode.
-            if stored != exact.as_bytes() && !(cfg.sync_writes && stored == legacy.as_bytes()) {
+            Some(fs.read(&identity_path).map_err(|e| e.to_string())?)
+        };
+        if let Some(stored) = &stored {
+            if stored != current.as_bytes()
+                && stored != exact.as_bytes()
+                && !(cfg.sync_writes && stored == legacy.as_bytes())
+            {
                 return Err("Raft host identity/membership/durability mismatch".into());
             }
+            if stored == current.as_bytes() && !bootstrap_path.exists() {
+                return Err("membership-aware store is missing bootstrap metadata".into());
+            }
+        }
+        if !bootstrap_path.exists() {
+            // An interrupted legacy upgrade leaves the original HOST_IDENTITY
+            // authoritative. Rename only a completely synced metadata file.
+            let temporary = cfg.directory.join("BOOTSTRAP_MEMBERSHIP.next");
+            if temporary.exists() {
+                fs.remove_file(&temporary).map_err(|e| e.to_string())?;
+            }
+            let mut file = fs.create_new(&temporary).map_err(|e| e.to_string())?;
+            file.write_all(&crate::wire::encode(&bootstrap)?)
+                .and_then(|_| file.sync_data())
+                .map_err(|e| e.to_string())?;
+            fs.rename(&temporary, &bootstrap_path)
+                .map_err(|e| e.to_string())?;
+            fs.sync_dir(&cfg.directory).map_err(|e| e.to_string())?;
+        }
+        if stored.as_deref() != Some(current.as_bytes()) {
+            let temporary = cfg.directory.join("HOST_IDENTITY.next");
+            if temporary.exists() {
+                fs.remove_file(&temporary).map_err(|e| e.to_string())?;
+            }
+            let mut file = fs.create_new(&temporary).map_err(|e| e.to_string())?;
+            file.write_all(current.as_bytes())
+                .and_then(|_| file.sync_data())
+                .map_err(|e| e.to_string())?;
+            fs.rename(&temporary, &identity_path)
+                .map_err(|e| e.to_string())?;
+            fs.sync_dir(&cfg.directory).map_err(|e| e.to_string())?;
         }
         let mut disk = Self {
+            bootstrap,
             wal: opened.wal,
             sequence: opened.d,
             top: u64::MAX,
@@ -231,6 +286,26 @@ mod tests {
             );
             cfg.sync_writes = sync_writes;
             drop(Disk::open(&cfg).unwrap());
+            let identity = cfg.directory.join("HOST_IDENTITY");
+            let current = std::fs::read_to_string(&identity).unwrap();
+            assert!(current.starts_with("raft-host/2\n"));
+            // A real legacy identity can be upgraded, retaining its original
+            // voter fingerprint. New stores refuse missing bootstrap metadata.
+            std::fs::write(&identity, current.replacen("raft-host/2", "raft-host/1", 1)).unwrap();
+            std::fs::remove_file(cfg.directory.join("BOOTSTRAP_MEMBERSHIP")).unwrap();
+            drop(Disk::open(&cfg).unwrap());
+            assert_eq!(std::fs::read_to_string(&identity).unwrap(), current);
+            let bootstrap = std::fs::read(cfg.directory.join("BOOTSTRAP_MEMBERSHIP")).unwrap();
+            std::fs::remove_file(cfg.directory.join("BOOTSTRAP_MEMBERSHIP")).unwrap();
+            assert!(Disk::open(&cfg).is_err());
+            std::fs::write(cfg.directory.join("BOOTSTRAP_MEMBERSHIP"), bootstrap).unwrap();
+            // Recovery uses the recorded bootstrap rather than the operator's
+            // current seed list to open the original WAL identity.
+            cfg.peers.push(crate::Peer {
+                id: 2,
+                address: "127.0.0.1:2".into(),
+            });
+            assert_eq!(Disk::open(&cfg).unwrap().bootstrap.voters.len(), 1);
         }
         std::fs::remove_dir_all(root).unwrap();
     }

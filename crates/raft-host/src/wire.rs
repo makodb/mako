@@ -1,4 +1,4 @@
-use crate::Position;
+use crate::{Membership, Position};
 use bincode::Options;
 use raft_core::{InboundBatch, RaftEntry};
 use serde::{Deserialize, Serialize};
@@ -7,28 +7,39 @@ use std::sync::Arc;
 pub(crate) const RPC: i32 = 0x4d52_4801;
 pub(crate) const FRAME_LIMIT: u64 = 16 << 20;
 
-// Keep the existing durable protocol version. Async peers use a distinct
-// version so even an older sync host rejects their votes/appends/snapshots.
+// Membership-aware peers use a new wire version. Older peers must not vote
+// or acknowledge entries whose configuration semantics they do not implement.
 pub(crate) fn version(sync_writes: bool) -> u32 {
     if sync_writes {
-        1
+        3
     } else {
-        2
+        4
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Command(pub Option<Arc<[u8]>>);
+pub(crate) enum Command {
+    Noop,
+    Data(Arc<[u8]>),
+    Membership(Membership),
+}
 impl Command {
+    pub fn data(&self) -> Option<&[u8]> {
+        match self {
+            Self::Data(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::Noop => 0,
+            Self::Data(bytes) => bytes.len() as u64,
+            Self::Membership(m) => encode(m).expect("bounded membership").len() as u64,
+        }
+    }
+
     pub fn entry(&self, term: u64) -> RaftEntry<Self> {
         // `has_value` describes an existing log entry, including internal no-ops.
-        RaftEntry::new(
-            term as i64,
-            self.clone(),
-            true,
-            false,
-            0,
-            self.0.as_ref().map_or(0, |b| b.len() as u64),
-        )
+        RaftEntry::new(term as i64, self.clone(), true, false, 0, self.size())
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -131,18 +142,23 @@ pub(crate) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, 
 pub(crate) struct CommandCodec;
 impl raft_store::Codec<Command> for CommandCodec {
     fn encode(&self, command: &Command, out: &mut Vec<u8>) {
-        match &command.0 {
-            None => out.push(0),
-            Some(bytes) => {
+        match command {
+            Command::Noop => out.push(0),
+            Command::Data(bytes) => {
                 out.push(1);
                 out.extend_from_slice(bytes);
+            }
+            Command::Membership(m) => {
+                out.push(2);
+                out.extend_from_slice(&encode(m).expect("bounded membership"));
             }
         }
     }
     fn decode(&self, bytes: &[u8]) -> Result<Command, String> {
         match bytes.split_first() {
-            Some((0, rest)) if rest.is_empty() => Ok(Command(None)),
-            Some((1, rest)) => Ok(Command(Some(Arc::from(rest)))),
+            Some((0, [])) => Ok(Command::Noop),
+            Some((1, rest)) => Ok(Command::Data(Arc::from(rest))),
+            Some((2, rest)) => Ok(Command::Membership(decode(rest)?)),
             _ => Err("invalid host command record".into()),
         }
     }
@@ -259,11 +275,11 @@ mod tests {
         use raft_store::Codec;
         let mut noop = Vec::new();
         let mut user = Vec::new();
-        CommandCodec.encode(&Command(None), &mut noop);
-        CommandCodec.encode(&Command(Some(Arc::from([]))), &mut user);
+        CommandCodec.encode(&Command::Noop, &mut noop);
+        CommandCodec.encode(&Command::Data(Arc::from([])), &mut user);
         assert_ne!(noop, user);
-        assert!(CommandCodec.decode(&noop).unwrap().0.is_none());
-        assert_eq!(CommandCodec.decode(&user).unwrap().0.unwrap().len(), 0);
+        assert!(matches!(CommandCodec.decode(&noop).unwrap(), Command::Noop));
+        assert_eq!(CommandCodec.decode(&user).unwrap().data().unwrap().len(), 0);
         assert!(CommandCodec.decode(&[0, 1]).is_err());
     }
 }

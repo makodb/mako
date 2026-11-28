@@ -65,6 +65,8 @@ fn admission(error: AdmissionError) -> Error {
         AdmissionError::NotLeader { .. } => ErrorCode::NotLeader,
         AdmissionError::Unavailable(_) => ErrorCode::Closed,
         AdmissionError::TooLarge => ErrorCode::TooLarge,
+        AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp => ErrorCode::Busy,
+        AdmissionError::InvalidMembership(_) => ErrorCode::Invalid,
         AdmissionError::Unknown => ErrorCode::UnknownOutcome,
     };
     Error::new(code, format!("{error:?}"))
@@ -955,6 +957,7 @@ fn status_response(group: &Group) -> Response {
     });
     Response::Status {
         group: group.config.id,
+        membership: status.membership,
         node: group.global.node,
         term: status.term,
         leader: status.leader,
@@ -975,6 +978,41 @@ fn status_response(group: &Group) -> Response {
     }
 }
 fn admin(group: &Group, request: Request) -> Result<Response> {
+    if let Request::ChangeMembership {
+        expected_term,
+        change,
+        ..
+    } = request
+    {
+        if let raft_host::MembershipChange::AddLearner(peer) = &change {
+            if !group
+                .config
+                .peers
+                .iter()
+                .any(|p| p.id == peer.id && p.raft == peer.address)
+            {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "learner must match the service peer directory; routing changes are separate",
+                ));
+            }
+        }
+        let proposal = group
+            .host
+            .change_membership(expected_term, change)
+            .map_err(admission)?;
+        return match proposal.wait(Duration::from_millis(group.global.limits.commit_ms)) {
+            ProposalStatus::Applied => Ok(Response::MembershipChanged {
+                position: proposal.position.into(),
+                membership: group.host.status().membership,
+            }),
+            ProposalStatus::StorageFailed(e) => Err(Error::new(ErrorCode::StorageFailure, e)),
+            _ => Err(Error::new(
+                ErrorCode::UnknownOutcome,
+                "membership outcome unknown; inspect status before retrying",
+            )),
+        };
+    }
     if let Request::Checkpoint { .. } = request {
         return group
             .host
@@ -1203,6 +1241,7 @@ impl RunningServer {
                     peers: gc
                         .peers
                         .iter()
+                        .filter(|p| gc.initial_voters.as_ref().is_none_or(|v| v.contains(&p.id)))
                         .map(|p| raft_host::Peer {
                             id: p.id,
                             address: p.raft.clone(),
