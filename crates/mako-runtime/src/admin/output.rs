@@ -179,3 +179,28 @@ fn delimited(output: &mut dyn Write, row: &[String], delimiter: char) -> std::io
     }
     writeln!(output)
 }
+
+/// Results must never truncate a saved request, profile or script. Exclusive
+/// creation also rejects symlinks and hard links to existing inputs.
+pub fn create_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            std::io::Error::new(
+                error.kind(),
+                format!(
+                    "output already exists: {}; choose a new filename",
+                    path.display()
+                ),
+            )
+        } else {
+            error
+        }
+    })
+}

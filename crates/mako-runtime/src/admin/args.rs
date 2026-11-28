@@ -75,7 +75,7 @@ pub struct Cli {
     pub timeout_ms: Option<u64>,
     #[arg(long, global = true, value_enum)]
     pub format: Option<Format>,
-    /// Write results to this file instead of stdout
+    /// Write results to a new file instead of stdout; never overwrites existing files
     #[arg(short, long, global = true)]
     pub output: Option<PathBuf>,
     #[arg(long, global = true)]
@@ -96,7 +96,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub request_out: Option<PathBuf>,
     /// Execute a quoted command; may be repeated
-    #[arg(short = 'c', long = "command")]
+    #[arg(short = 'c', long = "command", allow_hyphen_values = true)]
     pub commands: Vec<String>,
     /// Read one command per line; - means stdin
     #[arg(short = 'f', long = "file", conflicts_with = "commands")]
@@ -114,6 +114,8 @@ pub struct Cli {
 pub enum Command {
     /// Inspect every configured manager endpoint, including followers
     Status,
+    /// Inspect local control queue and request counters on every manager
+    Metrics,
     /// Require live manager endpoints and an authoritative manager
     Health {
         #[arg(long)]
@@ -324,6 +326,7 @@ impl Command {
         matches!(
             self,
             Self::Status
+                | Self::Metrics
                 | Self::Health { .. }
                 | Self::Check
                 | Self::Diagnostics
@@ -340,6 +343,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Status => "status",
+            Self::Metrics => "metrics",
             Self::Health { .. } => "health",
             Self::Check => "check",
             Self::Diagnostics => "diagnostics",

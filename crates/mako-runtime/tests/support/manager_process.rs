@@ -67,8 +67,20 @@ impl Manager {
         self.config.create = false;
         self.child = spawn(&self.config, env);
     }
+    pub fn terminate(&mut self) {
+        assert!(self.child.try_wait().unwrap().is_none());
+        // SAFETY: this fixture owns a live child and only signals that child.
+        assert_eq!(
+            unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) },
+            0
+        );
+        self.wait_stopped();
+    }
     pub fn stop(&mut self) {
         self.child.stdin.take();
+        self.wait_stopped();
+    }
+    fn wait_stopped(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {

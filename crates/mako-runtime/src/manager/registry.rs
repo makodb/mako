@@ -4,6 +4,9 @@ pub use mako_sharding::registry as core;
 pub const REGISTRY: u32 = 203;
 pub const CHANGE: u32 = 204;
 pub const REPLICATION: u32 = 205;
+/// Reserve space for nested wire versions, cluster identity and membership/RPC
+/// envelopes. Never commit a registry that clients cannot subsequently read.
+pub(crate) const MAX_REGISTRY_BYTES: u64 = crate::wire::MAX_BYTES as u64 - 1024;
 
 pub(crate) fn valid_endpoint(address: &str) -> bool {
     address.len() <= 512
@@ -117,7 +120,16 @@ impl Registry {
         result.validate(manifest.workers)?;
         Ok(result)
     }
+    pub(crate) fn encoded_bytes(&self) -> Result<u64> {
+        bincode::serialized_size(self)
+            .map(|bytes| bytes + 4)
+            .map_err(|error| Error::new(ErrorCode::Capacity, error.to_string()))
+    }
     pub fn validate(&self, workers: u32) -> Result<()> {
+        if self.encoded_bytes()? > MAX_REGISTRY_BYTES {
+            return Err(Error::new(ErrorCode::Capacity,
+                "registry capacity reached; retained receipts are preserved and this change was not applied"));
+        }
         let mut endpoints = std::collections::BTreeSet::new();
         let mut groups = std::collections::BTreeSet::new();
         // The existing receiver owns at most 256 stream lanes. Tombstoned IDs
@@ -502,5 +514,53 @@ mod tests {
             registry.validate(2).is_err(),
             "default endpoint must be a group member"
         );
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use crate::{
+        manager::{
+            registry::{Action, Change, Receipt, Registry, MAX_REGISTRY_BYTES},
+            Manifest,
+        },
+        wire::{self, ErrorCode, Reply},
+    };
+    #[test]
+    fn registry_capacity_rejects_unreadable_state_without_dropping_receipts() {
+        let manifest = Manifest {
+            workers: 1,
+            nodes: 1,
+            tables: vec![],
+            warehouses_per_shard: 0,
+            peers: [(0, "127.0.0.1:1".into())].into(),
+            replica_groups: Default::default(),
+            durable_shards: true,
+        };
+        let mut registry = Registry::bootstrap(&manifest).unwrap();
+        for sequence in 1..=80_000u64 {
+            registry.receipts.insert(
+                (1, sequence),
+                Receipt {
+                    request: Change {
+                        client: 1,
+                        sequence,
+                        expected_version: sequence - 1,
+                        action: Action::Drain(0),
+                    },
+                    version: sequence,
+                    complete: true,
+                },
+            );
+        }
+        registry.version = 80_000;
+        assert!(registry.encoded_bytes().unwrap() > MAX_REGISTRY_BYTES);
+        assert_eq!(registry.validate(1).unwrap_err().code, ErrorCode::Capacity);
+        assert_eq!(registry.receipts.len(), 80_000);
+        let _second_half = registry.receipts.split_off(&(1, 40_001));
+        registry.validate(1).unwrap();
+        let payload = wire::encode(&registry).unwrap();
+        let reply = wire::encode(&Reply::Migration { status: 0, payload }).unwrap();
+        assert!(reply.len() < wire::MAX_BYTES);
     }
 }

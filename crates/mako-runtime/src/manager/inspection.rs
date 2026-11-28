@@ -6,6 +6,24 @@ use mako_sharding::types::{Phase, Status as ControlStatus};
 use serde::{Deserialize, Serialize};
 pub const STATUS: u32 = 206;
 pub const MIGRATIONS: u32 = 207;
+pub const METRICS: u32 = 208;
+
+/// Local counters, not a linearizable authority or transaction snapshot.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Metrics {
+    pub api_version: u32,
+    pub cluster: String,
+    pub accepting: bool,
+    pub worker_alive: bool,
+    pub queue_capacity: u64,
+    pub queued: u64,
+    pub active: u64,
+    pub accepted: u64,
+    pub rejected: u64,
+    pub completed: u64,
+    pub failed: u64,
+    pub test_hooks: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Status {

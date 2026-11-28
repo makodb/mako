@@ -217,6 +217,10 @@ impl Manager {
         }
         Ok((result, false))
     }
+    /// A stopped driver cannot continue migration or reconcile its durable state.
+    pub fn worker_finished(&self) -> bool {
+        self.thread.lock().as_ref().is_some_and(|thread| thread.is_finished())
+    }
     pub fn ready(&self) -> bool {
         self.metadata_gate().is_ok()
     }

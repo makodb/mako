@@ -64,6 +64,7 @@ impl<'a> Client<'a> {
         // Encode before transport: an invalid local request cannot have effects.
         wire::encode(&message).map_err(|e| Failure::usage(e.to_string()))?;
         let mut uncertain = false;
+        let mut round = 0u32;
         let mut last = "manager unavailable".to_string();
         loop {
             for endpoint in &self.profile.endpoints {
@@ -146,11 +147,17 @@ impl<'a> Client<'a> {
                     }
                 }
             }
-            if let Err(error) = self.pause() {
+            let delay = retry_delay(round);
+            round = round.saturating_add(1);
+            let pause = self
+                .remaining()
+                .map(|remaining| std::thread::sleep(remaining.min(delay)));
+            if let Err(error) = pause {
                 return Err(if uncertain {
                     Failure::unknown(last)
                 } else {
-                    error.with_message(last)
+                    let message = format!("{}; last response: {last}", error.message);
+                    error.with_message(message)
                 });
             }
         }
@@ -176,18 +183,20 @@ impl<'a> Client<'a> {
 /// DNS work never submits RPCs. Resolution has the same budget as the call, and
 /// an unfinished lookup is retained rather than spawning a new thread on retry.
 pub struct Network {
-    network: crate::rpc::Network,
+    network: Box<dyn Transport>,
     resolutions: parking_lot::Mutex<std::collections::HashMap<String, Resolution>>,
 }
 struct Resolution {
     started: Instant,
     receive: std::sync::mpsc::Receiver<Result<Vec<String>, String>>,
     result: Option<Result<Vec<String>, String>>,
+    next: usize,
+    used: Instant,
 }
 impl Default for Network {
     fn default() -> Self {
         Self {
-            network: crate::rpc::Network::default(),
+            network: Box::new(crate::rpc::Network::bounded(256)),
             resolutions: parking_lot::Mutex::new(std::collections::HashMap::new()),
         }
     }
@@ -196,16 +205,28 @@ impl Transport for Network {
     fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> wire::Result<Reply> {
         use std::net::ToSocketAddrs;
         let deadline = Instant::now() + timeout;
-        let addresses = if endpoint.parse::<std::net::SocketAddrV4>().is_ok() {
-            vec![endpoint.to_string()]
+        let address = if endpoint.parse::<std::net::SocketAddrV4>().is_ok() {
+            endpoint.to_string()
         } else {
             let mut cache = self.resolutions.lock();
             if cache.get(endpoint).is_some_and(|r| {
-                r.result.is_some() && r.started.elapsed() > Duration::from_secs(60)
+                r.result.as_ref().is_some_and(|result| {
+                    r.started.elapsed() > Duration::from_secs(if result.is_ok() { 60 } else { 5 })
+                })
             }) {
                 cache.remove(endpoint);
             }
             if !cache.contains_key(endpoint) {
+                if cache.len() >= 256 {
+                    let oldest = cache
+                        .iter()
+                        .filter(|(_, r)| r.result.is_some())
+                        .min_by_key(|(_, r)| r.used)
+                        .map(|(name, _)| name.clone());
+                    if let Some(name) = oldest {
+                        cache.remove(&name);
+                    }
+                }
                 if cache.len() >= 256 {
                     return Err(wire::Error::new(
                         ErrorCode::Capacity,
@@ -235,6 +256,8 @@ impl Transport for Network {
                         started: Instant::now(),
                         receive,
                         result: None,
+                        next: 0,
+                        used: Instant::now(),
                     },
                 );
             }
@@ -249,25 +272,101 @@ impl Transport for Network {
                         })?,
                 );
             }
-            resolution
+            resolution.used = Instant::now();
+            let addresses = resolution
                 .result
                 .as_ref()
                 .expect("resolved")
-                .clone()
-                .map_err(|e| wire::Error::new(ErrorCode::Transport, e))?
+                .as_ref()
+                .map_err(|e| wire::Error::new(ErrorCode::Transport, e.clone()))?;
+            if addresses.is_empty() {
+                return Err(wire::Error::new(
+                    ErrorCode::Invalid,
+                    "SRPC requires an IPv4 endpoint; DNS returned no IPv4 address",
+                ));
+            }
+            let address = addresses[resolution.next % addresses.len()].clone();
+            resolution.next = resolution.next.wrapping_add(1);
+            address
         };
-        if addresses.is_empty() {
-            return Err(wire::Error::new(
-                ErrorCode::Invalid,
-                "SRPC requires an IPv4 endpoint; DNS returned no IPv4 address",
-            ));
-        }
         // Pin one resolved address for this attempt. A failed response must not
         // cause an implicit replay outside the admin client's nonce-aware loop.
         self.network.call(
-            &addresses[0],
+            &address,
             message,
             deadline.saturating_duration_since(Instant::now()),
         )
+    }
+}
+
+fn retry_delay(round: u32) -> Duration {
+    let base = 50u64 << round.min(4);
+    let jitter = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos() as u64
+        ^ u64::from(std::process::id());
+    Duration::from_millis(base + jitter % (base / 4 + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    #[test]
+    fn hostname_retry_rotates_addresses_without_changing_the_request() {
+        type Requests = Vec<(String, Vec<u8>)>;
+        struct Addresses(Arc<Mutex<Requests>>);
+        impl Transport for Addresses {
+            fn call(&self, address: &str, request: Message, _: Duration) -> wire::Result<Reply> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((address.into(), wire::encode(&request)?));
+                if address == "127.0.0.1:1" {
+                    return Err(wire::Error::new(
+                        ErrorCode::Transport,
+                        "first address unavailable",
+                    ));
+                }
+                Ok(Reply::Migration {
+                    status: 0,
+                    payload: vec![42],
+                })
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (_, receive) = std::sync::mpsc::channel();
+        let mut resolutions = std::collections::HashMap::new();
+        resolutions.insert(
+            "manager.example:7000".to_string(),
+            Resolution {
+                started: Instant::now(),
+                used: Instant::now(),
+                receive,
+                result: Some(Ok(vec!["127.0.0.1:1".into(), "127.0.0.1:2".into()])),
+                next: 0,
+            },
+        );
+        let network = Network {
+            network: Box::new(Addresses(seen.clone())),
+            resolutions: parking_lot::Mutex::new(resolutions),
+        };
+        let profile = Profile {
+            cluster: "test".into(),
+            endpoints: vec!["manager.example:7000".into()],
+            timeout_ms: 1000,
+            format: super::super::args::Format::Json,
+        };
+        assert_eq!(
+            Client::new(&profile, &network)
+                .call(manager::registry::CHANGE, vec![1, 2, 3], true)
+                .unwrap(),
+            vec![42]
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_ne!(seen[0].0, seen[1].0);
+        assert_eq!(seen[0].1, seen[1].1);
     }
 }

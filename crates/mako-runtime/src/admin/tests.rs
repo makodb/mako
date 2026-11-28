@@ -349,3 +349,157 @@ fn replica_commands_preserve_registry_and_raft_cas() {
         }
     ));
 }
+
+#[test]
+fn output_cannot_destroy_an_existing_request_or_alias() {
+    let root = tempfile::tempdir().unwrap();
+    let request = root.path().join("request.json");
+    std::fs::write(&request, b"durable intent").unwrap();
+    assert!(output::create_file(&request).is_err());
+    let alias = root.path().join("alias.json");
+    std::fs::hard_link(&request, &alias).unwrap();
+    assert!(output::create_file(&alias).is_err());
+    #[cfg(unix)]
+    {
+        let link = root.path().join("symlink.json");
+        std::os::unix::fs::symlink(&request, &link).unwrap();
+        assert!(output::create_file(&link).is_err());
+    }
+    assert_eq!(std::fs::read(request).unwrap(), b"durable intent");
+}
+
+#[test]
+fn explicit_script_context_selects_its_own_connection() {
+    let parent = cli(&[
+        "--cluster",
+        "parent",
+        "--endpoint",
+        "127.0.0.1:1",
+        "--context",
+        "parent",
+    ]);
+    let selected = shell::parse(&parent, "--context production status")
+        .unwrap()
+        .unwrap();
+    assert!(selected.endpoints.is_empty());
+    assert!(selected.cluster.is_none());
+    assert_eq!(selected.context.as_deref(), Some("production"));
+    let selected = shell::parse(&parent, "--config another.json status")
+        .unwrap()
+        .unwrap();
+    assert!(selected.endpoints.is_empty());
+    assert!(selected.context.is_none());
+    let inherited = shell::parse(&parent, "status").unwrap().unwrap();
+    assert_eq!(inherited.cluster.as_deref(), Some("parent"));
+}
+
+#[test]
+fn a_mismatched_or_stale_receipt_preserves_uncertainty_and_exact_intent() {
+    struct WrongReceipt(Receipt);
+    impl Transport for WrongReceipt {
+        fn call(&self, _: &str, _: Message, _: Duration) -> wire::Result<Reply> {
+            Ok(Reply::Migration {
+                status: 0,
+                payload: wire::encode(&self.0)?,
+            })
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("request.json");
+    std::fs::write(&path, serde_json::to_vec(&receipt().request).unwrap()).unwrap();
+    let cli = cli(&["request", "apply", path.to_str().unwrap()]);
+    let profile = profiles::Profile {
+        cluster: "test".into(),
+        endpoints: vec!["127.0.0.1:1".into()],
+        timeout_ms: 500,
+        format: Format::Json,
+    };
+    let mut wrong_nonce = receipt();
+    wrong_nonce.request.sequence += 1;
+    let mut wrong_version = receipt();
+    wrong_version.version = wrong_version.request.expected_version;
+    let mut wrong_action = receipt();
+    wrong_action.request.action = Action::Remove(2);
+    for response in [wrong_nonce, wrong_version, wrong_action] {
+        let backend = WrongReceipt(response);
+        let client = connection::Client::new(&profile, &backend);
+        let error = execute::run(&client, &cli, cli.action.as_ref().unwrap()).unwrap_err();
+        assert_eq!(error.exit, 5);
+        assert_eq!(
+            error.data.unwrap()["retry"]["request"]["Registry"]["sequence"],
+            3
+        );
+    }
+}
+
+#[test]
+fn manager_status_rejects_another_cluster_or_unknown_api() {
+    struct WrongStatus {
+        cluster: &'static str,
+        version: u32,
+    }
+    impl Transport for WrongStatus {
+        fn call(&self, _: &str, _: Message, _: Duration) -> wire::Result<Reply> {
+            let status = manager::inspection::Status {
+                api_version: self.version,
+                version: "test".into(),
+                cluster: self.cluster.into(),
+                mode: "local".into(),
+                replica_id: None,
+                group: None,
+                leader: Some(0),
+                is_leader: true,
+                term: 1,
+                ready: true,
+                healthy: true,
+                uptime_ms: 1,
+                committed_index: 1,
+                applied_index: 1,
+                metadata_revision: 1,
+                registry_version: 1,
+                shards: 1,
+                pending_requests: 0,
+                failure: None,
+            };
+            Ok(Reply::Migration {
+                status: 0,
+                payload: wire::encode(&status)?,
+            })
+        }
+    }
+    let cli = cli(&["status"]);
+    let profile = profiles::Profile {
+        cluster: "correct".into(),
+        endpoints: vec!["127.0.0.1:1".into()],
+        timeout_ms: 500,
+        format: Format::Json,
+    };
+    for backend in [
+        WrongStatus {
+            cluster: "wrong",
+            version: 1,
+        },
+        WrongStatus {
+            cluster: "correct",
+            version: 2,
+        },
+    ] {
+        let error = execute::run(
+            &connection::Client::new(&profile, &backend),
+            &cli,
+            cli.action.as_ref().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.exit, 3);
+        assert!(error.data.unwrap()["endpoints"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("does not match"));
+    }
+}
+
+#[test]
+fn command_strings_can_begin_with_connection_options() {
+    let parsed = cli(&["-c", "--context production status"]);
+    assert_eq!(parsed.commands, vec!["--context production status"]);
+}

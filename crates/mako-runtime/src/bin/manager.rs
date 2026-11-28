@@ -63,6 +63,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let deadline = Instant::now() + Duration::from_secs(300);
     let mut announced = false;
     while !STOP.load(Ordering::Relaxed) {
+        if let Some(failure) = node.failure() {
+            return Err(failure.into());
+        }
         if !announced && node.ready() {
             println!("MAKO_MANAGER_READY {}", node.address());
             std::io::stdout().flush()?;

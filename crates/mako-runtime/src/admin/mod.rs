@@ -244,7 +244,7 @@ pub fn run() -> i32 {
         return 2;
     }
     let mut writer: Box<dyn Write> = match &cli.output {
-        Some(path) => match std::fs::File::create(path) {
+        Some(path) => match output::create_file(path) {
             Ok(f) => Box::new(f),
             Err(e) => {
                 eprintln!("mako_admin: {e}");

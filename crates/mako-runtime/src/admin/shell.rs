@@ -96,16 +96,23 @@ pub fn parse(base: &Cli, line: &str) -> Result<Option<Cli>, Failure> {
             "nested shells and scripts are not supported",
         ));
     }
-    if cli.endpoints.is_empty() {
+    // An explicit connection context selects its own deployment. Do not let
+    // inherited endpoint/cluster options silently redirect it to the parent.
+    let connection_scope = cli.context.is_some()
+        || cli
+            .config
+            .as_ref()
+            .is_some_and(|path| Some(path) != base.config.as_ref());
+    if !connection_scope && cli.endpoints.is_empty() {
         cli.endpoints = base.endpoints.clone();
     }
-    if cli.cluster.is_none() {
+    if !connection_scope && cli.cluster.is_none() {
         cli.cluster = base.cluster.clone();
     }
     if cli.config.is_none() {
         cli.config = base.config.clone();
     }
-    if cli.context.is_none() {
+    if !connection_scope && cli.context.is_none() {
         cli.context = base.context.clone();
     }
     if cli.timeout_ms.is_none() {
@@ -155,7 +162,7 @@ fn line(
         Ok(None) => Ok(Some(0)),
         Ok(Some(cli)) => {
             if let Some(path) = &cli.output {
-                let mut file = std::fs::File::create(path)?;
+                let mut file = super::output::create_file(path)?;
                 Ok(Some(dispatch(
                     &cli,
                     transport,

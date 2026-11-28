@@ -124,6 +124,7 @@ fn pending(e: Failure, data: Value) -> Failure {
     }
 }
 fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Value, Failure> {
+    let original = receipt.request.clone();
     while !receipt.complete {
         client.pause().map_err(|e| pending(e, json!(receipt)))?;
         let registry = client.registry().map_err(|e| pending(e, json!(receipt)))?;
@@ -131,11 +132,25 @@ fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Val
             .receipts
             .get(&(id.client, id.sequence))
             .cloned()
-            .ok_or_else(|| rejected("durable request receipt disappeared"))?;
+            .ok_or_else(|| {
+                Failure::unknown("durable request receipt disappeared").with_data(json!(original))
+            })?;
+        if receipt.request != original || receipt.version <= original.expected_version {
+            return Err(
+                Failure::unknown("receipt identity or version changed while waiting")
+                    .with_data(json!(original)),
+            );
+        }
     }
     value(receipt)
 }
 fn save_request(path: &Path, saved: &Saved) -> Result<(), Failure> {
+    let bytes = serde_json::to_vec_pretty(saved).map_err(|e| Failure::usage(e.to_string()))?;
+    if bytes.len() + 1 > 65_536 {
+        return Err(Failure::usage(
+            "saved request exceeds the 64 KiB replay limit",
+        ));
+    }
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -144,7 +159,7 @@ fn save_request(path: &Path, saved: &Saved) -> Result<(), Failure> {
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
-    serde_json::to_writer_pretty(&mut file, saved).map_err(|e| Failure::usage(e.to_string()))?;
+    file.write_all(&bytes)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
     fs::File::open(
@@ -212,9 +227,15 @@ fn submit(client: &Client<'_>, cli: &Cli, request: Intent) -> Result<Value, Fail
         .call(operation, payload, true)
         .map_err(|e| e.with_data(json!({"request_id":id.to_string(),"retry":saved})))?;
     match saved.request {
-        Intent::Registry(_) => {
+        Intent::Registry(ref expected) => {
             let receipt: Receipt = wire::decode(&payload)
                 .map_err(|e| Failure::unknown(e.to_string()).with_data(json!(saved)))?;
+            if receipt.request != *expected || receipt.version <= expected.expected_version {
+                return Err(Failure::unknown(
+                    "manager returned a receipt for another request or an invalid version",
+                )
+                .with_data(json!({"request_id":id.to_string(),"retry":saved})));
+            }
             if cli.wait {
                 wait_receipt(client, id, receipt)
             } else {
@@ -306,7 +327,7 @@ fn replica_change(
     )
 }
 fn registry_value(registry: Registry) -> Value {
-    json!({"version":registry.version,"next_id":registry.next_id,"shards":registry.shards.values().collect::<Vec<_>>(),"receipts":registry.receipts.values().collect::<Vec<_>>()})
+    json!({"version":registry.version,"next_id":registry.next_id,"encoded_bytes":registry.encoded_bytes().ok(),"wire_limit_bytes":registry::MAX_REGISTRY_BYTES,"retained_receipts":registry.receipts.len(),"shards":registry.shards.values().collect::<Vec<_>>(),"receipts":registry.receipts.values().collect::<Vec<_>>()})
 }
 fn status(client: &Client<'_>) -> Result<Value, Failure> {
     let mut endpoints = Vec::new();
@@ -321,7 +342,15 @@ fn status(client: &Client<'_>) -> Result<Value, Failure> {
             },
         )? {
             Reply::Migration { status: 0, payload } => {
-                wire::decode::<inspection::Status>(&payload).map_err(Failure::from)
+                let status: inspection::Status = wire::decode(&payload)?;
+                if status.cluster != client.profile.cluster || status.api_version != 1 {
+                    return Err(Failure::new(
+                        3,
+                        "protocol",
+                        "status cluster or API version does not match this connection",
+                    ));
+                }
+                Ok(status)
             }
             Reply::Error(e) => Err(e.into()),
             Reply::Migration { status, .. } => Err(control_error(control::status(status))),
@@ -351,6 +380,45 @@ fn status(client: &Client<'_>) -> Result<Value, Failure> {
         .with_data(result))
     } else {
         Ok(result)
+    }
+}
+fn metrics(client: &Client<'_>) -> Result<Value, Failure> {
+    let mut endpoints = Vec::new();
+    let mut failed = false;
+    for endpoint in &client.profile.endpoints {
+        let result = client.direct(
+            endpoint,
+            Message::Manager {
+                cluster: client.profile.cluster.clone(),
+                operation: inspection::METRICS,
+                payload: Vec::new(),
+            },
+        );
+        match result {
+            Ok(Reply::Migration { status: 0, payload }) => {
+                let metrics: inspection::Metrics = wire::decode(&payload)?;
+                if metrics.api_version != 1 || metrics.cluster != client.profile.cluster {
+                    return Err(Failure::new(
+                        3,
+                        "protocol",
+                        "metrics cluster or API version mismatch",
+                    ));
+                }
+                let mut observation = value(metrics)?;
+                observation["endpoint"] = json!(endpoint);
+                endpoints.push(observation);
+            }
+            reply => {
+                failed = true;
+                endpoints.push(json!({"endpoint":endpoint,"error":format!("{reply:?}")}));
+            }
+        }
+    }
+    let data = json!({"cluster":client.profile.cluster,"endpoints":endpoints});
+    if failed {
+        Err(Failure::new(3, "unavailable", "some manager metrics were unavailable").with_data(data))
+    } else {
+        Ok(data)
     }
 }
 fn shard_endpoint(
@@ -473,7 +541,7 @@ fn routes(client: &Client<'_>, table: Option<&str>, key: Option<&str>) -> Result
 pub fn local(cli: &Cli, command: &Command) -> Option<Result<Value, Failure>> {
     match command {
         Command::Cluster(Cluster::Capabilities) => Some(Ok(
-            json!({"version":env!("CARGO_PKG_VERSION"),"admin_schema_version":1,"features":["manager_status","health","catalog","routing","shard_lifecycle","replica_membership","migration","durable_receipts","checkpoint","profiles","scripts","watch","completion"],"unsupported":["SQL","authentication/RBAC/TLS","online_server_config","portable_remote_backup_restore","forced_transaction_cancellation"],"row_api":"mako_client JSONL or mako-rocksdb Rust API","checkpoint":"local recovery compaction; not a portable backup"}),
+            json!({"version":env!("CARGO_PKG_VERSION"),"admin_schema_version":1,"features":["manager_status","manager_metrics","health","catalog","routing","shard_lifecycle","replica_membership","migration","durable_receipts","checkpoint","profiles","scripts","watch","completion"],"unsupported":["SQL","authentication/RBAC/TLS","online_server_config","portable_remote_backup_restore","forced_transaction_cancellation"],"row_api":"mako_client JSONL or mako-rocksdb Rust API","checkpoint":"local recovery compaction; not a portable backup"}),
         )),
         Command::Config(command) => Some(config(cli, command)),
         _ => None,
@@ -545,6 +613,7 @@ fn config(cli: &Cli, command: &Config) -> Result<Value, Failure> {
 pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, Failure> {
     match command {
         Command::Status => status(client),
+        Command::Metrics => metrics(client),
         Command::Health { shards } => health(client, *shards),
         Command::Check => {
             let health = health(client, true)?;
@@ -572,6 +641,7 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
             let mut failed = false;
             for (name, result) in [
                 ("status", status(client)),
+                ("metrics", metrics(client)),
                 ("manifest", client.manifest().and_then(value)),
                 ("registry", client.registry().map(registry_value)),
                 ("routing", routes(client, None, None)),

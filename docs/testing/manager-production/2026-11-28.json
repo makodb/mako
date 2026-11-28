@@ -1,0 +1,44 @@
+{
+  "status": "passed",
+  "head": "d977314113443a9c61f3348e9dca6e388a904a96",
+  "source_sha256": "61da57a3443eabcc95ef8bf027cf613d91fae70510dd067cf945231c6fca060e",
+  "features": "logging,rocksdb-engine",
+  "profile": "release",
+  "test_hooks": false,
+  "cpus": 32,
+  "scope": "private-network manager and administration CLI",
+  "bootstrap": false,
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "passed": 51,
+  "suites": {
+    "mako_runtime": 36,
+    "admin": 4,
+    "admin_production": 5,
+    "manager": 6
+  },
+  "binaries_sha256": {
+    "mako_admin": "273612b413c6010b07fdb1de5145933245b47400d65430502cac4e9077474777",
+    "mako_manager": "64d9dfbc24fe2cb08ecaca27592c5219d127b09eefb519dc61f284cc666c81e9",
+    "mako_node": "59f806c4457b869e90f986989c3babc6e055f4efd6a7697672ab2ca34333743f"
+  },
+  "elapsed_seconds": 59.226,
+  "run_directory": "build_docker/manager-release/runs/20261128T215304-gglgeu0m",
+  "runtime_regression": {
+    "passed": 133,
+    "features": "replication,rocksdb-engine,test-hooks",
+    "log": "build_docker/manager-production-runtime.log"
+  },
+  "upper": {
+    "scenarios": 221,
+    "proof_obligations": 1610,
+    "seconds": 162.975,
+    "report": "build_docker/upper/runs/20261128T214231-7t2wsd2r/report.json"
+  },
+  "clippy": {
+    "passed": true,
+    "all_targets": true,
+    "warnings": "deny",
+    "log": "build_docker/manager-production-clippy.log"
+  },
+  "source_note": "Qualification covered the implementation and runbook before adding this evidence record. Existing Lion historical-script edits were preserved and included in the source fingerprint."
+}

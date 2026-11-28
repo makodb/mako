@@ -21,18 +21,18 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,053 | 26,209 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,562 | 27,306 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,040 | 33,221 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,044 | 33,225 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,512 |
-| **Total** | | 151,423 | 298,552 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,646 |
+| **Total** | | 151,936 | 299,787 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -309,3 +309,12 @@ RocksDB-only shards. Run `cargo test --locked --manifest-path crates/Cargo.toml
 fresh-process runner with `--package mako-runtime --features logging,rocksdb-engine
 --test admin`, inside the build container. The command reference is in the
 [book](docs/mako-book.md#manager-and-cluster-administration-cli).
+
+Keep the private-network release qualification separate from the engine-free
+development gate. `scripts/qualify_manager.py` compiles and tests optimized
+manager/CLI processes without Masstree or test hooks, preserves source/binary
+hashes, and requires every named suite to run. Use `--bootstrap` only to compile
+dependencies, then run qualification normally. The
+[operations runbook](docs/operations/manager.md) states deployment, admission,
+capacity and recovery limits. Never weaken receipt identity checks, file
+protection, or durable intent retention to make an administrative operation pass.

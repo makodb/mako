@@ -216,6 +216,12 @@ impl Log {
         };
         Ok(Arc::new(Self { host, machine }))
     }
+    pub fn failure(&self) -> Option<String> {
+        match &self.host {
+            Host::Local(host) => host.status().failure,
+            Host::Raft(host) => host.status().failure,
+        }
+    }
     pub fn inspect(
         &self,
         config: &Config,

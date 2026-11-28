@@ -247,9 +247,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,054 owned source files:
-**298,552 nonblank lines**
-and 319,829 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,057 owned source files:
+**299,787 nonblank lines**
+and 321,085 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -258,8 +258,8 @@ and 319,829 physical lines including blanks. Excluded
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
 | `mako-rocksdb` | 2,722 | 1,512 | 1,181 | 0 | 29 | 0 | 3 / 0 | 101 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 23,689 | 14,459 | 8,792 | 0 | 438 | 0 | 9 / 2 | 289 |
-| `mako-sharding` | 32,327 | 17,146 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,082 |
+| `mako-runtime` | 24,786 | 14,968 | 9,377 | 0 | 441 | 0 | 9 / 2 | 297 |
+| `mako-sharding` | 32,331 | 17,150 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,083 |
 | `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
@@ -274,7 +274,7 @@ and 319,829 physical lines including blanks. Excluded
 | `raft-host` | 6,708 | 5,046 | 1,662 | 0 | 0 | 0 | 3 / 1 | 60 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,636 | 3,419 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,317 | 0 | 1,264 | 0 | 20,053 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,451 | 0 | 1,264 | 0 | 20,187 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,694 | 19,992 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,205 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -287,7 +287,7 @@ and 319,829 physical lines including blanks. Excluded
 | `sto-rocksdb` | 4,641 | 3,417 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **298,552** | **151,423** | **73,005** | **46,778** | **27,230** | **116** | | |
+| **Total** | **299,787** | **151,936** | **73,590** | **46,778** | **27,367** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -398,18 +398,18 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,053 | 26,209 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,562 | 27,306 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,040 | 33,221 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,044 | 33,225 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,512 |
-| **Total** | | 151,423 | 298,552 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,646 |
+| **Total** | | 151,936 | 299,787 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -1881,6 +1881,8 @@ Use `--help` at any level, for example `mako_admin replica add-learner --help`.
 The manager address is separate from data-shard and Raft replication addresses.
 Repeated `--endpoint` options or a comma-separated list enable manager failover.
 Hostnames resolve to IPv4 addresses because SRPC's TCP transport uses IPv4.
+Retries rotate resolved addresses and use bounded exponential backoff with jitter.
+DNS entries and cached connections are limited to 256 per CLI session.
 `--timeout-ms` is a total budget per command, including DNS, connection setup,
 endpoint retries and `--wait`; its default is 10 seconds. A watch starts a new
 budget for each observation. An in-flight call can take up to its remaining
@@ -1891,9 +1893,10 @@ budget to return after Ctrl-C; interrupting a client does not cancel server work
 | Command | Purpose |
 |---|---|
 | `status` | Inspect every configured manager, including followers: authority, term, log positions, revisions, uptime and pending registry requests |
+| `metrics` | Inspect local admission, worker liveness, queue occupancy and request counters, including while control work is blocked |
 | `health [--shards]` | Require all configured managers to respond without a local failure and at least one manager to confirm authority; optionally require a healthy leader for each participating shard |
 | `check` | Health plus registry validation and routing ownership checks |
-| `diagnostics` | Collect status, catalog, registry, routing and the first migration-history page; failures produce a partial report and nonzero exit |
+| `diagnostics` | Collect status, local metrics, catalog, registry, routing and the first migration-history page; failures produce a partial report and nonzero exit |
 | `cluster manifest` / `cluster capabilities` | Show deployment metadata or the supported/unsupported administrative feature set |
 | `table list` / `table show NAME_OR_ID` | Inspect catalog entries |
 | `route list [--table NAME_OR_ID]` / `route get TABLE KEY_HEX` | Inspect governed ranges or resolve one binary routing coordinate |
@@ -1996,6 +1999,8 @@ mako_admin completion bash > mako-admin-completion.bash
 
 `-c` may repeat. `-f FILE` or `-f -` reads one command per line with shell-like
 quoting and comments; it does not execute shell commands or expand variables.
+An explicit per-command `--context` or a different `--config` resets inherited
+endpoint/cluster selectors before resolving that command's connection.
 Scripts stop on the first failure. `--keep-going` continues but preserves a
 nonzero final exit status. Commands are limited to 64 KiB per line, and request
 and configuration JSON files to 64 KiB. Scripts may include `help`, `exit`,
@@ -2011,7 +2016,8 @@ with `code`, `message` and `exit_code`. Use JSONL for scripts/watch and JSON for
 complete nested diagnostic reports. CSV/TSV export the command's primary row
 collection; they omit surrounding report metadata. Tables escape terminal
 control characters and limit individual table cells to 100 characters. JSON
-retains complete structured values. `--output FILE` redirects results while
+retains complete structured values. `--output FILE` creates a new file with mode 0600 on Unix and refuses to
+overwrite an existing file, including a hard link or symlink. Results go there;
 errors and `--timing` measurements remain on stderr. Watch accepts only read-only
 commands; omit `--count` to continue until interrupted.
 
@@ -2032,6 +2038,28 @@ The old positional `registry`, `membership`, `replicas`, `begin`, `poll`, `abort
 and `checkpoint ADDRESS OWNER` forms remain supported, including their original
 output shapes. Legacy `poll` still records administrative delivery; the new
 `migration status` command is read-only.
+
+### Manager operation and release qualification
+
+The [operations runbook](operations/manager.md) defines the private-network
+release profile, startup/restart procedure, systemd example, monitoring,
+capacity and recovery limits. Run `scripts/qualify_manager.py` in the container
+for release-mode process qualification without Masstree or test hooks. Bootstrap
+compilation is separate from the timed check. Reports include source and binary
+hashes; protocol proofs and fault-injection regressions remain separate checks.
+
+The manager admits 64 queued control operations and one active operation.
+Shutdown closes admission and rejects queued mutations; an already admitted
+operation may finish. Terminal worker/log failure exits the daemon for supervisor
+recovery. `metrics` bypasses the control queue and reports process-local atomics,
+not authority or a consistent durable snapshot. `status` retains its existing
+encoding; metrics uses a separate versioned operation.
+
+`shard list` includes `encoded_bytes`, `wire_limit_bytes` and `retained_receipts`.
+The registry must fit within 4 MiB minus 1 KiB reserved for envelopes. Oversized
+changes fail before proposal, preserving durable receipts. Checkpoints do not
+remove receipt history or recycle permanent shard IDs. Monitor both registry
+size and disk growth. There is no online receipt garbage collector.
 
 The manager has no HTTP administration endpoint, authentication/RBAC/TLS,
 SQL executor, online configuration editor, portable remote backup/restore, or

@@ -124,16 +124,25 @@ impl RpcServer {
 pub struct Network {
     poll: Arc<PollThread>,
     clients: Mutex<HashMap<String, Arc<Client>>>,
+    client_limit: usize,
 }
 impl Default for Network {
     fn default() -> Self {
         Self {
             poll: PollThread::create(),
             clients: Mutex::new(HashMap::new()),
+            client_limit: usize::MAX,
         }
     }
 }
 impl Network {
+    /// A bounded connection cache for serial operator tools. Node services keep
+    /// their existing connection policy. Failed calls remove their connections.
+    pub(crate) fn bounded(client_limit: usize) -> Self {
+        let mut network = Self::default();
+        network.client_limit = client_limit;
+        network
+    }
     /// Discovery is read-only. Transaction calls pin the chosen endpoint for
     /// their attempt; an INSTALL is never resent to another participant.
     pub fn find_leader(
@@ -152,6 +161,12 @@ impl Network {
             .ok_or_else(|| Error::new(ErrorCode::Transport, "connection deadline elapsed"))?;
         if let Some(client) = clients.get(endpoint) {
             return Ok(client.clone());
+        }
+        if clients.len() >= self.client_limit {
+            return Err(Error::new(
+                ErrorCode::Capacity,
+                "connection cache capacity reached; start a new CLI session",
+            ));
         }
         let address = CString::new(endpoint)
             .map_err(|_| Error::new(ErrorCode::Invalid, "NUL in peer address"))?;
@@ -325,6 +340,60 @@ mod tests {
         );
         worker.join().unwrap();
         server.shutdown();
+    }
+    #[test]
+    fn bounded_network_rejects_new_endpoints_until_failed_connection_is_released() {
+        let network = Network::bounded(1);
+        let mut first = RpcServer::start(&network, "127.0.0.1:0", |_, reply| {
+            reply(Reply::Migration {
+                status: 0,
+                payload: Vec::new(),
+            })
+        })
+        .unwrap();
+        let second = RpcServer::start(&network, "127.0.0.1:0", |_, reply| {
+            reply(Reply::Migration {
+                status: 0,
+                payload: Vec::new(),
+            })
+        })
+        .unwrap();
+        assert!(matches!(
+            network.call(
+                first.address(),
+                Message::ReplicaStatus,
+                Duration::from_secs(1)
+            ),
+            Ok(Reply::Migration { status: 0, .. })
+        ));
+        assert_eq!(
+            network
+                .call(
+                    second.address(),
+                    Message::ReplicaStatus,
+                    Duration::from_secs(1)
+                )
+                .unwrap_err()
+                .code,
+            ErrorCode::Capacity
+        );
+        first.shutdown();
+        assert!(network
+            .call(
+                first.address(),
+                Message::ReplicaStatus,
+                Duration::from_secs(1)
+            )
+            .is_err());
+        assert!(network.clients.lock().is_empty());
+        assert!(matches!(
+            network.call(
+                second.address(),
+                Message::ReplicaStatus,
+                Duration::from_secs(1)
+            ),
+            Ok(Reply::Migration { status: 0, .. })
+        ));
     }
     #[test]
     fn timed_out_decision_is_unknown_and_pending_call_is_cancelled() {

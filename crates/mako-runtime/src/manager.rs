@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 pub mod inspection;
 #[cfg(feature = "logging")]
 mod log;
+#[cfg(feature = "logging")]
+mod operations;
 pub mod registry;
 pub const DISCOVER: u32 = 200;
 pub const CHECKPOINT: u32 = 201;
@@ -65,8 +67,12 @@ pub struct Replication {
 impl Config {
     /// Offline validation; does not bind listeners, install schemas or open storage.
     pub fn validate(&self) -> Result<()> {
-        if self.cluster.is_empty() || self.directory.as_os_str().is_empty() {
-            return Err(invalid("manager cluster/directory required"));
+        if self.cluster.is_empty()
+            || self.cluster.len() > 256
+            || self.cluster.chars().any(char::is_control)
+            || self.directory.as_os_str().is_empty()
+        {
+            return Err(invalid("manager requires a 1..256 byte cluster name without control characters and a directory"));
         }
         if self.manifest.workers == 0 || self.manifest.workers > 64 {
             return Err(invalid("invalid manager worker count"));
@@ -332,6 +338,7 @@ pub struct RunningManager {
     manager: Arc<mako_sharding::manager::Manager>,
     log: Arc<log::Log>,
     worker: Option<std::thread::JoinHandle<()>>,
+    operations: Arc<operations::Operations>,
 }
 #[cfg(feature = "logging")]
 impl RunningManager {
@@ -376,7 +383,11 @@ impl RunningManager {
             host.clone(),
         )
         .map_err(crate::storage::shard_error)?;
-        let (send, receive) = std::sync::mpsc::sync_channel::<(Message, crate::rpc::Respond)>(64);
+        let (send, receive) =
+            std::sync::mpsc::sync_channel::<(Message, crate::rpc::Respond)>(operations::CAPACITY);
+        let operations = Arc::new(operations::Operations::default());
+        let operation_state = operations.clone();
+        let cluster_name = config.cluster.clone();
         let started = std::time::Instant::now();
         let actor = manager.clone();
         let journal = log.clone();
@@ -384,7 +395,21 @@ impl RunningManager {
         let worker = std::thread::Builder::new()
             .name("manager-rpc".into())
             .spawn(move || {
+                use std::sync::atomic::Ordering;
+                let _worker = operations::Worker(&operation_state);
                 while let Ok((message, respond)) = receive.recv() {
+                    operation_state.queued.fetch_sub(1, Ordering::Relaxed);
+                    // This check admits at most the one in-flight request. Stop
+                    // rejects all later queued operations without executing them.
+                    if !operation_state.accepting() {
+                        operation_state.rejected.fetch_add(1, Ordering::Relaxed);
+                        respond(Reply::Error(Error::new(
+                            ErrorCode::Closed,
+                            "manager shutting down; retry the same request after restart",
+                        )));
+                        continue;
+                    }
+                    operation_state.active.store(1, Ordering::Release);
                     let mut detail = None;
                     let result = (|| {
                         let Message::Manager {
@@ -465,6 +490,11 @@ impl RunningManager {
                             _ => actor.handle(operation, payload),
                         }
                     })();
+                    operation_state.active.store(0, Ordering::Release);
+                    operation_state.completed.fetch_add(1, Ordering::Relaxed);
+                    if result.is_err() {
+                        operation_state.failed.fetch_add(1, Ordering::Relaxed);
+                    }
                     respond(match result {
                         Ok(payload) => Reply::Migration { status: 0, payload },
                         Err(_) if detail.is_some() => Reply::Error(detail.expect("saved error")),
@@ -475,10 +505,40 @@ impl RunningManager {
                     });
                 }
             })
-            .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))?;
-        let server =
-            match crate::rpc::RpcServer::start(&network, &listen, move |message, respond| {
+            .map_err(|e| {
+                manager.shutdown();
+                log.shutdown();
+                Error::new(ErrorCode::Fatal, e.to_string())
+            })?;
+        let incoming = operations.clone();
+        let server = match crate::rpc::RpcServer::start(
+            &network,
+            &listen,
+            move |message, respond| {
+                use std::sync::atomic::Ordering;
+                // Cheap local metrics remain available even when the serialized
+                // control worker is busy. This path performs no storage I/O.
+                if matches!(&message, Message::Manager { cluster, operation: inspection::METRICS, payload }
+                    if cluster == &cluster_name && payload.is_empty())
+                {
+                    match crate::wire::encode(&incoming.snapshot(&cluster_name)) {
+                        Ok(payload) => respond(Reply::Migration { status: 0, payload }),
+                        Err(error) => respond(Reply::Error(error)),
+                    }
+                    return;
+                }
+                if !incoming.accepting() {
+                    incoming.rejected.fetch_add(1, Ordering::Relaxed);
+                    respond(Reply::Error(Error::new(
+                        ErrorCode::Closed,
+                        "manager shutting down",
+                    )));
+                    return;
+                }
+                incoming.queued.fetch_add(1, Ordering::Relaxed);
                 if let Err(error) = send.try_send((message, respond)) {
+                    incoming.queued.fetch_sub(1, Ordering::Relaxed);
+                    incoming.rejected.fetch_add(1, Ordering::Relaxed);
                     let (_, respond) = match error {
                         std::sync::mpsc::TrySendError::Full(work)
                         | std::sync::mpsc::TrySendError::Disconnected(work) => work,
@@ -487,21 +547,25 @@ impl RunningManager {
                         ErrorCode::Busy,
                         "manager queue full",
                     )));
+                } else {
+                    incoming.accepted.fetch_add(1, Ordering::Relaxed);
                 }
-            }) {
-                Ok(server) => server,
-                Err(error) => {
-                    manager.shutdown();
-                    log.shutdown();
-                    let _ = worker.join();
-                    return Err(error);
-                }
-            };
+            },
+        ) {
+            Ok(server) => server,
+            Err(error) => {
+                manager.shutdown();
+                log.shutdown();
+                let _ = worker.join();
+                return Err(error);
+            }
+        };
         Ok(Self {
             server: Some(server),
             manager,
             log,
             worker: Some(worker),
+            operations,
         })
     }
     pub fn address(&self) -> &str {
@@ -510,7 +574,21 @@ impl RunningManager {
     pub fn ready(&self) -> bool {
         self.manager.ready()
     }
+    pub fn failure(&self) -> Option<String> {
+        if !self
+            .operations
+            .worker_alive
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Some("manager control worker stopped unexpectedly".into());
+        }
+        if self.manager.worker_finished() {
+            return Some("manager migration driver stopped unexpectedly".into());
+        }
+        self.log.failure()
+    }
     pub fn shutdown(&mut self) {
+        self.operations.stop();
         self.server.take();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
