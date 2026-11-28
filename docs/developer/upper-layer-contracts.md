@@ -262,3 +262,43 @@ by `raft-host`, which has no STO dependency. The obsolete scalar coordinator
 remains a historical proof/test target under `sto-core/verification`, outside
 production exports. Its four negative controls remain in the gate. This
 separation does not claim a Verus proof of all STO code.
+
+### Separate manager authority
+
+The same verified migration coordinator runs behind the manager host contract.
+The host assumes atomic metadata batches, ordered local/Raft application, fresh
+quorum read barriers and non-Byzantine peer RPC. The source correspondence audit
+includes the manager driver and metadata state machine. These checks do not
+prove SRPC, RocksDB, Raft or the adapter's memory/concurrency implementation.
+Manager revision and receipt checks, checkpoint identity/corruption, process
+restart, partitions and retained Commit recovery have concrete integration tests.
+Data shards continue to enforce the existing ownership, range-drain and prepared
+transaction obligations independently of cached manager routing.
+
+
+### Dynamic logical membership
+
+The production `src/cluster/registry.rs` decisions share their source with the
+Verus target. Postconditions check monotone, bounded identity allocation;
+Joining readiness before activation; role admission by phase; Active migration
+destinations; removal only after ownership/migration clearance; and retirement
+only with closed admission, drained epochs, completed participants and completed
+coordinator decisions. Version equality requires identical publication content.
+Joining cancellation requires that the identity never activated. These scalar
+contracts do not prove the entire replicated registry or its Rust concurrency.
+
+The trusted runtime adapter supplies durable CAS, nonce/intent receipts, atomic
+publication and admission cuts, recovery journal observations, and delivery of
+saved decisions. Manager metadata and registry revisions are distinct so a
+membership write cannot silently replace the migration coordinator's metadata
+writer. New data terms obtain fresh registry authority before new admission;
+notifications alone cannot certify a term. Fixed participant descriptors and
+retained range protections remain the transaction layer's responsibility.
+
+The upper gate includes engine-free lifecycle scenarios and four semantic
+mutants for admission, ownership, participant completion and publication order.
+Concrete tests separately cover bootstrap-one growth, embedded API discovery,
+gateway forwarding, prepared removal refusal, independent retirement progress,
+checkpoint/restart, stale writer/publication rejection, manager Raft failover,
+and an added replicated shard losing its leader while the manager is offline.
+Reference-table equality and non-Byzantine control RPC remain assumptions.

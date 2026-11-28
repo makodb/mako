@@ -39,7 +39,7 @@ def main():
             versions = set(re.findall(rf"^{package} v([^\s]+)", dependency_tree, re.MULTILINE))
             if versions != {version}:
                 raise RuntimeError(f"expected one pinned {package}, found {versions}")
-    programs = ("mako_node", "mako_admin", "mako_client", "mako_bench", "mako_transactions", "mako_redis", "examples/rocksdb_transactions")
+    programs = ("mako_node", "mako_manager", "mako_admin", "mako_client", "mako_bench", "mako_transactions", "mako_redis", "examples/rocksdb_transactions")
     binaries = {}
     for name in programs:
         path = args.target_dir.resolve() / args.profile / name

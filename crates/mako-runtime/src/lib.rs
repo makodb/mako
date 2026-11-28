@@ -19,6 +19,10 @@ pub mod log;
 #[cfg(feature = "runtime-storage")]
 pub mod migration;
 #[cfg(feature = "runtime-storage")]
+pub mod manager;
+#[cfg(feature = "runtime-storage")]
+pub(crate) mod membership;
+#[cfg(feature = "runtime-storage")]
 mod migration_metadata;
 #[cfg(feature = "runtime-storage")]
 mod migration_ranges;

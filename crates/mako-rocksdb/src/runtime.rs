@@ -19,6 +19,27 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 impl DB {
+    /// Open an embedded data shard using the separate manager's catalog and
+    /// topology. Returns after listener startup; call wait_ready after starting
+    /// the other configured data shards. The manager never owns these rows.
+    pub fn open_shard<P:AsRef<Path>>(options:&Options,path:P,owner:u32,listen:String,
+        manager:mako_runtime::manager::Connection)->Result<Self> {
+        let path=path.as_ref();
+        let control=mako_runtime::node::native_data_control_path(path);
+        let managed=control.join("CURRENT").is_file();
+        let pending=control.join("ADOPTING").is_file();
+        let exists=managed || path.join("CURRENT").is_file();
+        if options.error_if_exists && exists {return Err(Error::invalid("database already exists"));}
+        if !exists && !pending && !options.create {return Err(Error::invalid("database missing; enable create_if_missing"));}
+        if managed && !pending && !control.join("node/log/FORMAT").is_file() {return Err(Error::invalid("Mako transaction log missing"));}
+        Self::open_config(Config {manager:Some(manager),owner,nodes:1,listen,
+            engine:EngineConfig::RocksDb{directory:path.to_path_buf(),masstree:options.masstree},
+            tables:Vec::new(),workers:options.max_transactions,gateway_workers:1,queue_capacity:64,
+            warehouses_per_shard:0,peers:BTreeMap::new(),migration:true,initial:Vec::new(),
+            replication:None,persistence:Some(PersistenceConfig{directory:control.join("node"),create:!managed||pending,sync_writes:true}),
+            volatile:false,replica_groups:BTreeMap::new()})
+    }
+
     pub fn open_default<P: AsRef<Path>>(path: P) -> Result<Self> {
         let mut options = Options::default();
         options.create_if_missing(true);
@@ -75,6 +96,7 @@ impl DB {
             })
             .collect();
         let db = Self::open_config(Config {
+            manager: None,
             engine: EngineConfig::RocksDb {
                 directory: path.to_path_buf(),
                 masstree: options.masstree,
@@ -102,8 +124,10 @@ impl DB {
         db.wait_ready(TIMEOUT)?;
         Ok(db)
     }
-    /// Wait for this replica to become a recovered coordinator. Followers remain
-    /// open and replicate even if this deadline expires. Do not retry unknown bodies.
+    /// Wait for storage and migration readiness. Manager membership separately
+    /// controls admission; a Joining or Draining shard cannot start transactions.
+    /// Followers remain open and replicate even if this deadline expires.
+    /// Do not retry unknown bodies.
     pub fn wait_ready(&self, timeout: Duration) -> Result<()> {
         let deadline = Instant::now()
             .checked_add(timeout)
@@ -120,7 +144,8 @@ impl DB {
     /// All shards use the same schema and worker count; peers supply routing.
     /// Returns after listener startup, without waiting for a Raft quorum.
     /// The returned DB owns listeners, workers and orderly shutdown.
-    pub fn open_config(config: Config) -> Result<Self> {
+    pub fn open_config(mut config: Config) -> Result<Self> {
+        mako_runtime::manager::configure(&mut config).map_err(convert)?;
         config.schema().map_err(convert)?;
         if config.volatile
             || config

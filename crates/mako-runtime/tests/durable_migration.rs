@@ -7,7 +7,7 @@ use mako_runtime::{
     wire::*,
 };
 use mako_sharding::{
-    types::{Status, TxnId},
+    types::TxnId,
     wire as control,
 };
 use std::{
@@ -17,6 +17,8 @@ use std::{
 #[path = "support/node_process.rs"]
 mod node_process;
 use node_process::Process;
+#[path = "support/manager_process.rs"]
+mod manager_process;
 
 #[test]
 fn local_rocks_migration_recovers_checkpointed_ownership_and_lazy_tables() {
@@ -33,28 +35,13 @@ fn local_rocks_to_masstree_migration_recovers_without_row_mirror() {
     local_case(true, false);
 }
 
-fn admin(network: &Network, endpoint: &str, operation: u32, payload: Vec<u8>) -> (u64, u32) {
-    match network
-        .call(
-            endpoint,
-            Message::Migration {
-                owner: 0,
-                operation,
-                payload,
-            },
-            Duration::from_secs(10),
-        )
-        .unwrap()
-    {
-        Reply::Migration { status, payload } if status == Status::Ok as u32 => {
-            control::decode_outcome(&payload).unwrap()
-        }
-        reply => panic!("admin: {reply:?}"),
-    }
+fn admin(network:&Network, endpoint:&mako_runtime::manager::Connection, operation:u32, payload:Vec<u8>)->(u64,u32) {
+    control::decode_outcome(&endpoint.call(network,operation,&payload).unwrap()).unwrap()
 }
+
 fn migrate(
     network: &Network,
-    endpoint: &str,
+    endpoint: &mako_runtime::manager::Connection,
     table: u64,
     warehouse: u32,
     sequence: u64,
@@ -110,6 +97,8 @@ fn migrate(
 fn local_case(source_rocks: bool, destination_rocks: bool) {
     let root = tempfile::tempdir().unwrap();
     let mut configs = local_configs(root.path(), source_rocks, destination_rocks);
+    let mut manager=manager_process::Manager::for_node(&configs[0]);
+    for config in &mut configs {config.manager=Some(manager.connection.clone());}
     let peers = configs[0].peers.clone();
     let mut children: Vec<_> = configs.iter().cloned().map(Process::spawn).collect();
     for child in &children {
@@ -136,7 +125,7 @@ fn local_case(source_rocks: bool, destination_rocks: bool) {
         // A complete migration must not resurrect a deleted source row.
         let route = resolve(&mut gateway, table, warehouse);
         gateway.remove(route, b"z").unwrap();
-        migrate(&network, &peers[&0], table, warehouse, table, 0, 1);
+        migrate(&network, &manager.connection, table, warehouse, table, 0, 1);
         assert_eq!(resolve(&mut gateway, table, warehouse).owner, 1);
     }
     for owner in 0..2 {
@@ -154,9 +143,12 @@ fn local_case(source_rocks: bool, destination_rocks: bool) {
             reply => panic!("checkpoint: {reply:?}"),
         }
     }
+    manager.call(mako_runtime::manager::CHECKPOINT,&[]);
+    manager.crash();
     for child in &mut children {
         child.crash();
     }
+    manager.restart();
     drop(children);
     drop(gateway);
     drop(network);
@@ -190,7 +182,7 @@ fn local_case(source_rocks: bool, destination_rocks: bool) {
             Some(b"survives migration".as_slice())
         );
         assert_eq!(gateway.get(route, b"z").unwrap(), None);
-        migrate(&network, &peers[&0], table, warehouse, table + 2, 1, 0);
+        migrate(&network, &manager.connection, table, warehouse, table + 2, 1, 0);
         let route = resolve(&mut gateway, table, warehouse);
         assert_eq!(route.owner, 0);
         assert_eq!(
@@ -219,10 +211,10 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
     use mako_runtime::node::{ReplicaConfig, ReplicaPeer};
     let root = tempfile::tempdir().unwrap();
     let apps: Vec<_> = (0..6)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .map(|_| manager_process::listener())
         .collect();
     let rafts: Vec<_> = (0..6)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .map(|_| manager_process::listener())
         .collect();
     let endpoints: Vec<_> = apps
         .iter()
@@ -244,10 +236,11 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
         })
         .collect();
     let peers = BTreeMap::from([(0, endpoints[0].clone()), (1, endpoints[3].clone())]);
-    let configs: Vec<_> = (0..6)
+    let mut configs: Vec<_> = (0..6)
         .map(|i| {
             let owner = (i / 3) as u32;
             Config {
+                manager: None,
                 owner,
                 nodes: 2,
                 listen: endpoints[i].clone(),
@@ -305,6 +298,11 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
     drop(apps);
     drop(rafts);
     let marker = root.path().join("raft-crash-boundary");
+    let mut manager=manager_process::Manager::for_node(&configs[0]);
+    for config in &mut configs {config.manager=Some(manager.connection.clone());}
+    if pause==Some("decision-committed") {
+        manager.crash();manager.restart_with_env(&[("MAKO_TEST_MIGRATION_PAUSE","decision-committed"),("MAKO_TEST_MIGRATION_MARKER",marker.to_str().unwrap())]);
+    }
     let mut children: Vec<_> = configs
         .into_iter()
         .map(|config| {
@@ -364,7 +362,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
         };
         admin(
             &network,
-            &endpoints[first[0]],
+            &manager.connection,
             control::ADMIN_BEGIN,
             control::encode_begin(&begin).unwrap(),
         );
@@ -374,11 +372,13 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
             std::thread::sleep(Duration::from_millis(10));
         }
     } else {
-        migrate(&network, &endpoints[first[0]], 2, 1, 10, 0, 1);
+        migrate(&network, &manager.connection, 2, 1, 10, 0, 1);
     }
+    manager.crash();
     for &i in &first {
         children[i].crash();
     }
+    manager.restart();
     drop(gateway);
     let second = [leader(0), leader(1)];
     assert_ne!(first[0], second[0]);
@@ -390,7 +390,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
     loop {
         let (_, outcome) = admin(
             &network,
-            &endpoints[second[0]],
+            &manager.connection,
             control::ADMIN_POLL,
             control::encode_nonce(TxnId {
                 client: 501,
@@ -420,7 +420,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
         gateway.get(route, b"a").unwrap().as_deref(),
         Some(b"replicated migration".as_slice())
     );
-    migrate(&network, &endpoints[second[0]], 2, 1, 11, 1, 0);
+    migrate(&network, &manager.connection, 2, 1, 11, 1, 0);
     let route = gateway
         .resolve(RouteRequest {
             table: Some(2),
@@ -447,7 +447,7 @@ fn local_configs(
     destination_rocks: bool,
 ) -> Vec<Config> {
     let sockets: Vec<_> = (0..2)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .map(|_| manager_process::listener())
         .collect();
     let peers: BTreeMap<_, _> = sockets
         .iter()
@@ -472,6 +472,7 @@ fn local_configs(
     ];
     let configs: Vec<_> = (0..2)
         .map(|owner| Config {
+            manager: None,
             owner,
             nodes: 2,
             listen: peers[&owner].clone(),
@@ -531,8 +532,13 @@ fn crash_boundaries(source_rocks: bool) {
         eprintln!("durable migration crash boundary: {point}");
         let root = tempfile::tempdir().unwrap();
         let mut configs = local_configs(root.path(), source_rocks, true);
-        let peers = configs[0].peers.clone();
+        let mut manager=manager_process::Manager::for_node(&configs[0]);
+    for config in &mut configs {config.manager=Some(manager.connection.clone());}
+    let peers = configs[0].peers.clone();
         let marker = root.path().join("crash-boundary");
+        if point=="decision-committed" {
+            manager.crash();manager.restart_with_env(&[("MAKO_TEST_MIGRATION_PAUSE",point),("MAKO_TEST_MIGRATION_MARKER",marker.to_str().unwrap())]);
+        }
         let mut children: Vec<_> = configs
             .iter()
             .cloned()
@@ -582,7 +588,7 @@ fn crash_boundaries(source_rocks: bool) {
         };
         admin(
             &network,
-            &peers[&0],
+            &manager.connection,
             control::ADMIN_BEGIN,
             control::encode_begin(&begin).unwrap(),
         );
@@ -591,9 +597,11 @@ fn crash_boundaries(source_rocks: bool) {
             assert!(Instant::now() < deadline, "missing crash boundary {point}");
             std::thread::sleep(Duration::from_millis(10));
         }
+        manager.crash();
         for child in &mut children {
             child.crash();
         }
+        manager.restart();
         drop(children);
         drop(gateway);
         drop(network);
@@ -609,7 +617,7 @@ fn crash_boundaries(source_rocks: bool) {
         let outcome = loop {
             let (_, outcome) = admin(
                 &network,
-                &peers[&0],
+                &manager.connection,
                 control::ADMIN_POLL,
                 control::encode_nonce(nonce).unwrap(),
             );
@@ -641,7 +649,7 @@ fn crash_boundaries(source_rocks: bool) {
             );
         }
         // A fresh generation can move the exact recovered image again.
-        migrate(&network, &peers[&0], 1, 0, 25, route.owner, 1 - route.owner);
+        migrate(&network, &manager.connection, 1, 0, 25, route.owner, 1 - route.owner);
         for child in &mut children {
             child.stop();
         }

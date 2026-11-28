@@ -1,0 +1,405 @@
+//! Durable logical membership. Replica sets are immutable for each shard ID.
+use super::*;
+pub use mako_sharding::registry as core;
+pub const REGISTRY: u32 = 203;
+pub const CHANGE: u32 = 204;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shard {
+    pub id: u32,
+    pub endpoint: String,
+    #[serde(default)]
+    pub replicas: Option<ReplicaSet>,
+    pub phase: u8,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Action {
+    Add {
+        id: u32,
+        endpoint: String,
+        replicas: Option<ReplicaSet>,
+    },
+    Activate(u32),
+    Drain(u32),
+    Remove(u32),
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub client: u64,
+    pub sequence: u64,
+    pub expected_version: u64,
+    pub action: Action,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub request: Change,
+    pub version: u64,
+    pub complete: bool,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Registry {
+    pub version: u64,
+    pub next_id: u32,
+    pub shards: BTreeMap<u32, Shard>,
+    pub receipts: BTreeMap<(u64, u64), Receipt>,
+}
+impl Registry {
+    pub fn bootstrap(manifest: &Manifest) -> Result<Self> {
+        if manifest.nodes == 0
+            || manifest.nodes > core::ID_LIMIT
+            || manifest
+                .nodes
+                .checked_mul(manifest.workers)
+                .is_none_or(|n| n > 256)
+        {
+            return Err(invalid("invalid registry size/worker budget"));
+        }
+        let mut shards = BTreeMap::new();
+        for id in 0..manifest.nodes {
+            let replicas = manifest.replica_groups.get(&id).cloned();
+            let endpoint = manifest
+                .peers
+                .get(&id)
+                .cloned()
+                .or_else(|| replicas.as_ref()?.endpoints.first().cloned())
+                .ok_or_else(|| invalid("missing bootstrap shard endpoint"))?;
+            shards.insert(
+                id,
+                Shard {
+                    id,
+                    endpoint,
+                    replicas,
+                    phase: core::ACTIVE,
+                },
+            );
+        }
+        let result = Self {
+            version: 0,
+            next_id: manifest.nodes,
+            shards,
+            receipts: BTreeMap::new(),
+        };
+        result.validate(manifest.workers)?;
+        Ok(result)
+    }
+    pub fn validate(&self, workers: u32) -> Result<()> {
+        let mut endpoints = std::collections::BTreeSet::new();
+        let mut groups = std::collections::BTreeSet::new();
+        // The existing receiver owns at most 256 stream lanes. Tombstoned IDs
+        // retain recovery lanes, so budget all IDs ever admitted, not just live IDs.
+        if workers == 0
+            || self.next_id > core::ID_LIMIT
+            || self.next_id.checked_mul(workers).is_none_or(|n| n > 256)
+        {
+            return Err(invalid("registry exceeds participant stream capacity"));
+        }
+        for (&id, shard) in &self.shards {
+            if id != shard.id || id >= self.next_id || shard.phase > core::REMOVED {
+                return Err(invalid("invalid shard identity/lifecycle"));
+            }
+            if shard
+                .replicas
+                .as_ref()
+                .is_some_and(|r| !groups.insert(r.group))
+            {
+                return Err(invalid("replica group IDs must be unique"));
+            }
+            let addresses = shard
+                .replicas
+                .as_ref()
+                .map_or_else(|| vec![shard.endpoint.clone()], |r| r.endpoints.clone());
+            if addresses.is_empty() || !addresses.contains(&shard.endpoint) {
+                return Err(invalid(
+                    "shard endpoint must belong to its fixed replica group",
+                ));
+            }
+            for address in addresses {
+                if address.len() > 512
+                    || address.chars().any(|c| c.is_whitespace() || c.is_control())
+                    || !address.rsplit_once(':').is_some_and(|(host, port)| {
+                        !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p != 0)
+                    })
+                    || !endpoints.insert(address)
+                {
+                    return Err(invalid("invalid, duplicate or reused shard endpoint"));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn endpoints(&self) -> BTreeMap<u32, String> {
+        self.shards
+            .iter()
+            .map(|(&id, s)| (id, s.endpoint.clone()))
+            .collect()
+    }
+    pub fn replicas(&self) -> BTreeMap<u32, ReplicaSet> {
+        self.shards
+            .iter()
+            .filter_map(|(&id, s)| Some((id, s.replicas.clone()?)))
+            .collect()
+    }
+    pub fn members(&self) -> Vec<u32> {
+        self.shards
+            .values()
+            .filter(|s| core::can_participate(s.phase))
+            .map(|s| s.id)
+            .collect()
+    }
+    pub fn phase(&self, id: u32) -> u8 {
+        self.shards.get(&id).map_or(core::REMOVED, |s| s.phase)
+    }
+}
+impl Connection {
+    pub fn registry(&self) -> Result<Registry> {
+        self.read_registry(&Network::default())
+    }
+    pub(crate) fn read_registry(&self, network: &Network) -> Result<Registry> {
+        crate::wire::decode(&self.call(network, REGISTRY, &[])?)
+    }
+    pub fn change(&self, request: &Change) -> Result<Receipt> {
+        crate::wire::decode(&self.call(
+            &Network::default(),
+            CHANGE,
+            &crate::wire::encode(request)?,
+        )?)
+    }
+}
+
+#[cfg(feature = "logging")]
+impl Host {
+    pub(super) fn registry_change(
+        &self,
+        actor: &mako_sharding::manager::Manager,
+        request: Change,
+    ) -> Result<Receipt> {
+        let old = self.log.registry()?;
+        let key = (request.client, request.sequence);
+        if let Some(receipt) = old.receipts.get(&key) {
+            if receipt.request != request {
+                return Err(invalid("registry nonce reused with another request"));
+            }
+            return Ok(receipt.clone());
+        }
+        if request.expected_version != old.version {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "stale registry version",
+            ));
+        }
+        let mut next = old.clone();
+        let mut complete = true;
+        match &request.action {
+            Action::Add {
+                id,
+                endpoint,
+                replicas,
+            } => {
+                next.next_id = core::allocate(old.next_id, *id)
+                    .ok_or_else(|| invalid("shard IDs cannot be reused or exceed capacity"))?;
+                next.shards.insert(
+                    *id,
+                    Shard {
+                        id: *id,
+                        endpoint: endpoint.clone(),
+                        replicas: replicas.clone(),
+                        phase: core::JOINING,
+                    },
+                );
+            }
+            Action::Activate(id) => {
+                let ready = self.publish_shard(&old, *id, false)?.ready;
+                if !core::activate(old.phase(*id), ready) {
+                    return Err(Error::new(ErrorCode::Busy, "joining shard is not ready"));
+                }
+                next.shards
+                    .get_mut(id)
+                    .ok_or_else(|| invalid("unknown shard"))?
+                    .phase = core::ACTIVE;
+            }
+            Action::Drain(id) => {
+                if !core::drain(old.phase(*id)) {
+                    return Err(invalid("only an active shard can drain"));
+                }
+                next.shards.get_mut(id).unwrap().phase = core::DRAINING;
+            }
+            Action::Remove(id) => {
+                let (owns, active) = actor
+                    .retirement_status(*id)
+                    .map_err(crate::storage::shard_error)?;
+                if core::cancel(old.phase(*id), owns, active) {
+                    // Never-active identities cannot have transaction obligations.
+                    next.shards
+                        .get_mut(id)
+                        .ok_or_else(|| invalid("unknown shard"))?
+                        .phase = core::REMOVED;
+                } else {
+                    if !core::seal(old.phase(*id), owns, active) {
+                        return Err(Error::new(
+                            ErrorCode::Busy,
+                            "drain all ranges and finish migrations before removal",
+                        ));
+                    }
+                    next.shards.get_mut(id).unwrap().phase = core::REMOVING;
+                    complete = false;
+                }
+            }
+        }
+        next.version = next
+            .version
+            .checked_add(1)
+            .ok_or_else(|| invalid("registry version exhausted"))?;
+        let receipt = Receipt {
+            request,
+            version: next.version,
+            complete,
+        };
+        next.receipts.insert(key, receipt.clone());
+        next.validate(self.manifest.workers)?;
+        self.log.save_registry(old.version, next.clone())?;
+        // Notify the affected host only. Every running shard also polls. Do not
+        // delay an administration reply on every offline or retired endpoint.
+        let id = match receipt.request.action {
+            Action::Add { id, .. }
+            | Action::Activate(id)
+            | Action::Drain(id)
+            | Action::Remove(id) => id,
+        };
+        if next.phase(id) != core::JOINING {
+            let _ = self.publish_shard(&next, id, false);
+        }
+        Ok(receipt)
+    }
+    pub(super) fn publish_shard(
+        &self,
+        registry: &Registry,
+        id: u32,
+        retire: bool,
+    ) -> Result<crate::membership::Report> {
+        let shard = registry
+            .shards
+            .get(&id)
+            .ok_or_else(|| invalid("unknown shard"))?;
+        let address = if let Some(group) = &shard.replicas {
+            self.network
+                .find_leader(id, group, Duration::from_secs(1))?
+        } else {
+            shard.endpoint.clone()
+        };
+        match self.network.call(
+            &address,
+            Message::ShardRegistry {
+                cluster: self.cluster.clone(),
+                payload: crate::wire::encode(registry)?,
+                retire,
+            },
+            Duration::from_secs(3),
+        )? {
+            Reply::Migration { status: 0, payload } => crate::wire::decode(&payload),
+            Reply::Error(error) => Err(error),
+            _ => Err(Error::new(
+                ErrorCode::Busy,
+                "shard membership operation pending",
+            )),
+        }
+    }
+    pub(super) fn reconcile_registry(&self) -> Result<()> {
+        let old = self.log.registry()?;
+        let pending: Vec<_> = old.receipts.iter().filter(|(_, r)| !r.complete).collect();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        // A disconnected or prepared shard must not block unrelated retirements.
+        let index = self
+            .retirement_cursor
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            % pending.len();
+        let (&key, receipt) = pending[index];
+        let Action::Remove(id) = receipt.request.action else {
+            return Err(invalid("invalid pending registry operation"));
+        };
+        let report = self.publish_shard(&old, id, true)?;
+        if !core::retire(
+            old.phase(id),
+            report.closed,
+            report.drained,
+            report.participants,
+            report.coordinators,
+        ) {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "transaction obligations still retained",
+            ));
+        }
+        let mut next = old.clone();
+        next.version = next
+            .version
+            .checked_add(1)
+            .ok_or_else(|| invalid("registry version exhausted"))?;
+        next.shards.get_mut(&id).unwrap().phase = core::REMOVED;
+        let receipt = next.receipts.get_mut(&key).unwrap();
+        receipt.complete = true;
+        receipt.version = next.version;
+        self.log.save_registry(old.version, next.clone())?;
+        let _ = self.publish_shard(&next, id, false);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn registry() -> Registry {
+        Registry::bootstrap(&Manifest {
+            workers: 2,
+            nodes: 1,
+            tables: Vec::new(),
+            warehouses_per_shard: 0,
+            peers: BTreeMap::from([(0, "127.0.0.1:42001".into())]),
+            replica_groups: BTreeMap::new(),
+            durable_shards: true,
+        })
+        .unwrap()
+    }
+    #[test]
+    fn identity_budget_counts_tombstones_and_rejects_overlapping_replica_endpoints() {
+        let mut registry = registry();
+        registry.next_id = 129;
+        assert!(registry.validate(2).is_err());
+        registry.next_id = 128;
+        registry.shards.get_mut(&0).unwrap().phase = core::REMOVED;
+        assert!(registry.validate(2).is_ok());
+        registry.shards.insert(
+            127,
+            Shard {
+                id: 127,
+                phase: core::JOINING,
+                endpoint: "127.0.0.1:42002".into(),
+                replicas: Some(ReplicaSet {
+                    group: 7,
+                    endpoints: vec!["127.0.0.1:42002".into(), "127.0.0.1:42001".into()],
+                }),
+            },
+        );
+        assert!(
+            registry.validate(2).is_err(),
+            "tombstone endpoint still belongs to its original identity"
+        );
+        registry
+            .shards
+            .get_mut(&127)
+            .unwrap()
+            .replicas
+            .as_mut()
+            .unwrap()
+            .endpoints
+            .pop();
+        assert!(registry.validate(2).is_ok());
+        registry.shards.get_mut(&127).unwrap().endpoint = "127.0.0.1:42003".into();
+        assert!(
+            registry.validate(2).is_err(),
+            "default endpoint must be a group member"
+        );
+    }
+}

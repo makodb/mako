@@ -99,6 +99,9 @@ def main():
         parser.error("choose local persistence or replicated persistence")
     binary = args.build / ("mako_transactions" if args.workload == "transactions" else "mako_bench")
     binary = (ROOT / binary).resolve()
+    manager_binary = binary.parent / "mako_manager"
+    if not manager_binary.is_file():
+        parser.error(f"build the manager executable first: {manager_binary}")
     if not binary.is_file():
         parser.error(f"build the native executable first: {binary}")
     if args.data_dir:
@@ -120,15 +123,56 @@ def main():
             for replica in range(args.replicas):
                 for kind in ["app"] + (["raft"] if args.replicas > 1 else []):
                     reservations[owner, replica, kind] = reserve()
+        reservations[-1, 0, "manager"] = reserve()
+        topology_path = directory / "endpoints.json"
+        if not create:
+            saved = {tuple(item["key"]): item["address"] for item in json.loads(topology_path.read_text())}
+            if set(saved) != set(reservations):
+                raise RuntimeError("saved cluster topology differs from requested topology")
+            for key in list(reservations):
+                reservations[key].close()
+                listener = socket.socket()
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                host, port = saved[key].rsplit(":", 1)
+                listener.bind((host, int(port)))
+                reservations[key] = listener
         addresses = {key: f"127.0.0.1:{value.getsockname()[1]}" for key, value in reservations.items()}
         groups = {owner: dict(group=owner + 1, endpoints=[addresses[owner, replica, "app"] for replica in range(args.replicas)])
                   for owner in range(args.shards)} if args.replicas > 1 else {}
+        if create:
+            topology_path.write_text(json.dumps([dict(key=list(key), address=value) for key, value in addresses.items()], indent=2) + "\n")
+        manager_address = addresses[-1, 0, "manager"]
+        manager_config = dict(cluster="native-example", listen=manager_address, directory=str(directory / "manager"), create=create,
+            manifest=dict(nodes=args.shards, workers=args.workers, tables=tables(args.workload), warehouses_per_shard=1,
+                          peers={owner: addresses[owner, 0, "app"] for owner in range(args.shards)},
+                          replica_groups=groups, durable_shards=not args.volatile))
+        manager_path = directory / "manager.json"
+        manager_path.write_text(json.dumps(manager_config, indent=2) + "\n")
+        reservations.pop((-1, 0, "manager")).close()
+        manager_log = open(directory / "manager.log", "w")
+        logs.append(manager_log)
+        manager = subprocess.Popen([str(manager_binary), "--config", str(manager_path), "--exit-on-stdin-close"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=manager_log, text=True, start_new_session=True)
+        processes.append(manager)
+        manager_ready = queue.Queue()
+        def collect_manager():
+            for line in manager.stdout:
+                manager_log.write(line)
+                manager_log.flush()
+                if line.startswith("MAKO_MANAGER_READY "):
+                    manager_ready.put(True)
+            manager_ready.put(False)
+        reader = threading.Thread(target=collect_manager)
+        reader.start()
+        threads.append(reader)
+        if not manager_ready.get(timeout=args.timeout):
+            raise RuntimeError("manager exited before readiness")
         batches = [(list(range(args.shards)), replica) for replica in range(args.replicas)] if args.colocated else [
             ([owner], replica) for owner in range(args.shards) for replica in range(args.replicas)]
         for index, (owners, replica) in enumerate(batches):
             nodes = []
             for owner in owners:
-                node = dict(owner=owner, nodes=args.shards, listen=addresses[owner, replica, "app"],
+                node = dict(manager=dict(cluster="native-example", endpoints=[manager_address]), migration=True, owner=owner, nodes=args.shards, listen=addresses[owner, replica, "app"],
                             workers=args.workers, warehouses_per_shard=1, tables=tables(args.workload),
                             peers={other: addresses[other, 0, "app"] for other in range(args.shards)}, replica_groups=groups)
                 data = directory / f"shard-{owner}-replica-{replica}"

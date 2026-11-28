@@ -121,7 +121,7 @@ impl Client {
             .attempt
             .checked_add(1)
             .ok_or_else(|| Error::new(ErrorCode::Capacity, "transaction attempt exhausted"))?;
-        let protection = store.protect()?;
+        let protection = store.protect_coordinator()?;
         let service = crate::receiver::ParticipantService::for_store(&store, self.network.clone())?;
         let endpoint = service.endpoint(&store)?;
         let transport = Arc::new(crate::receiver::LocalTransport {
@@ -130,12 +130,14 @@ impl Client {
             endpoint: endpoint.clone(),
             owner: store.owner,
         });
-        let mut endpoints = (*self.endpoints).clone();
+        let registry=store.membership.get().map(|m|m.snapshot());
+        let mut endpoints = registry.as_ref().map_or_else(||(*self.endpoints).clone(), |r|r.endpoints());
+        let replicas=registry.as_ref().map_or_else(||self.replicas.clone(),|r|r.replicas());
         endpoints.insert(store.owner, endpoint);
         let mut remotes = Remotes::new(
             transport,
             Arc::new(endpoints),
-            self.replicas.clone(),
+            replicas,
             self.stream,
             Identity {
                 incarnation: self.incarnation,
@@ -220,6 +222,7 @@ pub fn resolve_transaction(
     };
     let mut failure = None;
     for member in &transaction.members {
+        if member.owner!=store.owner && store.membership.get().is_some_and(|m|m.retired(member.owner)) {continue;}
         let endpoints = if member.owner == store.owner {
             vec![endpoint.clone()]
         } else {

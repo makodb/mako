@@ -599,3 +599,62 @@ fn prepared_worker_panic_fences_admission_and_preserves_decision_and_migration_p
         .is_err());
     store.shutdown();
 }
+
+#[cfg(feature="logging")]
+#[path="support/manager_process.rs"]
+mod manager_process;
+
+#[cfg(feature="logging")]
+#[test]
+fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
+    use mako_runtime::{manager::{Manifest,registry::{Action as RegistryAction,Change,core}},migration::{Kind,Schema,TableSpec,RunningMigration}};
+    use std::collections::BTreeMap;
+    let schema=Schema::new(vec![TableSpec {id:1,name:"reference".into(),kind:Kind::Replicated,warehouse:false,initial_owner:0}],2,0).unwrap();
+    schema.install().unwrap();
+    let store=Store::new(0,true,Arc::new(MemoryLog::new(0))).unwrap();
+    provision(&store);
+    let network=Arc::new(Network::default());
+    let server=RunningShard::start(store.clone(),network.clone(),"127.0.0.1:0",2,1,8).unwrap();
+    let other=Store::new(1,true,Arc::new(MemoryLog::new(1))).unwrap();provision(&other);
+    let other_server=RunningShard::start(other.clone(),network.clone(),"127.0.0.1:0",2,1,8).unwrap();
+    let endpoints=BTreeMap::from([(0,server.address().to_owned()),(1,other_server.address().to_owned())]);
+    let manager=manager_process::Manager::start(Manifest {workers:1,nodes:2,tables:schema.table_specs(),warehouses_per_shard:0,peers:endpoints.clone(),replica_groups:BTreeMap::new(),durable_shards:false});
+    let host=RunningMigration::start(store.clone(),schema.clone(),network.clone(),endpoints.clone(),manager.connection.clone()).unwrap();
+    let other_host=RunningMigration::start(other,schema,network.clone(),endpoints,manager.connection.clone()).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(20);
+    while !host.ready() || !other_host.ready() {assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
+    let peer=Peer::new(network,server.address());
+    peer.ordinary(1,1,write(b"prepared before drain")).unwrap();
+    let transaction=peer.prepare(&store,1);
+    manager.connection.change(&Change {client:99,sequence:1,expected_version:0,action:RegistryAction::Drain(0)}).unwrap();
+    let remove=Change {client:99,sequence:2,expected_version:1,action:RegistryAction::Remove(0)};
+    assert!(!manager.connection.change(&remove).unwrap().complete);
+    // Force several reconciliation attempts without waiting for idle timeout.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVING);
+        let entry=store.journal.lookup(transaction.id).unwrap().unwrap();
+        assert!(entry.unresolved());assert_eq!(entry.decision,None);
+    }
+    manager.connection.change(&Change {client:99,sequence:3,expected_version:2,action:RegistryAction::Drain(1)}).unwrap();
+    let other_remove=Change {client:99,sequence:4,expected_version:3,action:RegistryAction::Remove(1)};
+    manager.connection.change(&other_remove).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    while !manager.connection.change(&other_remove).unwrap().complete {
+        assert!(std::time::Instant::now()<deadline,"a prepared shard cannot block an unrelated retirement");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVING);
+    assert_eq!(peer.decide(&store,&transaction,Outcome::Commit).unwrap(),TransactionValue::Completed(Outcome::Commit));
+    let deadline=std::time::Instant::now()+Duration::from_secs(20);
+    while !manager.connection.change(&remove).unwrap().complete {
+        assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVED);
+    assert!(peer.ordinary(2,1,read()).is_err(),"removed cannot admit a new body");
+    // Historical completion is still idempotently available at the endpoint.
+    assert_eq!(peer.decide(&store,&transaction,Outcome::Commit).unwrap(),TransactionValue::Completed(Outcome::Commit));
+    let entry=store.journal.lookup(transaction.id).unwrap().unwrap();
+    assert_eq!(entry.decision,Some(Outcome::Commit));assert!(!entry.unresolved());
+    drop(server);drop(other_server);drop(host);drop(other_host);
+}

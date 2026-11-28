@@ -3,7 +3,7 @@
 //! `masstree-engine` for the optional Masstree transaction adapter.
 //!
 //! All reads are OCC dependencies. Commit runs Mako's global prepare barrier
-//! and durable 2PC. This crate does not open ordinary RocksDB directories.
+//! and durable 2PC. Existing ordinary RocksDB directories can be adopted with supported options.
 #![forbid(unsafe_code)]
 
 pub mod backend;
@@ -19,6 +19,8 @@ pub use sto_core::protocol::journal::{Outcome, TransactionId};
 use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
 #[cfg(feature = "rocksdb-engine")]
 pub use mako_runtime::node::Config as MakoConfig;
+#[cfg(feature = "rocksdb-engine")]
+pub use mako_runtime::manager::Connection as ManagerConnection;
 pub use options::{
     Direction, IteratorMode, OptimisticTransactionOptions, Options, ReadOptions, WriteOptions,
 };

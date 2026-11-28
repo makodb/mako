@@ -19,6 +19,10 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
+    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status('],
+    'src/cluster/manager.rs': ['CoordinatorState::from_metadata(', 'self.metadata_gate()?', 'Operation::Receive', 'Request::Finish', 'wire::PUBLISH', 'self.host.can_migrate('],
+    'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision', 'host.read_barrier(', 'ProposalStatus::Applied', 'file.sync_all()'],
     'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED'],
     'crates/mako-runtime/src/migration_ranges.rs': ['impl contract::RangeLocks for Provider', 'impl contract::RangeGuard for Guard', 'self.inner.enter()', 'active.io.point(', 'active.io.range('],
     'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)'],
@@ -194,3 +198,23 @@ def controls(run_proof):
                 raise SystemExit(f'{name}: mutation site changed')
             path.write_text(source.replace(before,after))
             run_proof(name, 'src/mod.rs', cwd=dest, reject=True, module=module, function=function)
+
+
+REGISTRY_CONTROLS = [
+    ('registry retires with outstanding participants', '&& participants_complete && coordinators_complete }', '&& coordinators_complete }', 'retire'),
+    ('registry admits new coordinators while draining', '{ phase == ACTIVE }\npub fn can_participate', '{ phase == ACTIVE || phase == DRAINING }\npub fn can_participate', 'can_coordinate'),
+    ('registry removes owned ranges', '{ phase == DRAINING && !owns_ranges && !migration_active }', '{ phase == DRAINING && !migration_active }', 'seal'),
+    ('registry accepts conflicting equal versions', '{ new > old || (new == old && same) }', '{ new >= old }', 'accept_version'),
+]
+
+def registry_controls(run_proof):
+    path=ROOT/'src/cluster/registry.rs'
+    audit_file(path,path.read_text())
+    for name,before,after,function in REGISTRY_CONTROLS:
+        with tempfile.TemporaryDirectory(prefix='mako-registry-control-') as tmp:
+            dest=Path(tmp)
+            source=path.read_text()
+            if source.count(before)!=1: raise SystemExit(f'{name}: mutation site changed')
+            (dest/'registry.rs').write_text(source.replace(before,after))
+            (dest/'lib.rs').write_text('pub mod registry;\n')
+            run_proof(name,'lib.rs',cwd=dest,reject=True,module='registry',function=function)

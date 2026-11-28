@@ -292,7 +292,12 @@ impl State {
             .as_ref()
             .expect("storage request has route")
             .owner;
-        let endpoint = if let Some(replicas) = self.replicas.get(&owner) {
+        let registry=self.store.membership.get().map(|m|m.snapshot());
+        let endpoints=registry.as_ref().map(|r|r.endpoints());
+        let replicas=registry.as_ref().map(|r|r.replicas());
+        let endpoints=endpoints.as_ref().unwrap_or(&self.endpoints);
+        let replicas=replicas.as_ref().unwrap_or(&self.replicas);
+        let endpoint = if let Some(replicas) = replicas.get(&owner) {
             match self
                 .network
                 .find_leader(owner, replicas, Duration::from_secs(3))
@@ -301,7 +306,7 @@ impl State {
                 Err(_) => return terminal(1, core::UNKNOWN, false, Vec::new()),
             }
         } else {
-            let Some(endpoint) = self.endpoints.get(&owner) else {
+            let Some(endpoint) = endpoints.get(&owner) else {
                 return terminal(2, core::ABORTED, false, Vec::new());
             };
             endpoint.clone()

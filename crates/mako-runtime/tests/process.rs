@@ -18,15 +18,17 @@ use std::{
 #[path = "support/node_process.rs"]
 mod node_process;
 use node_process::Process;
+#[path="support/manager_process.rs"]mod manager_process;
 
 #[test]
+#[cfg(feature="logging")]
 fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
     use mako_sharding::{
-        types::{Status, TxnId},
+        types::TxnId,
         wire as control,
     };
     let sockets: Vec<_> = (0..2)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .map(|_| manager_process::listener())
         .collect();
     let peers: BTreeMap<_, _> = sockets
         .iter()
@@ -49,11 +51,14 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
             initial_owner: 0,
         },
     ];
+    let manager=manager_process::Manager::start(mako_runtime::manager::Manifest {workers:1,nodes:2,tables:tables.clone(),warehouses_per_shard:1,
+        peers:peers.clone(),replica_groups:BTreeMap::new(),durable_shards:false});
     let mut children = Vec::new();
     for (owner, socket) in sockets.into_iter().enumerate() {
         drop(socket);
         let owner = owner as u32;
         children.push(Process::spawn(Config {
+            manager: Some(manager.connection.clone()),
             persistence: None,
             engine: Default::default(),
             volatile: true,
@@ -93,23 +98,7 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
         child.wait_ready();
     }
     let network = Network::default();
-    let admin = |operation, payload| match network
-        .call(
-            &peers[&0],
-            Message::Migration {
-                owner: 0,
-                operation,
-                payload,
-            },
-            Duration::from_secs(5),
-        )
-        .unwrap()
-    {
-        Reply::Migration { status, payload } if status == Status::Ok as u32 => {
-            control::decode_outcome(&payload).unwrap()
-        }
-        reply => panic!("admin reply: {reply:?}"),
-    };
+    let admin=|operation,payload:Vec<u8>|control::decode_outcome(&manager.connection.call(&network,operation,&payload).unwrap()).unwrap();
     let mut gateway = GatewayClient::connect(peers[&0].clone(), Duration::from_secs(5)).unwrap();
     for (table, warehouse, name, value) in [
         (1, 0, "raw", b"raw data".as_slice()),
@@ -144,7 +133,7 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
         let output = Command::new(env!("CARGO_BIN_EXE_mako_admin"))
             .args([
                 "begin",
-                &peers[&0],
+                &manager.connection.endpoints[0],
                 &nonce.client.to_string(),
                 &nonce.sequence.to_string(),
                 name,
@@ -155,6 +144,8 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
                     .map_or_else(|| "inf".to_owned(), |hi| hex(hi)),
                 "0",
                 "1",
+                "--cluster",
+                &manager.connection.cluster,
             ])
             .output()
             .unwrap();
@@ -173,9 +164,11 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
         let output = Command::new(env!("CARGO_BIN_EXE_mako_admin"))
             .args([
                 "poll",
-                &peers[&0],
+                &manager.connection.endpoints[0],
                 &nonce.client.to_string(),
                 &nonce.sequence.to_string(),
+                "--cluster",
+                &manager.connection.cluster,
             ])
             .output()
             .unwrap();
@@ -228,6 +221,7 @@ fn target(owner: u32) -> Target {
 #[test]
 fn separate_process_clocks_commit_and_abort_through_native_srpc() {
     let mut child = Process::start(Config {
+        manager: None,
         persistence: None,
         engine: Default::default(),
         volatile: true,
@@ -350,10 +344,11 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     use mako_runtime::node::{ReplicaConfig, ReplicaPeer};
     use mako_sharding::gateway as core;
     let root = tempfile::tempdir().unwrap();
-    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = manager_process::listener();
     let raft_address = socket.local_addr().unwrap().to_string();
     drop(socket);
     let mut config = Config {
+        manager: None,
         persistence: None,
         engine: if rocks {
             mako_runtime::node::EngineConfig::RocksDb {
@@ -491,6 +486,7 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
     use mako_sharding::gateway as core;
     let root = tempfile::tempdir().unwrap();
     let mut config = Config {
+        manager: None,
         owner: 0,
         nodes: 1,
         listen: "127.0.0.1:0".into(),

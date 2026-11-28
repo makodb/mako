@@ -41,10 +41,16 @@ pub struct HostAbi {
     /// Retained ABI slots. Live migration requires the typed range-lock provider.
     pub epoch_cut: Option<EpochCut>, pub epoch_drained: Option<EpochDrained>,
 }
-/// The C++ owner keeps context/DB alive until stop_node joins every borrower.
-/// Context is an address token, not dereferenced or owned by Rust.
+/// Explicit connection to the separate cluster authority.
+pub trait ManagerClient: Send + Sync + 'static {
+    fn members(&self) -> Result<Vec<u32>,Status>;
+    fn call(&self, operation: u32, payload: &[u8]) -> Result<Vec<u8>,Status>;
+}
+/// The application owner keeps context/DB alive until stop_node joins every
+/// borrower. Context is an address token, not dereferenced or owned by Rust.
 #[derive(Clone)]
 pub struct Host {
+    manager: Option<Arc<dyn ManagerClient>>,
     _owner: Option<Arc<dyn std::any::Any + Send + Sync>>,
     recovery: Option<crate::runtime_durability::Recovery>,
     ranges: Option<Arc<dyn crate::range_lock::RangeLocks>>,
@@ -53,7 +59,7 @@ pub struct Host {
 }
 impl Host {
     pub unsafe fn from_abi(abi: &HostAbi) -> Result<Self, Status> {
-        Ok(Self { _owner: None, recovery: None, ranges: None, context: abi.context as usize,
+        Ok(Self { manager: None, _owner: None, recovery: None, ranges: None, context: abi.context as usize,
             enter: abi.thread_enter.ok_or(Status::Invalid)?, leave: abi.thread_leave.ok_or(Status::Invalid)?,
             open: abi.open.ok_or(Status::Invalid)?, scan: abi.scan_next.ok_or(Status::Invalid)?,
             put: abi.put.ok_or(Status::Invalid)?, remove: abi.remove.ok_or(Status::Invalid)?,
@@ -66,6 +72,12 @@ impl Host {
         let mut host = unsafe { Self::from_abi(abi)? };
         host._owner = Some(owner);
         Ok(host)
+    }
+    pub(crate) fn managed(&self) -> bool {self.manager.is_some()}
+    pub(crate) fn members(&self) -> Result<Vec<u32>,Status> {self.manager.as_ref().ok_or(Status::Invalid)?.members()}
+    pub fn with_manager(mut self, manager: Arc<dyn ManagerClient>) -> Self {self.manager=Some(manager);self}
+    pub(crate) fn manager(&self, operation:u32, payload:&[u8]) -> Result<Vec<u8>,Status> {
+        self.manager.as_ref().ok_or(Status::Invalid)?.call(operation,payload)
     }
     pub fn with_recovery(mut self, recovery: crate::runtime_durability::Recovery) -> Self {
         self.recovery = Some(recovery); self

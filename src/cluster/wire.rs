@@ -7,7 +7,8 @@ use crate::types::*;
 
 pub const SNAPSHOT: u32 = 1;
 pub const HELLO: u32 = 2;
-pub const SHUTDOWN_TOKEN: u32 = 3;
+pub const QUIESCE: u32 = 3;
+pub const PUBLISH: u32 = 4;
 pub const CONTROL_BASE: u32 = 10;
 pub const DRAIN: u32 = 16;
 pub const FINAL_COPY: u32 = 17;

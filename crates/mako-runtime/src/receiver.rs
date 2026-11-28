@@ -519,6 +519,7 @@ fn lane_loop(
 }
 
 pub struct RunningShard {
+    membership: Option<crate::membership::Worker>,
     server: Option<RpcServer>,
     gateway: Option<crate::gateway::RunningGateway>,
     stopped: Arc<AtomicBool>,
@@ -588,7 +589,10 @@ impl RunningShard {
         }
         let stopped = Arc::new(AtomicBool::new(false));
         let service = ParticipantService::with_capacity(&store, network.clone(), queue_capacity)?;
+        let mut membership=crate::membership::Worker::start(&store,network.clone())?;
+        let membership_send=membership.send.take().expect("membership sender");
         let mut running = Self {
+            membership:Some(membership),
             server: None,
             gateway: None,
             stopped: stopped.clone(),
@@ -647,6 +651,12 @@ impl RunningShard {
                             crate::migration::dispatch(owner, operation, payload, respond);
                         }
                     }
+                    message @ Message::ShardRegistry {..} => {
+                        if let Err(error)=membership_send.try_send((message,respond)) {
+                            let (_,respond)=match error {mpsc::TrySendError::Full(x)|mpsc::TrySendError::Disconnected(x)=>x};
+                            respond(Reply::Error(Error::new(ErrorCode::Busy,"membership queue full")));
+                        }
+                    }
                     message => {
                         let stream = match &message {
                             Message::Participant(request) => Some(request.stream),
@@ -658,7 +668,7 @@ impl RunningShard {
                             _ => None,
                         };
                         if stream.is_some_and(|stream| {
-                            stream.node >= nodes || stream.worker >= workers_per_node
+                            store.membership.get().map_or(stream.node >= nodes,|m|!m.known(stream.node)) || stream.worker >= workers_per_node
                         }) {
                             respond(Reply::Error(Error::new(
                                 ErrorCode::Invalid,
@@ -681,6 +691,7 @@ impl Drop for RunningShard {
         if let Some(mut server) = self.server.take() {
             server.shutdown();
         }
+        self.membership.take();
         self.gateway.take();
         // The Store owns prepared workers. Closing a listener is not an Abort.
     }

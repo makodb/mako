@@ -114,7 +114,7 @@ pub struct GatewayReceipt {
     pub request: GatewayRequest,
     pub response: GatewayResponse,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplicaSet {
     pub group: u64,
     pub endpoints: Vec<String>,
@@ -358,6 +358,9 @@ pub enum Message {
     Checkpoint {
         owner: u32,
     },
+    /// Separate cluster control service; ordinary data messages retain their tags.
+    Manager { cluster: String, operation: u32, payload: Vec<u8> },
+    ShardRegistry { cluster: String, payload: Vec<u8>, retire: bool },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {

@@ -81,6 +81,7 @@ impl Drop for Process {
 }
 fn node(owner: u32, peers: BTreeMap<u32, String>) -> Config {
     Config {
+        manager: None,
         owner,
         nodes: peers.len() as u32,
         listen: peers[&owner].clone(),

@@ -1,4 +1,4 @@
-#![cfg(feature = "native-storage")]
+#![cfg(all(feature = "native-storage",feature="logging"))]
 use mako_runtime::{
     client::Client,
     migration::{Kind, RunningMigration, Schema, TableSpec},
@@ -18,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path="support/manager_process.rs"]
+mod manager_process;
+
 fn wait(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -25,24 +28,8 @@ fn wait(mut done: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
-fn admin(network: &Network, endpoint: &str, operation: u32, payload: Vec<u8>) -> (u64, u32) {
-    match network
-        .call(
-            endpoint,
-            Message::Migration {
-                owner: 0,
-                operation,
-                payload,
-            },
-            Duration::from_secs(5),
-        )
-        .unwrap()
-    {
-        Reply::Migration { status, payload } if status == Status::Ok as u32 => {
-            control::decode_outcome(&payload).unwrap()
-        }
-        reply => panic!("migration RPC: {reply:?}"),
-    }
+fn admin(network:&Network, endpoint:&mako_runtime::manager::Connection, operation:u32, payload:Vec<u8>)->(u64,u32) {
+    control::decode_outcome(&endpoint.call(network,operation,&payload).unwrap()).unwrap()
 }
 
 #[test]
@@ -157,11 +144,14 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
         (0, server0.address().to_owned()),
         (1, server1.address().to_owned()),
     ]);
+    let manager=manager_process::Manager::start(mako_runtime::manager::Manifest {workers:1,nodes:schema.nodes,
+        tables:schema.table_specs(),warehouses_per_shard:schema.per_shard,peers:endpoints.clone(),replica_groups:BTreeMap::new(),durable_shards:false});
     let host0 = RunningMigration::start(
         source.clone(),
         schema.clone(),
         network.clone(),
         endpoints.clone(),
+        manager.connection.clone(),
     )
     .unwrap();
     let host1 = RunningMigration::start(
@@ -169,6 +159,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
         schema.clone(),
         network.clone(),
         endpoints.clone(),
+        manager.connection.clone(),
     )
     .unwrap();
     wait(|| host0.ready() && host1.ready());
@@ -206,7 +197,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
     };
     let generation = admin(
         &network,
-        &endpoints[&0],
+        &manager.connection,
         control::ADMIN_BEGIN,
         control::encode_begin(&begin).unwrap(),
     )
@@ -224,7 +215,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
     assert_eq!(
         admin(
             &network,
-            &endpoints[&0],
+            &manager.connection,
             control::ADMIN_POLL,
             control::encode_nonce(nonce).unwrap()
         ),
@@ -240,7 +231,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
         assert_eq!(
             admin(
                 &network,
-                &endpoints[&0],
+                &manager.connection,
                 control::ADMIN_POLL,
                 control::encode_nonce(nonce).unwrap(),
             ),
@@ -252,7 +243,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
     wait(|| {
         admin(
             &network,
-            &endpoints[&0],
+            &manager.connection,
             control::ADMIN_POLL,
             control::encode_nonce(nonce).unwrap(),
         )
@@ -293,14 +284,14 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
     };
     admin(
         &network,
-        &endpoints[&0],
+        &manager.connection,
         control::ADMIN_BEGIN,
         control::encode_begin(&begin).unwrap(),
     );
     wait(|| {
         admin(
             &network,
-            &endpoints[&0],
+            &manager.connection,
             control::ADMIN_POLL,
             control::encode_nonce(nonce).unwrap(),
         )
@@ -363,7 +354,14 @@ fn failed_cold_start_leaves_only_owned_weak_callback_anchors() {
     runtime().replication_replay(true).unwrap();
     let store = Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap();
     let network = Arc::new(Network::default());
-    assert!(RunningMigration::start(store.clone(), schema, network, BTreeMap::new()).is_err());
+    let server=RunningShard::start(store.clone(),network.clone(),"127.0.0.1:0",1,1,8).unwrap();
+    let endpoints=BTreeMap::from([(0,server.address().to_owned())]);
+    let manager=manager_process::Manager::start(mako_runtime::manager::Manifest {
+        workers:1,nodes:1,tables:schema.table_specs(),warehouses_per_shard:1,peers:endpoints.clone(),replica_groups:BTreeMap::new(),durable_shards:false,
+    });
+    // Supply valid discovery so failure still occurs after weak callback
+    // registration, at the deliberately incompatible replay mode below it.
+    assert!(RunningMigration::start(store.clone(), schema, network, endpoints,manager.connection.clone()).is_err());
     // Both paths can still encounter the opener registered before start failed.
     // They must reject the expired owner rather than dereference its context.
     assert!(runtime().warehouse_local(200, 1, 0).is_err());
@@ -439,11 +437,14 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
         (0, server0.address().to_owned()),
         (1, server1.address().to_owned()),
     ]);
+    let manager=manager_process::Manager::start(mako_runtime::manager::Manifest {workers:1,nodes:schema.nodes,
+        tables:schema.table_specs(),warehouses_per_shard:schema.per_shard,peers:endpoints.clone(),replica_groups:BTreeMap::new(),durable_shards:false});
     let host0 = RunningMigration::start(
         source.clone(),
         schema.clone(),
         network.clone(),
         endpoints.clone(),
+        manager.connection.clone(),
     )
     .unwrap();
     let host1 = RunningMigration::start(
@@ -451,6 +452,7 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
         schema.clone(),
         network.clone(),
         endpoints.clone(),
+        manager.connection.clone(),
     )
     .unwrap();
     wait(|| host0.ready() && host1.ready());
@@ -468,14 +470,14 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
     };
     admin(
         &network,
-        &endpoints[&0],
+        &manager.connection,
         control::ADMIN_BEGIN,
         control::encode_begin(&begin).unwrap(),
     );
     wait(|| {
         admin(
             &network,
-            &endpoints[&0],
+            &manager.connection,
             control::ADMIN_POLL,
             control::encode_nonce(nonce).unwrap(),
         )

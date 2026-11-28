@@ -267,6 +267,7 @@ pub struct Options {
     pub data_root: Option<PathBuf>,
     pub create: bool,
     pub migration: bool,
+    pub manager: Option<mako_runtime::manager::Connection>,
     pub volatile: bool,
 }
 #[derive(Default, Deserialize)]
@@ -480,6 +481,7 @@ pub fn convert(
             None
         };
         nodes.push(Config {
+            manager: options.manager.clone(),
             owner,
             nodes: topology.nodes(),
             listen: endpoint.address.clone(),
@@ -492,7 +494,7 @@ pub fn convert(
             migration: options.migration,
             initial: vec![],
             engine: Default::default(),
-            volatile: options.volatile || options.migration,
+            volatile: options.volatile,
             replication,
             persistence,
             replica_groups: replica_groups.clone(),

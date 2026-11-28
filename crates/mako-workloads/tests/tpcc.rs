@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 fn config(owner: u32, nodes: u32) -> Config {
     Config {
+        manager: None,
         owner,
         nodes,
         listen: "127.0.0.1:0".into(),

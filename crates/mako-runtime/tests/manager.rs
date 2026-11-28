@@ -1,0 +1,884 @@
+#![cfg(all(feature = "logging", feature = "rocksdb-engine"))]
+use mako_runtime::{
+    gateway_client::GatewayClient,
+    manager::Connection,
+    migration::{Kind, TableSpec},
+    node::{Config, EngineConfig, PersistenceConfig},
+    rpc::Network,
+    wire::{ReplicaSet, RouteRequest},
+};
+use std::{collections::BTreeMap, time::Duration};
+#[path = "support/manager_process.rs"]
+mod manager_process;
+#[path = "support/node_process.rs"]
+mod node_process;
+fn configs(root: &std::path::Path) -> Vec<Config> {
+    let sockets: Vec<_> = (0..2).map(|_| manager_process::listener()).collect();
+    let peers: BTreeMap<_, _> = sockets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (i as u32, s.local_addr().unwrap().to_string()))
+        .collect();
+    (0..2)
+        .map(|owner| Config {
+            manager: None,
+            owner,
+            nodes: 2,
+            listen: peers[&owner].clone(),
+            tables: vec![TableSpec {
+                id: 1,
+                name: "default".into(),
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: 0,
+            }],
+            engine: EngineConfig::RocksDb {
+                directory: root.join(format!("data-{owner}")),
+                masstree: false,
+            },
+            workers: 1,
+            gateway_workers: 1,
+            queue_capacity: 16,
+            warehouses_per_shard: 0,
+            peers: peers.clone(),
+            migration: true,
+            initial: Vec::new(),
+            replication: None,
+            persistence: Some(PersistenceConfig {
+                directory: root.join(format!("node-{owner}")),
+                create: true,
+                sync_writes: true,
+            }),
+            volatile: false,
+            replica_groups: BTreeMap::<u32, ReplicaSet>::new(),
+        })
+        .collect()
+}
+#[test]
+fn separate_manager_restart_and_outage_preserve_transactions_and_routing() {
+    let root = tempfile::tempdir().unwrap();
+    let mut configs = configs(root.path());
+    let mut manager = manager_process::Manager::for_node(&configs[0]);
+    for cfg in &mut configs {
+        cfg.manager = Some(manager.connection.clone());
+    }
+    let mut nodes: Vec<_> = configs
+        .into_iter()
+        .map(node_process::Process::spawn)
+        .collect();
+    for node in &nodes {
+        node.wait_ready();
+    }
+    let mut client =
+        GatewayClient::connect(nodes[0].address.clone(), Duration::from_secs(5)).unwrap();
+    let route = client
+        .resolve(RouteRequest {
+            table: Some(1),
+            name: None,
+            warehouse: 0,
+            key: b"key".to_vec(),
+        })
+        .unwrap();
+    client.put(route.clone(), b"key", b"before").unwrap();
+    manager.crash();
+    assert_eq!(
+        client.get(route.clone(), b"key").unwrap().as_deref(),
+        Some(b"before".as_slice())
+    );
+    client.put(route.clone(), b"key", b"during outage").unwrap();
+    manager.restart();
+    assert_eq!(
+        client.get(route, b"key").unwrap().as_deref(),
+        Some(b"during outage".as_slice())
+    );
+    manager.call(mako_runtime::manager::CHECKPOINT, &[]);
+    manager.crash();
+    manager.restart();
+    assert_eq!(manager.connection.discover().unwrap().nodes, 2);
+    let wrong = Connection {
+        cluster: "another-cluster".into(),
+        endpoints: manager.connection.endpoints.clone(),
+    };
+    assert!(wrong
+        .call(&Network::default(), mako_runtime::manager::DISCOVER, &[])
+        .is_err());
+    for node in &mut nodes {
+        node.stop();
+    }
+    manager.stop();
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn replicated_manager_fences_partitioned_leader_and_recovers_checkpoint() {
+    use mako_runtime::manager::{Config, Replication};
+    use mako_runtime::node::ReplicaPeer;
+    let root = tempfile::tempdir().unwrap();
+    let apps: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let rafts: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let peers: Vec<_> = rafts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| ReplicaPeer {
+            id: i as u16 + 1,
+            address: a.clone(),
+        })
+        .collect();
+    let mut data = configs(root.path());
+    let manifest = mako_runtime::manager::Manifest {
+        workers: data[0].workers,
+        nodes: 2,
+        tables: data[0].tables.clone(),
+        warehouses_per_shard: 0,
+        peers: data[0].peers.clone(),
+        replica_groups: BTreeMap::new(),
+        durable_shards: true,
+    };
+    let marker = root.path().join("decision-committed");
+    let mut configs: Vec<_> = (0..3)
+        .map(|i| Config {
+            cluster: "manager-quorum".into(),
+            listen: apps[i].clone(),
+            directory: root.path().join(format!("manager-{i}")),
+            create: true,
+            manifest: manifest.clone(),
+            replication: Some(Replication {
+                group: 987,
+                id: i as u16 + 1,
+                listen: rafts[i].clone(),
+                peers: peers.clone(),
+            }),
+        })
+        .collect();
+    let mut children: Vec<_> = configs
+        .iter()
+        .map(|c| {
+            manager_process::spawn_listening_with_env(
+                c,
+                &[
+                    ("MAKO_TEST_MIGRATION_PAUSE", "decision-committed"),
+                    ("MAKO_TEST_MIGRATION_MARKER", marker.to_str().unwrap()),
+                ],
+            )
+        })
+        .collect();
+    let network = Network::default();
+    let connection = |i: usize| Connection {
+        cluster: "manager-quorum".into(),
+        endpoints: vec![apps[i].clone()],
+    };
+    let leader = |excluded: Option<usize>| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            for i in 0..3 {
+                if Some(i) != excluded
+                    && connection(i)
+                        .call(&network, mako_runtime::manager::DISCOVER, &[])
+                        .is_ok()
+                {
+                    return i;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "manager election deadline"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let first = leader(None);
+    use mako_runtime::manager::registry::{Action, Change};
+    let addition = Change {
+        client: 333,
+        sequence: 1,
+        expected_version: 0,
+        action: Action::Add {
+            id: 2,
+            endpoint: "127.0.0.1:49001".into(),
+            replicas: Some(ReplicaSet {
+                group: 888,
+                endpoints: vec![
+                    "127.0.0.1:49001".into(),
+                    "127.0.0.1:49002".into(),
+                    "127.0.0.1:49003".into(),
+                ],
+            }),
+        },
+    };
+    let added = connection(first).change(&addition).unwrap();
+    let registry = connection(first).registry().unwrap();
+    for cfg in &mut data {
+        cfg.manager = Some(Connection {
+            cluster: "manager-quorum".into(),
+            endpoints: apps.clone(),
+        });
+    }
+    let mut nodes: Vec<_> = data.into_iter().map(node_process::Process::spawn).collect();
+    for node in &nodes {
+        node.wait_ready();
+    }
+    let mut client =
+        GatewayClient::connect(nodes[0].address.clone(), Duration::from_secs(5)).unwrap();
+    let route = client
+        .resolve(RouteRequest {
+            table: Some(1),
+            name: None,
+            warehouse: 0,
+            key: b"key".to_vec(),
+        })
+        .unwrap();
+    client.put(route, b"key", b"committed migration").unwrap();
+    use mako_sharding::{types::TxnId, wire as control};
+    let nonce = TxnId {
+        client: 70,
+        sequence: 1,
+    };
+    connection(first)
+        .call(
+            &network,
+            control::ADMIN_BEGIN,
+            &control::encode_begin(&control::Begin {
+                nonce,
+                table_name: b"default".to_vec(),
+                lo: Vec::new(),
+                hi: None,
+                source: 0,
+                destination: 1,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !marker.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "saved manager decision deadline"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let snapshot = connection(first)
+        .call(&network, control::SNAPSHOT, &[])
+        .unwrap();
+    connection(first)
+        .call(&network, mako_runtime::manager::CHECKPOINT, &[])
+        .unwrap();
+    connection(first)
+        .call(&network, 202, &mako_runtime::wire::encode(&true).unwrap())
+        .unwrap();
+    let second = leader(Some(first));
+    assert_ne!(first, second);
+    assert_eq!(connection(second).registry().unwrap(), registry);
+    assert_eq!(connection(second).change(&addition).unwrap(), added);
+    assert!(connection(first)
+        .change(&Change {
+            client: 333,
+            sequence: 2,
+            expected_version: 1,
+            action: Action::Drain(0)
+        })
+        .is_err());
+    assert!(
+        connection(first)
+            .call(&network, mako_runtime::manager::DISCOVER, &[])
+            .is_err(),
+        "isolated old leader cannot serve authority"
+    );
+    assert_eq!(
+        connection(second)
+            .call(&network, mako_sharding::wire::SNAPSHOT, &[])
+            .unwrap(),
+        snapshot
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let bytes = connection(second)
+            .call(
+                &network,
+                control::ADMIN_POLL,
+                &control::encode_nonce(nonce).unwrap(),
+            )
+            .unwrap();
+        let (_, outcome) = control::decode_outcome(&bytes).unwrap();
+        if outcome == 1 {
+            break;
+        }
+        assert_eq!(outcome, 0, "saved manager Commit cannot become Abort");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "manager migration recovery deadline"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let route = client
+        .resolve(RouteRequest {
+            table: Some(1),
+            name: None,
+            warehouse: 0,
+            key: b"key".to_vec(),
+        })
+        .unwrap();
+    assert_eq!(route.owner, 1);
+    assert_eq!(
+        client.get(route, b"key").unwrap().as_deref(),
+        Some(b"committed migration".as_slice())
+    );
+    connection(second)
+        .call(&network, mako_runtime::manager::CHECKPOINT, &[])
+        .unwrap();
+    for child in &mut children {
+        child.kill().unwrap();
+        let _ = child.wait();
+    }
+    for config in &mut configs {
+        config.create = false;
+    }
+    children = configs
+        .iter()
+        .map(manager_process::spawn_listening)
+        .collect();
+    let recovered = leader(None);
+    assert_eq!(connection(recovered).registry().unwrap(), registry);
+    assert_eq!(connection(recovered).change(&addition).unwrap(), added);
+    assert_eq!(
+        connection(recovered)
+            .call(&network, mako_sharding::wire::SNAPSHOT, &[])
+            .unwrap(),
+        snapshot
+    );
+    let bytes = connection(recovered)
+        .call(
+            &network,
+            control::ADMIN_POLL,
+            &control::encode_nonce(nonce).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(control::decode_outcome(&bytes).unwrap().1, 1);
+    for node in &mut nodes {
+        node.stop();
+    }
+    for child in &mut children {
+        child.stdin.take();
+    }
+    for child in &mut children {
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+fn wait_registry(mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "registry progress deadline"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn registry_grows_a_live_shard_migrates_drains_retires_and_recovers() {
+    use mako_runtime::manager::registry::{core, Action, Change};
+    use mako_sharding::{types::TxnId, wire as control};
+    let root = tempfile::tempdir().unwrap();
+    let mut data = configs(root.path());
+    data[0].nodes = 1;
+    data[0].warehouses_per_shard = 1;
+    data[0].tables.push(TableSpec {
+        id: 2,
+        name: "warehouses".into(),
+        kind: Kind::Governed,
+        warehouse: true,
+        initial_owner: 0,
+    });
+    data[0].peers.retain(|&id, _| id == 0);
+    let mut manager = manager_process::Manager::for_node(&data[0]);
+    for config in &mut data {
+        config.manager = Some(manager.connection.clone());
+    }
+    let mut source = node_process::Process::start(data[0].clone());
+    let mut client =
+        GatewayClient::connect(source.address.clone(), Duration::from_secs(5)).unwrap();
+    let request = |key: &[u8]| RouteRequest {
+        table: Some(1),
+        name: None,
+        warehouse: 0,
+        key: key.to_vec(),
+    };
+    for key in [b"a", b"z"] {
+        let route = client.resolve(request(key)).unwrap();
+        client.put(route, key, b"original").unwrap();
+    }
+    let warehouse_request = RouteRequest {
+        table: Some(2),
+        name: None,
+        warehouse: 1,
+        key: b"row".to_vec(),
+    };
+    let route = client.resolve(warehouse_request.clone()).unwrap();
+    client.put(route, b"row", b"existing warehouse").unwrap();
+    let change = |sequence, version, action| Change {
+        client: 88,
+        sequence,
+        expected_version: version,
+        action,
+    };
+    let add = change(
+        1,
+        0,
+        Action::Add {
+            id: 1,
+            endpoint: data[1].listen.clone(),
+            replicas: None,
+        },
+    );
+    assert!(manager.connection.change(&add).unwrap().complete);
+    assert_eq!(manager.connection.change(&add).unwrap().version, 1);
+    let mut conflicting = add.clone();
+    conflicting.action = Action::Drain(0);
+    assert!(manager.connection.change(&conflicting).is_err());
+    assert!(manager
+        .connection
+        .change(&change(2, 0, Action::Drain(0)))
+        .is_err());
+    assert!(
+        manager
+            .connection
+            .change(&change(3, 1, Action::Activate(1)))
+            .is_err(),
+        "offline shard cannot activate"
+    );
+    assert!(
+        manager
+            .connection
+            .call(
+                &Network::default(),
+                control::ADMIN_BEGIN,
+                &control::encode_begin(&control::Begin {
+                    nonce: TxnId {
+                        client: 89,
+                        sequence: 99
+                    },
+                    table_name: b"default".to_vec(),
+                    lo: Vec::new(),
+                    hi: None,
+                    source: 0,
+                    destination: 1
+                })
+                .unwrap()
+            )
+            .is_err(),
+        "joining shard cannot receive a migration"
+    );
+    manager.call(mako_runtime::manager::CHECKPOINT, &[]);
+    manager.crash();
+    manager.restart();
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(1),
+        core::JOINING
+    );
+    assert_eq!(manager.connection.change(&add).unwrap().version, 1);
+    // The joining host discovers the live endpoint map and immutable one-shard
+    // catalog from the manager. Its own ID is beyond that bootstrap count.
+    data[1].nodes = 1;
+    data[1].peers.clear();
+    let mut destination = node_process::Process::start(data[1].clone());
+    let mut new_client =
+        GatewayClient::connect(destination.address.clone(), Duration::from_secs(5)).unwrap();
+    let route = new_client.resolve(request(b"a")).unwrap();
+    // The gateway may proxy to the active owner, without coordinating locally.
+    assert_eq!(
+        new_client.get(route, b"a").unwrap().as_deref(),
+        Some(b"original".as_slice())
+    );
+    assert!(
+        manager
+            .connection
+            .change(&change(3, 1, Action::Activate(1)))
+            .unwrap()
+            .complete
+    );
+    let migrate = |sequence, table: &[u8], lo: Vec<u8>, hi: Option<Vec<u8>>| {
+        let nonce = TxnId {
+            client: 89,
+            sequence,
+        };
+        let payload = control::encode_begin(&control::Begin {
+            nonce,
+            table_name: table.to_vec(),
+            lo,
+            hi,
+            source: 0,
+            destination: 1,
+        })
+        .unwrap();
+        manager.call(control::ADMIN_BEGIN, &payload);
+        wait_registry(|| {
+            control::decode_outcome(
+                &manager.call(control::ADMIN_POLL, &control::encode_nonce(nonce).unwrap()),
+            )
+            .unwrap()
+            .1 == 1
+        });
+    };
+    migrate(1, b"default", b"m".to_vec(), None);
+    // This client and its shard predate shard 1. Neither is restarted to learn it.
+    wait_registry(|| client.resolve(request(b"z")).is_ok_and(|r| r.owner == 1));
+    let route = client.resolve(request(b"z")).unwrap();
+    client.put(route.clone(), b"z", b"dynamic peer").unwrap();
+    assert_eq!(
+        client.get(route, b"z").unwrap().as_deref(),
+        Some(b"dynamic peer".as_slice())
+    );
+    assert!(
+        manager
+            .connection
+            .change(&change(4, 2, Action::Drain(0)))
+            .unwrap()
+            .complete
+    );
+    assert!(
+        manager
+            .connection
+            .change(&change(5, 3, Action::Remove(0)))
+            .is_err(),
+        "owned range prevents removal"
+    );
+    let route = client.resolve(request(b"a")).unwrap();
+    assert!(
+        client.get(route, b"a").is_err(),
+        "draining cannot coordinate new work"
+    );
+    migrate(2, b"default", Vec::new(), Some(b"m".to_vec()));
+    assert!(
+        manager
+            .connection
+            .change(&change(5, 3, Action::Remove(0)))
+            .is_err(),
+        "remaining warehouse ownership prevents removal"
+    );
+    migrate(3, b"warehouses", Vec::new(), None);
+    let route = new_client.resolve(warehouse_request).unwrap();
+    assert_eq!(route.owner, 1);
+    assert_eq!(
+        new_client.get(route, b"row").unwrap().as_deref(),
+        Some(b"existing warehouse".as_slice())
+    );
+    let remove = change(5, 3, Action::Remove(0));
+    assert!(!manager.connection.change(&remove).unwrap().complete);
+    manager.crash();
+    manager.restart();
+    wait_registry(|| manager.connection.change(&remove).is_ok_and(|r| r.complete));
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(0),
+        core::REMOVED
+    );
+    // Catalog geometry stays frozen even though the only active owner is ID 1.
+    assert_eq!(manager.connection.discover().unwrap().nodes, 1);
+    manager.call(mako_runtime::manager::CHECKPOINT, &[]);
+    manager.crash();
+    manager.restart();
+    let registry = manager.connection.registry().unwrap();
+    assert_eq!(registry.phase(0), core::REMOVED);
+    assert!(manager
+        .connection
+        .change(&change(
+            6,
+            registry.version,
+            Action::Add {
+                id: 0,
+                endpoint: "127.0.0.1:49999".into(),
+                replicas: None,
+            }
+        ))
+        .is_err());
+    assert!(
+        manager
+            .connection
+            .change(&change(
+                7,
+                registry.version,
+                Action::Add {
+                    id: 2,
+                    endpoint: source.address.clone(),
+                    replicas: None,
+                }
+            ))
+            .is_err(),
+        "retired endpoints cannot identify a different shard"
+    );
+    source.stop();
+    data[0].persistence.as_mut().unwrap().create = false;
+    let mut retired = node_process::Process::start(data[0].clone());
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(0),
+        core::REMOVED
+    );
+    retired.stop();
+    for (key, value) in [
+        (b"a", b"original".as_slice()),
+        (b"z", b"dynamic peer".as_slice()),
+    ] {
+        let route = new_client.resolve(request(key)).unwrap();
+        assert_eq!(route.owner, 1);
+        assert_eq!(new_client.get(route, key).unwrap().as_deref(), Some(value));
+    }
+    // Registry inspection through the supported CLI produces usable JSON.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mako_admin"))
+        .args([
+            "registry",
+            &manager.connection.endpoints[0],
+            "--cluster",
+            &manager.connection.cluster,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let listing: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(listing["version"], registry.version);
+    destination.stop();
+    manager.stop();
+}
+
+#[test]
+fn newly_registered_replica_group_recovers_after_leader_loss() {
+    use mako_runtime::{
+        manager::registry::{Action, Change},
+        node::{ReplicaConfig, ReplicaPeer},
+        wire::ReplicaSet,
+    };
+    use mako_sharding::{types::TxnId, wire as control};
+    let root = tempfile::tempdir().unwrap();
+    let mut data = configs(root.path());
+    data[0].nodes = 1;
+    data[0].peers.retain(|&id, _| id == 0);
+    let mut manager = manager_process::Manager::for_node(&data[0]);
+    data[0].manager = Some(manager.connection.clone());
+    let mut source = node_process::Process::start(data[0].clone());
+    let mut client =
+        GatewayClient::connect(source.address.clone(), Duration::from_secs(5)).unwrap();
+    let request = RouteRequest {
+        table: Some(1),
+        name: None,
+        warehouse: 0,
+        key: b"key".to_vec(),
+    };
+    let route = client.resolve(request.clone()).unwrap();
+    client.put(route, b"key", b"replicated addition").unwrap();
+    let endpoints: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let rafts: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let group = ReplicaSet {
+        group: 771,
+        endpoints: endpoints.clone(),
+    };
+    manager
+        .connection
+        .change(&Change {
+            client: 92,
+            sequence: 1,
+            expected_version: 0,
+            action: Action::Add {
+                id: 1,
+                endpoint: endpoints[0].clone(),
+                replicas: Some(group.clone()),
+            },
+        })
+        .unwrap();
+    let mut replicas: Vec<_> = (0..3)
+        .map(|i| {
+            let mut config = data[1].clone();
+            config.manager = Some(manager.connection.clone());
+            config.nodes = 1;
+            config.listen = endpoints[i].clone();
+            config.persistence = None;
+            config.engine = EngineConfig::RocksDb {
+                directory: root.path().join(format!("replica-{i}/rows")),
+                masstree: false,
+            };
+            config.replication = Some(ReplicaConfig {
+                group: group.group,
+                id: i as u16 + 1,
+                listen: rafts[i].clone(),
+                peers: rafts
+                    .iter()
+                    .enumerate()
+                    .map(|(j, a)| ReplicaPeer {
+                        id: j as u16 + 1,
+                        address: a.clone(),
+                    })
+                    .collect(),
+                directory: root.path().join(format!("replica-{i}/log")),
+                create: true,
+                sync_writes: true,
+            });
+            node_process::Process::spawn(config)
+        })
+        .collect();
+    let activate = Change {
+        client: 92,
+        sequence: 2,
+        expected_version: 1,
+        action: Action::Activate(1),
+    };
+    wait_registry(|| manager.connection.change(&activate).is_ok());
+    let nonce = TxnId {
+        client: 93,
+        sequence: 1,
+    };
+    manager.call(
+        control::ADMIN_BEGIN,
+        &control::encode_begin(&control::Begin {
+            nonce,
+            table_name: b"default".to_vec(),
+            lo: Vec::new(),
+            hi: None,
+            source: 0,
+            destination: 1,
+        })
+        .unwrap(),
+    );
+    wait_registry(|| {
+        control::decode_outcome(
+            &manager.call(control::ADMIN_POLL, &control::encode_nonce(nonce).unwrap()),
+        )
+        .unwrap()
+        .1 == 1
+    });
+    let network = Network::default();
+    let leader = network
+        .find_leader(1, &group, Duration::from_secs(2))
+        .unwrap();
+    let failed = endpoints.iter().position(|a| a == &leader).unwrap();
+    manager.crash();
+    replicas[failed].crash();
+    let mut successor = String::new();
+    wait_registry(|| {
+        network
+            .find_leader(1, &group, Duration::from_millis(200))
+            .is_ok_and(|a| {
+                if a == leader {
+                    false
+                } else {
+                    successor = a;
+                    true
+                }
+            })
+    });
+    let mut blocked = GatewayClient::connect(successor.clone(), Duration::from_secs(5)).unwrap();
+    let unavailable = blocked
+        .resolve(request.clone())
+        .and_then(|route| blocked.get(route, b"key"));
+    assert!(
+        unavailable.is_err(),
+        "new data leader must refresh membership before coordinating"
+    );
+    manager.restart();
+    let mut recovered = GatewayClient::connect(successor, Duration::from_secs(5)).unwrap();
+    wait_registry(|| {
+        recovered
+            .resolve(request.clone())
+            .is_ok_and(|r| r.owner == 1)
+    });
+    let route = recovered.resolve(request).unwrap();
+    assert_eq!(
+        recovered.get(route, b"key").unwrap().as_deref(),
+        Some(b"replicated addition".as_slice())
+    );
+    for (i, replica) in replicas.iter_mut().enumerate() {
+        if i != failed {
+            replica.stop();
+        }
+    }
+    source.stop();
+    manager.stop();
+}
+
+#[test]
+fn never_activated_shard_can_be_cancelled_through_cli_without_reusing_its_identity() {
+    use mako_runtime::manager::registry::{core, Action, Change, Receipt};
+    let root = tempfile::tempdir().unwrap();
+    let data = configs(root.path());
+    let mut manager = manager_process::Manager::for_node(&data[0]);
+    let request = Change {
+        client: 1001,
+        sequence: 1,
+        expected_version: 0,
+        action: Action::Add {
+            id: 2,
+            endpoint: "127.0.0.1:49999".into(),
+            replicas: None,
+        },
+    };
+    let path = root.path().join("add.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mako_admin"))
+        .args([
+            "membership",
+            &manager.connection.endpoints[0],
+            path.to_str().unwrap(),
+            "--cluster",
+            &manager.connection.cluster,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: Receipt = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt.request, request);
+    assert!(receipt.complete);
+    let cancel = Change {
+        client: 1001,
+        sequence: 2,
+        expected_version: 1,
+        action: Action::Remove(2),
+    };
+    assert!(manager.connection.change(&cancel).unwrap().complete);
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(2),
+        core::REMOVED
+    );
+    assert!(manager
+        .connection
+        .change(&Change {
+            client: 1001,
+            sequence: 3,
+            expected_version: 2,
+            action: request.action
+        })
+        .is_err());
+    manager.stop();
+}

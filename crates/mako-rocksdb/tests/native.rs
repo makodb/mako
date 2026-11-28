@@ -7,7 +7,6 @@ use mako_runtime::{
     migration::{Kind, TableSpec},
     node::{Config, EngineConfig, PersistenceConfig, ReplicaConfig, ReplicaPeer, RunningNode},
     rpc::Network,
-    wire::{Message, Reply},
 };
 use std::{
     collections::BTreeMap,
@@ -16,6 +15,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+
+#[path="../../mako-runtime/tests/support/manager_process.rs"]
+mod manager_process;
 
 struct Directory(PathBuf);
 impl Directory {
@@ -231,6 +233,7 @@ fn config(
 ) -> Config {
     let directory = root.join(format!("node-{owner}"));
     let mut cfg = Config {
+        manager: None,
         engine: EngineConfig::RocksDb {
             directory: directory.join("data"),
             masstree,
@@ -449,7 +452,7 @@ fn migration_routes_points_and_scans_through_the_same_api() { migration_contract
 fn adopted_native_rows_migrate_through_the_same_transaction_api() { migration_contract(true); }
 fn migration_contract(adopt: bool) {
     use mako_sharding::{
-        types::{Status, TxnId},
+        types::TxnId,
         wire as control,
     };
     let root = Directory::new();
@@ -460,9 +463,12 @@ fn migration_contract(adopt: bool) {
         .collect();
     let mut remote = config(&root.0, 1, &peers, false, false);
     remote.migration = true;
+    let manager=manager_process::Manager::for_node(&remote);
+    remote.manager=Some(manager.connection.clone());
     let mut peer = Peer::spawn(&remote, &root.0, "node");
     let mut local = config(&root.0, 0, &peers, false, false);
     local.migration = true;
+    local.manager=Some(manager.connection.clone());
     if adopt {
         let EngineConfig::RocksDb { directory, .. } = &local.engine else { unreachable!() };
         std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
@@ -475,23 +481,7 @@ fn migration_contract(adopt: bool) {
     if !adopt { db.put(b"a", b"stays").unwrap(); db.put(b"z", b"moves").unwrap(); }
     assert_eq!(db.get(b"z").unwrap(),Some(b"moves".to_vec()));
     let network = Network::default();
-    let admin = |operation, payload| match network
-        .call(
-            &peers[&0],
-            Message::Migration {
-                owner: 0,
-                operation,
-                payload,
-            },
-            Duration::from_secs(10),
-        )
-        .unwrap()
-    {
-        Reply::Migration { status, payload } if status == Status::Ok as u32 => {
-            control::decode_outcome(&payload).unwrap()
-        }
-        reply => panic!("admin: {reply:?}"),
-    };
+    let admin=|operation,payload:Vec<u8>|control::decode_outcome(&manager.connection.call(&network,operation,&payload).unwrap()).unwrap();
     let nonce = TxnId {
         client: 901,
         sequence: 1,
@@ -723,4 +713,73 @@ fn native_custom_comparator_is_rejected_without_adopting() {
     assert!(!root.0.symlink_metadata().unwrap().file_type().is_symlink());
     let native = rocksdb::DB::open(&opts, &root.0).unwrap();
     assert_eq!(native.get(b"key").unwrap(), Some(b"value".to_vec()));
+}
+
+#[test]
+fn managed_api_adopts_native_rocksdb_and_survives_manager_restart() {
+    let root=Directory::new();native_fixture(&root.0);
+    let address=addresses(1).pop().unwrap();
+    let cfg=config(&root.0,0,&BTreeMap::from([(0,address.clone())]),false,false);
+    let mut manager=manager_process::Manager::for_node(&cfg);
+    let db=DB::open_shard(&options(false),&root.0,0,address,manager.connection.clone()).unwrap();
+    db.wait_ready(Duration::from_secs(20)).unwrap();
+    assert_eq!(db.get(b"a\0\xff").unwrap(),Some(b"original".to_vec()));
+    manager.crash();
+    db.put(b"managed",b"available without manager").unwrap();
+    manager.restart();
+    assert_eq!(db.get(b"managed").unwrap(),Some(b"available without manager".to_vec()));
+    drop(db);manager.stop();
+    let native=rocksdb::DB::open_cf_for_read_only(&rocksdb::Options::default(),&root.0,["default","other"],false).unwrap();
+    assert_eq!(native.get(b"managed").unwrap(),Some(b"available without manager".to_vec()));
+}
+
+#[test]
+fn embedded_shards_discover_new_members_and_hold_removal_until_transactions_finish() {
+    use mako_runtime::manager::registry::{Action,Change,core};
+    use mako_sharding::{types::TxnId,wire as control};
+    let root=Directory::new();
+    let addresses=addresses(2);
+    let cfg=config(&root.0,0,&BTreeMap::from([(0,addresses[0].clone())]),false,false);
+    let mut manager=manager_process::Manager::for_node(&cfg);
+    let change=|sequence,action| Change {client:992,sequence,
+        expected_version:manager.connection.registry().unwrap().version,action};
+    let source=DB::open_shard(&options(false),root.0.join("source"),0,addresses[0].clone(),manager.connection.clone()).unwrap();
+    source.wait_ready(Duration::from_secs(20)).unwrap();
+    source.put(b"key",b"seed").unwrap();
+    manager.connection.change(&change(1,Action::Add {id:1,endpoint:addresses[1].clone(),replicas:None})).unwrap();
+    let destination=DB::open_shard(&options(false),root.0.join("destination"),1,addresses[1].clone(),manager.connection.clone()).unwrap();
+    destination.wait_ready(Duration::from_secs(20)).unwrap();
+    assert!(destination.transaction().get(b"key").is_err(),"joining shard cannot coordinate");
+    manager.connection.change(&change(2,Action::Activate(1))).unwrap();
+    let retained=source.transaction();
+    assert_eq!(retained.get(b"key").unwrap(),Some(b"seed".to_vec()));
+    manager.connection.change(&change(3,Action::Drain(0))).unwrap();
+    assert!(source.transaction().get(b"key").is_err());
+    // A transaction on shard 1 can still use shard 0 as a participant. Gateway
+    // single-key forwarding instead asks the owner to coordinate and is closed.
+    assert_eq!(destination.get(b"key").unwrap(),Some(b"seed".to_vec()));
+    retained.rollback().unwrap();
+    drop(retained);
+    for (i,table) in ["default","other"].iter().enumerate() {
+        let nonce=TxnId {client:993,sequence:i as u64};
+        manager.call(control::ADMIN_BEGIN,&control::encode_begin(&control::Begin {
+            nonce,table_name:table.as_bytes().to_vec(),lo:Vec::new(),hi:None,source:0,destination:1,
+        }).unwrap());
+        let deadline=Instant::now()+Duration::from_secs(30);
+        loop {
+            let (_,outcome)=control::decode_outcome(&manager.call(control::ADMIN_POLL,&control::encode_nonce(nonce).unwrap())).unwrap();
+            if outcome==1 {break;}
+            assert_eq!(outcome,0);assert!(Instant::now()<deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let remove=change(4,Action::Remove(0));
+    manager.connection.change(&remove).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(30);
+    while !manager.connection.change(&remove).unwrap().complete {
+        assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVED);
+    assert_eq!(destination.get(b"key").unwrap(),Some(b"seed".to_vec()));
+    drop(source);drop(destination);manager.stop();
 }

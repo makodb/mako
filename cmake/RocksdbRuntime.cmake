@@ -24,7 +24,7 @@ else()
     set(_profile release)
     set(_profile_flags --release)
 endif()
-set(_programs mako_node mako_admin mako_client mako_bench mako_transactions mako_redis)
+set(_programs mako_node mako_manager mako_admin mako_client mako_bench mako_transactions mako_redis)
 add_custom_target(mako_runtime ALL
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_workload_boundary.py"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

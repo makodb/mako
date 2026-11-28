@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, time::Duration};
 #[path = "support/node_process.rs"]
 mod node_process;
 use node_process::Process;
+#[path="support/manager_process.rs"]mod manager_process;
 #[test]
 fn reopened_node_serves_checkpoint_suffix_and_accepts_new_transactions() {
     reopen_case(false, false, false);
@@ -41,6 +42,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
     let mut config = Config {
+        manager:None,
         engine: EngineConfig::RocksDb {
             directory: source.join("data"),
             masstree: false,
@@ -85,6 +87,12 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
             sync_writes: true,
         });
     }
+    let _manager=if migration {
+        config.listen=manager_process::listener().local_addr().unwrap().to_string();
+        config.peers.insert(0,config.listen.clone());
+        let manager=manager_process::Manager::for_node(&config);
+        config.manager=Some(manager.connection.clone());Some(manager)
+    } else {None};
     let timeout = Duration::from_secs(10);
     let mut child = Process::start(config.clone());
     let mut client = GatewayClient::connect(child.address.clone(), timeout).unwrap();

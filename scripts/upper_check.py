@@ -207,6 +207,7 @@ def main():
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
         core.controls(proof)
+        core.registry_controls(proof)
         # Reuse existing semantic mutants, with full positives already checked.
         tree=ast.parse((ROOT/'tla/mako/scripts/verify_controls.py').read_text())
         native=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='NATIVE_CONTROLS' for t in n.targets))

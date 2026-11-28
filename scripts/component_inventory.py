@@ -50,6 +50,8 @@ FILE_OWNERS = {path: 'native-masstree-rows' for path in (
     'crates/masstree/src/native_rows.rs', 'crates/masstree/tests/native_rows.rs',
 )}
 CONTRACTS = {
+    'src/cluster/manager.rs': ['Host'],
+    'src/cluster/host.rs': ['ManagerClient'],
     'src/cluster/range_lock.rs': ['RangeLocks', 'RangeGuard'],
     'crates/mako-rocksdb/src/backend.rs': ['Backend', 'Session'],
     'crates/sto-core/src/protocol/commit.rs': ['Effects'],

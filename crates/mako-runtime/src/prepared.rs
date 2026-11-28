@@ -391,6 +391,9 @@ impl ParticipantEngine for NativeEngine {
     }
     fn retain_uncertain(&mut self) {}
     fn execute(&mut self, request: &Request, begin: bool) -> Result<Value> {
+        if begin && request.action != Action::Abort && self.store()?.membership.get().is_some_and(|m|!m.origin(request.stream.node)) {
+            return Err(Error::new(ErrorCode::RouteChanged,"coordinator is not active in the registry"));
+        }
         let store = self.store()?;
         store.health()?;
         if begin {

@@ -148,6 +148,14 @@ foreach(_program mako_node mako_bench mako_transactions mako_redis)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)
 endforeach()
 
+add_custom_target(mako_manager ALL
+    COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${MAKO_NATIVE_CARGO_TARGET}"
+        "${MAKO_NATIVE_CARGO}" build --locked --manifest-path "${_cargo_manifest}" ${_native_profile_flags}
+        -p mako-runtime --features logging --bin mako_manager
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${MAKO_NATIVE_CARGO_TARGET}/${_native_output}/mako_manager" "${CMAKE_BINARY_DIR}/mako_manager"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)
+
 # External clients only use native SRPC and the checked wire protocol.
 foreach(_program mako_client mako_admin)
     add_custom_target(${_program} ALL
@@ -239,6 +247,6 @@ add_test(NAME native_storage_source_audit
 set_tests_properties(native_storage_source_audit rust_shard_integration PROPERTIES
     LABELS "native-rust" TIMEOUT 900)
 
-foreach(_program mako_node mako_bench mako_transactions mako_redis mako_client mako_admin)
+foreach(_program mako_node mako_manager mako_bench mako_transactions mako_redis mako_client mako_admin)
     install(PROGRAMS "${CMAKE_BINARY_DIR}/${_program}" DESTINATION bin)
 endforeach()

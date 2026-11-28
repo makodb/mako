@@ -83,6 +83,7 @@ fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
         for replica in 0..3usize {
             let index = owner * 3 + replica;
             let node = Config {
+                manager: None,
                 owner: owner as u32,
                 nodes: 2,
                 listen: addresses[index].clone(),

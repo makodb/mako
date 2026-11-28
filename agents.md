@@ -20,20 +20,20 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,028 | 34,936 |
-| Mako node runtime | Node services, RPC/storage/log effects, migration integration and recovery I/O | 10,999 | 18,792 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,031 | 34,939 |
+| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 12,788 | 21,811 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction support and wrapper | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,270 | 8,264 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,486 | 2,640 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,594 | 32,681 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,991 | 33,156 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 16,652 | 24,229 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree | Native concurrent ordered index and its own tests/tools | 24,931 | 33,935 |
 | Masstree integration and native support | Rust index wrapper, mtree ABI, allocator, RCU and thread registration | 12,888 | 13,981 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
-| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,914 | 4,225 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,000 | 70,318 |
-| **Total** | | 144,728 | 288,455 |
+| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,237 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,000 | 70,394 |
+| **Total** | | 146,953 | 292,122 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -236,3 +236,34 @@ Do not retain old Mako format readers or upgrade tools during this development
 phase. Ordinary RocksDB adoption and restarting with Masstree enabled or disabled
 remain supported. Keep rejection checks for unsupported or damaged directories;
 never silently recreate their data or log.
+
+## Manager process boundary
+
+Run cluster authority in `mako_manager`, with no user-row engine or Masstree.
+`src/cluster/manager.rs` owns the coordinator and control driver; it calls a
+metadata/authority/peer contract. `mako-runtime::manager` supplies discovery,
+SRPC and the common RocksDB local/Raft journal. These remain within the sharding
+and node-runtime components, respectively. Do not create a second transaction
+manager or give data shard zero implicit control authority.
+
+Data shards own migration participants, range guards and OCC+2PC. Manager
+failure must not discard prepared protection or turn a saved Commit into Abort.
+Keep the native manager build independent of the Masstree archive and retain
+separate process tests for manager outage, failover and recovery.
+
+
+## Logical shard registry
+
+Keep immutable catalog geometry separate from live logical membership. The
+manager persists registry changes and idempotent receipts in its existing
+local/Raft log. `mako-sharding::registry` owns lifecycle decisions; the runtime
+supplies admission, epochs, readiness and transaction completion evidence.
+IDs and endpoints are permanent identities. New data leaders must refresh
+membership before admission. A delayed notification cannot certify a new term.
+
+Drain closes new coordination but retains participants for owned ranges. Remove
+closes all new admission only after ranges leave, then waits for retained work.
+Never release prepared protection or discard coordinator history to retire a
+shard. Keep fixed Raft groups separate from logical shard membership. Include
+registry scenarios and negative proof controls in the engine-free upper gate;
+real process/storage qualification remains a separate suite.

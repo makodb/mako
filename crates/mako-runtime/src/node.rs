@@ -81,6 +81,8 @@ pub enum EngineConfig {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
+    pub manager: Option<crate::manager::Connection>,
+    #[serde(default)]
     pub engine: EngineConfig,
     pub owner: u32,
     pub nodes: u32,
@@ -120,7 +122,8 @@ impl Config {
         // Migration control rows are a versioned, reserved part of this
         // schema. A fixed-placement directory cannot silently acquire it.
         if self.migration {
-            identity.extend_from_slice(b"MAKO-MIGRATION-CONTROL-01");
+            identity.extend_from_slice(b"MAKO-MIGRATION-CONTROL-03");
+            identity.extend_from_slice(&crate::wire::encode(&self.manager.as_ref().map(|m|&m.cluster))?);
         }
         Ok(identity)
     }
@@ -138,6 +141,7 @@ impl Config {
         Ok(tables)
     }
     pub fn schema(&self) -> Result<Arc<Schema>> {
+        if self.migration && self.manager.is_none() {return Err(Error::new(ErrorCode::Invalid,"migration requires a separate manager"));}
         if let EngineConfig::RocksDb { directory, .. } = &self.engine {
             if directory.as_os_str().is_empty() {
                 return Err(Error::new(
@@ -174,7 +178,7 @@ impl Config {
         }
 
         if self.replica_groups.iter().any(|(owner, group)| {
-            *owner >= self.nodes
+            *owner >= if self.manager.is_some() {mako_sharding::registry::ID_LIMIT} else {self.nodes}
                 || group.endpoints.is_empty()
                 || group.endpoints.iter().any(String::is_empty)
         }) {
@@ -204,7 +208,7 @@ impl Config {
                 "load replicated rows through transactions after leader readiness",
             ));
         }
-        if self.owner >= self.nodes
+        if self.owner >= if self.manager.is_some() {mako_sharding::registry::ID_LIMIT} else {self.nodes}
             || self.workers == 0
             || self.gateway_workers == 0
             || self.gateway_workers > 64
@@ -226,13 +230,13 @@ impl Config {
                 "too many participant lanes",
             ));
         }
-        if self.peers.keys().any(|owner| *owner >= self.nodes) {
+        if self.peers.keys().any(|owner| *owner >= if self.manager.is_some() {mako_sharding::registry::ID_LIMIT} else {self.nodes}) {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "peer outside shard topology",
             ));
         }
-        if self.migration
+        if self.migration && self.manager.is_none()
             && (0..self.nodes).any(|owner| owner != self.owner && !self.peers.contains_key(&owner))
         {
             return Err(Error::new(
@@ -295,6 +299,7 @@ pub struct RunningNode {
 }
 impl RunningNode {
     pub fn start(mut config: Config) -> Result<Self> {
+        crate::manager::configure(&mut config)?;
         let schema = config.schema()?;
         #[cfg(not(feature = "logging"))]
         if config.replication.is_some() || config.persistence.is_some() {
@@ -404,7 +409,9 @@ impl RunningNode {
         {
             let mut loader = store.database.worker().map_err(engine)?;
             for spec in &config.tables {
-                let warehouses: Box<dyn Iterator<Item = u32>> = if spec.warehouse {
+                let warehouses: Box<dyn Iterator<Item = u32>> = if spec.warehouse && config.owner >= config.nodes {
+                    Box::new(std::iter::empty())
+                } else if spec.warehouse {
                     Box::new(
                         config.owner * config.warehouses_per_shard + 1
                             ..=(config.owner + 1) * config.warehouses_per_shard,
@@ -535,6 +542,7 @@ impl RunningNode {
             }
         }
         let network = Arc::new(Network::default());
+        if let Some(manager)=&config.manager {crate::membership::Membership::attach(&store,manager.clone(),config.workers,network.clone())?;}
         let server = RunningShard::start_with_gateway(
             store.clone(),
             network.clone(),
@@ -566,6 +574,7 @@ impl RunningNode {
                 node.network.clone(),
                 config.peers,
                 config.replica_groups,
+                config.manager.clone().ok_or_else(||Error::new(ErrorCode::Invalid,"migration requires a separate manager"))?,
             )?);
         }
         Ok(node)

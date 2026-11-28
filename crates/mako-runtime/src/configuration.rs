@@ -32,11 +32,12 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 
 pub fn select_nodes(node: Option<Config>, selected: Vec<Config>) -> Result<Vec<Config>> {
-    let nodes = match (node, selected.is_empty()) {
+    let mut nodes = match (node, selected.is_empty()) {
         (Some(node), true) => vec![node],
         (None, false) => selected,
         _ => return Err(invalid("configure one node or a nonempty nodes list")),
     };
+    for node in &mut nodes {crate::manager::configure(node)?;}
     let first = &nodes[0];
     let mut owners = BTreeSet::new();
     let mut listeners = BTreeSet::new();

@@ -1,0 +1,513 @@
+//! Manager metadata is replayed from the common RocksDB local/Raft journal.
+//! Metadata and registry commands share this state machine; there is no user-row engine.
+use super::*;
+use bincode::Options;
+use mako_sharding::{
+    durable_kv::{CommitResult, ReadResult, WriteOp},
+    runtime_durability::MetadataKv,
+    types::Status,
+};
+use parking_lot::Mutex;
+use raft_host::{Position, ProposalStatus, StateMachine};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{fs, io::Write, path::Path, sync::Arc};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Image {
+    identity: Vec<u8>,
+    position: Position,
+    revision: u64,
+    last_write: Position,
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    registry: registry::Registry,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Batch {
+    revision: u64,
+    rows: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+}
+#[derive(Serialize, Deserialize)]
+enum Command {
+    Metadata(Batch),
+    Registry {
+        expected: u64,
+        registry: registry::Registry,
+    },
+}
+struct Machine {
+    state: Mutex<Image>,
+    identity: Vec<u8>,
+}
+impl Machine {
+    fn checkpoint_image(
+        &self,
+        path: &Path,
+        position: Position,
+    ) -> std::result::Result<Image, String> {
+        let bytes = fs::read(path.join("manager.bin")).map_err(|e| e.to_string())?;
+        if bytes.len() < 32 {
+            return Err("short manager checkpoint".into());
+        }
+        let (digest, body) = bytes.split_at(32);
+        if Sha256::digest(body).as_slice() != digest {
+            return Err("manager checkpoint checksum".into());
+        }
+        // A checkpoint contains the accumulated catalog and receipt history;
+        // its size is independent of the per-RPC/per-command size limit.
+        let image: Image = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .with_limit(body.len() as u64)
+            .reject_trailing_bytes()
+            .deserialize(body)
+            .map_err(|e| e.to_string())?;
+        if image.identity != self.identity || image.position != position {
+            return Err("manager checkpoint identity/position mismatch".into());
+        }
+        Ok(image)
+    }
+}
+impl StateMachine for Machine {
+    fn applied_position(&self) -> std::result::Result<Position, String> {
+        Ok(self.state.lock().position)
+    }
+    fn apply(&self, position: Position, command: Option<&[u8]>) -> std::result::Result<(), String> {
+        let mut state = self.state.lock();
+        if position.index != state.position.index + 1 {
+            return Err("manager log position gap".into());
+        }
+        if let Some(bytes) = command {
+            let command: Command = crate::wire::decode(bytes).map_err(|e| format!("{e:?}"))?;
+            let batch = match command {
+                Command::Metadata(batch) => batch,
+                Command::Registry { expected, registry } => {
+                    if state.registry.version == expected
+                        && registry.version
+                            == expected.checked_add(1).ok_or("registry exhausted")?
+                    {
+                        state.registry = registry;
+                    }
+                    state.position = position;
+                    return Ok(());
+                }
+            };
+            // An old writer can lose its reply and be replaced. Its late entry
+            // must not overwrite a newer actor's metadata revision.
+            if batch.revision == state.revision {
+                let next = state
+                    .revision
+                    .checked_add(1)
+                    .ok_or("manager revision exhausted")?;
+                for (key, value) in batch.rows {
+                    match value {
+                        Some(v) => {
+                            state.rows.insert(key, v);
+                        }
+                        None => {
+                            state.rows.remove(&key);
+                        }
+                    }
+                }
+                state.revision = next;
+                state.last_write = position;
+            }
+        }
+        state.position = position;
+        Ok(())
+    }
+    fn create_checkpoint(
+        &self,
+        path: &Path,
+        position: Position,
+    ) -> std::result::Result<(), String> {
+        let state = self.state.lock();
+        if state.position != position {
+            return Err("manager checkpoint cut mismatch".into());
+        }
+        let body = bincode::serialize(&*state).map_err(|e| e.to_string())?;
+        fs::create_dir_all(path).map_err(|e| e.to_string())?;
+        let mut file = fs::File::create(path.join("manager.bin")).map_err(|e| e.to_string())?;
+        file.write_all(&Sha256::digest(&body))
+            .and_then(|()| file.write_all(&body))
+            .and_then(|()| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        fs::File::open(path)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())
+    }
+    fn validate_checkpoint(
+        &self,
+        path: &Path,
+        position: Position,
+    ) -> std::result::Result<(), String> {
+        self.checkpoint_image(path, position).map(|_| ())
+    }
+    fn publish_checkpoint(
+        &self,
+        path: &Path,
+        position: Position,
+    ) -> std::result::Result<(), String> {
+        *self.state.lock() = self.checkpoint_image(path, position)?;
+        Ok(())
+    }
+}
+enum Host {
+    Local(raft_host::LocalHost),
+    Raft(raft_host::Host),
+}
+pub(super) struct Log {
+    host: Host,
+    machine: Arc<Machine>,
+}
+impl Log {
+    pub fn start(config: &Config) -> Result<Arc<Self>> {
+        let identity =
+            crate::wire::encode(&(b"MAKO-MANAGER-2", &config.cluster, &config.manifest))?;
+        let initial_state: [u8; 32] = Sha256::digest(&identity).into();
+        let machine = Arc::new(Machine {
+            state: Mutex::new(Image {
+                identity: identity.clone(),
+                position: Position::default(),
+                revision: 0,
+                last_write: Position::default(),
+                rows: BTreeMap::new(),
+                registry: registry::Registry::bootstrap(&config.manifest)?,
+            }),
+            identity,
+        });
+        let host = if let Some(replica) = &config.replication {
+            Host::Raft(
+                raft_host::Host::start(
+                    raft_host::Config {
+                        group: replica.group,
+                        initial_state,
+                        node: replica.id,
+                        peers: replica
+                            .peers
+                            .iter()
+                            .map(|p| raft_host::Peer {
+                                id: p.id,
+                                address: p.address.clone(),
+                            })
+                            .collect(),
+                        listen: replica.listen.clone(),
+                        directory: config.directory.join("log"),
+                        create: config.create,
+                        ..Default::default()
+                    },
+                    machine.clone(),
+                )
+                .map_err(host_error)?,
+            )
+        } else {
+            Host::Local(
+                raft_host::LocalHost::start(
+                    raft_host::LocalConfig {
+                        group: 0x4d414e41474552,
+                        initial_state,
+                        directory: config.directory.join("log"),
+                        create: config.create,
+                        sync_writes: true,
+                    },
+                    machine.clone(),
+                )
+                .map_err(host_error)?,
+            )
+        };
+        Ok(Arc::new(Self { host, machine }))
+    }
+    pub fn registry(&self) -> Result<registry::Registry> {
+        self.authority().map_err(crate::storage::shard_error)?;
+        Ok(self.machine.state.lock().registry.clone())
+    }
+    pub fn save_registry(&self, expected: u64, registry: registry::Registry) -> Result<()> {
+        let term = self.authority().map_err(crate::storage::shard_error)?;
+        let bytes = crate::wire::encode(&Command::Registry {
+            expected,
+            registry: registry.clone(),
+        })?;
+        let proposal = match &self.host {
+            Host::Local(h) => h.propose(term, bytes),
+            Host::Raft(h) => h.propose(term, bytes),
+        }
+        .map_err(|e| Error::new(ErrorCode::Unknown, format!("registry proposal: {e:?}")))?;
+        if proposal.wait(Duration::from_secs(10)) != ProposalStatus::Applied
+            || self.machine.state.lock().registry != registry
+        {
+            return Err(Error::new(
+                ErrorCode::Unknown,
+                "registry update must be reconciled",
+            ));
+        }
+        Ok(())
+    }
+    pub fn authority(&self) -> std::result::Result<u64, Status> {
+        let status = match &self.host {
+            Host::Local(h) => h.status(),
+            Host::Raft(h) => h.status(),
+        };
+        if !status.is_leader || status.failure.is_some() {
+            return Err(Status::Retry);
+        }
+        if let Host::Raft(host) = &self.host {
+            host.read_barrier(status.term, Duration::from_secs(3))
+                .map_err(|_| Status::Retry)?;
+        }
+        Ok(status.term)
+    }
+    pub fn metadata(
+        self: &Arc<Self>,
+        term: u64,
+    ) -> std::result::Result<Box<dyn MetadataKv>, Status> {
+        if self.authority()? != term {
+            return Err(Status::Retry);
+        }
+        let revision = self.machine.state.lock().revision;
+        Ok(Box::new(Kv {
+            log: self.clone(),
+            term,
+            revision,
+            failed: false,
+        }))
+    }
+    #[cfg(feature = "test-hooks")]
+    pub fn isolate(&self, active: bool) {
+        if let Host::Raft(host) = &self.host {
+            host.set_isolated(active);
+        }
+    }
+    pub fn checkpoint(&self) -> Result<()> {
+        match &self.host {
+            Host::Local(h) => h.checkpoint(),
+            Host::Raft(h) => h.checkpoint(),
+        }
+        .map(|_| ())
+        .map_err(host_error)
+    }
+    pub fn shutdown(&self) {
+        match &self.host {
+            Host::Local(h) => h.shutdown(),
+            Host::Raft(h) => h.shutdown(),
+        }
+    }
+}
+fn host_error(e: raft_host::HostError) -> Error {
+    Error::new(ErrorCode::Transport, format!("manager log: {e}"))
+}
+struct Kv {
+    log: Arc<Log>,
+    term: u64,
+    revision: u64,
+    failed: bool,
+}
+impl MetadataKv for Kv {
+    fn read(&mut self, key: &[u8]) -> ReadResult {
+        if self.failed || self.log.authority() != Ok(self.term) {
+            return ReadResult::Io;
+        }
+        let state = self.log.machine.state.lock();
+        if state.revision != self.revision {
+            return ReadResult::Io;
+        }
+        state
+            .rows
+            .get(key)
+            .map_or(ReadResult::Absent, |v| ReadResult::Found(v.clone()))
+    }
+    fn submit(&mut self, ops: Vec<WriteOp>) -> CommitResult {
+        if self.failed || self.log.authority() != Ok(self.term) {
+            return CommitResult::NotCommitted;
+        }
+        let batch = Batch {
+            revision: self.revision,
+            rows: ops.into_iter().map(|o| (o.key, o.value)).collect(),
+        };
+        let Ok(bytes) = crate::wire::encode(&Command::Metadata(batch.clone())) else {
+            return CommitResult::NotCommitted;
+        };
+        let proposal = match &self.log.host {
+            Host::Local(h) => h.propose(self.term, bytes),
+            Host::Raft(h) => h.propose(self.term, bytes),
+        };
+        let result = match proposal {
+            Ok(p) if p.wait(Duration::from_secs(10)) == ProposalStatus::Applied => {
+                let state = self.log.machine.state.lock();
+                if state.revision == self.revision + 1
+                    && state.last_write == p.position
+                    && batch
+                        .rows
+                        .iter()
+                        .all(|(k, v)| state.rows.get(k) == v.as_ref())
+                {
+                    self.revision = state.revision;
+                    CommitResult::Committed
+                } else {
+                    CommitResult::Unknown
+                }
+            }
+            Err(
+                raft_host::AdmissionError::NotLeader { .. } | raft_host::AdmissionError::TooLarge,
+            ) => CommitResult::NotCommitted,
+            _ => CommitResult::Unknown,
+        };
+        if !matches!(result, CommitResult::Committed) {
+            self.failed = true;
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config(path: &Path) -> Config {
+        Config {
+            cluster: "metadata-test".into(),
+            listen: "127.0.0.1:0".into(),
+            directory: path.to_path_buf(),
+            create: true,
+            manifest: Manifest {
+                workers: 1,
+                nodes: 1,
+                tables: Vec::new(),
+                warehouses_per_shard: 0,
+                peers: BTreeMap::from([(0, "127.0.0.1:41001".into())]),
+                replica_groups: BTreeMap::new(),
+                durable_shards: true,
+            },
+            replication: None,
+        }
+    }
+    #[test]
+    fn replaced_metadata_writer_cannot_overwrite_a_newer_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::start(&config(root.path())).unwrap();
+        let mut old = log.metadata(1).unwrap();
+        let mut new = log.metadata(1).unwrap();
+        assert!(matches!(
+            new.submit(vec![WriteOp {
+                key: b"head".to_vec(),
+                value: Some(b"saved decision".to_vec())
+            }]),
+            CommitResult::Committed
+        ));
+        assert!(matches!(old.read(b"head"), ReadResult::Io));
+        assert!(matches!(
+            old.submit(vec![WriteOp {
+                key: b"head".to_vec(),
+                value: Some(b"stale decision".to_vec())
+            }]),
+            CommitResult::Unknown
+        ));
+        assert!(matches!(old.submit(Vec::new()), CommitResult::NotCommitted));
+        let mut recovered = log.metadata(1).unwrap();
+        assert!(matches!(recovered.read(b"head"),ReadResult::Found(v) if v==b"saved decision"));
+        log.shutdown();
+    }
+    #[test]
+    fn registry_cas_is_durable_and_does_not_invalidate_metadata_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cfg = config(root.path());
+        let log = Log::start(&cfg).unwrap();
+        let mut kv = log.metadata(1).unwrap();
+        let mut registry = log.registry().unwrap();
+        registry.version = 1;
+        registry.shards.get_mut(&0).unwrap().phase = registry::core::DRAINING;
+        log.save_registry(0, registry.clone()).unwrap();
+        assert!(matches!(
+            kv.submit(vec![WriteOp {
+                key: b"route".to_vec(),
+                value: Some(b"same writer".to_vec())
+            }]),
+            CommitResult::Committed
+        ));
+        let mut stale = registry.clone();
+        stale.shards.get_mut(&0).unwrap().phase = registry::core::ACTIVE;
+        assert!(log.save_registry(0, stale).is_err());
+        assert_eq!(log.registry().unwrap(), registry);
+        log.checkpoint().unwrap();
+        drop(kv);
+        log.shutdown();
+        drop(log);
+        cfg.create = false;
+        let recovered = Log::start(&cfg).unwrap();
+        assert_eq!(recovered.registry().unwrap(), registry);
+        assert!(
+            matches!(recovered.metadata(1).unwrap().read(b"route"),ReadResult::Found(value) if value==b"same writer")
+        );
+        recovered.shutdown();
+    }
+    #[test]
+    fn manager_checkpoint_can_exceed_one_rpc_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cfg = config(root.path());
+        let log = Log::start(&cfg).unwrap();
+        let value = vec![7; 1024 * 1024];
+        let mut kv = log.metadata(1).unwrap();
+        for key in 0..5u8 {
+            assert!(matches!(
+                kv.submit(vec![WriteOp {
+                    key: vec![key],
+                    value: Some(value.clone()),
+                }]),
+                CommitResult::Committed
+            ));
+        }
+        assert!(
+            bincode::serialize(&*log.machine.state.lock())
+                .unwrap()
+                .len()
+                > crate::wire::MAX_BYTES
+        );
+        log.checkpoint().unwrap();
+        drop(kv);
+        log.shutdown();
+        drop(log);
+        cfg.create = false;
+        let restored = Log::start(&cfg).unwrap();
+        let mut kv = restored.metadata(1).unwrap();
+        for key in 0..5u8 {
+            assert!(matches!(kv.read(&[key]), ReadResult::Found(v) if v == value));
+        }
+        drop(kv);
+        restored.shutdown();
+    }
+    #[test]
+    fn manager_checkpoint_rejects_wrong_identity_and_corruption() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cfg = config(&root.path().join("node"));
+        let log = Log::start(&cfg).unwrap();
+        let mut kv = log.metadata(1).unwrap();
+        assert!(matches!(
+            kv.submit(vec![WriteOp {
+                key: b"head".to_vec(),
+                value: Some(b"saved".to_vec())
+            }]),
+            CommitResult::Committed
+        ));
+        let image = root.path().join("image");
+        let position = log.machine.applied_position().unwrap();
+        log.machine.create_checkpoint(&image, position).unwrap();
+        log.machine.validate_checkpoint(&image, position).unwrap();
+        let foreign = Machine {
+            state: Mutex::new(log.machine.state.lock().clone()),
+            identity: b"foreign".to_vec(),
+        };
+        assert!(foreign.validate_checkpoint(&image, position).is_err());
+        fs::write(image.join("manager.bin"), b"damaged").unwrap();
+        assert!(log.machine.validate_checkpoint(&image, position).is_err());
+        log.checkpoint().unwrap();
+        drop(kv);
+        log.shutdown();
+        drop(log);
+        cfg.create = false;
+        let restored = Log::start(&cfg).unwrap();
+        let mut kv = restored.metadata(1).unwrap();
+        assert!(matches!(kv.read(b"head"),ReadResult::Found(v) if v==b"saved"));
+        drop(kv);
+        restored.shutdown();
+        drop(restored);
+        cfg.cluster = "foreign-cluster".into();
+        assert!(Log::start(&cfg).is_err());
+    }
+}

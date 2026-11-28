@@ -3,6 +3,7 @@
 //! The protocol feature exports the pure executable actors and contracts.
 //! Without either feature, only immutable routing/catalog and byte codecs are exported.
 pub mod types;
+pub mod registry;
 #[cfg(verus_keep_ghost)]
 #[path = "../../crates/shard-host-core/src/lib.rs"]
 pub mod rust_storage_core;
@@ -68,6 +69,8 @@ pub mod range_lock;
 pub mod wire;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod runtime;
+#[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
+pub mod manager;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod ffi;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]

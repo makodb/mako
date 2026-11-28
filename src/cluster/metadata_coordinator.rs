@@ -101,11 +101,11 @@ impl CoordinatorState {
 
     /// Application-log-backed control state. This namespace is exclusively
     /// owned under the captured authority token, including recovery activation.
-    pub(crate) fn from_application(
+    pub(crate) fn from_metadata(
         nodes: Vec<u32>, tables: Vec<RouteTable>, identity: &[u8],
-        host: &crate::runtime_durability::Recovery, authority: u64,
+        metadata: Box<dyn crate::runtime_durability::MetadataKv>,
     ) -> Result<Self, Status> {
-        let mut kv = crate::runtime_durability::Kv::new(host.metadata(true, authority)?);
+        let mut kv = crate::runtime_durability::Kv::new(metadata);
         let initialize = match kv.read(&crate::durable_kv::journal_key(NAMESPACE, false, 0)) {
             ReadResult::Absent => true,
             ReadResult::Found(_) => false,

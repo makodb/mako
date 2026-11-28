@@ -104,6 +104,7 @@ impl Schema {
             total,
         }))
     }
+    pub fn table_specs(&self) -> Vec<TableSpec> {self.tables.values().map(|(spec,_)|spec.clone()).collect()}
     pub fn install(&self) -> Result<()> {
         for (table, _) in self.tables.values() {
             checked(runtime().catalog_register(
@@ -223,7 +224,7 @@ impl Schema {
             },
             |route| route.owner,
         );
-        if owner >= self.nodes {
+        if owner >= mako_sharding::registry::ID_LIMIT {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "target is outside shard topology",
@@ -374,8 +375,9 @@ impl RunningMigration {
         schema: Arc<Schema>,
         network: Arc<Network>,
         endpoints: BTreeMap<u32, String>,
+        manager: crate::manager::Connection,
     ) -> Result<Self> {
-        Self::start_with_replicas(store, schema, network, endpoints, BTreeMap::new())
+        Self::start_with_replicas(store, schema, network, endpoints, BTreeMap::new(), manager)
     }
     pub fn start_with_replicas(
         store: Arc<Store>,
@@ -383,13 +385,16 @@ impl RunningMigration {
         network: Arc<Network>,
         endpoints: BTreeMap<u32, String>,
         replicas: BTreeMap<u32, crate::wire::ReplicaSet>,
+        manager: crate::manager::Connection,
     ) -> Result<Self> {
-        if !store.migration || store.owner >= schema.nodes {
+        if !store.migration || store.owner >= mako_sharding::registry::ID_LIMIT {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "migration host requires routed store",
             ));
         }
+        let workers=manager.discover()?.workers;
+        crate::membership::Membership::attach(&store,manager.clone(),workers,network.clone())?;
         let factory = Factory::new(store.clone())?;
         let state = Arc::new(State {
             store,
@@ -438,7 +443,8 @@ impl RunningMigration {
             )
         }
         .map_err(shard_error)?;
-        let host = host.with_range_locks(crate::migration_ranges::provider(&state.store));
+        let host = host.with_range_locks(crate::migration_ranges::provider(&state.store))
+            .with_manager(Arc::new(crate::manager::Client {connection:manager,network:state.network.clone(),store:Arc::downgrade(&state.store)}));
         let host = if state.store.log.persistent() {
             if !state.store.log.durable() {
                 return Err(Error::new(
@@ -723,13 +729,15 @@ unsafe extern "C" fn peer(
     boundary(|| {
         let state = unsafe { state(context) }?;
         let payload = unsafe { payload.slice() }.map_err(shard_error)?.to_vec();
-        let endpoint = if let Some(replicas) = state.replicas.get(&owner) {
+        let registry=state.store.membership.get().map(|m|m.snapshot());
+        let replicas=registry.as_ref().map_or_else(||state.replicas.clone(),|r|r.replicas());
+        let endpoints=registry.as_ref().map_or_else(||state.endpoints.clone(),|r|r.endpoints());
+        let endpoint = if let Some(replicas) = replicas.get(&owner) {
             state
                 .network
                 .find_leader(owner, replicas, Duration::from_secs(3))?
         } else {
-            state
-                .endpoints
+            endpoints
                 .get(&owner)
                 .cloned()
                 .ok_or_else(|| Error::new(ErrorCode::Invalid, "missing migration peer"))?

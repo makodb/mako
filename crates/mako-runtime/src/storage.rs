@@ -81,6 +81,7 @@ pub struct Store {
     pub database: sto::Database,
     pub owner: u32,
     pub migration: bool,
+    pub(crate) membership: OnceLock<Arc<crate::membership::Membership>>,
     pub epochs: Arc<EpochDomain>,
     pub(crate) ranges: Arc<mako_storage_api::range_lock::RangeLocks>,
     pub term: AtomicU32,
@@ -115,6 +116,7 @@ impl Store {
             database,
             owner,
             migration,
+            membership:OnceLock::new(),
             ranges: mako_storage_api::range_lock::RangeLocks::new(epochs.clone()),
             epochs,
             term: AtomicU32::new(0),
@@ -194,18 +196,21 @@ impl Store {
             .collect()
     }
     pub fn protect(&self) -> Result<Protection> {
-        self.protect_inner(false)
+        self.protect_inner(false,false)
     }
+    pub(crate) fn protect_coordinator(&self)->Result<Protection> {self.protect_inner(false,true)}
     // Recovered intents have already passed routing admission. They may only
     // resolve their saved decision, never execute new reads/writes under this
     // protection. Pin them before publishing migration admission or a drain cut.
     pub(crate) fn protect_recovered(&self) -> Result<Protection> {
-        self.protect_inner(true)
+        self.protect_inner(true,false)
     }
-    fn protect_inner(&self, recovered: bool) -> Result<Protection> {
+    fn protect_inner(&self, recovered: bool, coordinator:bool) -> Result<Protection> {
         self.health()?;
         let permit = self.log.admit()?;
-        let pin = self.epochs.enter();
+        let pin = if !recovered {
+            if let Some(membership)=self.membership.get() {membership.enter(self,coordinator)?} else {self.epochs.enter()}
+        } else {self.epochs.enter()};
         let snapshot = if self.migration && !recovered {
             Some(
                 runtime()

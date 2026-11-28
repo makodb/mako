@@ -33,6 +33,12 @@ with local or replicated logging. The separate RocksDB/Raft service is retired.
 All persistent adapters use the maintained `rocksdb` crate and its pinned native
 RocksDB build. See [dependency ownership](docs/mako-book.md#rocksdb-dependency-ownership).
 
+Managed deployments start `mako_manager` separately. Applications can embed data
+shards with `DB::open_shard`; shard zero has no special manager role.
+See [manager deployment](docs/mako-book.md#standalone-cluster-manager) and
+[dynamic shard membership](docs/mako-book.md#dynamic-shard-registry) for adding,
+draining and removing logical shards without restarting existing applications.
+
 For everyday upper-layer protocol work, run `./docker_build.sh ci upper`.
 It verifies distributed transaction, sharding and migration decisions against
 small backend contracts without building the physical engines, RPC or Raft.
@@ -58,6 +64,7 @@ configuration, duration and CPU-throttling options. The familiar
 
 | Program | Purpose |
 | --- | --- |
+| `mako_manager` | Separate cluster catalog, routing and migration authority; local/Raft persistence |
 | `mako_node` | Native shard server, optionally colocating shards |
 | `mako_bench` | TPC-C and micro workloads and resumable loaders |
 | `mako_transactions` | Distributed transaction example and invariant checks |
