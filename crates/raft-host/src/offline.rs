@@ -5,7 +5,7 @@
 use crate::{durable::Disk, local, snapshot, Config, LocalConfig, Position, StateMachine};
 use raft_store::{
     journal::{decode_command, RocksLog},
-    RealFs, Record, SnapRef,
+    Codec, RealFs, Record, SnapRef,
 };
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,6 @@ impl Mode {
                 }
                 config.peers.sort_by_key(|peer| peer.id);
                 if config.peers.is_empty()
-                    || !config.peers.iter().any(|peer| peer.id == config.node)
                     || config.node == u16::MAX
                     || config.peers.iter().any(|peer| peer.id == u16::MAX)
                     || config.peers.windows(2).any(|w| w[0].id == w[1].id)
@@ -60,17 +59,45 @@ impl Mode {
 pub struct Log {
     mode: Mode,
     disk: RocksLog,
+    membership: Option<crate::Membership>,
 }
 impl Log {
-    pub fn open(mode: Mode) -> Result<Self, String> {
-        let disk = mode.open(None)?;
+    pub fn open(mut mode: Mode) -> Result<Self, String> {
+        let (disk, membership) = if let Mode::Replicated(config) = &mut mode {
+            config.create = false;
+            let disk = Disk::open(config)?;
+            config.peers = disk.bootstrap.voters.clone();
+            let mut membership = disk.bootstrap.clone();
+            if let Some(name) = &disk.state.image {
+                let bytes = raft_store::images::read(&*disk.fs, &disk.path.join("images"), name)
+                    .map_err(|e| e.to_string())?;
+                let reference = crate::wire::decode(&bytes)?;
+                membership =
+                    snapshot::Image::load(&disk.path, reference)?.membership(&membership)?;
+            }
+            for index in disk.state.snap_index + 1..=disk.state.hard.commit {
+                let (term, command) =
+                    &disk.state.entries[(index - disk.state.snap_index - 1) as usize];
+                if let crate::wire::Command::Membership(next) = command {
+                    membership.successor(next, Position { index, term: *term })?;
+                    membership = next.clone();
+                }
+            }
+            (disk.into_log(), Some(membership))
+        } else {
+            (mode.open(None)?, None)
+        };
         if matches!(mode, Mode::Local(_))
             && (disk.journal.state.hard.term != 1
                 || disk.journal.state.hard.commit != disk.journal.state.last())
         {
             return Err("invalid single-disk log authority".into());
         }
-        Ok(Self { mode, disk })
+        Ok(Self {
+            mode,
+            disk,
+            membership,
+        })
     }
     pub fn committed(&self) -> Position {
         let index = self.disk.journal.state.hard.commit;
@@ -131,7 +158,12 @@ impl Log {
         for index in applied.index + 1..=state.hard.commit {
             let (term, bytes) = &state.entries[(index - state.snap_index - 1) as usize];
             let position = Position { index, term: *term };
-            machine.apply(position, decode_command(bytes)?)?;
+            if self.membership.is_some() {
+                let command = crate::wire::CommandCodec.decode(bytes)?;
+                machine.apply(position, command.data())?;
+            } else {
+                machine.apply(position, decode_command(bytes)?)?;
+            }
             if machine.applied_position()? != position {
                 return Err("offline replay did not advance exactly".into());
             }
@@ -155,7 +187,14 @@ impl Log {
         }
         let mut target = self.mode.open(Some(destination))?;
         self.disk.journal.copy_to(&mut target.journal)?;
-        let image = snapshot::create(destination, self.mode.group(), position, machine, true)?;
+        let image = snapshot::create(
+            destination,
+            self.mode.group(),
+            position,
+            machine,
+            true,
+            self.membership.as_ref(),
+        )?;
         machine.validate_checkpoint(&image.directory, position)?;
         let name = raft_store::images::write(
             &RealFs::with_sync_writes(true),

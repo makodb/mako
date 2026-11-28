@@ -19,8 +19,9 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/mako-runtime/src/replication.rs': ['host.change_membership_at(', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
     'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
-    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status('],
+    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete('],
     'src/cluster/manager.rs': ['CoordinatorState::from_metadata(', 'self.metadata_gate()?', 'Operation::Receive', 'Request::Finish', 'wire::PUBLISH', 'self.host.can_migrate('],
     'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision', 'host.read_barrier(', 'ProposalStatus::Applied', 'file.sync_all()'],
     'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED'],
@@ -201,6 +202,8 @@ def controls(run_proof):
 
 
 REGISTRY_CONTROLS = [
+    ('replica intent completes without matching membership', '{ actual > expected && desired }', '{ actual > expected }', 'replica_complete'),
+    ('replica intent ignores stale configuration', '{ (phase == ACTIVE || phase == DRAINING) && !pending && expected == actual }', '{ (phase == ACTIVE || phase == DRAINING) && !pending }', 'can_reconfigure'),
     ('registry retires with outstanding participants', '&& participants_complete && coordinators_complete }', '&& coordinators_complete }', 'retire'),
     ('registry admits new coordinators while draining', '{ phase == ACTIVE }\npub fn can_participate', '{ phase == ACTIVE || phase == DRAINING }\npub fn can_participate', 'can_coordinate'),
     ('registry removes owned ranges', '{ phase == DRAINING && !owns_ranges && !migration_active }', '{ phase == DRAINING && !migration_active }', 'seal'),

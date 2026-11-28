@@ -20,20 +20,20 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,031 | 34,939 |
-| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 12,788 | 21,811 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
+| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 13,283 | 22,775 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction support and wrapper | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,270 | 8,264 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,991 | 33,156 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 16,652 | 24,229 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,997 | 33,178 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree | Native concurrent ordered index and its own tests/tools | 24,931 | 33,935 |
 | Masstree integration and native support | Rust index wrapper, mtree ABI, allocator, RCU and thread registration | 12,888 | 13,981 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
-| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,237 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,000 | 70,394 |
-| **Total** | | 146,953 | 292,122 |
+| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,399 |
+| **Total** | | 148,382 | 294,611 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -264,6 +264,21 @@ membership before admission. A delayed notification cannot certify a new term.
 Drain closes new coordination but retains participants for owned ranges. Remove
 closes all new admission only after ranges leave, then waits for retained work.
 Never release prepared protection or discard coordinator history to retire a
-shard. Keep fixed Raft groups separate from logical shard membership. Include
+shard. Keep Raft replica membership separate from logical shard membership. Include
 registry scenarios and negative proof controls in the engine-free upper gate;
 real process/storage qualification remains a separate suite.
+
+## Live replica membership
+
+Manager registry intents serialize replica changes per logical shard. Keep the
+permanent group and endpoint directory distinct from the current Raft voter set.
+Add learners before promotion; require old-quorum commitment and current-term
+catch-up. Never infer completion from admission or a timeout. Saved transaction
+descriptors stay immutable; recovery may discover replacement replicas of the
+same owner. Bootstrap membership belongs in atomic RocksDB log authority, and
+checkpoints/offline conversion must retain the committed configuration.
+
+Newer-configuration peer admission is an explicit Raft core interface. Keep the
+original fixed-membership checked API and proof contracts. Do not claim that
+fixed-membership refinement proves dynamic consensus. Qualify late joins after
+all bootstrap voters leave, both through replay and through a snapshot.

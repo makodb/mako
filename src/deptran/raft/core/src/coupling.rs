@@ -2997,8 +2997,9 @@ impl<C> RaftCore<C> {
             Event::Compact { .. } => self.gated_,
             // [fix, F27, fix, F28] the install and its reply, inside the gate
             // [Part B] the Snapshot is one a Mako leader sent
-            Event::RecvInstallSnapshot { last_included_index, last_included_term, prefix, .. } =>
-                self.gated_ && snap_prefix_ok(prefix@, last_included_index as int, last_included_term as int),
+            Event::RecvInstallSnapshot { membership_override, leader_site_id, last_included_index, last_included_term, prefix, .. } =>
+                self.gated_ && (match membership_override { Some(member) => member == self.config_members_@.contains(leader_site_id), None => true })
+                    && snap_prefix_ok(prefix@, last_included_index as int, last_included_term as int),
             Event::InstallSnapshot { index, term, prefix, .. } =>
                 self.gated_ && snap_prefix_ok(prefix@, index as int, term as int),
             // [Part B] the follower answered at the sender's term or above

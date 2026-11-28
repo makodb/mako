@@ -651,7 +651,7 @@ impl RunningShard {
                             crate::migration::dispatch(owner, operation, payload, respond);
                         }
                     }
-                    message @ Message::ShardRegistry {..} => {
+                    message @ (Message::ShardRegistry {..} | Message::ShardReplication {..}) => {
                         if let Err(error)=membership_send.try_send((message,respond)) {
                             let (_,respond)=match error {mpsc::TrySendError::Full(x)|mpsc::TrySendError::Disconnected(x)=>x};
                             respond(Reply::Error(Error::new(ErrorCode::Busy,"membership queue full")));

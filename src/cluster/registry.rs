@@ -42,4 +42,10 @@ pub fn can_migrate(source: u8, destination: u8) -> (ok: bool)
 pub fn accept_version(old: u64, new: u64, same: bool) -> (ok: bool)
     ensures ok == (new >= old && (new == old ==> same)),
 { new > old || (new == old && same) }
+pub fn can_reconfigure(phase: u8, pending: bool, expected: u64, actual: u64) -> (ok: bool)
+    ensures ok == ((phase == ACTIVE || phase == DRAINING) && !pending && expected == actual),
+{ (phase == ACTIVE || phase == DRAINING) && !pending && expected == actual }
+pub fn replica_complete(expected: u64, actual: u64, desired: bool) -> (ok: bool)
+    ensures ok == (actual > expected && desired),
+{ actual > expected && desired }
 }

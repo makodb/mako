@@ -155,7 +155,17 @@ fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
         if let Ok((owner, _, line)) = events.recv_timeout(Duration::from_millis(100)) {
             if let Some(json) = line.strip_prefix("MAKO_BENCH_RESULT ") {
                 let stats: benchmark::Stats = serde_json::from_str(json).unwrap();
-                assert!(stats.committed[0] > 0, "{stats:?}");
+                assert!(
+                    stats.committed[0] > 0,
+                    "{stats:?}\n{}",
+                    (0..6)
+                        .map(|i| std::fs::read_to_string(
+                            directory.path().join(format!("stderr-{i}"))
+                        )
+                        .unwrap())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
                 assert_eq!(stats.committed[0] + stats.aborted[0], 40);
                 results.insert(owner, stats);
             }

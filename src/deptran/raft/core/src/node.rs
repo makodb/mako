@@ -897,6 +897,36 @@ impl<C: Clone> RaftCore<C> {
             r.2 ==> !final(self).is_leader_ && !final(self).election_in_progress_
                 && final(self).current_term_ == term && final(self).commit_index_ < last_included_index,
     {
+        let member = self.is_config_member(leader_site_id);
+        self.recv_install_snapshot_from_member(term, leader_site_id, last_included_index,
+            last_included_term, applied, stopped, failover, member, out)
+    }
+
+    // The host's reconfiguration protocol can authenticate a leader that this
+    // replica has not learned yet. The fixed-membership refinement applies
+    // exactly when that classification agrees with the fixed configuration.
+    #[allow(clippy::too_many_arguments)]
+    pub fn recv_install_snapshot_from_member(&mut self, term: u64, leader_site_id: u16,
+                                 last_included_index: u64, last_included_term: u64,
+                                 applied: u64, stopped: bool, failover: bool,
+                                 member: bool, out: &mut CoreOutput) -> (r: (u64, bool, bool))
+        requires old(self).inv(),
+        ensures
+            crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
+            crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
+            final(out).notes() == old(out).notes(),  // [M12] P2
+            final(self).inv(),
+            // [Part B] the contact and its outcome, coupled inside the gate
+            old(self).ginv() && old(self).gated_ && member == old(self).config_members_@.contains(leader_site_id) && crate::coupling::snap_prefix_ok(old(self).g_inbox_@.1,
+                last_included_index as int, last_included_term as int) ==> final(self).ginv(),
+            old(self).ginv() && old(self).gated_ && member == old(self).config_members_@.contains(leader_site_id) && crate::coupling::snap_prefix_ok(old(self).g_inbox_@.1,
+                last_included_index as int, last_included_term as int)
+                ==> crate::coupling::plain_ext(old(self).g_log_@, final(self).g_log_@),
+            // what InstallSnapshot finds: a follower at the sender's term, the
+            // index past commit
+            r.2 ==> !final(self).is_leader_ && !final(self).election_in_progress_
+                && final(self).current_term_ == term && final(self).commit_index_ < last_included_index,
+    {
         proof {  // [M12] P2: the log and boundary, kept
             crate::coupling::lemma_fold_same(self.raft_log_, self.raft_log_, (self.snapidx_, self.snapterm_));
         }
@@ -906,7 +936,7 @@ impl<C: Clone> RaftCore<C> {
             term: term as int, index: last_included_index as int,
             snap_term: last_included_term as int, prefix: pre.g_inbox_@.1,
         };
-        let ghost on = pre.ginv() && pre.gated_ && crate::coupling::snap_prefix_ok(pre.g_inbox_@.1,
+        let ghost on = pre.ginv() && pre.gated_ && member == pre.config_members_@.contains(leader_site_id) && crate::coupling::snap_prefix_ok(pre.g_inbox_@.1,
             last_included_index as int, last_included_term as int);  // [Part B]
         proof { crate::coupling::lemma_ext_refl(pre.g_log_@); }  // [Part B]
         // Edge case 1: a stale term is rejected.
@@ -949,7 +979,7 @@ impl<C: Clone> RaftCore<C> {
         }
         let sender_is_current_voter: bool = leader_site_id != RAFT_SERVER_INVALID_SITE_ID
             && leader_site_id != self.site_id_
-            && self.is_config_member(leader_site_id);
+            && member;
         let leader_has_higher_term: bool =
             raft_server_observed_higher_term(term, self.current_term_);
         let sender_is_self: bool = leader_site_id == self.site_id_;

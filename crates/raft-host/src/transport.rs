@@ -101,6 +101,17 @@ pub(crate) fn listen(
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Tag {
+    LearnerAppend {
+        peer: u16,
+        term: u64,
+        end: u64,
+    },
+    LearnerSnapshot {
+        peer: u16,
+        term: u64,
+        position: Position,
+    },
+    Retired,
     Vote {
         campaign: u64,
         peer: u16,
@@ -132,6 +143,7 @@ pub(crate) fn peer_thread(
     tx: mpsc::SyncSender<Message>,
     poll: Arc<PollThread>,
     isolation: crate::Isolation,
+    membership_index: u64,
 ) -> (mpsc::SyncSender<Job>, std::thread::JoinHandle<()>) {
     let (jobs, incoming) = mpsc::sync_channel::<Job>(8);
     let thread = std::thread::Builder::new()
@@ -158,10 +170,17 @@ pub(crate) fn peer_thread(
                     Err("Raft peer isolated by test hook".into())
                 } else if connected {
                     match job {
-                        Job::Rpc { request, .. } => call(&client, &config, request, &isolation),
-                        Job::Snapshot { image, term, .. } => {
-                            send_snapshot(&client, &config, image, term, &isolation)
+                        Job::Rpc { request, .. } => {
+                            call(&client, &config, request, &isolation, membership_index)
                         }
+                        Job::Snapshot { image, term, .. } => send_snapshot(
+                            &client,
+                            &config,
+                            image,
+                            term,
+                            &isolation,
+                            membership_index,
+                        ),
                     }
                 } else {
                     Err(format!(
@@ -179,7 +198,10 @@ pub(crate) fn peer_thread(
                     client.close();
                     connected = false;
                 }
-                if tx.send(Message::Network(tag, result)).is_err() {
+                if tx
+                    .send(Message::Network(membership_index, tag, result))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -193,6 +215,7 @@ fn call(
     cfg: &Config,
     request: WireRequest,
     isolation: &crate::Isolation,
+    membership_index: u64,
 ) -> Result<Response, String> {
     if isolation.active() {
         return Err("Raft peer isolated by test hook".into());
@@ -214,6 +237,7 @@ fn call(
         group: cfg.group,
         initial_state: cfg.initial_state,
         sender: cfg.node,
+        membership_index,
         request,
     })?;
     let started = std::time::Instant::now();
@@ -250,6 +274,7 @@ fn send_snapshot(
     image: Image,
     term: u64,
     isolation: &crate::Isolation,
+    membership_index: u64,
 ) -> Result<Response, String> {
     let position = image.reference.position;
     let begin = call(
@@ -261,6 +286,7 @@ fn send_snapshot(
             digest: image.reference.digest,
         },
         isolation,
+        membership_index,
     )?;
     if let Response::SnapshotCurrent { term } = begin {
         return Ok(Response::Snapshot {
@@ -294,6 +320,7 @@ fn send_snapshot(
                         last,
                     },
                     isolation,
+                    membership_index,
                 )
                 .map_err(|error| {
                     format!("snapshot file={file} offset={offset} bytes={count}: {error}")
@@ -324,5 +351,6 @@ fn send_snapshot(
         cfg,
         WireRequest::SnapshotFinish { term, position },
         isolation,
+        membership_index,
     )
 }

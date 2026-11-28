@@ -302,3 +302,25 @@ gateway forwarding, prepared removal refusal, independent retirement progress,
 checkpoint/restart, stale writer/publication rejection, manager Raft failover,
 and an added replicated shard losing its leader while the manager is offline.
 Reference-table equality and non-Byzantine control RPC remain assumptions.
+
+### Live replica configuration
+
+A manager receipt authorizes one serialized replica change for a permanent shard
+and group. Admission requires an Active/Draining shard, no pending same-shard
+operation and matching configuration index. Completion requires a strictly newer
+committed configuration with the requested member state. Production helpers in
+`mako-sharding::registry` have exact Verus postconditions and semantic negative
+controls. Manager persistence, Raft classification, transport and endpoint
+publication remain trusted effects with separate integration tests.
+
+Raft assumes non-Byzantine peers: only committed voters emit candidate/leader
+traffic, configuration indices never regress, and removed IDs never return.
+A newer index can authorize catch-up traffic from an unfamiliar voter; it cannot
+install membership or supply read/quorum credit. The host must still validate
+term, group, initial data identity and message shape. Fixed-membership refinement
+does not prove this dynamic host contract.
+
+Transaction decisions use cached discovery during ordinary operation. Historical
+recovery adds current same-owner replica endpoints without modifying the frozen
+2PC descriptor. A failed discovery or RPC preserves Unknown and retained prepare
+protection; it never chooses Abort or discards a saved Commit.

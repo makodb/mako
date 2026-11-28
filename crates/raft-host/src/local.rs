@@ -135,6 +135,7 @@ impl LocalHost {
         )
         .map_err(storage)?;
         let status = Status {
+            membership: Default::default(),
             term: 1,
             leader: Some(0),
             is_leader: true,
@@ -175,6 +176,7 @@ impl LocalHost {
                 status.applied,
                 &*self.0.machine,
                 true, // A compacted prefix must have durable checkpoint files.
+                None,
             )?;
             self.0
                 .machine

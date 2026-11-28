@@ -247,9 +247,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,036 owned source files:
-**292,122 nonblank lines**
-and 313,336 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,040 owned source files:
+**294,611 nonblank lines**
+and 315,873 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -258,36 +258,36 @@ and 313,336 physical lines including blanks. Excluded
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
 | `mako-rocksdb` | 2,722 | 1,512 | 1,181 | 0 | 29 | 0 | 3 / 0 | 101 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 19,291 | 11,194 | 7,503 | 0 | 594 | 0 | 9 / 2 | 218 |
-| `mako-sharding` | 32,262 | 17,097 | 2,212 | 12,847 | 106 | 0 | 0 / 1 | 1,076 |
+| `mako-runtime` | 20,255 | 11,689 | 7,970 | 0 | 596 | 0 | 9 / 2 | 226 |
+| `mako-sharding` | 32,284 | 17,103 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,078 |
 | `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
-| `mako-workloads` | 4,237 | 2,924 | 1,244 | 0 | 69 | 0 | 3 / 0 | 106 |
+| `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,095 | 3,014 | 620 | 0 | 461 | 0 | 1 / 2 | 109 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,935 | 24,931 | 7,983 | 0 | 1,021 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 2,181 | 1,736 | 445 | 0 | 0 | 0 | 0 / 0 | 53 |
 | `native-storage-support` | 9,391 | 9,379 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,907 | 0 | 0 | 18,242 | 665 | 0 | 0 / 0 | 0 |
-| `raft-core` | 14,278 | 9,060 | 1,020 | 4,198 | 0 | 0 | 0 / 2 | 439 |
-| `raft-host` | 5,341 | 4,199 | 1,142 | 0 | 0 | 0 | 3 / 1 | 51 |
-| `raft-replay` | 1,305 | 1,165 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 4,610 | 3,393 | 1,217 | 0 | 0 | 0 | 0 / 1 | 181 |
-| `repository-tooling` | 21,201 | 0 | 1,255 | 0 | 19,946 | 0 | 0 / 0 | 0 |
+| `raft-core` | 14,372 | 9,112 | 1,061 | 4,199 | 0 | 0 | 0 / 2 | 441 |
+| `raft-host` | 6,708 | 5,046 | 1,662 | 0 | 0 | 0 | 3 / 1 | 60 |
+| `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
+| `raft-store` | 4,636 | 3,419 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
+| `repository-tooling` | 21,204 | 0 | 1,255 | 0 | 19,949 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,694 | 19,992 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,205 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 34,939 | 22,031 | 11,802 | 201 | 905 | 0 | 0 / 8 | 707 |
+| `sto-core` | 34,940 | 22,032 | 11,802 | 201 | 905 | 0 | 0 / 8 | 707 |
 | `sto-masstree` | 4,089 | 1,397 | 2,375 | 0 | 317 | 0 | 2 / 1 | 56 |
 | `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 4,641 | 3,417 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **292,122** | **146,953** | **70,997** | **46,777** | **27,279** | **116** | | |
+| **Total** | **294,611** | **148,382** | **72,051** | **46,778** | **27,284** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -368,7 +368,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
-| [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 2,974 |
+| [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,003 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,498 |
@@ -376,8 +376,8 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,034 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 1,909 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,884 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
 | [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,546 |
@@ -397,20 +397,20 @@ The same protocol handles one participant and many participants.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,031 | 34,939 |
-| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 12,788 | 21,811 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
+| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 13,283 | 22,775 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction support and wrapper | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,270 | 8,264 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,991 | 33,156 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 16,652 | 24,229 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,997 | 33,178 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree | Native concurrent ordered index and its own tests/tools | 24,931 | 33,935 |
 | Masstree integration and native support | Rust index wrapper, mtree ABI, allocator, RCU and thread registration | 12,888 | 13,981 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
-| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,237 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,000 | 70,394 |
-| **Total** | | 146,953 | 292,122 |
+| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,399 |
+| **Total** | | 148,382 | 294,611 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -1419,8 +1419,8 @@ is independent of data-shard replication.
 The bootstrap manifest fixes the catalog, warehouse geometry, worker count and
 initial identities. Keep that manifest unchanged on restart. Logical membership
 subsequently changes through the durable registry described below. Each shard's
-replica group remains fixed; live Raft reconfiguration and automatic balancing
-are separate work. Managers use the same trusted-network assumption as the data
+replica group can change through the live replica controls below. Automatic
+balancing remains separate work. Managers use the same trusted-network assumption as the data
 RPC services; administration does not provide tenant authentication.
 Existing shard-zero migration-control journals are not automatically converted
 into a new manager authority. Use a fresh managed deployment; old format
@@ -1549,7 +1549,7 @@ so an offline shard cannot be declared removed using cached readiness.
 The identity domain has 256 IDs and the receiver has 256 participant stream
 slots. The lifetime allocation bound is `(highest allocated ID + 1) * workers <= 256`.
 For example, four workers allow IDs 0 through 63 over the cluster's lifetime.
-IDs, endpoints and fixed replica-group IDs are never reused, including after
+IDs, data endpoints and replica-group IDs are never reused, including after
 removal. Unallocated IDs need no endpoint or running process. Increasing this
 bound requires changing the receiver contract, not editing a manifest counter.
 
@@ -1571,6 +1571,99 @@ completion evidence. Separate runtime tests exercise those adapters with local
 and replicated logs, process failure, real prepared work, and both row engines.
 See [the contracts](developer/upper-layer-contracts.md#dynamic-logical-membership)
 and [qualification](testing/dynamic-shard-registry/README.md).
+
+## Live replica membership
+
+The manager changes a data shard's replica group independently of logical shard
+ownership. Adding, promoting or removing a replica does not move a key range or
+create a new transaction participant. Raft retains the same group and logical
+owner throughout the change.
+
+Inspect both the registry version and committed Raft configuration index:
+
+```sh
+mako_admin registry 127.0.0.1:7000 --cluster example
+mako_admin replicas 127.0.0.1:7000 0 --cluster example
+```
+
+Submit a learner request using the reported values:
+
+```json
+{
+  "client": 90,
+  "sequence": 1,
+  "expected_version": 12,
+  "action": {
+    "Replica": {
+      "id": 0,
+      "expected_index": 35,
+      "change": {
+        "AddLearner": {
+          "id": 4,
+          "raft": "host4:24004",
+          "endpoint": "host4:7100"
+        }
+      }
+    }
+  }
+}
+```
+
+```sh
+mako_admin membership 127.0.0.1:7000 learner.json --cluster example
+```
+
+The manager persists the request and reserves the data endpoint before asking
+Raft to admit the learner. Repeat the exact request until `complete` is true.
+Then start the new `mako_node`, or open its embedded shard library, with the same
+owner, manager, schema, group and durability policy. Give it the new replica ID,
+its own Raft and data listeners, and fresh data/log directories. `replication.peers`
+contains the group's original bootstrap voters and excludes the new ID. A
+joining process listens before it becomes ready to serve transactions.
+Startup checks the reserved replica ID and Raft listener before opening local
+files. A new learner whose seed list makes itself a bootstrap voter is rejected.
+
+Issue a new nonce with current versions and `"change": {"Promote": 4}`.
+Promotion remains pending until Raft confirms catch-up. The manager retries it
+after outages or restart. `"change": {"Remove": 2}` removes replica ID 2.
+A pending operation blocks other lifecycle or replica operations on that shard;
+independent shards continue. Nonce reuse with changed contents, stale versions,
+reused IDs/endpoints and removing the final voter are rejected. Raft requires
+the old quorum for each change; there is no force-remove path. Learners do not
+raise the quorum. Use separate add/promote steps when increasing replication.
+
+The data endpoint directory has at most 256 lifetime entries per shard, matching
+the transaction descriptor limit. It grows monotonically and retains historical endpoints
+as permanent identities. A removed endpoint can remain in discovery attempts,
+but only a healthy current leader can serve a transaction. New requests use the
+current directory. Saved 2PC descriptors remain unchanged; decision and completion
+recovery also consult the cached directory for replacement replicas of the same
+logical owner. Failed recovery refreshes discovery before retry. Ordinary
+transaction decisions do not need a manager round trip.
+
+Bootstrap membership is created atomically with the common RocksDB log identity.
+Configuration changes use that replicated log. Snapshots and offline engine
+conversion retain membership at their exact committed cut. Restart uses durable
+membership even when the seed file names only removed voters. A later learner
+can join after every original voter has left, through either replay or snapshots.
+For native RocksDB adoption, all replicas must share the original seed identity;
+copy the original seed user database to a joining replica before opening it.
+Groups originally created empty can join with empty directories.
+
+These commands target data-shard groups. Manager replication has its own group
+and service endpoint configuration. The manager does not provision machines or
+choose replicas automatically. Admin and Raft traffic use the existing trusted
+network assumption.
+
+Upper-layer Verus checks that reconfiguration admission requires a participating
+shard, no pending operation and the expected configuration index. Completion
+requires a newer committed configuration matching the intended change. Semantic
+negative controls reject stale-index admission and false completion. Raft core
+invariants and the fixed-membership refinement remain separate from these proofs;
+dynamic consensus safety is covered by host tests, not claimed as a new full
+Raft refinement proof. See [host details](dev/raft_live_membership.md) and the
+[integration plan](plans/live-replica-membership.md).
+
 
 ## Sharding and migration
 

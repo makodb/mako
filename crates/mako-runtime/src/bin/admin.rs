@@ -7,7 +7,7 @@ use mako_sharding::{
     wire as control,
 };
 use std::time::Duration;
-const HELP: &str = "Usage:\n  mako_admin checkpoint ADDRESS OWNER\n  mako_admin begin ADDRESS CLIENT SEQUENCE TABLE LO_HEX HI_HEX|inf SOURCE DESTINATION\n  mako_admin poll ADDRESS CLIENT SEQUENCE\n  mako_admin abort ADDRESS CLIENT SEQUENCE\n  mako_admin registry ADDRESS --cluster NAME\n  mako_admin membership ADDRESS REQUEST.json --cluster NAME\n\nFor begin/poll/abort, ADDRESS is the manager listener and --cluster NAME is required. For checkpoint, ADDRESS is the data shard listener.\nCLIENT/SEQUENCE identify the intent. Preserve both on every retry.\nTABLE is the canonical catalog name. Bounds are hexadecimal bytes; an empty\nargument is the empty bound, and inf is unbounded. Warehouse coordinates use\nfour big-endian bytes. Poll retains the result. Abort cannot undo publication.";
+const HELP: &str = "Usage:\n  mako_admin checkpoint ADDRESS OWNER\n  mako_admin begin ADDRESS CLIENT SEQUENCE TABLE LO_HEX HI_HEX|inf SOURCE DESTINATION\n  mako_admin poll ADDRESS CLIENT SEQUENCE\n  mako_admin abort ADDRESS CLIENT SEQUENCE\n  mako_admin registry ADDRESS --cluster NAME\n  mako_admin membership ADDRESS REQUEST.json --cluster NAME\n  mako_admin replicas ADDRESS OWNER --cluster NAME\n\nFor begin/poll/abort, ADDRESS is the manager listener and --cluster NAME is required. For checkpoint, ADDRESS is the data shard listener.\nCLIENT/SEQUENCE identify the intent. Preserve both on every retry.\nTABLE is the canonical catalog name. Bounds are hexadecimal bytes; an empty\nargument is the empty bound, and inf is unbounded. Warehouse coordinates use\nfour big-endian bytes. Poll retains the result. Abort cannot undo publication.";
 fn hex(text: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if !text.is_ascii() || !text.len().is_multiple_of(2) || text.len() > 2048 {
         return Err("invalid hexadecimal range bound".into());
@@ -55,12 +55,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     #[cfg(feature = "runtime-storage")]
-    if matches!((action,args.len()),(Some("registry"),2)|(Some("membership"),3)) {
+    if matches!((action,args.len()),(Some("registry"),2)|(Some("membership" | "replicas"),3)) {
         let connection=mako_runtime::manager::Connection {
             cluster:cluster.ok_or("membership administration requires --cluster NAME")?,
             endpoints:vec![args[1].clone()],
         };
-        if action==Some("registry") {
+        if action==Some("replicas") {
+            println!("{}",serde_json::to_string_pretty(&connection.replication(args[2].parse()?)?)?);
+        } else if action==Some("registry") {
             let registry=connection.registry()?;
             println!("{}",serde_json::to_string_pretty(&serde_json::json!({
                 "version":registry.version,"next_id":registry.next_id,

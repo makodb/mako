@@ -1,6 +1,6 @@
 use crate::{
     wire::{Command, CommandCodec},
-    Config, Position,
+    Config, Membership, Position,
 };
 use raft_core::{CoreOutput, RaftCore};
 use raft_store::{
@@ -9,6 +9,7 @@ use raft_store::{
 use std::{path::PathBuf, sync::Arc};
 
 pub(crate) struct Disk {
+    pub bootstrap: Membership,
     pub sequence: u64,
     pub state: SavedState<Command>,
     pub fs: Arc<dyn StoreFs>,
@@ -21,28 +22,49 @@ impl Disk {
     }
     pub fn open(cfg: &Config) -> Result<Self, String> {
         let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(cfg.sync_writes));
-        let identity = Identity {
-            site: cfg.node as u32,
-            partition: cfg.group as u32,
-            fingerprint: fingerprint(cfg),
-            format: 0x524c_0001,
-        };
-        let mut authority = format!(
-            "raft-host/2\ngroup={}\nnode={}\nmembers={:?}\n",
-            cfg.group,
-            cfg.node,
-            cfg.peers.iter().map(|peer| peer.id).collect::<Vec<_>>()
-        );
-        if cfg.initial_state != [0;32] {
-            authority.push_str(&format!("initial_state={:02x?}\n", cfg.initial_state));
-        }
-        let log = RocksLog::open(
-            &cfg.directory,
-            identity,
-            authority.as_bytes(),
-            cfg.create,
-            cfg.sync_writes,
-        )?;
+        let mut bootstrap = Membership::default();
+        let log = RocksLog::open_resolved(&cfg.directory, cfg.create, cfg.sync_writes, |saved| {
+            // Bootstrap and authority are in the same atomic RocksDB creation
+            // batch. Reopening ignores seeds, never identity or durability.
+            type Authority = (String, u64, u16, [u8; 32], Membership);
+            bootstrap = if let Some(saved) = saved {
+                let (format, group, node, initial, members): Authority =
+                    crate::wire::decode(saved)?;
+                if format != "raft-host/3"
+                    || group != cfg.group
+                    || node != cfg.node
+                    || initial != cfg.initial_state
+                {
+                    return Err("Raft host identity mismatch".into());
+                }
+                members
+            } else {
+                Membership::bootstrap(cfg.peers.clone())?
+            };
+            bootstrap.validate()?;
+            if bootstrap.index != 0
+                || !bootstrap.learners.is_empty()
+                || !bootstrap.removed.is_empty()
+            {
+                return Err("invalid bootstrap membership".into());
+            }
+            let mut original = cfg.clone();
+            original.peers = bootstrap.voters.clone();
+            let identity = Identity {
+                site: cfg.node as u32,
+                partition: cfg.group as u32,
+                fingerprint: fingerprint(&original),
+                format: 0x524c_0001,
+            };
+            let authority: Authority = (
+                "raft-host/3".into(),
+                cfg.group,
+                cfg.node,
+                cfg.initial_state,
+                bootstrap.clone(),
+            );
+            Ok((identity, crate::wire::encode(&authority)?))
+        })?;
         let raw = &log.journal.state;
         let mut state = SavedState::new(u16::MAX);
         state.hard = raw.hard;
@@ -53,6 +75,7 @@ impl Disk {
             state.entries.push((*term, CommandCodec.decode(bytes)?));
         }
         Ok(Self {
+            bootstrap,
             sequence: log.journal.sequence,
             state,
             fs,
@@ -129,8 +152,10 @@ fn fingerprint(cfg: &Config) -> u64 {
     {
         h = (h ^ byte as u64).wrapping_mul(0x100000001b3);
     }
-    if cfg.initial_state != [0;32] {
-        for byte in cfg.initial_state { h = (h ^ u64::from(byte)).wrapping_mul(0x100000001b3); }
+    if cfg.initial_state != [0; 32] {
+        for byte in cfg.initial_state {
+            h = (h ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
     }
     h
 }
@@ -173,13 +198,28 @@ mod tests {
             );
             cfg.sync_writes = sync_writes;
             drop(Disk::open(&cfg).unwrap());
-            cfg.initial_state = [7;32];
-            assert!(Disk::open(&cfg).is_err(), "initial application identity changed on reopen");
-            cfg.directory = root.join(if sync_writes { "seeded-sync" } else { "seeded-async" });
+            cfg.peers.push(crate::Peer {
+                id: 2,
+                address: "127.0.0.1:2".into(),
+            });
+            assert_eq!(Disk::open(&cfg).unwrap().bootstrap.voters.len(), 1);
+            cfg.initial_state = [7; 32];
+            assert!(
+                Disk::open(&cfg).is_err(),
+                "initial application identity changed on reopen"
+            );
+            cfg.directory = root.join(if sync_writes {
+                "seeded-sync"
+            } else {
+                "seeded-async"
+            });
             cfg.create = true;
             drop(Disk::open(&cfg).unwrap());
-            cfg.initial_state = [8;32];
-            assert!(Disk::open(&cfg).is_err(), "different adopted contents reused a journal");
+            cfg.initial_state = [8; 32];
+            assert!(
+                Disk::open(&cfg).is_err(),
+                "different adopted contents reused a journal"
+            );
         }
         std::fs::remove_dir_all(root).unwrap();
     }

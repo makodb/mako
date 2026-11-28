@@ -882,3 +882,472 @@ fn never_activated_shard_can_be_cancelled_through_cli_without_reusing_its_identi
         .is_err());
     manager.stop();
 }
+
+#[test]
+fn manager_replaces_live_replica_and_recovers_durable_intent() {
+    use mako_runtime::{
+        manager::registry::{Action, Change},
+        node::{ReplicaConfig, ReplicaPeer},
+        replication::ReplicaChange,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let endpoints: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let rafts: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let mut template = configs(root.path()).remove(0);
+    template.nodes = 1;
+    template.peers = BTreeMap::from([(0, endpoints[0].clone())]);
+    template.listen = endpoints[0].clone();
+    template.replica_groups = BTreeMap::from([(
+        0,
+        ReplicaSet {
+            group: 800,
+            endpoints: vec![endpoints[0].clone()],
+        },
+    )]);
+    let mut manager = manager_process::Manager::for_node(&template);
+    template.manager = Some(manager.connection.clone());
+    template.persistence = None;
+    let node_config = |i: usize| {
+        let mut config = template.clone();
+        config.listen = endpoints[i].clone();
+        config.engine = EngineConfig::RocksDb {
+            directory: root.path().join(format!("replica-{i}/rows")),
+            masstree: false,
+        };
+        config.replication = Some(ReplicaConfig {
+            group: 800,
+            id: i as u16 + 1,
+            listen: rafts[i].clone(),
+            peers: vec![ReplicaPeer {
+                id: 1,
+                address: rafts[0].clone(),
+            }],
+            directory: root.path().join(format!("replica-{i}/journal")),
+            create: true,
+            sync_writes: true,
+        });
+        config
+    };
+    let mut first = node_process::Process::start(node_config(0));
+    let mut client = GatewayClient::connect(first.address.clone(), Duration::from_secs(5)).unwrap();
+    let query = RouteRequest {
+        table: Some(1),
+        name: None,
+        warehouse: 0,
+        key: b"key".to_vec(),
+    };
+    let route = client.resolve(query.clone()).unwrap();
+    client
+        .put(route.clone(), b"key", b"before membership")
+        .unwrap();
+    let submit = |sequence, change| {
+        let registry = manager.connection.registry().unwrap();
+        let state = manager.connection.replication(0).unwrap();
+        let request = Change {
+            client: 901,
+            sequence,
+            expected_version: registry.version,
+            action: Action::Replica {
+                id: 0,
+                expected_index: state.index,
+                change,
+            },
+        };
+        let receipt = manager.connection.change(&request).unwrap();
+        assert!(!receipt.complete);
+        request
+    };
+    let wait = |connection: &Connection, request: &Change| {
+        wait_registry(|| connection.change(request).is_ok_and(|r| r.complete));
+    };
+    let add = submit(
+        1,
+        ReplicaChange::AddLearner {
+            id: 2,
+            raft: rafts[1].clone(),
+            endpoint: endpoints[1].clone(),
+        },
+    );
+    wait(&manager.connection, &add);
+    let mut wrong = node_config(1);
+    wrong.replication.as_mut().unwrap().id = 1;
+    assert!(mako_runtime::manager::configure(&mut wrong).is_err());
+    let mut wrong = node_config(1);
+    wrong.replication.as_mut().unwrap().listen = rafts[0].clone();
+    assert!(mako_runtime::manager::configure(&mut wrong).is_err());
+    let mut wrong = node_config(1);
+    wrong.replication.as_mut().unwrap().peers.push(ReplicaPeer {
+        id: 2,
+        address: rafts[1].clone(),
+    });
+    assert!(mako_runtime::manager::configure(&mut wrong).is_err());
+    mako_runtime::manager::configure(&mut node_config(1)).unwrap();
+    // Offline learners never raise quorum. A promotion intent survives manager
+    // checkpoint/restart and cannot complete until the learner catches up.
+    client
+        .put(route.clone(), b"key", b"while learner offline")
+        .unwrap();
+    let promote = submit(2, ReplicaChange::Promote(2));
+    assert!(!manager.connection.change(&promote).unwrap().complete);
+    let forbidden = Change {
+        client: 901,
+        sequence: 3,
+        expected_version: manager.connection.registry().unwrap().version,
+        action: Action::Drain(0),
+    };
+    assert!(manager.connection.change(&forbidden).is_err());
+    manager.call(mako_runtime::manager::CHECKPOINT, &[]);
+    manager.crash();
+    manager.restart();
+    assert!(!manager.connection.change(&promote).unwrap().complete);
+    let mut second = node_process::Process::spawn(node_config(1));
+    wait(&manager.connection, &promote);
+    assert_eq!(manager.connection.replication(0).unwrap().voters.len(), 2);
+    // A retained nonce with changed contents is always rejected.
+    let mut conflict = promote.clone();
+    conflict.action = Action::Drain(0);
+    assert!(manager.connection.change(&conflict).is_err());
+    let registry = manager.connection.registry().unwrap();
+    let state = manager.connection.replication(0).unwrap();
+    let remove = Change {
+        client: 901,
+        sequence: 4,
+        expected_version: registry.version,
+        action: Action::Replica {
+            id: 0,
+            expected_index: state.index,
+            change: ReplicaChange::Remove(1),
+        },
+    };
+    manager.connection.change(&remove).unwrap();
+    wait(&manager.connection, &remove);
+    first.crash();
+    let mut replacement =
+        GatewayClient::connect(endpoints[1].clone(), Duration::from_secs(5)).unwrap();
+    wait_registry(|| replacement.resolve(query.clone()).is_ok());
+    let route = replacement.resolve(query.clone()).unwrap();
+    // Routing can be ready before the survivor finishes its leader transition.
+    // Only definite aborts may retry; a wrong value or uncertain result fails.
+    wait_registry(|| match replacement.get(route.clone(), b"key") {
+        Ok(value) => {
+            assert_eq!(value.as_deref(), Some(b"while learner offline".as_slice()));
+            true
+        }
+        Err(error)
+            if matches!(
+                error.code,
+                mako_runtime::wire::ErrorCode::Conflict | mako_runtime::wire::ErrorCode::Busy
+            ) =>
+        {
+            false
+        }
+        Err(error) => panic!("replacement read: {error:?}"),
+    });
+    replacement.put(route, b"key", b"new leader").unwrap();
+    // Compact then recover with the original seeds, which name only the removed
+    // replica. Durable membership, not the startup list, elects the survivor.
+    match Network::default()
+        .call(
+            &endpoints[1],
+            mako_runtime::wire::Message::Checkpoint { owner: 0 },
+            Duration::from_secs(10),
+        )
+        .unwrap()
+    {
+        mako_runtime::wire::Reply::Checkpoint { position, .. } => {
+            position.unwrap();
+        }
+        reply => panic!("checkpoint: {reply:?}"),
+    }
+    second.crash();
+    let mut reopen = node_config(1);
+    reopen.replication.as_mut().unwrap().create = false;
+    let mut second = node_process::Process::start(reopen);
+    let mut replacement =
+        GatewayClient::connect(endpoints[1].clone(), Duration::from_secs(5)).unwrap();
+    let route = replacement.resolve(query).unwrap();
+    assert_eq!(
+        replacement.get(route, b"key").unwrap().as_deref(),
+        Some(b"new leader".as_slice())
+    );
+    let state = manager.connection.replication(0).unwrap();
+    assert_eq!(
+        state.voters.iter().map(|p| p.id).collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert_eq!(state.removed, vec![1]);
+    let final_remove = Change {
+        client: 901,
+        sequence: 5,
+        expected_version: manager.connection.registry().unwrap().version,
+        action: Action::Replica {
+            id: 0,
+            expected_index: state.index,
+            change: ReplicaChange::Remove(2),
+        },
+    };
+    assert!(manager.connection.change(&final_remove).is_err());
+    second.stop();
+    manager.stop();
+}
+
+#[test]
+fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_removed() {
+    use mako_runtime::{
+        manager::registry::{Action as RegistryAction, Change},
+        node::{ReplicaConfig, ReplicaPeer, RunningNode},
+        replication::ReplicaChange,
+        wire::*,
+    };
+    use sto_core::protocol::journal::{self, Member, Outcome, Record, Transaction, TransactionId};
+    let root = tempfile::tempdir().unwrap();
+    let mut configs = configs(root.path());
+    for config in &mut configs {
+        config.tables[0].initial_owner = 1;
+    }
+    let old = configs[0].listen.clone();
+    let replacement = manager_process::listener()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let raft0 = manager_process::listener()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let raft1 = manager_process::listener()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    for config in &mut configs {
+        config.replica_groups = BTreeMap::from([(
+            0,
+            ReplicaSet {
+                group: 801,
+                endpoints: vec![old.clone()],
+            },
+        )]);
+    }
+    let mut manager = manager_process::Manager::for_node(&configs[0]);
+    for config in &mut configs {
+        config.manager = Some(manager.connection.clone());
+    }
+    configs[0].persistence = None;
+    configs[0].replication = Some(ReplicaConfig {
+        group: 801,
+        id: 1,
+        listen: raft0.clone(),
+        peers: vec![ReplicaPeer {
+            id: 1,
+            address: raft0,
+        }],
+        directory: root.path().join("coordinator-log"),
+        create: true,
+        sync_writes: true,
+    });
+    let mut coordinator = RunningNode::start(configs[0].clone()).unwrap();
+    let mut participant = node_process::Process::start(configs[1].clone());
+    wait_registry(|| coordinator.ready());
+    let mut new_config = configs[0].clone();
+    new_config.listen = replacement.clone();
+    new_config.engine = EngineConfig::RocksDb {
+        directory: root.path().join("replacement-rows"),
+        masstree: false,
+    };
+    let replica = new_config.replication.as_mut().unwrap();
+    replica.id = 2;
+    replica.listen = raft1.clone();
+    replica.directory = root.path().join("replacement-log");
+    let change = |sequence, desired| {
+        let request = Change {
+            client: 902,
+            sequence,
+            expected_version: manager.connection.registry().unwrap().version,
+            action: RegistryAction::Replica {
+                id: 0,
+                expected_index: manager.connection.replication(0).unwrap().index,
+                change: desired,
+            },
+        };
+        manager.connection.change(&request).unwrap();
+        wait_registry(|| {
+            manager
+                .connection
+                .change(&request)
+                .is_ok_and(|r| r.complete)
+        });
+    };
+    change(
+        1,
+        ReplicaChange::AddLearner {
+            id: 2,
+            raft: raft1,
+            endpoint: replacement.clone(),
+        },
+    );
+    let mut replacement_process = node_process::Process::spawn(new_config);
+    change(2, ReplicaChange::Promote(2));
+    let network = Network::default();
+    let gateway =
+        GatewayClient::connect(participant.address.clone(), Duration::from_secs(5)).unwrap();
+    let query = RouteRequest {
+        table: Some(1),
+        name: None,
+        warehouse: 0,
+        key: b"prepared".to_vec(),
+    };
+    let route = gateway.resolve(query.clone()).unwrap();
+    let send = |message| {
+        network
+            .call(&participant.address, message, Duration::from_secs(5))
+            .unwrap()
+    };
+    let Reply::OpenStream(Ok(lease)) = send(Message::OpenStream {
+        stream: Stream { node: 0, worker: 0 },
+        nonce: 42,
+    }) else {
+        panic!("stream");
+    };
+    let id = TransactionId {
+        coordinator: 0,
+        worker: 0,
+        incarnation: 42,
+        attempt: 1,
+    };
+    let stage = send(Message::Participant(Request {
+        stream: Stream { node: 0, worker: 0 },
+        identity: Identity {
+            incarnation: lease,
+            attempt: 1,
+            sequence: 1,
+            term: 0,
+        },
+        action: Action::Stage {
+            writes: vec![Write {
+                access: route.access,
+                mutation: Mutation::Put,
+                key: b"prepared".to_vec(),
+                value: b"saved commit".to_vec(),
+            }],
+        },
+    }));
+    assert!(
+        matches!(stage, Reply::Participant(Response { result: Ok(_), .. })),
+        "stage: {stage:?}"
+    );
+    let control = |action| {
+        send(Message::Transaction(TransactionRequest {
+            id,
+            lease,
+            term: 0,
+            action,
+        }))
+    };
+    let Reply::Transaction(TransactionResponse {
+        result:
+            Ok(TransactionValue::Locked {
+                timestamp,
+                durable: true,
+            }),
+        ..
+    }) = control(TransactionAction::Lock)
+    else {
+        panic!("lock");
+    };
+    let transaction = Transaction {
+        version: journal::VERSION,
+        id,
+        time_term: timestamp * 10,
+        durable: true,
+        members: vec![
+            Member {
+                owner: 0,
+                endpoints: vec![old.clone()],
+                lease: 1,
+            },
+            Member {
+                owner: 1,
+                endpoints: vec![participant.address.clone()],
+                lease,
+            },
+        ],
+    };
+    coordinator
+        .store
+        .journal
+        .apply(&Record::Begin(transaction.clone()))
+        .unwrap();
+    assert!(matches!(
+        control(TransactionAction::Prepare(transaction.clone())),
+        Reply::Transaction(TransactionResponse {
+            result: Ok(TransactionValue::Prepared),
+            ..
+        })
+    ));
+    // Save the decision while the participant is down. It must recover its
+    // prepared write and find this decision through entirely new endpoints.
+    participant.crash();
+    coordinator
+        .store
+        .journal
+        .apply(&Record::Decide {
+            transaction: transaction.clone(),
+            outcome: Outcome::Commit,
+        })
+        .unwrap();
+    coordinator.store.log.checkpoint().unwrap();
+    change(3, ReplicaChange::Remove(1));
+    coordinator.shutdown();
+    drop(coordinator);
+    assert!(network
+        .call(&old, Message::ReplicaStatus, Duration::from_millis(200))
+        .is_err());
+    configs[1].persistence.as_mut().unwrap().create = false;
+    let mut participant = node_process::Process::start(configs[1].clone());
+    let finish = Message::Transaction(TransactionRequest {
+        id,
+        lease,
+        term: 0,
+        action: TransactionAction::Decide {
+            transaction: transaction.clone(),
+            outcome: Outcome::Commit,
+        },
+    });
+    wait_registry(|| {
+        matches!(
+            network.call(&participant.address, finish.clone(), Duration::from_secs(2)),
+            Ok(Reply::Transaction(TransactionResponse {
+                result: Ok(TransactionValue::Completed(Outcome::Commit)),
+                ..
+            }))
+        )
+    });
+    assert_eq!(
+        transaction.members[0].endpoints,
+        vec![old],
+        "descriptor remains immutable"
+    );
+    let mut gateway =
+        GatewayClient::connect(participant.address.clone(), Duration::from_secs(5)).unwrap();
+    let route = gateway.resolve(query).unwrap();
+    assert_eq!(
+        gateway.get(route, b"prepared").unwrap().as_deref(),
+        Some(b"saved commit".as_slice())
+    );
+    participant.stop();
+    replacement_process.stop();
+    manager.stop();
+}

@@ -114,7 +114,7 @@ impl Membership {
             || view.registry.shards.iter().any(|(id, old)| {
                 registry.shards.get(id).is_none_or(|new| {
                     new.endpoint != old.endpoint
-                        || new.replicas != old.replicas
+                        || !crate::manager::registry::same_group_expanded(&old.replicas, &new.replicas)
                         || new.phase < old.phase
                 })
             })
@@ -242,6 +242,9 @@ impl Worker {
                         let store = weak
                             .upgrade()
                             .ok_or_else(|| Error::new(ErrorCode::Closed, "shard stopped"))?;
+                        if let Message::ShardReplication {cluster, payload} = &message {
+                            return crate::replication::handle(&store, &network, cluster, payload);
+                        }
                         let membership = store
                             .membership
                             .get()

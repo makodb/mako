@@ -226,7 +226,7 @@ pub fn resolve_transaction(
         let endpoints = if member.owner == store.owner {
             vec![endpoint.clone()]
         } else {
-            member.endpoints.clone()
+            crate::replication::recovery_endpoints(&store, member.owner, &member.endpoints)
         };
         let mut acknowledged = false;
         let mut last = Error::new(ErrorCode::Unknown, "participant is unavailable");
@@ -260,6 +260,7 @@ pub fn resolve_transaction(
         }
     }
     if let Some(error) = failure {
+        if let Some(membership) = store.membership.get() { let _ = membership.refresh(&store); }
         return Err(Error::new(
             ErrorCode::Unknown,
             format!("saved {outcome:?}; completion pending: {error}"),

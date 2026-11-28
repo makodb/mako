@@ -78,3 +78,20 @@ fn every_lifecycle_and_version_boundary_is_checked() {
         }
     }
 }
+
+#[test]
+fn replica_changes_require_current_authority_and_matching_completion() {
+    for phase in 0..=REMOVED {
+        for pending in [false,true] {
+            for expected in 0..4 {
+                for actual in 0..4 {
+                    assert_eq!(can_reconfigure(phase,pending,expected,actual),
+                        (phase == ACTIVE || phase == DRAINING) && !pending && expected == actual);
+                    for desired in [false,true] {
+                        assert_eq!(replica_complete(expected,actual,desired),actual > expected && desired);
+                    }
+                }
+            }
+        }
+    }
+}

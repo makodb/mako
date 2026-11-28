@@ -626,7 +626,7 @@ fn decision(
         .member(transaction.id.coordinator)
         .expect("validated coordinator");
     let mut failure = Error::new(ErrorCode::Unknown, "coordinator is unavailable");
-    for endpoint in &home.endpoints {
+    for endpoint in &crate::replication::recovery_endpoints(store, home.owner, &home.endpoints) {
         match network.call(
             endpoint,
             Message::TransactionOutcome {
@@ -647,6 +647,10 @@ fn decision(
             _ => failure = Error::new(ErrorCode::Transport, "decision reply identity mismatch"),
         }
     }
+    // Refresh only after cached recovery addresses fail. Ordinary decisions
+    // remain available without a manager round trip; the next retry can use
+    // replacement replicas, and a failed refresh never invents an outcome.
+    if let Some(membership) = store.membership.get() { let _ = membership.refresh(store); }
     Err(failure)
 }
 

@@ -652,6 +652,9 @@ impl<C: Into<Mode>> Log<C> {
                 )
             }
         };
+        if let Driver::Raft(host) = &host {
+            store.raft.set(host.clone()).map_err(|_| storage("Raft control already attached"))?;
+        }
         let application = &state.persistent;
         if let Err(error) = application.complete_bootstrap() {
             host.shutdown();

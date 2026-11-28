@@ -158,6 +158,32 @@ pub fn configure(node: &mut NodeConfig) -> Result<()> {
         (None, None) => {}
         _ => return Err(invalid("shard replication group differs from manager")),
     }
+    // The durable reservation binds a learner's data endpoint to its Raft
+    // identity. A copied voter configuration must never bootstrap a second
+    // process under the original voter's ID.
+    for receipt in registry.receipts.values() {
+        if let registry::Action::Replica {
+            id: owner,
+            change: crate::replication::ReplicaChange::AddLearner { id, raft, endpoint },
+            ..
+        } = &receipt.request.action
+        {
+            if *owner == node.owner && *endpoint == node.listen {
+                let replica = node
+                    .replication
+                    .as_ref()
+                    .ok_or_else(|| invalid("learner requires replication"))?;
+                if replica.id != *id
+                    || replica.listen != *raft
+                    || (replica.create && replica.peers.iter().any(|peer| peer.id == *id))
+                {
+                    return Err(invalid(
+                        "learner configuration differs from reserved identity/bootstrap",
+                    ));
+                }
+            }
+        }
+    }
     node.workers = manifest.workers;
     node.nodes = manifest.nodes;
     node.tables = manifest.tables;
@@ -339,6 +365,21 @@ impl RunningManager {
                                 &journal.registry().map_err(crate::migration::status)?,
                             )
                             .map_err(|_| Status::Invalid),
+                            registry::REPLICATION => {
+                                let owner =
+                                    crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;
+                                let registry =
+                                    journal.registry().map_err(crate::migration::status)?;
+                                let report = crate::replication::call(
+                                    &host.network,
+                                    &host.cluster,
+                                    &registry,
+                                    owner,
+                                    None,
+                                )
+                                .map_err(crate::migration::status)?;
+                                crate::wire::encode(&report).map_err(|_| Status::Invalid)
+                            }
                             registry::CHANGE => {
                                 let request =
                                     crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;

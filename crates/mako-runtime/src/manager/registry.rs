@@ -1,8 +1,26 @@
-//! Durable logical membership. Replica sets are immutable for each shard ID.
+//! Durable logical membership and serialized replica-change intents.
 use super::*;
 pub use mako_sharding::registry as core;
 pub const REGISTRY: u32 = 203;
 pub const CHANGE: u32 = 204;
+pub const REPLICATION: u32 = 205;
+
+pub(crate) fn valid_endpoint(address: &str) -> bool {
+    address.len() <= 512
+        && !address.chars().any(|c| c.is_whitespace() || c.is_control())
+        && address.rsplit_once(':').is_some_and(|(host, port)| {
+            !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p != 0)
+        })
+}
+pub(crate) fn same_group_expanded(old: &Option<ReplicaSet>, new: &Option<ReplicaSet>) -> bool {
+    match (old, new) {
+        (None, None) => true,
+        (Some(old), Some(new)) => {
+            old.group == new.group && new.endpoints.starts_with(&old.endpoints)
+        }
+        _ => false,
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +41,22 @@ pub enum Action {
     Activate(u32),
     Drain(u32),
     Remove(u32),
+    Replica {
+        id: u32,
+        expected_index: u64,
+        change: crate::replication::ReplicaChange,
+    },
+}
+impl Action {
+    pub(crate) fn owner(&self) -> u32 {
+        match self {
+            Self::Add { id, .. }
+            | Self::Replica { id, .. }
+            | Self::Activate(id)
+            | Self::Drain(id)
+            | Self::Remove(id) => *id,
+        }
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Change {
@@ -109,19 +143,14 @@ impl Registry {
                 .replicas
                 .as_ref()
                 .map_or_else(|| vec![shard.endpoint.clone()], |r| r.endpoints.clone());
-            if addresses.is_empty() || !addresses.contains(&shard.endpoint) {
+            if addresses.is_empty() || addresses.len() > 256 || !addresses.contains(&shard.endpoint)
+            {
                 return Err(invalid(
-                    "shard endpoint must belong to its fixed replica group",
+                    "shard endpoint must belong to its permanent replica directory",
                 ));
             }
             for address in addresses {
-                if address.len() > 512
-                    || address.chars().any(|c| c.is_whitespace() || c.is_control())
-                    || !address.rsplit_once(':').is_some_and(|(host, port)| {
-                        !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p != 0)
-                    })
-                    || !endpoints.insert(address)
-                {
+                if !valid_endpoint(&address) || !endpoints.insert(address) {
                     return Err(invalid("invalid, duplicate or reused shard endpoint"));
                 }
             }
@@ -152,6 +181,13 @@ impl Registry {
     }
 }
 impl Connection {
+    pub fn replication(&self, owner: u32) -> Result<crate::replication::Report> {
+        crate::wire::decode(&self.call(
+            &Network::default(),
+            REPLICATION,
+            &crate::wire::encode(&owner)?,
+        )?)
+    }
     pub fn registry(&self) -> Result<Registry> {
         self.read_registry(&Network::default())
     }
@@ -188,9 +224,48 @@ impl Host {
                 "stale registry version",
             ));
         }
+        let pending = old
+            .receipts
+            .values()
+            .any(|r| !r.complete && r.request.action.owner() == request.action.owner());
+        if pending {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "another operation on this shard is pending",
+            ));
+        }
         let mut next = old.clone();
         let mut complete = true;
         match &request.action {
+            Action::Replica {
+                id,
+                expected_index,
+                change,
+            } => {
+                if !core::can_participate(old.phase(*id)) {
+                    return Err(invalid(
+                        "replica changes require an active or draining shard",
+                    ));
+                }
+                let report =
+                    crate::replication::call(&self.network, &self.cluster, &old, *id, None)?;
+                if !core::can_reconfigure(old.phase(*id), pending, *expected_index, report.index) {
+                    return Err(invalid("stale Raft membership index"));
+                }
+                report.validate_change(change)?;
+                if let crate::replication::ReplicaChange::AddLearner { endpoint, .. } = change {
+                    let group = next
+                        .shards
+                        .get_mut(id)
+                        .and_then(|s| s.replicas.as_mut())
+                        .ok_or_else(|| invalid("shard has no Raft group"))?;
+                    if group.endpoints.contains(endpoint) {
+                        return Err(invalid("replica endpoint already allocated"));
+                    }
+                    group.endpoints.push(endpoint.clone());
+                }
+                complete = false;
+            }
             Action::Add {
                 id,
                 endpoint,
@@ -260,12 +335,7 @@ impl Host {
         self.log.save_registry(old.version, next.clone())?;
         // Notify the affected host only. Every running shard also polls. Do not
         // delay an administration reply on every offline or retired endpoint.
-        let id = match receipt.request.action {
-            Action::Add { id, .. }
-            | Action::Activate(id)
-            | Action::Drain(id)
-            | Action::Remove(id) => id,
-        };
+        let id = receipt.request.action.owner();
         if next.phase(id) != core::JOINING {
             let _ = self.publish_shard(&next, id, false);
         }
@@ -316,6 +386,37 @@ impl Host {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             % pending.len();
         let (&key, receipt) = pending[index];
+        if let Action::Replica {
+            id,
+            expected_index,
+            change,
+        } = &receipt.request.action
+        {
+            let report = crate::replication::call(
+                &self.network,
+                &self.cluster,
+                &old,
+                *id,
+                Some(receipt.request.clone()),
+            )?;
+            if !core::replica_complete(
+                *expected_index,
+                report.index,
+                report.contains_change(change),
+            ) {
+                return Err(Error::new(ErrorCode::Busy, "replica change not committed"));
+            }
+            let mut next = old.clone();
+            next.version = next
+                .version
+                .checked_add(1)
+                .ok_or_else(|| invalid("registry version exhausted"))?;
+            let receipt = next.receipts.get_mut(&key).unwrap();
+            receipt.complete = true;
+            receipt.version = next.version;
+            self.log.save_registry(old.version, next)?;
+            return Ok(());
+        }
         let Action::Remove(id) = receipt.request.action else {
             return Err(invalid("invalid pending registry operation"));
         };

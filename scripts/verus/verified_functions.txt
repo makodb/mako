@@ -339,6 +339,7 @@ lib::node::RaftCore::peer_ordinal
 lib::node::RaftCore::peer_site_at
 lib::node::RaftCore::rebuild_peer_tables
 lib::node::RaftCore::recv_install_snapshot
+lib::node::RaftCore::recv_install_snapshot_from_member
 lib::node::RaftCore::reset_election_timer
 lib::node::RaftCore::reset_round_state
 lib::node::RaftCore::restore
@@ -350,6 +351,7 @@ lib::node::RaftCore::start_election
 lib::node::RaftCore::step
 lib::node::RaftCore::step_arm
 lib::node::RaftCore::step_checked
+lib::node::RaftCore::step_from_member
 lib::node::RaftCore::step_down
 lib::node::raft_election_tick
 lib::node::raft_on_append_entries

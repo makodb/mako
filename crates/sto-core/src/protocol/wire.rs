@@ -361,6 +361,7 @@ pub enum Message {
     /// Separate cluster control service; ordinary data messages retain their tags.
     Manager { cluster: String, operation: u32, payload: Vec<u8> },
     ShardRegistry { cluster: String, payload: Vec<u8>, retire: bool },
+    ShardReplication { cluster: String, payload: Vec<u8> },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {

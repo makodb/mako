@@ -34,6 +34,16 @@ pub fn decode_command(bytes: &[u8]) -> Result<Option<&[u8]>, String> {
     }
 }
 
+/// Storage recognizes the internal configuration tag without interpreting Raft.
+/// Local application decoders still reject it, preventing silent conversion.
+pub fn validate_command(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_PAYLOAD + 1 { return Err("log command exceeds limit".into()); }
+    match bytes.split_first() {
+        Some((2, body)) if !body.is_empty() => Ok(()),
+        _ => decode_command(bytes).map(|_| ()),
+    }
+}
+
 pub struct Journal {
     base: Box<dyn Base>,
     pub sequence: u64,
@@ -161,7 +171,7 @@ fn validate_state(state: &SavedState<Vec<u8>>) -> Result<(), String> {
         return Err("log has invalid committed prefix or term".into());
     }
     for (_, bytes) in &state.entries {
-        decode_command(bytes)?;
+        validate_command(bytes)?;
     }
     Ok(())
 }
@@ -213,7 +223,7 @@ fn validate_record(state: &SavedState<Vec<u8>>, record: &Record<Vec<u8>>) -> Res
         if *term > hard.term {
             return Err("entry term exceeds authority".into());
         }
-        decode_command(bytes)?;
+        validate_command(bytes)?;
     }
     Ok(())
 }
@@ -233,6 +243,18 @@ impl RocksLog {
         create: bool,
         sync: bool,
     ) -> Result<Self, String> {
+        Self::open_resolved(path, create, sync, |_| Ok((identity, authority.to_vec())))
+    }
+    /// Resolve immutable authority under the directory lock. On reopen the
+    /// resolver may recover bootstrap metadata but must validate caller identity.
+    /// The resulting authority must exactly match the saved bytes.
+    pub fn open_resolved(
+        path: &std::path::Path,
+        create: bool,
+        sync: bool,
+        mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+    ) -> Result<Self, String> {
+        use crate::base::Base;
         use std::{fs, io::Write};
         let error = |e: std::io::Error| e.to_string();
         let parent = path
@@ -258,12 +280,13 @@ impl RocksLog {
         if path.join("wal").exists() {
             return Err("legacy segmented WAL requires offline format conversion; existing data was retained".into());
         }
-        let mut authority = authority.to_vec();
-        authority.extend_from_slice(if sync { b"\nsync" } else { b"\nasync" });
+        let policy: &[u8] = if sync { b"\nsync" } else { b"\nasync" };
         if !path.exists() {
             if !create {
                 return Err("log missing; creation must be explicit".into());
             }
+            let (identity, mut authority) = resolve(None)?;
+            authority.extend_from_slice(policy);
             let side = parent.join(format!(".{name}.creating"));
             if side.exists() {
                 fs::remove_dir_all(&side).map_err(error)?;
@@ -302,6 +325,10 @@ impl RocksLog {
         }
         let base = crate::rocks::RocksBase::open_journal(&path.join("base"), false, sync)
             .map_err(error)?;
+        let saved = base.get(KEY_AUTHORITY).map_err(error)?.ok_or("missing log authority")?;
+        let saved = saved.strip_suffix(policy).ok_or("log durability policy mismatch")?;
+        let (identity, mut authority) = resolve(Some(saved))?;
+        authority.extend_from_slice(policy);
         let journal = Journal::open(Box::new(base), &identity, &authority)?;
         if create && journal.sequence != 0 {
             return Err("log already contains records; reopen without create".into());

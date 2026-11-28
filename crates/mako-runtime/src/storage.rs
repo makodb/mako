@@ -78,6 +78,8 @@ pub struct Table {
     pub log_id: u16,
 }
 pub struct Store {
+    #[cfg(feature = "logging")]
+    pub(crate) raft: OnceLock<raft_host::Host>,
     pub database: sto::Database,
     pub owner: u32,
     pub migration: bool,
@@ -113,7 +115,8 @@ impl Store {
     ) -> Result<Arc<Self>> {
         let epochs = Arc::new(EpochDomain::default());
         Ok(Arc::new(Self {
-            database,
+            #[cfg(feature = "logging")]
+            raft: OnceLock::new(),            database,
             owner,
             migration,
             membership:OnceLock::new(),
