@@ -216,6 +216,49 @@ impl Log {
         };
         Ok(Arc::new(Self { host, machine }))
     }
+    pub fn inspect(
+        &self,
+        config: &Config,
+        started: std::time::Instant,
+        ready: bool,
+    ) -> inspection::Status {
+        let status = match &self.host {
+            Host::Local(h) => h.status(),
+            Host::Raft(h) => h.status(),
+        };
+        let state = self.machine.state.lock();
+        inspection::Status {
+            api_version: 1,
+            version: env!("CARGO_PKG_VERSION").into(),
+            cluster: config.cluster.clone(),
+            mode: if config.replication.is_some() {
+                "raft"
+            } else {
+                "local"
+            }
+            .into(),
+            replica_id: config.replication.as_ref().map(|r| r.id),
+            group: config.replication.as_ref().map(|r| r.group),
+            leader: status.leader,
+            is_leader: status.is_leader,
+            term: status.term,
+            ready: ready && status.is_leader && status.failure.is_none(),
+            healthy: status.failure.is_none(),
+            uptime_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            committed_index: status.committed.index,
+            applied_index: status.applied.index,
+            metadata_revision: state.revision,
+            registry_version: state.registry.version,
+            shards: state.registry.shards.len() as u32,
+            pending_requests: state
+                .registry
+                .receipts
+                .values()
+                .filter(|r| !r.complete)
+                .count() as u64,
+            failure: status.failure,
+        }
+    }
     pub fn registry(&self) -> Result<registry::Registry> {
         self.authority().map_err(crate::storage::shard_error)?;
         Ok(self.machine.state.lock().registry.clone())

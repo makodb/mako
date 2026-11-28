@@ -21,18 +21,18 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
-| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 13,283 | 22,775 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,053 | 26,209 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,997 | 33,178 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,040 | 33,221 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,507 |
-| **Total** | | 148,610 | 295,070 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,512 |
+| **Total** | | 151,423 | 298,552 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -295,3 +295,17 @@ Newer-configuration peer admission is an explicit Raft core interface. Keep the
 original fixed-membership checked API and proof contracts. Do not claim that
 fixed-membership refinement proves dynamic consensus. Qualify late joins after
 all bootstrap voters leave, both through replay and through a snapshot.
+
+## Manager administration CLI
+
+`mako_admin` belongs to the node-runtime component. It contacts manager and shard
+listeners over SRPC; it never opens their live database directories. Preserve
+nonce/CAS identity on retries, distinguish uncertain results from rejection, and
+keep migration inspection read-only. `--wait` must not report completion before
+participant cleanup. Checkpoints are recovery compaction, not portable backups.
+CLI unit tests use transport fakes; process tests use separate managers and
+RocksDB-only shards. Run `cargo test --locked --manifest-path crates/Cargo.toml
+-p mako-runtime --features logging,rocksdb-engine --lib admin::tests` and the
+fresh-process runner with `--package mako-runtime --features logging,rocksdb-engine
+--test admin`, inside the build container. The command reference is in the
+[book](docs/mako-book.md#manager-and-cluster-administration-cli).

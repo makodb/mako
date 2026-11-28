@@ -8,6 +8,7 @@ use crate::{
 use mako_sharding::{host::ManagerClient, types::Status};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+pub mod inspection;
 #[cfg(feature = "logging")]
 mod log;
 pub mod registry;
@@ -60,6 +61,65 @@ pub struct Replication {
     pub id: u16,
     pub listen: String,
     pub peers: Vec<ReplicaPeer>,
+}
+impl Config {
+    /// Offline validation; does not bind listeners, install schemas or open storage.
+    pub fn validate(&self) -> Result<()> {
+        if self.cluster.is_empty() || self.directory.as_os_str().is_empty() {
+            return Err(invalid("manager cluster/directory required"));
+        }
+        if self.manifest.workers == 0 || self.manifest.workers > 64 {
+            return Err(invalid("invalid manager worker count"));
+        }
+        Schema::new(
+            self.manifest.tables.clone(),
+            self.manifest.nodes,
+            self.manifest.warehouses_per_shard,
+        )?;
+        for owner in 0..self.manifest.nodes {
+            if !self.manifest.peers.contains_key(&owner)
+                && !self.manifest.replica_groups.contains_key(&owner)
+            {
+                return Err(invalid("manager topology misses a data shard"));
+            }
+        }
+        registry::Registry::bootstrap(&self.manifest)?;
+        if !registry::valid_endpoint(&self.listen) {
+            return Err(invalid("invalid manager listen endpoint"));
+        }
+        if let Some(replica) = &self.replication {
+            let mut ids = std::collections::BTreeSet::new();
+            let mut addresses = std::collections::BTreeSet::new();
+            if replica.id == u16::MAX
+                || replica.peers.is_empty()
+                || !registry::valid_endpoint(&replica.listen)
+                || replica.listen == self.listen
+            {
+                return Err(invalid("invalid manager replication configuration"));
+            }
+            for peer in &replica.peers {
+                if peer.id == u16::MAX
+                    || !ids.insert(peer.id)
+                    || !addresses.insert(&peer.address)
+                    || !registry::valid_endpoint(&peer.address)
+                {
+                    return Err(invalid(
+                        "invalid/duplicate manager replica identity or endpoint",
+                    ));
+                }
+            }
+            if !replica
+                .peers
+                .iter()
+                .any(|p| p.id == replica.id && p.address == replica.listen)
+            {
+                return Err(invalid(
+                    "manager replica missing from its bootstrap peer list",
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Invalid, message)
@@ -276,24 +336,12 @@ pub struct RunningManager {
 #[cfg(feature = "logging")]
 impl RunningManager {
     pub fn start(config: Config) -> Result<Self> {
-        if config.cluster.is_empty() || config.directory.as_os_str().is_empty() {
-            return Err(invalid("manager cluster/directory required"));
-        }
-        if config.manifest.workers == 0 || config.manifest.workers > 64 {
-            return Err(invalid("invalid manager worker count"));
-        }
+        config.validate()?;
         let schema = Schema::new(
             config.manifest.tables.clone(),
             config.manifest.nodes,
             config.manifest.warehouses_per_shard,
         )?;
-        for owner in 0..config.manifest.nodes {
-            if !config.manifest.peers.contains_key(&owner)
-                && !config.manifest.replica_groups.contains_key(&owner)
-            {
-                return Err(invalid("manager topology misses a data shard"));
-            }
-        }
         schema.install()?;
         let runtime = mako_sharding::runtime::runtime();
         let mut hello = runtime
@@ -329,12 +377,15 @@ impl RunningManager {
         )
         .map_err(crate::storage::shard_error)?;
         let (send, receive) = std::sync::mpsc::sync_channel::<(Message, crate::rpc::Respond)>(64);
+        let started = std::time::Instant::now();
         let actor = manager.clone();
         let journal = log.clone();
+        let listen = config.listen.clone();
         let worker = std::thread::Builder::new()
             .name("manager-rpc".into())
             .spawn(move || {
                 while let Ok((message, respond)) = receive.recv() {
+                    let mut detail = None;
                     let result = (|| {
                         let Message::Manager {
                             cluster,
@@ -354,10 +405,26 @@ impl RunningManager {
                             journal.isolate(isolated);
                             return Ok(Vec::new());
                         }
+                        if operation == inspection::STATUS && payload.is_empty() {
+                            return crate::wire::encode(&journal.inspect(
+                                &config,
+                                started,
+                                actor.ready(),
+                            ))
+                            .map_err(|_| Status::Invalid);
+                        }
                         if !actor.ready() {
                             return Err(Status::Retry);
                         }
                         match operation {
+                            inspection::MIGRATIONS => {
+                                let request: inspection::Page =
+                                    crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;
+                                let (records, more) = actor
+                                    .inspect_migrations(request.after, request.limit as usize)?;
+                                let page = inspection::MigrationPage::from_records(records, more)?;
+                                crate::wire::encode(&page).map_err(|_| Status::Invalid)
+                            }
                             DISCOVER if payload.is_empty() => {
                                 crate::wire::encode(&config.manifest).map_err(|_| Status::Invalid)
                             }
@@ -383,9 +450,12 @@ impl RunningManager {
                             registry::CHANGE => {
                                 let request =
                                     crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;
-                                let receipt = host
-                                    .registry_change(&actor, request)
-                                    .map_err(crate::migration::status)?;
+                                let receipt =
+                                    host.registry_change(&actor, request).map_err(|error| {
+                                        let status = crate::migration::status(error.clone());
+                                        detail = Some(error);
+                                        status
+                                    })?;
                                 crate::wire::encode(&receipt).map_err(|_| Status::Invalid)
                             }
                             CHECKPOINT if payload.is_empty() => journal
@@ -397,6 +467,7 @@ impl RunningManager {
                     })();
                     respond(match result {
                         Ok(payload) => Reply::Migration { status: 0, payload },
+                        Err(_) if detail.is_some() => Reply::Error(detail.expect("saved error")),
                         Err(status) => Reply::Migration {
                             status: status as u32,
                             payload: Vec::new(),
@@ -406,7 +477,7 @@ impl RunningManager {
             })
             .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))?;
         let server =
-            match crate::rpc::RpcServer::start(&network, &config.listen, move |message, respond| {
+            match crate::rpc::RpcServer::start(&network, &listen, move |message, respond| {
                 if let Err(error) = send.try_send((message, respond)) {
                     let (_, respond) = match error {
                         std::sync::mpsc::TrySendError::Full(work)

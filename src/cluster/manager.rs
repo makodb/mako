@@ -29,6 +29,12 @@ pub trait Host: Send + Sync + 'static {
     fn metadata(&self, authority: u64) -> Result<Box<dyn MetadataKv>, Status>;
     fn peer(&self, owner: u32, operation: u32, payload: &[u8]) -> Result<Vec<u8>, Status>;
 }
+/// Administrative observation only; encoding does not mark a reply delivered.
+pub struct MigrationInspection {
+    pub plan: Vec<u8>,
+    pub phase: Option<Phase>,
+    pub committed: Option<bool>,
+}
 struct Master {
     actor: CoordinatorState,
 }
@@ -183,6 +189,33 @@ impl Manager {
         let owns=snapshot.tables.iter().filter(|t|self.tables.iter().any(|(_,id,governed)|*id==t.table && *governed))
             .any(|t|t.boundaries.iter().any(|b|b.grant.owner==owner));
         Ok((owns,actor.active_plan().is_some()))
+    }
+    /// Return retained migration plans after a generation cursor, without
+    /// changing protocol state or acknowledging delivery of any decision.
+    pub fn inspect_migrations(&self, after: u64, limit: usize)
+        -> Result<(Vec<MigrationInspection>, bool), Status>
+    {
+        if limit == 0 || limit > 1000 { return Err(Status::Invalid); }
+        self.metadata_gate()?;
+        let Some(master) = &self.master else { return Ok((Vec::new(), false)); };
+        let master = master.lock();
+        let actor = master.actor.actor()?;
+        let mut result = Vec::new();
+        for index in 0..actor.record_count() {
+            let plan = actor.record_plan(index).ok_or(Status::Invalid)?;
+            if plan.generation <= after { continue; }
+            if result.len() == limit { return Ok((result, true)); }
+            result.push(MigrationInspection {
+                plan: wire::encode_plan(plan)?,
+                phase: actor.active_plan().filter(|p| p.generation == plan.generation)
+                    .and_then(|_| actor.current_phase()),
+                // A decision is not a completed administrative operation until both
+                // participants have acknowledged cleanup and the active plan clears.
+                committed: if actor.active_plan().is_some_and(|p| p.generation == plan.generation) { None }
+                    else { actor.outcome(plan.nonce).map(|o| o.committed) },
+            });
+        }
+        Ok((result, false))
     }
     pub fn ready(&self) -> bool {
         self.metadata_gate().is_ok()

@@ -168,10 +168,14 @@ add_custom_target(mako_manager ALL
 
 # External clients only use native SRPC and the checked wire protocol.
 foreach(_program mako_client mako_admin)
+    set(_admin_features)
+    if(_program STREQUAL "mako_admin")
+        set(_admin_features --features runtime-storage)
+    endif()
     add_custom_target(${_program} ALL
         COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${MAKO_NATIVE_CARGO_TARGET}"
             "${MAKO_NATIVE_CARGO}" build --locked --manifest-path "${_cargo_manifest}" ${_native_profile_flags}
-            -p mako-runtime --bin ${_program}
+            -p mako-runtime ${_admin_features} --bin ${_program}
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${MAKO_NATIVE_CARGO_TARGET}/${_native_output}/${_program}" "${CMAKE_BINARY_DIR}/${_program}"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)
@@ -204,7 +208,7 @@ enable_testing()
 add_custom_target(rust_runtime_tests
     COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${MAKO_NATIVE_CARGO_TARGET}"
         "${MAKO_NATIVE_CARGO}" test --locked --manifest-path "${_cargo_manifest}"
-        -p mako-runtime --lib
+        -p mako-runtime --features runtime-storage --lib
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)
 add_custom_target(rust_workload_tests
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s scripts/tests -p test_workload_boundary.py

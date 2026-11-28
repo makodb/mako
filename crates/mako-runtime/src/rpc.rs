@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     ffi::CString,
     sync::{mpsc, Arc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub type Respond = Box<dyn FnOnce(Reply) + Send>;
@@ -145,14 +145,29 @@ impl Network {
         sto_core::protocol::contracts::Transport::find_leader(self, owner, replicas, timeout)
     }
 
-    fn client(&self, endpoint: &str) -> Result<Arc<Client>> {
-        let mut clients = self.clients.lock();
+    fn client(&self, endpoint: &str, deadline: Instant) -> Result<Arc<Client>> {
+        let mut clients = self
+            .clients
+            .try_lock_for(deadline.saturating_duration_since(Instant::now()))
+            .ok_or_else(|| Error::new(ErrorCode::Transport, "connection deadline elapsed"))?;
         if let Some(client) = clients.get(endpoint) {
             return Ok(client.clone());
         }
         let address = CString::new(endpoint)
             .map_err(|_| Error::new(ErrorCode::Invalid, "NUL in peer address"))?;
         let client = Client::create(self.poll.clone());
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::new(
+                ErrorCode::Transport,
+                "connection deadline elapsed",
+            ));
+        }
+        let mut factory = srpc::tcp_channel::TcpFactory::new(self.poll.clone());
+        factory.set_connect_timeout_ms(remaining.as_millis().clamp(1, i32::MAX as u128) as i32);
+        client.set_channel_factory(Some(srpc::tcp_channel::make_tcp_factory_proxy(Arc::new(
+            factory,
+        ))));
         let code = client.connect(address.as_ptr(), true);
         if code != 0 {
             return Err(Error::new(
@@ -164,13 +179,20 @@ impl Network {
         Ok(client)
     }
     pub fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
+        let deadline = Instant::now() + timeout;
         let may_commit = matches!(&message, Message::Participant(r) if matches!(r.action, Action::Install { .. }))
             || matches!(&message, Message::Gateway(_))
             || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
             || matches!(&message, Message::TransactionOutcome { resolve: true, .. });
         // Oversized local encoding cannot have sent an effect.
         let bytes = wire::encode(&message)?;
-        let client = self.client(endpoint)?;
+        let client = self.client(endpoint, deadline)?;
+        if Instant::now() >= deadline {
+            return Err(Error::new(
+                ErrorCode::Transport,
+                "connection deadline elapsed before send",
+            ));
+        }
         let (send, receive) = mpsc::sync_channel(1);
         let sent = client.request_async(
             wire::RPC_ID,
@@ -200,7 +222,7 @@ impl Network {
         );
         let result = match sent {
             Ok(_) => receive
-                .recv_timeout(timeout)
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .unwrap_or_else(|_| Err(Error::new(ErrorCode::Transport, "RPC deadline elapsed"))),
             Err(code) => Err(Error::new(
                 ErrorCode::Transport,
@@ -246,6 +268,23 @@ impl sto_core::protocol::contracts::Transport for Network {
 mod tests {
     use super::*;
     use crate::wire::{Identity, Request, Response, Stream, TransactionRequest, Value};
+    #[test]
+    fn connection_contention_respects_the_call_deadline() {
+        let network = Arc::new(Network::default());
+        let guard = network.clients.lock();
+        let other = network.clone();
+        let start = Instant::now();
+        let call = std::thread::spawn(move || {
+            other.call(
+                "127.0.0.1:1",
+                Message::ReplicaStatus,
+                Duration::from_millis(20),
+            )
+        });
+        assert_eq!(call.join().unwrap().unwrap_err().code, ErrorCode::Transport);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(guard);
+    }
     #[test]
     fn native_srpc_preserves_owned_request_and_reply_across_worker_threads() {
         let network = Network::default();

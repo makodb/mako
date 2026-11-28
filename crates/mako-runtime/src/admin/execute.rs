@@ -1,0 +1,835 @@
+use super::{args::*, connection::Client, profiles, Failure};
+use crate::{
+    manager::{
+        self, inspection,
+        registry::{self, Action, Change, Receipt, Registry},
+    },
+    replication::ReplicaChange,
+    wire::{self, Message, Reply},
+};
+use mako_sharding::wire as control;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{fs, io::Write, path::Path};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saved {
+    pub schema_version: u32,
+    pub cluster: String,
+    pub request: Intent,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Intent {
+    Registry(Change),
+    MigrationBegin {
+        id: Id,
+        table: String,
+        lo_hex: String,
+        hi_hex: String,
+        source: u32,
+        destination: u32,
+    },
+    MigrationAbort {
+        id: Id,
+    },
+}
+impl Intent {
+    fn id(&self) -> Id {
+        match self {
+            Self::Registry(c) => Id {
+                client: c.client,
+                sequence: c.sequence,
+            },
+            Self::MigrationBegin { id, .. } | Self::MigrationAbort { id } => *id,
+        }
+    }
+}
+fn value<T: Serialize>(v: T) -> Result<Value, Failure> {
+    serde_json::to_value(v).map_err(|e| Failure::usage(e.to_string()))
+}
+fn rejected(message: impl Into<String>) -> Failure {
+    Failure::new(4, "rejected", message)
+}
+pub fn hex(text: &str) -> Result<Vec<u8>, Failure> {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) || text.len() > 2048 {
+        return Err(Failure::usage(
+            "invalid hexadecimal coordinate (maximum 1024 bytes)",
+        ));
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&text[i..i + 2], 16)
+                .map_err(|_| Failure::usage("invalid hexadecimal coordinate"))
+        })
+        .collect()
+}
+fn as_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+fn migration_page(
+    client: &Client<'_>,
+    after: u64,
+    limit: u32,
+) -> Result<inspection::MigrationPage, Failure> {
+    client.read(
+        inspection::MIGRATIONS,
+        wire::encode(&inspection::Page { after, limit })?,
+    )
+}
+fn migration_status(client: &Client<'_>, id: Id) -> Result<Value, Failure> {
+    let mut after = 0;
+    loop {
+        let page = migration_page(client, after, 1000)?;
+        if let Some(m) = page
+            .migrations
+            .into_iter()
+            .find(|m| m.client == id.client && m.sequence == id.sequence)
+        {
+            return value(m);
+        }
+        match page.next {
+            Some(next) if next > after => after = next,
+            _ => return Err(rejected(format!("unknown migration {id}"))),
+        }
+    }
+}
+fn wait_migration(client: &Client<'_>, id: Id, mut result: Value) -> Result<Value, Failure> {
+    loop {
+        match result["outcome"].as_str() {
+            Some("committed") => return Ok(result),
+            Some("aborted") => return Err(rejected("migration aborted").with_data(result)),
+            _ => {}
+        }
+        client.pause().map_err(|e| pending(e, result.clone()))?;
+        result = migration_status(client, id).map_err(|e| pending(e, result.clone()))?;
+    }
+}
+fn pending(e: Failure, data: Value) -> Failure {
+    if e.exit == 3 {
+        Failure::new(
+            6,
+            "pending",
+            "request remains pending; inspect or retry the same request ID",
+        )
+        .with_data(data)
+    } else {
+        e.with_data(data)
+    }
+}
+fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Value, Failure> {
+    while !receipt.complete {
+        client.pause().map_err(|e| pending(e, json!(receipt)))?;
+        let registry = client.registry().map_err(|e| pending(e, json!(receipt)))?;
+        receipt = registry
+            .receipts
+            .get(&(id.client, id.sequence))
+            .cloned()
+            .ok_or_else(|| rejected("durable request receipt disappeared"))?;
+    }
+    value(receipt)
+}
+fn save_request(path: &Path, saved: &Saved) -> Result<(), Failure> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    serde_json::to_writer_pretty(&mut file, saved).map_err(|e| Failure::usage(e.to_string()))?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    fs::File::open(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?
+    .sync_all()?;
+    Ok(())
+}
+fn submit(client: &Client<'_>, cli: &Cli, request: Intent) -> Result<Value, Failure> {
+    let saved = Saved {
+        schema_version: 1,
+        cluster: client.profile.cluster.clone(),
+        request,
+    };
+    let id = saved.request.id();
+    // Validate serialization before exporting a request or opening transport.
+    let (operation, payload) = match &saved.request {
+        Intent::Registry(change) => (registry::CHANGE, wire::encode(change)?),
+        Intent::MigrationBegin {
+            id,
+            table,
+            lo_hex,
+            hi_hex,
+            source,
+            destination,
+        } => {
+            let lo = hex(lo_hex)?;
+            let hi = if hi_hex == "inf" {
+                None
+            } else {
+                Some(hex(hi_hex)?)
+            };
+            if table.is_empty() || source == destination || hi.as_ref().is_some_and(|h| lo >= *h) {
+                return Err(Failure::usage(
+                    "migration requires a table, distinct shards and increasing bounds",
+                ));
+            }
+            (
+                control::ADMIN_BEGIN,
+                control::encode_begin(&control::Begin {
+                    nonce: id.nonce(),
+                    table_name: table.as_bytes().to_vec(),
+                    lo,
+                    hi,
+                    source: *source,
+                    destination: *destination,
+                })
+                .map_err(control_error)?,
+            )
+        }
+        Intent::MigrationAbort { id } => (
+            control::ADMIN_ABORT,
+            control::encode_nonce(id.nonce()).map_err(control_error)?,
+        ),
+    };
+    if let Some(path) = &cli.request_out {
+        save_request(path, &saved)?;
+    }
+    if cli.dry_run {
+        return value(saved);
+    }
+    let payload = client
+        .call(operation, payload, true)
+        .map_err(|e| e.with_data(json!({"request_id":id.to_string(),"retry":saved})))?;
+    match saved.request {
+        Intent::Registry(_) => {
+            let receipt: Receipt = wire::decode(&payload)
+                .map_err(|e| Failure::unknown(e.to_string()).with_data(json!(saved)))?;
+            if cli.wait {
+                wait_receipt(client, id, receipt)
+            } else {
+                value(receipt)
+            }
+        }
+        _ => {
+            let (generation, outcome) = control::decode_outcome(&payload).map_err(|s| {
+                Failure::unknown(format!("invalid migration reply: {s:?}")).with_data(json!(saved))
+            })?;
+            let result = json!({"client":id.client,"sequence":id.sequence,"generation":generation,"outcome":match outcome {0=>"pending",1=>"committed",_=>"aborted"}});
+            if cli.wait {
+                wait_migration(client, id, result)
+            } else if outcome == 2 && operation != control::ADMIN_ABORT {
+                Err(rejected("migration aborted").with_data(result))
+            } else {
+                Ok(result)
+            }
+        }
+    }
+}
+fn control_error(status: mako_sharding::types::Status) -> Failure {
+    rejected(format!("control protocol: {status:?}"))
+}
+fn change(
+    client: &Client<'_>,
+    cli: &Cli,
+    mutation: &Mutation,
+    action: Action,
+) -> Result<Value, Failure> {
+    let registry = client.registry()?;
+    let request = if let Some(receipt) = registry
+        .receipts
+        .get(&(mutation.id.client, mutation.id.sequence))
+    {
+        if receipt.request.action != action
+            || mutation
+                .expected_version
+                .is_some_and(|v| v != receipt.request.expected_version)
+        {
+            return Err(rejected(
+                "request ID already belongs to a different intent; retain its original request",
+            ));
+        }
+        receipt.request.clone()
+    } else {
+        Change {
+            client: mutation.id.client,
+            sequence: mutation.id.sequence,
+            expected_version: mutation.expected_version.unwrap_or(registry.version),
+            action,
+        }
+    };
+    submit(client, cli, Intent::Registry(request))
+}
+fn replica_change(
+    client: &Client<'_>,
+    cli: &Cli,
+    owner: u32,
+    expected: Option<u64>,
+    mutation: &Mutation,
+    action: ReplicaChange,
+) -> Result<Value, Failure> {
+    let registry = client.registry()?;
+    let expected_index = match expected {
+        Some(i) => i,
+        None => match registry
+            .receipts
+            .get(&(mutation.id.client, mutation.id.sequence))
+            .map(|r| &r.request.action)
+        {
+            Some(Action::Replica {
+                id,
+                expected_index,
+                change,
+            }) if *id == owner && *change == action => *expected_index,
+            _ => client.replicas(owner)?.index,
+        },
+    };
+    change(
+        client,
+        cli,
+        mutation,
+        Action::Replica {
+            id: owner,
+            expected_index,
+            change: action,
+        },
+    )
+}
+fn registry_value(registry: Registry) -> Value {
+    json!({"version":registry.version,"next_id":registry.next_id,"shards":registry.shards.values().collect::<Vec<_>>(),"receipts":registry.receipts.values().collect::<Vec<_>>()})
+}
+fn status(client: &Client<'_>) -> Result<Value, Failure> {
+    let mut endpoints = Vec::new();
+    let mut failed = false;
+    for endpoint in &client.profile.endpoints {
+        let observation = (|| match client.direct(
+            endpoint,
+            Message::Manager {
+                cluster: client.profile.cluster.clone(),
+                operation: inspection::STATUS,
+                payload: vec![],
+            },
+        )? {
+            Reply::Migration { status: 0, payload } => {
+                wire::decode::<inspection::Status>(&payload).map_err(Failure::from)
+            }
+            Reply::Error(e) => Err(e.into()),
+            Reply::Migration { status, .. } => Err(control_error(control::status(status))),
+            _ => Err(Failure::new(3, "protocol", "unexpected status reply")),
+        })();
+        match observation {
+            Ok(s) => {
+                let mut v = value(s)?;
+                v["endpoint"] = json!(endpoint);
+                endpoints.push(v);
+            }
+            Err(e) => {
+                failed = true;
+                endpoints.push(
+                    json!({"endpoint":endpoint,"ready":false,"healthy":false,"error":e.message}),
+                );
+            }
+        }
+    }
+    let result = json!({"cluster":client.profile.cluster,"endpoints":endpoints});
+    if failed {
+        Err(Failure::new(
+            3,
+            "unavailable",
+            "one or more manager endpoints did not respond successfully",
+        )
+        .with_data(result))
+    } else {
+        Ok(result)
+    }
+}
+fn shard_endpoint(
+    client: &Client<'_>,
+    shard: &registry::Shard,
+) -> Result<(String, Value), Failure> {
+    let endpoints = shard
+        .replicas
+        .as_ref()
+        .map_or_else(|| vec![shard.endpoint.clone()], |g| g.endpoints.clone());
+    let mut failures = Vec::new();
+    for address in endpoints {
+        match client.direct(&address, Message::ReplicaStatus) {
+            Ok(Reply::ReplicaStatus(s))
+                if s.owner == shard.id
+                    && s.group == shard.replicas.as_ref().map(|g| g.group)
+                    && s.healthy
+                    && s.leader =>
+            {
+                return Ok((address, value(s)?))
+            }
+            Ok(reply) => failures.push(format!("{address}: {reply:?}")),
+            Err(e) => failures.push(format!("{address}: {}", e.message)),
+        }
+    }
+    Err(Failure::new(
+        6,
+        "unhealthy",
+        format!(
+            "shard {} has no healthy leader: {}",
+            shard.id,
+            failures.join("; ")
+        ),
+    ))
+}
+fn health(client: &Client<'_>, shards: bool) -> Result<Value, Failure> {
+    let mut data = status(client)?;
+    let observations = data["endpoints"].as_array().expect("status array");
+    if !observations.iter().any(|s| s["ready"] == true)
+        || observations.iter().any(|s| s["healthy"] != true)
+    {
+        return Err(Failure::new(
+            6,
+            "unhealthy",
+            "no authoritative manager or unhealthy manager replica",
+        )
+        .with_data(data));
+    }
+    if shards {
+        let registry = client.registry()?;
+        let mut reports = Vec::new();
+        let mut failed = false;
+        for shard in registry
+            .shards
+            .values()
+            .filter(|s| registry::core::can_participate(s.phase))
+        {
+            match shard_endpoint(client, shard) {
+                Ok((address, report)) => reports.push(
+                    json!({"owner":shard.id,"endpoint":address,"status":report,"healthy":true}),
+                ),
+                Err(e) => {
+                    failed = true;
+                    reports.push(json!({"owner":shard.id,"healthy":false,"error":e.message}));
+                }
+            }
+        }
+        data["shards"] = json!(reports);
+        if failed {
+            return Err(Failure::new(
+                6,
+                "unhealthy",
+                "one or more data shards have no healthy leader",
+            )
+            .with_data(data));
+        }
+    }
+    Ok(data)
+}
+fn routes(client: &Client<'_>, table: Option<&str>, key: Option<&str>) -> Result<Value, Failure> {
+    let manifest = client.manifest()?;
+    let table_id = table
+        .map(|name| {
+            manifest
+                .tables
+                .iter()
+                .find(|t| t.name == name || t.id.to_string() == name)
+                .map(|t| t.id)
+                .ok_or_else(|| rejected("unknown table"))
+        })
+        .transpose()?;
+    let key = key.map(hex).transpose()?;
+    let payload = client.call(control::SNAPSHOT, vec![], false)?;
+    let snapshot = mako_sharding::routing_codec::decode(
+        &payload,
+        &(0..registry::core::ID_LIMIT).collect::<Vec<_>>(),
+    )
+    .map_err(control_error)?;
+    let mut routes = Vec::new();
+    for table in &snapshot.tables {
+        if table_id.is_some_and(|id| id != table.table) {
+            continue;
+        }
+        for (i, b) in table.boundaries.iter().enumerate() {
+            let hi = table.boundaries.get(i + 1).map(|b| &b.start);
+            if key
+                .as_ref()
+                .is_some_and(|k| k < &b.start || hi.is_some_and(|h| k >= h))
+            {
+                continue;
+            }
+            routes.push(json!({"table":table.table,"name":manifest.tables.iter().find(|t|t.id==table.table).map(|t|&t.name),"lo_hex":as_hex(&b.start),"hi_hex":hi.map(|h|as_hex(h)),"owner":b.grant.owner,"ownership_version":b.grant.ownership_version}));
+        }
+    }
+    if key.is_some() && routes.is_empty() {
+        return Err(rejected("table has no governed routing ranges"));
+    }
+    Ok(json!({"version":snapshot.version,"routes":routes}))
+}
+pub fn local(cli: &Cli, command: &Command) -> Option<Result<Value, Failure>> {
+    match command {
+        Command::Cluster(Cluster::Capabilities) => Some(Ok(
+            json!({"version":env!("CARGO_PKG_VERSION"),"admin_schema_version":1,"features":["manager_status","health","catalog","routing","shard_lifecycle","replica_membership","migration","durable_receipts","checkpoint","profiles","scripts","watch","completion"],"unsupported":["SQL","authentication/RBAC/TLS","online_server_config","portable_remote_backup_restore","forced_transaction_cancellation"],"row_api":"mako_client JSONL or mako-rocksdb Rust API","checkpoint":"local recovery compaction; not a portable backup"}),
+        )),
+        Command::Config(command) => Some(config(cli, command)),
+        _ => None,
+    }
+}
+fn config(cli: &Cli, command: &Config) -> Result<Value, Failure> {
+    if let Config::Validate { file } = command {
+        let config: manager::Config = profiles::read_json(file)?;
+        config
+            .validate()
+            .map_err(|e| Failure::usage(e.to_string()))?;
+        return Ok(
+            json!({"valid":true,"cluster":config.cluster,"listen":config.listen,"scope":"syntax, catalog and bootstrap topology; no bind, storage open or quorum check"}),
+        );
+    }
+    if matches!(command, Config::Show) {
+        return value(profiles::resolve(cli)?);
+    }
+    let path = profiles::path(cli)?;
+    let mut file = if matches!(command, Config::Set { .. }) && !path.exists() {
+        profiles::Profiles::default()
+    } else {
+        profiles::load(cli)?
+    };
+    match command {
+        Config::List => {
+            return Ok(
+                json!({"current":file.current,"contexts":file.contexts.iter().map(|(name,p)|json!({"name":name,"cluster":p.cluster,"endpoints":p.endpoints,"timeout_ms":p.timeout_ms,"format":p.format})).collect::<Vec<_>>()}),
+            )
+        }
+        Config::Use { name } => {
+            if !file.contexts.contains_key(name) {
+                return Err(Failure::usage("unknown context"));
+            }
+            file.current = Some(name.clone());
+        }
+        Config::Set {
+            name,
+            cluster,
+            endpoints,
+            timeout_ms,
+        } => {
+            profiles::name_valid(name)?;
+            let p = profiles::Profile {
+                cluster: cluster.clone(),
+                endpoints: endpoints.clone(),
+                timeout_ms: *timeout_ms,
+                format: cli.format.unwrap_or_default(),
+            };
+            p.validate()?;
+            file.contexts.insert(name.clone(), p);
+            if file.current.is_none() {
+                file.current = Some(name.clone());
+            }
+        }
+        Config::Remove { name } => {
+            if file.contexts.remove(name).is_none() {
+                return Err(Failure::usage("unknown context"));
+            }
+            if file.current.as_ref() == Some(name) {
+                file.current = None;
+            }
+        }
+        _ => unreachable!(),
+    }
+    profiles::save(&path, &file)?;
+    Ok(json!({"path":path,"current":file.current,"saved":true}))
+}
+pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, Failure> {
+    match command {
+        Command::Status => status(client),
+        Command::Health { shards } => health(client, *shards),
+        Command::Check => {
+            let health = health(client, true)?;
+            let manifest = client.manifest()?;
+            let registry = client.registry()?;
+            registry.validate(manifest.workers)?;
+            let routes = routes(client, None, None)?;
+            for route in routes["routes"].as_array().expect("routes") {
+                let owner = route["owner"].as_u64().unwrap() as u32;
+                if !registry::core::can_participate(registry.phase(owner)) {
+                    return Err(Failure::new(
+                        6,
+                        "unhealthy",
+                        "routing references an inactive shard",
+                    )
+                    .with_data(routes));
+                }
+            }
+            Ok(
+                json!({"healthy":true,"health":health,"routing":routes,"registry_version":registry.version,"scope":"authority, shard liveness, registry validity and routing ownership; not a row-level integrity scan"}),
+            )
+        }
+        Command::Diagnostics => {
+            let mut report = serde_json::Map::new();
+            let mut failed = false;
+            for (name, result) in [
+                ("status", status(client)),
+                ("manifest", client.manifest().and_then(value)),
+                ("registry", client.registry().map(registry_value)),
+                ("routing", routes(client, None, None)),
+                ("migrations", migration_page(client, 0, 100).and_then(value)),
+            ] {
+                match result {
+                    Ok(v) => {
+                        report.insert(name.into(), v);
+                    }
+                    Err(e) => {
+                        failed = true;
+                        report.insert(name.into(), json!({"error":e.message,"partial":e.data}));
+                    }
+                }
+            }
+            if failed {
+                Err(
+                    Failure::new(6, "partial", "diagnostic report is incomplete")
+                        .with_data(Value::Object(report)),
+                )
+            } else {
+                Ok(Value::Object(report))
+            }
+        }
+        Command::Cluster(Cluster::Manifest) => value(client.manifest()?),
+        Command::Table(command) => {
+            let manifest = client.manifest()?;
+            match command {
+                Table::List => Ok(json!({"tables":manifest.tables})),
+                Table::Show { name } => value(
+                    manifest
+                        .tables
+                        .iter()
+                        .find(|t| &t.name == name || t.id.to_string() == *name)
+                        .ok_or_else(|| rejected("unknown table"))?,
+                ),
+            }
+        }
+        Command::Route(Route::List { table }) => routes(client, table.as_deref(), None),
+        Command::Route(Route::Get { table, key_hex }) => routes(client, Some(table), Some(key_hex)),
+        Command::Shard(command) => match command {
+            Shard::List => Ok(registry_value(client.registry()?)),
+            Shard::Show { id } => value(
+                client
+                    .registry()?
+                    .shards
+                    .get(id)
+                    .ok_or_else(|| rejected("unknown shard"))?,
+            ),
+            Shard::Add {
+                id,
+                address,
+                group,
+                replicas,
+                mutation,
+            } => {
+                profiles::endpoint(address)?;
+                for endpoint in replicas {
+                    profiles::endpoint(endpoint)?;
+                }
+                let replicas = group.map(|group| wire::ReplicaSet {
+                    group,
+                    endpoints: if replicas.is_empty() {
+                        vec![address.clone()]
+                    } else {
+                        replicas.clone()
+                    },
+                });
+                change(
+                    client,
+                    cli,
+                    mutation,
+                    Action::Add {
+                        id: *id,
+                        endpoint: address.clone(),
+                        replicas,
+                    },
+                )
+            }
+            Shard::Activate { id, mutation } => {
+                change(client, cli, mutation, Action::Activate(*id))
+            }
+            Shard::Drain { id, mutation } => change(client, cli, mutation, Action::Drain(*id)),
+            Shard::Remove { id, mutation } => change(client, cli, mutation, Action::Remove(*id)),
+        },
+        Command::Replica(command) => match command {
+            Replica::List { owner } => value(client.replicas(*owner)?),
+            Replica::AddLearner {
+                owner,
+                id,
+                raft,
+                address,
+                expected_index,
+                mutation,
+            } => {
+                profiles::endpoint(raft)?;
+                profiles::endpoint(address)?;
+                replica_change(
+                    client,
+                    cli,
+                    *owner,
+                    *expected_index,
+                    mutation,
+                    ReplicaChange::AddLearner {
+                        id: *id,
+                        raft: raft.clone(),
+                        endpoint: address.clone(),
+                    },
+                )
+            }
+            Replica::Promote {
+                owner,
+                id,
+                expected_index,
+                mutation,
+            } => replica_change(
+                client,
+                cli,
+                *owner,
+                *expected_index,
+                mutation,
+                ReplicaChange::Promote(*id),
+            ),
+            Replica::Remove {
+                owner,
+                id,
+                expected_index,
+                mutation,
+            } => replica_change(
+                client,
+                cli,
+                *owner,
+                *expected_index,
+                mutation,
+                ReplicaChange::Remove(*id),
+            ),
+        },
+        Command::Migration(command) => match command {
+            Migration::List { after, limit } => value(migration_page(client, *after, *limit)?),
+            Migration::Poll { id } => {
+                let bytes = client.call(
+                    control::ADMIN_POLL,
+                    control::encode_nonce(id.nonce()).map_err(control_error)?,
+                    true,
+                )?;
+                let (generation, outcome) =
+                    control::decode_outcome(&bytes).map_err(control_error)?;
+                let result = json!({"client":id.client,"sequence":id.sequence,"generation":generation,"outcome":match outcome {0=>"pending",1=>"committed",_=>"aborted"}});
+                if outcome == 2 {
+                    Err(rejected("migration aborted").with_data(result))
+                } else {
+                    Ok(result)
+                }
+            }
+            Migration::Status { id } => {
+                let result = migration_status(client, *id)?;
+                if cli.wait {
+                    wait_migration(client, *id, result)
+                } else {
+                    Ok(result)
+                }
+            }
+            Migration::Begin {
+                table,
+                lo_hex,
+                hi_hex,
+                source,
+                destination,
+                id,
+            } => submit(
+                client,
+                cli,
+                Intent::MigrationBegin {
+                    id: *id,
+                    table: table.clone(),
+                    lo_hex: lo_hex.clone(),
+                    hi_hex: hi_hex.clone(),
+                    source: *source,
+                    destination: *destination,
+                },
+            ),
+            Migration::Abort { id } => submit(client, cli, Intent::MigrationAbort { id: *id }),
+        },
+        Command::Request(command) => match command {
+            Request::List { pending } => {
+                let r = client.registry()?;
+                Ok(
+                    json!({"version":r.version,"receipts":r.receipts.values().filter(|r|!*pending || !r.complete).collect::<Vec<_>>()}),
+                )
+            }
+            Request::Show { id } | Request::Wait { id } => {
+                let r = client.registry()?;
+                let receipt = r
+                    .receipts
+                    .get(&(id.client, id.sequence))
+                    .cloned()
+                    .ok_or_else(|| rejected("unknown registry request"))?;
+                if matches!(command, Request::Wait { .. }) || cli.wait {
+                    wait_receipt(client, *id, receipt)
+                } else {
+                    value(receipt)
+                }
+            }
+            Request::Apply { file } => {
+                let input: Value = profiles::read_json(file)?;
+                let intent = if input.get("schema_version").is_some() {
+                    let saved: Saved =
+                        serde_json::from_value(input).map_err(|e| Failure::usage(e.to_string()))?;
+                    if saved.schema_version != 1 || saved.cluster != client.profile.cluster {
+                        return Err(Failure::usage(
+                            "saved request version or cluster differs from connection",
+                        ));
+                    }
+                    saved.request
+                } else {
+                    Intent::Registry(
+                        serde_json::from_value(input).map_err(|e| Failure::usage(e.to_string()))?,
+                    )
+                };
+                submit(client, cli, intent)
+            }
+        },
+        Command::Checkpoint(Checkpoint::Manager) => {
+            client.call(manager::CHECKPOINT, vec![], true)?;
+            Ok(json!({"kind":"manager","completed":true,"portable_backup":false}))
+        }
+        Command::Checkpoint(Checkpoint::Shard { owner, address }) => {
+            let address = if let Some(address) = address {
+                profiles::endpoint(address)?;
+                address.clone()
+            } else {
+                let registry = client.registry()?;
+                shard_endpoint(
+                    client,
+                    registry
+                        .shards
+                        .get(owner)
+                        .ok_or_else(|| rejected("unknown shard"))?,
+                )?
+                .0
+            };
+            match client
+                .direct(&address, Message::Checkpoint { owner: *owner })
+                .map_err(|e| Failure::unknown(e.message))?
+            {
+                Reply::Checkpoint {
+                    owner: actual,
+                    position,
+                } if actual == *owner => {
+                    let (index, term) = position?;
+                    Ok(
+                        json!({"kind":"shard","owner":owner,"endpoint":address,"index":index,"term":term,"portable_backup":false}),
+                    )
+                }
+                Reply::Error(e) => Err(e.into()),
+                _ => Err(Failure::unknown("unexpected checkpoint reply")),
+            }
+        }
+        _ => Err(Failure::usage("command must be handled locally")),
+    }
+}

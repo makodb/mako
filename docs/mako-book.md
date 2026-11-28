@@ -247,9 +247,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,043 owned source files:
-**295,070 nonblank lines**
-and 316,335 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,054 owned source files:
+**298,552 nonblank lines**
+and 319,829 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -258,8 +258,8 @@ and 316,335 physical lines including blanks. Excluded
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
 | `mako-rocksdb` | 2,722 | 1,512 | 1,181 | 0 | 29 | 0 | 3 / 0 | 101 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 20,255 | 11,689 | 7,970 | 0 | 596 | 0 | 9 / 2 | 226 |
-| `mako-sharding` | 32,284 | 17,103 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,078 |
+| `mako-runtime` | 23,689 | 14,459 | 8,792 | 0 | 438 | 0 | 9 / 2 | 289 |
+| `mako-sharding` | 32,327 | 17,146 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,082 |
 | `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
@@ -274,7 +274,7 @@ and 316,335 physical lines including blanks. Excluded
 | `raft-host` | 6,708 | 5,046 | 1,662 | 0 | 0 | 0 | 3 / 1 | 60 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,636 | 3,419 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,312 | 0 | 1,264 | 0 | 20,048 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,317 | 0 | 1,264 | 0 | 20,053 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,694 | 19,992 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,205 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -287,7 +287,7 @@ and 316,335 physical lines including blanks. Excluded
 | `sto-rocksdb` | 4,641 | 3,417 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **295,070** | **148,610** | **72,183** | **46,778** | **27,383** | **116** | | |
+| **Total** | **298,552** | **151,423** | **73,005** | **46,778** | **27,230** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -398,18 +398,18 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
-| Mako node runtime | Node and manager services, RPC/storage/log effects, migration integration and recovery I/O | 13,283 | 22,775 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,053 | 26,209 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 17,997 | 33,178 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,040 | 33,221 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,507 |
-| **Total** | | 148,610 | 295,070 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,512 |
+| **Total** | | 151,423 | 298,552 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -1862,6 +1862,200 @@ Historical cache timestamp and ABI formats are documented in
 [local ABI contract](reference/mako-local-abi-v1.md). Those standalone cache
 implementations are retired; their formats are not supported application APIs.
 
+## Manager and cluster administration CLI
+
+`mako_admin` connects to the standalone manager's configured `listen` address
+using **SRPC over TCP**. It is a separate command-line program, not an HTTP
+client or a library loaded into the daemon. Data-shard health and checkpoint
+commands also contact shard listeners. It does not open a live database directory.
+The CLI is included in both runtime build profiles; it builds without Masstree.
+
+```sh
+mako_admin --endpoint 127.0.0.1:7000 --cluster example status
+mako_admin --endpoint 127.0.0.1:7000 --cluster example health --shards
+mako_admin --endpoint 127.0.0.1:7000 --cluster example shell
+```
+
+Use `--help` at any level, for example `mako_admin replica add-learner --help`.
+`--version` prints the client version; `status` includes the daemon version.
+The manager address is separate from data-shard and Raft replication addresses.
+Repeated `--endpoint` options or a comma-separated list enable manager failover.
+Hostnames resolve to IPv4 addresses because SRPC's TCP transport uses IPv4.
+`--timeout-ms` is a total budget per command, including DNS, connection setup,
+endpoint retries and `--wait`; its default is 10 seconds. A watch starts a new
+budget for each observation. An in-flight call can take up to its remaining
+budget to return after Ctrl-C; interrupting a client does not cancel server work.
+
+### Commands
+
+| Command | Purpose |
+|---|---|
+| `status` | Inspect every configured manager, including followers: authority, term, log positions, revisions, uptime and pending registry requests |
+| `health [--shards]` | Require all configured managers to respond without a local failure and at least one manager to confirm authority; optionally require a healthy leader for each participating shard |
+| `check` | Health plus registry validation and routing ownership checks |
+| `diagnostics` | Collect status, catalog, registry, routing and the first migration-history page; failures produce a partial report and nonzero exit |
+| `cluster manifest` / `cluster capabilities` | Show deployment metadata or the supported/unsupported administrative feature set |
+| `table list` / `table show NAME_OR_ID` | Inspect catalog entries |
+| `route list [--table NAME_OR_ID]` / `route get TABLE KEY_HEX` | Inspect governed ranges or resolve one binary routing coordinate |
+| `shard list` / `shard show ID` | Inspect durable membership and lifecycle state |
+| `shard add ID ADDRESS [--group GROUP --replica ADDRESS…]` | Reserve a new shard identity and endpoints; the shard process is launched separately |
+| `shard activate ID` / `shard drain ID` / `shard remove ID` | Request lifecycle transitions under the existing manager rules |
+| `replica list OWNER` | Inspect a data shard's authoritative Raft membership and configuration index |
+| `replica add-learner OWNER ID RAFT_ADDRESS DATA_ADDRESS` | Reserve and add a learner; launch its process with the matching identity/configuration |
+| `replica promote OWNER ID` / `replica remove OWNER ID` | Request a safe Raft membership transition; catch-up and quorum rules remain server enforced |
+| `migration begin TABLE LO_HEX HI_HEX SOURCE DESTINATION` | Move a half-open range; `inf` is the unbounded upper limit and `''` is the empty lower bound |
+| `migration list [--after GENERATION --limit N]` / `migration status CLIENT:SEQUENCE` | Read retained migration state without recording administrative delivery; `next` gives the next page cursor |
+| `migration abort CLIENT:SEQUENCE` | Request abort before publication; a committed migration cannot be undone |
+| `request list [--pending]` / `request show CLIENT:SEQUENCE` / `request wait CLIENT:SEQUENCE` | Inspect or await a durable registry/membership receipt |
+| `request apply FILE` | Submit an exported request without changing its nonce or version checks; also accepts the legacy registry `Change` JSON |
+| `checkpoint manager` / `checkpoint shard OWNER [--address ADDRESS]` | Compact recovery state on the manager or data shard |
+| `config show` / `config list` / `config set` / `config use` / `config remove` | Inspect or edit local connection profiles |
+| `config validate FILE` | Validate manager startup JSON, catalog and bootstrap topology without binding ports, installing a schema or opening storage |
+| `completion bash\|zsh\|fish\|powershell\|elvish` | Generate a shell completion script |
+| `shell` | Interactive command completion/history, or a script from redirected stdin |
+
+A follower can be alive and locally healthy while `ready` is false. Its status
+counters are local observations. Registry, catalog, routing and migration reads
+require the manager's fresh authority check. Health checks all configured
+endpoints, so it reports a failed replica even when authoritative commands can
+still fail over and succeed. `check` does not scan user rows or prove on-disk
+integrity. Raft membership commands currently target data-shard groups; manager
+Raft groups retain their configured bootstrap membership.
+
+Migration status reports `outcome: pending` while the plan is still active,
+even if its phase already records a commit decision. A terminal outcome and
+`--wait` success require the participant cleanup acknowledgments and removal of
+the active plan. Inspection does not change the coordinator's delivery record.
+Registry receipts report `complete` separately from acceptance of the request.
+Range coordinates are hexadecimal bytes; warehouse coordinates use four
+big-endian bytes. `route` only describes governed ranges, not the table-specific
+placement rules for replicated or static tables.
+
+### Safe administration and retries
+
+Shard and replica mutations require `--request-id CLIENT:SEQUENCE`.
+`migration begin` requires the same option; migration status/abort take that ID
+positionally. Retain these caller-chosen IDs across retries. `--expected-version`
+checks the registry version. Replica changes also accept `--expected-index` for
+the Raft configuration index. Omitted checks are observed when constructing the
+request; retries never silently rebase them. Reusing an ID for different intent
+is rejected. Pending transitions remain visible in receipts.
+
+```sh
+export MAKO_CLUSTER=example MAKO_ENDPOINTS=127.0.0.1:7000
+
+# Inspect and save an exact request before submitting it.
+mako_admin shard add 2 127.0.0.1:7102 --request-id 501:1 \
+  --dry-run --request-out add-2.json --format json
+mako_admin request apply add-2.json --wait --timeout-ms 60000
+
+# After launching the new shard with its registered configuration:
+mako_admin shard activate 2 --request-id 501:2 --wait
+mako_admin migration begin default 80000000 inf 0 2 \
+  --request-id 501:3 --request-out move-range.json --wait --timeout-ms 60000
+mako_admin migration status 501:3 --format json
+```
+
+`--request-out` creates a new file, writes and syncs the exact request before
+submission, and refuses to overwrite an existing file. Exported requests bind
+the cluster and preserve registry/configuration versions. `--dry-run` performs
+inspection and encoding but sends no mutation; it is a preview, not a reservation
+or a guarantee that the server will accept the request later. Apply the saved
+file after review. The output of `request apply --dry-run` can be inspected too.
+
+A lost mutation reply exits with **5 (uncertain)** unless retrying the identical
+request obtains a durable answer. JSON errors retain the exact request when
+available. Inspect the request/migration ID or replay the saved file; do not
+invent a new ID to resolve uncertainty. A completed abort request is successful,
+whereas waiting for a migration that ended aborted exits 4. A wait deadline on
+an accepted operation exits 6 and retains its last observed state. Checkpoint
+operations can be repeated, but a checkpoint is **not a portable backup** and
+does not export RocksDB files or establish an independent restore point.
+
+### Profiles, automation and output
+
+Profile precedence is explicit command options, then environment values, then
+the selected JSON profile. Supported variables are `MAKO_ENDPOINTS`,
+`MAKO_CLUSTER`, `MAKO_TIMEOUT_MS`, `MAKO_ADMIN_CONFIG` and `MAKO_CONTEXT`.
+The default file is `$XDG_CONFIG_HOME/mako/admin.json`, or
+`$HOME/.config/mako/admin.json`. An explicitly named missing file is an error,
+except when `config set` creates it. Profile files are atomically replaced and
+created with mode 0600 on Unix.
+
+```sh
+mako_admin config set dev --cluster-name example \
+  --server 127.0.0.1:7000,127.0.0.1:7001 --deadline-ms 15000
+mako_admin config use dev
+mako_admin --context dev --format json diagnostics --output diagnostic.json
+mako_admin --context dev --format jsonl status --watch-ms 1000 --count 5
+mako_admin --context dev --format csv shard list
+mako_admin --context dev -c 'table list' -c 'route get default 61'
+mako_admin --context dev --format jsonl -f operations.txt
+mako_admin completion bash > mako-admin-completion.bash
+```
+
+`-c` may repeat. `-f FILE` or `-f -` reads one command per line with shell-like
+quoting and comments; it does not execute shell commands or expand variables.
+Scripts stop on the first failure. `--keep-going` continues but preserves a
+nonzero final exit status. Commands are limited to 64 KiB per line, and request
+and configuration JSON files to 64 KiB. Scripts may include `help`, `exit`,
+`connect CONTEXT` and `format FORMAT`. `connect` switches the current session's
+profile and clears explicit endpoint/cluster overrides. `config use` changes
+the persisted default. Interactive history stays in memory unless
+`--history-file PATH` explicitly enables persistence. Ctrl-D or `exit` leaves
+the shell; Ctrl-C at the prompt abandons the current input.
+
+`--format table|json|jsonl|csv|tsv` selects output. JSON/JSONL records have
+`schema_version`, `command`, `ok`, `data`, `elapsed_ms` and, on failure, `error`
+with `code`, `message` and `exit_code`. Use JSONL for scripts/watch and JSON for
+complete nested diagnostic reports. CSV/TSV export the command's primary row
+collection; they omit surrounding report metadata. Tables escape terminal
+control characters and limit individual table cells to 100 characters. JSON
+retains complete structured values. `--output FILE` redirects results while
+errors and `--timing` measurements remain on stderr. Watch accepts only read-only
+commands; omit `--count` to continue until interrupted.
+
+| Exit | Meaning |
+|---:|---|
+| 0 | Success |
+| 1 | Local I/O or history/output-file failure |
+| 2 | Invalid arguments or local configuration |
+| 3 | Connection failure, unavailable configured endpoint, or command deadline |
+| 4 | Server rejection, version conflict, missing object, or aborted migration |
+| 5 | Mutation outcome uncertain; retain the same request |
+| 6 | Unhealthy cluster, incomplete diagnostics, or accepted operation still pending |
+| 130 | Interrupted; already submitted operations may still finish |
+
+Uncertainty takes precedence over interruption after a lost mutation reply.
+Help and argument-parser diagnostics follow the usual command-line text format.
+The old positional `registry`, `membership`, `replicas`, `begin`, `poll`, `abort`
+and `checkpoint ADDRESS OWNER` forms remain supported, including their original
+output shapes. Legacy `poll` still records administrative delivery; the new
+`migration status` command is read-only.
+
+The manager has no HTTP administration endpoint, authentication/RBAC/TLS,
+SQL executor, online configuration editor, portable remote backup/restore, or
+forced transaction cancellation API. `cluster capabilities` lists these limits.
+Ordinary row operations use `mako_client` or the RocksDB-compatible Rust API.
+
+CLI parsing, profiles, output and retry behavior use small transport fakes.
+Separate process tests launch local and Raft managers plus RocksDB-only data
+shards; they exercise replay, conflicts, migration completion, read-only history,
+checkpoint/restart, scripts, follower status and leader failover. The runtime's
+regular test runner includes these cases. Inside the container:
+
+```sh
+cargo test --locked --manifest-path crates/Cargo.toml -p mako-runtime \
+  --features logging,rocksdb-engine --lib admin::tests
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-runtime --features logging,rocksdb-engine --test admin
+```
+
+The [delivery plan](plans/manager-admin-cli.md) records qualification. This work
+adds inspection operations 206/207 and preserves the existing control operations,
+registry CAS and migration protocol. CLI modules belong to the node-runtime
+component; they introduce no new logical component or native language boundary.
+
 ## Build, configuration and programs
 
 Use the build container and pinned Rust toolchain:
@@ -1879,7 +2073,7 @@ The retired `MAKO` application profile is rejected.
 Native source and link audits constrain the remaining C++ dependency closure.
 
 The primary programs are `mako_node`, `mako_transactions`, `mako_bench`,
-`mako_client`, `mako_admin` and `mako_redis`. Each has `--help`. JSON/YAML parsing
+`mako_client`, `mako_admin`, `mako_manager` and `mako_redis`. Each has `--help`. JSON/YAML parsing
 and CLI compatibility live under runtime `configuration.rs` and
 `configuration/`. Validation runs before creating databases, listeners or
 workers.

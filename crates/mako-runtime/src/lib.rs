@@ -3,6 +3,8 @@
 //! Routing and migration remain in mako-sharding. This crate owns
 //! their process and network lifetimes.
 pub mod admission;
+#[cfg(feature = "runtime-storage")]
+pub mod admin;
 #[cfg(feature = "logging")]
 mod application;
 #[cfg(feature = "runtime-storage")]

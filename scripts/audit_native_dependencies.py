@@ -49,7 +49,8 @@ def main():
     programs = [("mako-workloads" if name == "mako_bench" else "mako-runtime", name, ["--features", "replication,rocksdb-engine"])
                 for name in ("mako_node", "mako_bench", "mako_transactions", "mako_redis")]
     programs += [("mako-runtime", "mako_manager", ["--features", "logging"])]
-    programs += [("mako-runtime", name, []) for name in ("mako_client", "mako_admin")]
+    programs += [("mako-runtime", "mako_client", []),
+                 ("mako-runtime", "mako_admin", ["--features", "runtime-storage"])]
     try:
         for package, name, features in programs:
             link_map = evidence / f"{name}.map"
