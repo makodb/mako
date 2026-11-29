@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 pub const VERSION: u32 = 2;
 pub const RPC_ID: i32 = 0x4d4b5201;
 /// Maximum encoded scan request; runtime asserts agreement with sharding.
-pub const SCAN_REQUEST_CAPACITY: usize = 1024;
+pub const SCAN_REQUEST_CAPACITY: usize = 4096;
 pub use crate::limits::{MAX_KEY, MAX_MESSAGE_BYTES as MAX_BYTES, MAX_VALUE};
 /// Manager/configuration traffic keeps its smaller independent bound.
 pub const MAX_CONTROL_BYTES: usize = 4 * 1024 * 1024;

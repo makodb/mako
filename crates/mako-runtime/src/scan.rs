@@ -13,6 +13,9 @@ use mako_storage_api as sto;
 
 const _: () = assert!(core::PAGE_CAPACITY >= MAX_VALUE + MAX_KEY + 40);
 const _: () = assert!(core::PAGE_CAPACITY + 256 < MAX_BYTES);
+// Included upper/excluded lower normalization can add one byte each. The
+// request has an 84-byte envelope and at most 64 coordinate bytes.
+const _: () = assert!(core::REQUEST_CAPACITY >= 3 * MAX_KEY + 2 + 84 + 64);
 
 /// Normalize bounds only. Continuation cursors always retain the exact last
 /// binary key and exclude it; appending a byte to a cursor would skip keys.

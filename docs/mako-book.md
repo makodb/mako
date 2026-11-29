@@ -248,19 +248,19 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 34 accounting units across 1,075 owned source files:
-**303,877 nonblank lines**
-and 325,353 physical lines including blanks. Excluded
+**304,291 nonblank lines**
+and 325,778 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 2,111 | 1,070 | 1,041 | 0 | 0 | 0 | 3 / 1 | 38 |
+| `mako-kv` | 2,452 | 1,187 | 1,265 | 0 | 0 | 0 | 3 / 1 | 43 |
 | `mako-rocksdb` | 2,644 | 1,016 | 1,599 | 0 | 29 | 0 | 3 / 0 | 94 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 25,070 | 15,252 | 9,377 | 0 | 441 | 0 | 9 / 3 | 305 |
-| `mako-sharding` | 32,330 | 17,149 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,085 |
+| `mako-runtime` | 25,099 | 15,281 | 9,377 | 0 | 441 | 0 | 9 / 3 | 305 |
+| `mako-sharding` | 32,352 | 17,171 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,085 |
 | `mako-storage-api` | 1,414 | 412 | 1,002 | 0 | 0 | 0 | 1 / 5 | 52 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,037 | 1,037 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
@@ -282,13 +282,13 @@ and 325,353 physical lines including blanks. Excluded
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 35,836 | 22,355 | 12,375 | 201 | 905 | 0 | 0 / 9 | 735 |
+| `sto-core` | 35,858 | 22,355 | 12,397 | 201 | 905 | 0 | 0 / 9 | 735 |
 | `sto-masstree` | 5,786 | 2,526 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 4,810 | 3,503 | 1,307 | 0 | 0 | 0 | 2 / 2 | 116 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **303,877** | **153,406** | **75,872** | **46,778** | **27,705** | **116** | | |
+| **Total** | **304,291** | **153,574** | **76,118** | **46,778** | **27,705** | **116** | | |
 
 #### Declared local production dependencies
 

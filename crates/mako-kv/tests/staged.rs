@@ -456,3 +456,114 @@ fn short_savepoint_histories_match_full_state_copies() {
         );
     }
 }
+
+#[test]
+fn cursor_pages_continue_across_tombstones_and_exact_binary_prefixes() {
+    use mako_kv::staged::PageLimits;
+    let model = Model::default();
+    for key in [b"".as_slice(), b"a", b"a\0", b"a\0\0", b"b", b"z"] {
+        model.seed(1, key, b"base");
+    }
+    let mut session = model.session();
+    session.delete(1, b"a").unwrap();
+    session.delete(1, b"a\0").unwrap();
+    session.put(1, b"c", b"private").unwrap();
+    for reverse in [false, true] {
+        let mut expected = vec![
+            b"".to_vec(),
+            b"a\0\0".to_vec(),
+            b"b".to_vec(),
+            b"c".to_vec(),
+            b"z".to_vec(),
+        ];
+        if reverse {
+            expected.reverse();
+        }
+        let mut cursor = session
+            .cursor(1, Bound::Unbounded, Bound::Unbounded, reverse)
+            .unwrap();
+        let mut got = Vec::new();
+        for page_number in 0..3 {
+            let page = session
+                .page(
+                    &mut cursor,
+                    PageLimits {
+                        rows: 2,
+                        bytes: 100,
+                    },
+                )
+                .unwrap();
+            assert_eq!(page.done, page_number == 2);
+            got.extend(page.rows.into_iter().map(|row| row.key));
+        }
+        assert_eq!(got, expected);
+        let ended = session.page(&mut cursor, PageLimits::default()).unwrap();
+        assert!(ended.done && ended.rows.is_empty());
+    }
+}
+
+#[test]
+fn cursor_budget_refusal_keeps_position_and_exact_full_page_reports_eof() {
+    use mako_kv::staged::PageLimits;
+    let model = Model::default();
+    model.seed(1, b"a", b"1234");
+    model.seed(1, b"b", b"12345678");
+    let mut session = model.session();
+    let mut cursor = session
+        .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+        .unwrap();
+    assert!(session
+        .page(&mut cursor, PageLimits { rows: 0, bytes: 10 })
+        .is_err());
+    assert_eq!(
+        session
+            .page(&mut cursor, PageLimits { rows: 1, bytes: 4 })
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::Incomplete
+    );
+    let first = session
+        .page(&mut cursor, PageLimits { rows: 10, bytes: 8 })
+        .unwrap();
+    assert!(!first.done);
+    assert_eq!(first.rows[0].key, b"a");
+    assert_eq!(
+        session
+            .page(&mut cursor, PageLimits { rows: 1, bytes: 8 })
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::Incomplete
+    );
+    let last = session
+        .page(&mut cursor, PageLimits { rows: 1, bytes: 9 })
+        .unwrap();
+    assert!(last.done);
+    assert_eq!(last.rows[0].key, b"b");
+}
+
+#[test]
+fn cursor_identity_and_generation_refuse_reuse_after_writes_and_rollback() {
+    let model = Model::default();
+    let mut session = model.session();
+    let mut other = model.session();
+    let mut cursor = session
+        .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+        .unwrap();
+    assert!(other.page(&mut cursor, Default::default()).is_err());
+    let mark = session.savepoint().unwrap();
+    session.put(1, b"a", b"private").unwrap();
+    assert!(session.page(&mut cursor, Default::default()).is_err());
+    let mut changed = session
+        .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+        .unwrap();
+    session.rollback_to(mark).unwrap();
+    assert!(session.page(&mut changed, Default::default()).is_err());
+    assert!(session.page(&mut cursor, Default::default()).is_err());
+    let mut fresh = session
+        .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+        .unwrap();
+    let page = session.page(&mut fresh, Default::default()).unwrap();
+    assert!(page.done && page.rows.is_empty());
+}

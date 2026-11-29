@@ -317,8 +317,11 @@ Phase 2 checkpoints:
 - 2c in progress: savepoint-aware staged effects now pass ten model cases,
   including 16,807 short histories, and three native two-shard histories.
   See the [staged session checkpoint](../testing/turso-sql/staged-sessions.md).
-  Its bounded upper gate passed all 79 stages in 202.800 seconds. Next qualify
-  busy-reader heartbeats, continuation cursors and resumable command completion.
+  Its bounded upper gate passed all 79 stages in 202.800 seconds. The cursor
+  follow-up now passes thirteen model cases and all twenty native KV histories,
+  including active-reader lease maintenance and maximum-key scan requests.
+  That follow-up passed all 79 upper stages in 210.467 seconds. Next add
+  resumable command completion.
   Cancellation, abandoned-session reclamation and SQL
   transaction-state mapping remain required.
 - 2d: map SQL transaction modes and errors, including overlapping statement
@@ -482,8 +485,8 @@ alone does not establish transaction correctness.
 
 Phase 2b now has explicit retained views over Rocks participants, with native
 histories for controlled partial installation, authority loss and migration.
-Staged effects and savepoints now pass model and native checks over that view;
-bounded continuation and resumable commands follow. Reclaiming an unprepared attempt whose participant lease
+Staged effects, savepoints and bounded continuation now pass model and native
+checks over that view; resumable commands follow. Reclaiming an unprepared attempt whose participant lease
 was lost remains explicit cleanup work in phase 2c. Masstree snapshots remain
 required for the phase 4 two-engine integration exit.
 Shared transaction

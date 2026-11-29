@@ -115,7 +115,9 @@ passes concrete retained-view and forced metadata-race tests. The distributed
 client now uses this capability explicitly through `capture_read_view`, binds
 requests to their expected owner and existing attempt identity, and refuses
 owners outside the captured set. Native KV sessions heartbeat the original
-participants while idle. Errors cannot refresh the snapshot.
+participants while idle. Runtime point operations and scan-page boundaries
+also refresh all captured participants every five seconds, so continuous work
+on one owner cannot expire another owner. Errors cannot refresh the snapshot.
 
 A captured view with no private writes uses a separate read-only seal before the
 normal durable prepare/decision protocol. Storage checks the no-writes condition

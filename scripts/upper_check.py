@@ -187,7 +187,7 @@ def main():
                     summaries=re.findall(r'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;',result.stdout)
                     if not summaries or any(int(s[1]) or int(s[2]) for s in summaries): raise RuntimeError('tests skipped or failed')
                     total+=sum(int(s[0]) for s in summaries)
-                if total<({'workspace':26,'sharding':26,'distributed-sto':187}[name]): raise RuntimeError('scenario coverage decreased')
+                if total<({'workspace':29,'sharding':30,'distributed-sto':188}[name]): raise RuntimeError('scenario coverage decreased')
                 report[name+'_tests']=total
         host.check_pins()
         if args.bootstrap:

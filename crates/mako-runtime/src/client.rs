@@ -10,7 +10,12 @@ use sto_core::protocol::{
     remote::Remotes,
 };
 use mako_storage_api as sto;
-use std::{collections::BTreeMap, io::Read, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub use crate::wire::Target;
 
@@ -167,6 +172,7 @@ impl Client {
             accessed: false,
             writes: false,
             read_view: None,
+            last_read_view_heartbeat: Instant::now(),
         })
     }
     /// A body error runs cleanup before returning. Unknown outcomes and failed
@@ -286,6 +292,7 @@ pub struct Transaction<'client, 'worker> {
     accessed: bool,
     writes: bool,
     read_view: Option<Vec<u32>>,
+    last_read_view_heartbeat: Instant,
 }
 impl Transaction<'_, '_> {
     /// Capture every owner in this transaction's fixed endpoint/replica map,
@@ -295,7 +302,7 @@ impl Transaction<'_, '_> {
     pub fn capture_read_view(&mut self) -> Result<()> {
         self.attempt(|this| {
             if this.read_view.is_some() {
-                return Ok(());
+                return this.maintain_read_view();
             }
             if this.accessed {
                 return Err(Error::new(
@@ -304,6 +311,7 @@ impl Transaction<'_, '_> {
                 ));
             }
             this.read_view = Some(this.remotes.capture_read_view()?);
+            this.last_read_view_heartbeat = Instant::now();
             Ok(())
         })
     }
@@ -318,7 +326,21 @@ impl Transaction<'_, '_> {
     /// Keep the original participants alive. Failure poisons this attempt; it
     /// never selects fresh endpoints or reconstructs a newer snapshot.
     pub fn heartbeat(&mut self) -> Result<()> {
-        self.attempt(|this| this.remotes.heartbeat())
+        self.attempt(|this| {
+            this.remotes.heartbeat()?;
+            this.last_read_view_heartbeat = Instant::now();
+            Ok(())
+        })
+    }
+    fn maintain_read_view(&mut self) -> Result<()> {
+        // Foreground traffic to one owner must not starve the other captured
+        // owners. Idle callers still schedule heartbeat through their owner lane.
+        if self.read_view.is_some()
+            && self.last_read_view_heartbeat.elapsed() >= Duration::from_secs(5)
+        {
+            self.heartbeat()?;
+        }
+        Ok(())
     }
     fn access_owner(&mut self, owner: u32) -> Result<()> {
         if self
@@ -331,6 +353,7 @@ impl Transaction<'_, '_> {
                 "owner is outside the captured read view",
             ));
         }
+        self.maintain_read_view()?;
         self.accessed = true;
         Ok(())
     }
@@ -464,6 +487,9 @@ impl Transaction<'_, '_> {
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
+            // A single routed scan can spend longer than the lease idle period
+            // on one owner. Retain all views between its bounded RPC pages.
+            self.maintain_read_view()?;
             let request = driver.request()?;
             let response = self.remotes.call(
                 target.owner,

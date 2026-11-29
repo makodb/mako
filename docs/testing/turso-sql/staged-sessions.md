@@ -81,3 +81,73 @@ command lane sends idle heartbeats, but continuous foreground requests to one
 owner can prevent its idle timer from refreshing other captured owners. Add a
 concrete busy-reader history and maintain all participant leases during active
 operations before qualifying long cursor workloads.
+
+## Bounded continuation and active view lifetime
+
+The next checkpoint adds owned cursors with private bounds, direction,
+transaction identity and write generation. Each page obeys explicit row and
+byte limits. A single lookahead row establishes whether a full page is the
+last one. Byte-budget refusal leaves the continuation unchanged, so a caller
+can retry with a larger budget. Writes and rollback invalidate old cursors;
+reopening at the desired key is explicit. EOF remains distinct from truncation.
+Scans still fetch one native row at a time; batching is later performance work.
+
+A new native fixture first reproduced the active-reader lifetime bug. It read
+owner zero every 100 ms for 32 seconds, without the command lane reaching its
+five-second idle timeout. Owner one's unread participant expired and its later
+read returned Conflict, attempt is terminal. Runtime access and scan-page
+boundaries now maintain the original participants every five seconds. They
+reuse the existing heartbeat operation and preserve its failure/identity rules.
+Both the continuously active and idle 32-second histories passed after the fix.
+A single RPC still has its existing timeout; this change does not refresh a
+snapshot that has already expired.
+
+A second native fixture first failed on valid 1,024-byte keys. The scan request
+budget was 1,024 bytes for the entire envelope, so bounds alone could exceed it.
+The checked request and matching protocol envelope budgets are now 4,096 bytes.
+A runtime assertion covers two normalized bounds, an exact continuation key,
+and the maximum coordinate/identity metadata. Field encoding and message tags
+remain unchanged. The inner decoder and outer action still reject over-budget
+requests. Native forward/reverse scans now cross the 64-row wire-page boundary
+with seventy maximum-length keys, including an excluded lower bound.
+
+All thirteen staged model cases passed. Three new cases cover continuation
+through tombstones and binary prefixes, byte-budget retry and final-page EOF,
+and refusal of foreign or invalidated cursors. All twenty native KV history
+cases passed in fresh processes. The new large scan reads three 12 MiB values
+in both directions, one row per bounded page, for 36 MiB per traversal without
+truncation. The original collection budget remains 32 MiB. The protocol's old
+wire-tag tests, new envelope boundary test and checked request roundtrip passed.
+
+Strict Clippy passed after replacing three test byte arrays with equivalent
+byte strings. The full native run preceded that notation-only edit; the large
+cursor case was rerun afterward. Both failing reproducer logs, their retained
+fixture paths and the first Clippy log are kept as evidence.
+
+Commands in the same container:
+
+```sh
+export CARGO_TARGET_DIR=/build/mako-target CARGO_BUILD_JOBS=8
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-kv --features rocksdb-engine,test-hooks --test read_histories
+cargo clippy --locked --manifest-path crates/Cargo.toml -p mako-kv \
+  --features rocksdb-engine,test-hooks --all-targets --no-deps -- -D warnings
+CARGO_TARGET_DIR=/build/mako-upper/upper/target cargo test --locked \
+  --manifest-path crates/Cargo.toml -p mako-kv --test staged
+CARGO_TARGET_DIR=/build/mako-upper/upper/target cargo test --locked \
+  --manifest-path crates/Cargo.toml -p sto-core --features protocol \
+  --test protocol_wire_compatibility
+CARGO_TARGET_DIR=/build/mako-upper/upper/target cargo test --locked \
+  --manifest-path src/cluster/Cargo.toml --no-default-features --features protocol \
+  --lib full_scan::tests::full_size_bounds_and_cursor_fit_with_coordinate_metadata -- --exact
+BUILD_DIR=/build/mako-upper bash ci/upper.sh --cpus 8
+```
+
+The fixed-source upper gate passed all 79 stages in 210.467 seconds under its
+unchanged 300-second deadline. All 315 source fingerprints match. It passed
+188 distributed STO, 29 workspace and 30 sharding cases, retaining all 53
+protocol obligations and semantic controls. Its report is
+`/var/tmp/mako-turso-sql-build/mako-upper/upper/runs/20261129T082135-3zbvqtxj/report.json`.
+Logs and the report are recorded in [cursor-session-logs.sha256](cursor-session-logs.sha256).
+Resumable commands, abandoned-session reclamation and the SQL state mapping
+remain open.

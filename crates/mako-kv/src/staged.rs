@@ -47,6 +47,38 @@ struct Undo {
     previous: Option<Value>,
 }
 
+/// An owned continuation over one transaction and private-write generation.
+/// Its bounds are private so callers cannot reuse a continuation for a different
+/// query. After mutation or rollback, open a new cursor at the intended key.
+pub struct Cursor {
+    transaction: TransactionId,
+    generation: u64,
+    table: u64,
+    lower: Bound,
+    upper: Bound,
+    reverse: bool,
+    done: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PageLimits {
+    pub rows: usize,
+    pub bytes: usize,
+}
+impl Default for PageLimits {
+    fn default() -> Self {
+        Self {
+            rows: 128,
+            bytes: 1024 * 1024,
+        }
+    }
+}
+pub struct Page {
+    pub rows: Vec<Row>,
+    /// True only after observing exhaustion of both retained and private rows.
+    pub done: bool,
+}
+
 pub struct StagedSession {
     inner: Option<Box<dyn Session>>,
     id: TransactionId,
@@ -229,6 +261,95 @@ impl StagedSession {
             }
         }
         Ok(())
+    }
+
+    pub fn cursor(&self, table: u64, lower: Bound, upper: Bound, reverse: bool) -> Result<Cursor> {
+        self.healthy()?;
+        for bound in [&lower, &upper] {
+            match bound {
+                Bound::Included(key) | Bound::Excluded(key) => valid_key(key)?,
+                Bound::Unbounded => (),
+            }
+        }
+        Ok(Cursor {
+            transaction: self.id,
+            generation: self.generation,
+            table,
+            lower,
+            upper,
+            reverse,
+            done: false,
+        })
+    }
+
+    /// Produce a bounded page without silently truncating the range. Successful
+    /// calls advance only past returned rows. A budget error leaves the cursor
+    /// unchanged and allows retry with a larger page budget. Native failures
+    /// retain their usual attempt failure and cleanup requirements.
+    pub fn page(&mut self, cursor: &mut Cursor, limits: PageLimits) -> Result<Page> {
+        self.healthy()?;
+        if cursor.transaction != self.id || cursor.generation != self.generation {
+            return Err(Error::invalid(
+                "cursor belongs to another transaction or private-write generation",
+            ));
+        }
+        if limits.rows == 0
+            || limits.rows > 4096
+            || limits.bytes == 0
+            || limits.bytes > sto_core::limits::MAX_TRANSACTION_BYTES
+        {
+            return Err(Error::invalid("invalid cursor page budget"));
+        }
+        if cursor.done {
+            return Ok(Page {
+                rows: Vec::new(),
+                done: true,
+            });
+        }
+        let mut lower = cursor.lower.clone();
+        let mut upper = cursor.upper.clone();
+        let mut rows = Vec::new();
+        let mut bytes = 0usize;
+        let done = loop {
+            // One visible row of lookahead distinguishes a full final page from
+            // a truncated page. Refetching it uses the same retained snapshot.
+            let Some(row) = self
+                .scan(
+                    cursor.table,
+                    lower.clone(),
+                    upper.clone(),
+                    cursor.reverse,
+                    1,
+                )?
+                .pop()
+            else {
+                break true;
+            };
+            if rows.len() == limits.rows {
+                break false;
+            }
+            let size = row.key.len().saturating_add(row.value.len());
+            if size > limits.bytes - bytes {
+                if rows.is_empty() {
+                    return Err(Error::new(
+                        ErrorKind::Incomplete,
+                        "next row exceeds cursor page byte budget",
+                    ));
+                }
+                break false;
+            }
+            bytes += size;
+            if cursor.reverse {
+                upper = Bound::Excluded(row.key.clone());
+            } else {
+                lower = Bound::Excluded(row.key.clone());
+            }
+            rows.push(row);
+        };
+        cursor.lower = lower;
+        cursor.upper = upper;
+        cursor.done = done;
+        Ok(Page { rows, done })
     }
 
     /// Merge private mutations with the retained ordered view. Tombstones do

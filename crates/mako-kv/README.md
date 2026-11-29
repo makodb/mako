@@ -34,8 +34,15 @@ savepoints and 32 MiB of charged data. Native commit checks its separate encoded
 prepare limit. Rollback and release reclaim undo budget. These limits are not
 a claim of SQLite's maximum database or transaction sizes.
 
-Continuation cursors, resumable frontend commands, abandoned-session
-reclamation and SQL transaction modes remain under development. SQL result
+`cursor` and `page` retain the transaction identity, private-write generation,
+bounds and direction. A budget failure leaves the cursor at its previous
+position. Writes and rollback invalidate old cursors; open a new cursor to
+reseek. Default pages hold at most 128 rows and 1 MiB. EOF is explicit, and
+successive pages can read more than the collection limit. Active and idle
+sessions both keep unread participants alive.
+
+Resumable frontend commands, abandoned-session reclamation and SQL transaction
+modes remain under development. SQL result
 delivery is not enabled yet.
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).

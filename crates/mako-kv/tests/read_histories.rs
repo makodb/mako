@@ -410,3 +410,122 @@ fn staged_unknown_commit_reply_resolves_the_original_effects_once() {
     assert_eq!(fresh.get(2, b"index").unwrap(), Some(b"committed".to_vec()));
     fresh.commit().unwrap();
 }
+
+#[test]
+fn busy_retained_reader_keeps_unread_participants_alive() {
+    use std::time::{Duration, Instant};
+    let cluster = Cluster::new();
+    let mut reader = cluster.backend.begin().unwrap();
+    reader.capture_read_view().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(32);
+    let mut previous = Instant::now();
+    while Instant::now() < deadline {
+        // Continuous foreground work must not depend on the command lane ever
+        // reaching its five-second idle timeout. Owner 1 stays unread here.
+        assert!(
+            previous.elapsed() < Duration::from_secs(4),
+            "fixture was not continuously active"
+        );
+        reader.get(1, b"active").unwrap();
+        previous = Instant::now();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(reader.get(2, b"unread").unwrap(), None);
+    reader.commit().unwrap();
+}
+
+#[test]
+fn retained_scans_cover_maximum_native_keys_across_wire_pages() {
+    let cluster = Cluster::new();
+    let keys: Vec<_> = (0..70)
+        .map(|suffix| {
+            let mut key = vec![b'a'; sto_core::limits::MAX_KEY];
+            *key.last_mut().unwrap() = suffix;
+            key
+        })
+        .collect();
+    let mut seed = cluster.backend.begin().unwrap();
+    for key in &keys {
+        seed.put(1, key, b"value").unwrap();
+    }
+    seed.commit().unwrap();
+    let mut reader = cluster.backend.begin().unwrap();
+    reader.capture_read_view().unwrap();
+    let forward = reader
+        .scan(
+            1,
+            Bound::Included(keys[0].clone()),
+            Bound::Included(keys[69].clone()),
+            false,
+            100,
+        )
+        .unwrap();
+    assert_eq!(forward.into_iter().map(|r| r.key).collect::<Vec<_>>(), keys);
+    let reverse = reader
+        .scan(
+            1,
+            Bound::Included(keys[0].clone()),
+            Bound::Included(keys[69].clone()),
+            true,
+            100,
+        )
+        .unwrap();
+    assert_eq!(
+        reverse.into_iter().map(|r| r.key).collect::<Vec<_>>(),
+        keys.iter().rev().cloned().collect::<Vec<_>>()
+    );
+    let tail = reader
+        .scan(
+            1,
+            Bound::Excluded(keys[68].clone()),
+            Bound::Included(keys[69].clone()),
+            false,
+            2,
+        )
+        .unwrap();
+    assert_eq!(
+        tail.into_iter().map(|r| r.key).collect::<Vec<_>>(),
+        vec![keys[69].clone()]
+    );
+    reader.commit().unwrap();
+}
+
+#[test]
+fn staged_cursor_pages_read_more_than_the_collection_budget_without_truncation() {
+    use mako_kv::staged::{Limits, PageLimits, StagedSession};
+    let cluster = Cluster::new();
+    let size = 12 * 1024 * 1024;
+    for key in *b"abc" {
+        let mut seed = cluster.backend.begin().unwrap();
+        seed.put(2, &[key], &vec![key; size]).unwrap();
+        seed.commit().unwrap();
+    }
+    let mut reader = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    for reverse in [false, true] {
+        let mut cursor = reader
+            .cursor(2, Bound::Unbounded, Bound::Unbounded, reverse)
+            .unwrap();
+        let expected = if reverse {
+            *b"cba"
+        } else {
+            *b"abc"
+        };
+        for (index, key) in expected.into_iter().enumerate() {
+            let page = reader
+                .page(
+                    &mut cursor,
+                    PageLimits {
+                        rows: 10,
+                        bytes: 13 * 1024 * 1024,
+                    },
+                )
+                .unwrap();
+            assert_eq!(page.done, index == 2);
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.rows[0].key, [key]);
+            assert_eq!(page.rows[0].value.len(), size);
+            assert!(page.rows[0].value.iter().all(|byte| *byte == key));
+        }
+    }
+    reader.commit().unwrap();
+}

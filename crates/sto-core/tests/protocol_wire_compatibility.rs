@@ -60,3 +60,26 @@ fn retained_view_variants_append_without_retagging_existing_transaction_operatio
         );
     }
 }
+
+#[test]
+fn scan_request_budget_fits_native_bounds_but_rejects_over_budget_envelopes() {
+    use wire::{Access, Action, TableKey};
+    let scan = |length| Action::ScanPage {
+        access: Access {
+            table: TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            route: None,
+        },
+        request: vec![0; length],
+    };
+    assert!(scan(3 * wire::MAX_KEY + 2 + 84 + 64).valid());
+    assert!(scan(wire::SCAN_REQUEST_CAPACITY).valid());
+    assert!(!scan(wire::SCAN_REQUEST_CAPACITY + 1).valid());
+    let action = scan(wire::SCAN_REQUEST_CAPACITY);
+    assert_eq!(
+        wire::decode::<Action>(&wire::encode(&action).unwrap()).unwrap(),
+        action
+    );
+}

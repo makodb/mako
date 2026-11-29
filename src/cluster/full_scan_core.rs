@@ -9,7 +9,9 @@ use crate::routing_codec::Reader;
 #[cfg(verus_keep_ghost)]
 use crate::routing_codec_proofs::{blob, word32, word64};
 verus! {
-pub const REQUEST_CAPACITY: usize = 1024;
+// Two normalized 1,024-byte key bounds, the exact continuation key, and
+// identity/coordinate metadata must fit together in one request.
+pub const REQUEST_CAPACITY: usize = 4096;
 // One 16 MiB native value, its key/version and the checked page envelope.
 // Runtime asserts this independent component's contract against STO limits.
 pub const PAGE_CAPACITY: usize = 16 * 1024 * 1024 + 2048;

@@ -231,6 +231,26 @@ mod tests {
         assert!(scan.consume(&bytes[..n-1], |_,_| panic!("malformed batch exposed a row")).is_err());
     }
     #[test]
+    fn full_size_bounds_and_cursor_fit_with_coordinate_metadata() {
+        let mut identity = identity();
+        identity.fixed_coordinate = true;
+        identity.coordinate = vec![7;64];
+        let r = BoundRequest { identity, bounds: Request {
+            lo: vec![1;1025], hi: Some(vec![3;1025]),
+            cursor: Some(vec![2;1024]), reverse: false,
+        }};
+        let mut bytes = [0;REQUEST_CAPACITY];
+        let n = r.encode(&mut bytes).ok().unwrap();
+        assert_eq!(n,84+64+1025+1025+1024);
+        let decoded = BoundRequest::decode(&bytes[..n]).ok().unwrap();
+        assert_eq!(decoded.bounds.lo,r.bounds.lo);
+        assert_eq!(decoded.bounds.hi,r.bounds.hi);
+        assert_eq!(decoded.bounds.cursor,r.bounds.cursor);
+        assert_eq!(decoded.identity.coordinate,r.identity.coordinate);
+        assert!(r.encode(&mut bytes[..n-1]).is_err());
+        assert!(BoundRequest::decode(&vec![0;REQUEST_CAPACITY+1]).is_err());
+    }
+    #[test]
     fn exact_page_limit_and_request_roundtrip() {
         let mut page = Page::new(request(false)).ok().unwrap();
         for i in 0..PAGE_ROWS { assert!(page.add(&[i as u8],b"v").ok().unwrap()); }
