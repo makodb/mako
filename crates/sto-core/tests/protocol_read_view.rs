@@ -272,6 +272,7 @@ mod delivery {
         captured: [bool; 2],
         sequences: [u64; 2],
         trace: Vec<(usize, Action)>,
+        facts: [Option<ReadViewCheck>; 2],
     }
     struct Network {
         fault: Fault,
@@ -285,6 +286,7 @@ mod delivery {
                     captured: [false; 2],
                     sequences: [0; 2],
                     trace: Vec::new(),
+                    facts: [None; 2],
                 }),
             })
         }
@@ -322,7 +324,9 @@ mod delivery {
                                 state.captured, [true; 2],
                                 "check preceded the capture barrier"
                             );
-                            if member == 1 && self.fault == Fault::WrongShape {
+                            if let Some(check) = state.facts[member] {
+                                Value::ReadView(check)
+                            } else if member == 1 && self.fault == Fault::WrongShape {
                                 Value::Done
                             } else {
                                 Value::ReadView(ReadViewCheck {
@@ -408,6 +412,66 @@ mod delivery {
         remote.heartbeat().unwrap();
         remote.abort().unwrap();
         assert_eq!(network.state.lock().unwrap().captured, [false; 2]);
+    }
+    #[test]
+    fn writer_admission_checks_all_original_owners_and_prioritizes_stale_over_pending() {
+        use sto_core::protocol::write_reservations::Admission;
+        let network = Network::new(Fault::None);
+        let mut remote = remotes(network.clone());
+        let owners = remote.capture_read_view().unwrap();
+        let base = ReadViewCheck {
+            captured_generation: 7,
+            current_generation: 7,
+            captured_epoch: 3,
+            current_epoch: 3,
+            writers: 0,
+        };
+        let pending = ReadViewCheck { writers: 1, ..base };
+        let stale = ReadViewCheck {
+            current_generation: 8,
+            ..base
+        };
+        let epoch = ReadViewCheck {
+            current_epoch: 4,
+            ..base
+        };
+        for (facts, expected) in [
+            ([base, base], Ok(Admission::Admitted)),
+            ([pending, base], Ok(Admission::WriterBusy)),
+            ([base, pending], Ok(Admission::WriterBusy)),
+            ([pending, stale], Ok(Admission::SnapshotChanged)),
+            ([stale, pending], Ok(Admission::SnapshotChanged)),
+            ([pending, epoch], Err(ErrorCode::Conflict)),
+            ([stale, epoch], Err(ErrorCode::Conflict)),
+            ([base, base], Ok(Admission::Admitted)),
+        ] {
+            {
+                let mut state = network.state.lock().unwrap();
+                state.facts = facts.map(Some);
+                state.trace.clear();
+            }
+            assert_eq!(
+                remote.read_view_admission(&owners).map_err(|e| e.code),
+                expected
+            );
+            assert_eq!(
+                network.state.lock().unwrap().trace,
+                vec![
+                    (0, Action::CheckReadView { owner: 0 }),
+                    (1, Action::CheckReadView { owner: 1 }),
+                ]
+            );
+        }
+        for wrong in [vec![], vec![0], vec![1, 0], vec![0, 0], vec![0, 1, 2]] {
+            network.state.lock().unwrap().trace.clear();
+            assert_eq!(
+                remote.read_view_admission(&wrong).unwrap_err().code,
+                ErrorCode::Invalid
+            );
+            assert!(network.state.lock().unwrap().trace.is_empty());
+            assert_eq!(remote.owners(), owners);
+        }
+        remote.abort().unwrap();
     }
     #[test]
     fn a_changed_generation_incarnation_or_pending_writer_refuses_publication() {

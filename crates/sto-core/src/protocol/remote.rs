@@ -107,6 +107,31 @@ impl Remotes {
         }
         Ok(true)
     }
+    /// Distinguish a stale base from a writer that may still abort. Check the
+    /// complete original set so a later stale owner wins over earlier busy
+    /// owners. Authority/transport errors remain errors, never typed refusals.
+    pub fn read_view_admission(&mut self, owners: &[u32]) -> Result<crate::protocol::write_reservations::Admission> {
+        use crate::protocol::write_reservations::Admission;
+        if owners.is_empty() || owners != self.owners() {
+            return Err(Error::new(ErrorCode::Invalid, "read-view membership changed"));
+        }
+        let mut admission = Admission::Admitted;
+        for &owner in owners {
+            let Value::ReadView(check) = self.call(owner, Action::CheckReadView { owner })? else {
+                return Err(Error::new(ErrorCode::Transport, "missing read-view check"));
+            };
+            if check.is_current() { continue; }
+            if check.captured_epoch != check.current_epoch {
+                return Err(Error::new(ErrorCode::Conflict, "writer storage epoch changed"));
+            }
+            if check.captured_generation != check.current_generation {
+                admission = Admission::SnapshotChanged;
+            } else if admission == Admission::Admitted {
+                admission = Admission::WriterBusy;
+            }
+        }
+        Ok(admission)
+    }
     pub fn heartbeat(&mut self) -> Result<()> {
         for owner in self.owners() {
             if self.call(owner, Action::Heartbeat { owner })? != Value::Done {

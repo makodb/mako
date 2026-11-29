@@ -10,6 +10,8 @@ mod application;
 #[cfg(feature = "runtime-storage")]
 pub mod client;
 #[cfg(feature = "runtime-storage")]
+mod writer_claims;
+#[cfg(feature = "runtime-storage")]
 pub mod configuration;
 pub mod epoch;
 #[cfg(feature = "runtime-storage")]

@@ -34,6 +34,49 @@ fn existing_v2_control_envelopes_keep_their_wire_tags() {
 }
 
 #[test]
+fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
+    use sto_core::protocol::write_reservations::{Acquisition, Claim, Id, Mode, Scope};
+    use wire::{Action, Value};
+    let id = Id {
+        owner: 3,
+        incarnation: 7,
+        serial: 11,
+    };
+    for (action, tag) in [
+        (Action::ExportReadView { owner: 3 }, 12u32),
+        (
+            Action::AcquireWriter {
+                owner: 3,
+                claim: Claim {
+                    scope: Scope::new(1, vec![0, 0xff]).unwrap(),
+                    mode: Mode::Reserved,
+                },
+            },
+            13,
+        ),
+        (Action::CancelWriter { id }, 14),
+    ] {
+        let bytes = wire::encode(&action).unwrap();
+        assert_eq!(&bytes[4..8], &tag.to_le_bytes());
+        assert_eq!(wire::decode::<Action>(&bytes).unwrap(), action);
+    }
+    for result in [
+        Acquisition::Granted(id),
+        Acquisition::Conflict,
+        Acquisition::Capacity,
+    ] {
+        let value = Value::WriterClaim(result);
+        let bytes = wire::encode(&value).unwrap();
+        assert_eq!(&bytes[4..8], &7u32.to_le_bytes());
+        assert_eq!(wire::decode::<Value>(&bytes).unwrap(), value);
+    }
+    for (prefix, mode) in [(vec![], 2u8), (vec![0u8; wire::MAX_KEY + 1], 0)] {
+        let bytes = wire::encode(&(13u32, 3u32, 1u64, prefix, mode)).unwrap();
+        assert!(wire::decode::<Action>(&bytes).is_err());
+    }
+}
+
+#[test]
 fn retained_view_variants_append_without_retagging_existing_transaction_operations() {
     use wire::{Action, TransactionAction, Value};
     for (action, tag) in [(Action::Abort, 7), (Action::Begin, 8)] {

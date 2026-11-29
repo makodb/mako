@@ -306,6 +306,7 @@ impl ParticipantService {
         Ok(sender)
     }
     fn restore(&self, store: &Store) -> Result<()> {
+        store.writer_claims.begin_recovery()?;
         let entries = store.journal.entries()?;
         let mut streams = BTreeMap::new();
         // Restore every unresolved write lock before any foreground request.
@@ -347,6 +348,7 @@ impl ParticipantService {
         {
             prepared::local_decision(store, &entry.transaction, true)?;
         }
+        store.writer_claims.finish_recovery()?;
         Ok(())
     }
     fn enqueue(&self, stream: Stream, work: Work) {

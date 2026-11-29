@@ -96,6 +96,7 @@ pub struct Store {
     quarantine: parking_lot::Mutex<BTreeMap<Option<TransactionId>, Vec<Protection>>>,
     materializer: RwLock<Option<Arc<Materializer>>>,
     pub(crate) read_views: crate::read_view::Views,
+    pub(crate) writer_claims: crate::writer_claims::Claims,
 }
 type Materializer = dyn Fn(TableKey) -> Result<Table> + Send + Sync;
 impl Store {
@@ -133,6 +134,7 @@ impl Store {
             quarantine: parking_lot::Mutex::new(BTreeMap::new()),
             materializer: RwLock::new(None),
             read_views: crate::read_view::Views::new(owner)?,
+            writer_claims: crate::writer_claims::Claims::new(owner)?,
         }))
     }
     pub fn open(&self, worker: &mut sto::Worker, key: TableKey, log_id: u16) -> Result<Table> {

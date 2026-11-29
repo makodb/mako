@@ -88,7 +88,7 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Id {
     pub owner: u32,
     pub incarnation: u64,
@@ -97,10 +97,21 @@ pub struct Id {
 
 /// Contention and capacity are ordinary admission results. A caller can keep
 /// its old read transaction healthy while undoing partial acquisition.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Acquisition {
     Granted(Id),
     Conflict,
+    Capacity,
+}
+
+/// Distributed admission result. A refusal preserves the original reader once
+/// every partially acquired claim has been retracted. Errors mean cleanup or
+/// authority failed and retain their normal transaction fencing requirements.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Admission {
+    Admitted,
+    SnapshotChanged,
+    WriterBusy,
     Capacity,
 }
 
@@ -153,6 +164,19 @@ impl Registry {
         self.recovery == Recovery::Ready
     }
 
+    /// Close admission for authority recovery without forgetting any live or
+    /// uncertain owner. Physical cleanup can still release an existing claim.
+    pub fn begin_recovery(&mut self) -> Result<()> {
+        if self.recovery == Recovery::Failed {
+            return Err(Error::new(
+                ErrorCode::Fatal,
+                "writer reservation recovery failed",
+            ));
+        }
+        self.recovery = Recovery::Loading;
+        Ok(())
+    }
+
     pub fn finish_recovery(&mut self) -> Result<()> {
         if self.recovery == Recovery::Failed {
             return Err(Error::new(
@@ -183,10 +207,12 @@ impl Registry {
             .iter()
             .find(|(_, entry)| entry.origin == origin && entry.scope == scope)
         {
-            return if entry.mode == mode {
+            return if entry.mode == mode && entry.lease.phase != Phase::Active {
                 Ok(self.id(serial))
             } else {
-                Err(invalid("durable writer claim changed mode"))
+                Err(invalid(
+                    "durable writer claim changed mode or was not frozen",
+                ))
             };
         }
         if !self.compatible(origin, &scope, mode) {

@@ -458,3 +458,58 @@ fn capacity_and_invalid_inputs_refuse_without_replacing_claims() {
     assert_eq!(r.len(), 1);
     assert!(r.finish(a, origin(1), true).unwrap());
 }
+
+#[test]
+fn authority_recovery_preserves_frozen_and_active_claims_without_reusing_ids() {
+    let mut r = registry(4);
+    let active = granted(
+        r.acquire(origin(1), scope(b"a"), Mode::Shared, 0, 100, true)
+            .unwrap(),
+    );
+    let frozen = granted(
+        r.acquire(origin(2), scope(b"b"), Mode::Reserved, 0, 100, true)
+            .unwrap(),
+    );
+    r.prepare(frozen, origin(2), 1, true).unwrap();
+    r.uncertain(frozen, origin(2)).unwrap();
+    r.begin_recovery().unwrap();
+    assert!(!r.is_ready());
+    assert_eq!(r.len(), 2);
+    assert!(r
+        .acquire(origin(3), scope(b"c"), Mode::Reserved, 2, 100, true)
+        .is_err());
+    assert_eq!(
+        r.restore(origin(2), scope(b"b"), Mode::Reserved).unwrap(),
+        frozen
+    );
+    // Confirmed abort can still retire the old active actor during recovery.
+    assert!(r.finish(active, origin(1), true).unwrap());
+    r.finish_recovery().unwrap();
+    assert_eq!(
+        r.acquire(origin(3), scope(b"b"), Mode::Shared, 1000, 100, true)
+            .unwrap(),
+        Acquisition::Conflict
+    );
+    assert!(!r.expire(frozen, origin(2), 1000, true).unwrap());
+    assert!(r.finish(frozen, origin(2), true).unwrap());
+    let next = granted(
+        r.acquire(origin(3), scope(b"b"), Mode::Reserved, 1000, 100, true)
+            .unwrap(),
+    );
+    assert!(next.serial > frozen.serial);
+}
+
+#[test]
+fn recovery_cannot_turn_an_active_claim_into_prepared_metadata_or_clear_failure() {
+    let mut r = registry(2);
+    granted(
+        r.acquire(origin(1), scope(b"a"), Mode::Reserved, 0, 100, true)
+            .unwrap(),
+    );
+    r.begin_recovery().unwrap();
+    assert!(r.restore(origin(1), scope(b"a"), Mode::Reserved).is_err());
+    assert!(!r.is_ready());
+    assert_eq!(r.begin_recovery().unwrap_err().code, ErrorCode::Fatal);
+    assert_eq!(r.finish_recovery().unwrap_err().code, ErrorCode::Fatal);
+    assert_eq!(r.len(), 1);
+}

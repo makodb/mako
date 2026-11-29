@@ -34,6 +34,9 @@ pub(crate) struct NativeEngine {
     staged_bytes: usize,
     read_only_view: bool,
     exported_read_view: Option<sto_core::protocol::read_lease::Id>,
+    writer_claim: Option<crate::writer_claims::Held>,
+    captured_view: bool,
+    staged_writes: bool,
 }
 impl NativeEngine {
     pub(crate) fn new(store: &Arc<Store>, network: Arc<Network>) -> Result<Self> {
@@ -55,6 +58,9 @@ impl NativeEngine {
             staged_bytes: 0,
             read_only_view: false,
             exported_read_view: None,
+            writer_claim: None,
+            captured_view: false,
+            staged_writes: false,
         })
     }
     fn store(&self) -> Result<Arc<Store>> {
@@ -73,7 +79,29 @@ impl NativeEngine {
         self.retained = false;
         self.phase = Phase::Aborted;
         self.confirm_read_view(Outcome::Abort);
+        self.finish_writer()?;
         self.protection.take();
+        Ok(())
+    }
+    fn writer_origin(&self) -> sto_core::protocol::read_lease::Origin {
+        sto_core::protocol::read_lease::Origin {
+            transaction: self.id.expect("claim has an original transaction"),
+            participant_lease: self.lease.expect("claim has a participant lease"),
+            term: self.term.expect("claim has an original term"),
+        }
+    }
+    // Call only after confirmed physical install or abort, never just after a
+    // saved completion. A failure retains the claim and quarantines protection.
+    fn finish_writer(&mut self) -> Result<()> {
+        if let Some(held) = &self.writer_claim {
+            let store = self.store()?;
+            if let Err(error) = store.writer_claims.finish(held, self.writer_origin()) {
+                store.fence(error.clone());
+                if let Some(protection) = self.protection.take() { store.quarantine(protection); }
+                return Err(error);
+            }
+            self.writer_claim = None;
+        }
         Ok(())
     }
     fn confirm_read_view(&self, outcome: Outcome) {
@@ -126,6 +154,9 @@ impl NativeEngine {
             ));
         }
         self.protection.as_ref().expect("executing epoch").check()?;
+        if let Some(held) = &self.writer_claim {
+            store.writer_claims.renew(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
+        }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let result = (|| {
             if read_only_view {
@@ -199,16 +230,25 @@ impl NativeEngine {
             // Retain even if append or validation later refuses. Only a saved
             // Abort may release a participant after its prepare might be saved.
             participant.retain();
-            self.prepared_rows = Some(result?);
+            let rows = result?;
+            if let Some(held) = &self.writer_claim {
+                store.writer_claims.prepare(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
+            }
+            self.prepared_rows = Some(rows);
             self.phase = core::begin_prepare(self.phase, true, true);
             self.transaction = Some(transaction.clone());
             self.receipt = receipt.cloned();
         }
-        store.journal.apply(&Record::Prepare {
-            transaction: transaction.clone(),
-            rows: self.prepared_rows.as_ref().expect("frozen redo").clone(),
-            receipt: self.receipt.clone(),
-        })?;
+        let rows = self.prepared_rows.as_ref().expect("frozen redo").clone();
+        let record = if let Some(held) = &self.writer_claim {
+            if self.receipt.is_some() {
+                return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
+            }
+            Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+        } else {
+            Record::Prepare { transaction: transaction.clone(), rows, receipt: self.receipt.clone() }
+        };
+        store.journal.apply(&record)?;
         self.phase = core::prepared(self.phase, true);
         self.last_progress = Instant::now();
         Ok(TransactionValue::Prepared)
@@ -307,6 +347,7 @@ impl NativeEngine {
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
             self.confirm_read_view(outcome);
+            self.finish_writer()?;
             self.protection.take();
         }
         self.last_progress = Instant::now();
@@ -325,12 +366,20 @@ impl NativeEngine {
             if self.transaction.as_ref() == Some(&transaction) {
                 // Reacquire authority for a new term without dropping locks.
                 self.protection = Some(store.protect_recovered()?);
+                self.writer_claim = entry.participant.as_ref().and_then(|p| p.writer.clone())
+                    .map(|claim| store.writer_claims.restore(self.writer_origin(), claim)).transpose()?;
                 return Ok(());
             }
             self.abort_unprepared()?;
         }
         self.protection = Some(store.protect_recovered()?);
         let prepared = entry.participant.expect("unresolved participant");
+        let origin = sto_core::protocol::read_lease::Origin {
+            transaction: transaction.id,
+            participant_lease: transaction.member(store.owner).expect("recovered member").lease,
+            term: transaction.time_term % 10,
+        };
+        let writer_claim = prepared.writer.clone().map(|claim| store.writer_claims.restore(origin, claim)).transpose()?;
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self
             .worker
@@ -409,6 +458,7 @@ impl NativeEngine {
         self.transaction = Some(transaction);
         self.prepared_rows = Some(rows);
         self.receipt = prepared.receipt;
+        self.writer_claim = writer_claim;
         self.last_progress = Instant::now() - Duration::from_secs(31);
         if let Err(error) = &result {
             store.fence(error.clone());
@@ -463,6 +513,9 @@ impl ParticipantEngine for NativeEngine {
             self.staged_bytes = 0;
             self.read_only_view = false;
             self.exported_read_view = None;
+            self.writer_claim = None;
+            self.captured_view = false;
+            self.staged_writes = false;
             store
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
@@ -480,7 +533,28 @@ impl ParticipantEngine for NativeEngine {
             self.abort_unprepared()?;
             return Ok(Value::Done);
         }
+        let origin = self.writer_origin();
+        let preflight = (|| {
+            if let Some(held) = &self.writer_claim {
+                if !matches!(request.action, Action::CancelWriter { .. }) {
+                    store.writer_claims.renew(held, origin, self.protection.as_ref().expect("executing epoch"))?;
+                }
+                if let Action::Stage { writes } = &request.action {
+                    if writes.iter().any(|write| write.access.table.table != held.claim.scope.table()
+                        || write.access.table.warehouse != 0 || !write.key.starts_with(held.claim.scope.prefix()))
+                    {
+                        return Err(Error::new(ErrorCode::Invalid, "mutation is outside the scoped writer claim"));
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = preflight {
+            self.abort_unprepared()?;
+            return Err(error);
+        }
         if let Action::Stage { writes } = &request.action {
+            self.staged_writes = true;
             let limit = if store.journal.durable() { sto_core::limits::MAX_TRANSACTION_BYTES }
                 else { sto_core::protocol::journal::MAX_VOLATILE_PREPARE_BYTES };
             let bytes = writes.iter().fold(self.staged_bytes, |n, w| n.saturating_add(w.key.len()).saturating_add(w.value.len()));
@@ -492,7 +566,34 @@ impl ParticipantEngine for NativeEngine {
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let protection = self.protection.as_ref().expect("executing epoch");
-        let result = if let Action::ExportReadView { owner } = &request.action {
+        let result = if let Action::AcquireWriter { owner, claim } = &request.action {
+            if *owner != store.owner || !self.captured_view || self.staged_writes
+                || self.writer_claim.as_ref().is_some_and(|held| held.claim != *claim)
+            {
+                Err(Error::new(ErrorCode::Invalid, "writer claim requires its captured, effect-free participant and fixed scope/mode"))
+            } else {
+                store.writer_claims.acquire(origin, claim, protection).and_then(|acquisition| {
+                    if let sto_core::protocol::write_reservations::Acquisition::Granted(id) = acquisition {
+                        self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone() });
+                    }
+                    protection.check()?;
+                    Ok(Value::WriterClaim(acquisition))
+                })
+            }
+        } else if let Action::CancelWriter { id } = &request.action {
+            if let Some(held) = &self.writer_claim {
+                if held.id != *id {
+                    Err(Error::new(ErrorCode::Conflict, "writer claim cancellation identity changed"))
+                } else {
+                    store.writer_claims.cancel(held, origin, !self.staged_writes).map(|()| {
+                        self.writer_claim = None;
+                        Value::Done
+                    })
+                }
+            } else {
+                Err(Error::new(ErrorCode::Conflict, "writer claim is missing"))
+            }
+        } else if let Action::ExportReadView { owner } = &request.action {
             if *owner != store.owner {
                 Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"))
             } else if let Some(view) = self.exported_read_view {
@@ -509,6 +610,7 @@ impl ParticipantEngine for NativeEngine {
         } else {
             execute(&store, protection, &mut participant, request.identity, &request.action)
                 .and_then(|value| {
+                    if matches!(request.action, Action::CaptureReadView { .. }) { self.captured_view = true; }
                     if let (Action::Heartbeat { .. }, Some(view)) = (&request.action, self.exported_read_view) {
                         store.read_views.renew(view)?;
                     }
@@ -524,7 +626,8 @@ impl ParticipantEngine for NativeEngine {
 }
 impl Drop for NativeEngine {
     fn drop(&mut self) {
-        if matches!(self.phase, Phase::Preparing | Phase::Prepared) {
+        let frozen = matches!(self.phase, Phase::Preparing | Phase::Prepared);
+        if frozen {
             if let Some(store) = self.store.upgrade() {
                 // A worker panic can unwind this owner independently of shard
                 // shutdown. Fence before native Drop releases its locks, and
@@ -535,7 +638,16 @@ impl Drop for NativeEngine {
                 }
             }
         }
-        let _ = self.worker.abort();
+        let aborted = self.worker.abort().map_err(engine);
+        if aborted.is_ok() && !frozen { let _ = self.finish_writer(); }
+        if let Err(error) = aborted {
+            if self.writer_claim.is_some() {
+                if let Some(store) = self.store.upgrade() {
+                    store.fence(error);
+                    if let Some(protection) = self.protection.take() { store.quarantine(protection); }
+                }
+            }
+        }
         // Durable intent survives and must be restored before serving again.
     }
 }
@@ -850,6 +962,7 @@ fn execute(
         }
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
+        Action::AcquireWriter { .. } | Action::CancelWriter { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),
         Action::Timestamp | Action::Validate | Action::Install { .. } => Err(Error::new(
             ErrorCode::Invalid,
             "use the OCC prepare/decision protocol",

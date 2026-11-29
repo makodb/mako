@@ -406,18 +406,28 @@ The [bounded reservation contract](../testing/turso-sql/writer-reservation-contr
 now passes 12 decision/registry tests, 15 proof obligations and seven semantic
 negative controls. The full upper gate passes 101 stages. It specifies shared
 and reserved claims, prefix overlap, exact origins, frozen prepare/uncertainty,
-partial acquisition and recovery. It is not yet connected to native admission.
+partial acquisition and recovery.
 
 [Durable claim metadata](../testing/turso-sql/writer-journal.md) now persists one
 claim with prepared redo. Old record and checkpoint encodings remain readable;
 older readers reject the new tags. Bounded format tests, Rocks checkpoint/reopen
 histories, MemoryLog/LocalLog/Raft contracts and the existing native SQL/KV gates
-pass. The registry is still not connected to native writer admission.
+pass.
 
-Next, bind the registry to native participants and shared KV. Enforce scope on
-direct mutations as well as staged admission. Preserve claims across authority
-recovery, freeze before durable prepare, and release only after physical
-completion. Use mode-aware successor creation to avoid exposing a partial
+[Native participant ownership](../testing/turso-sql/native-writer-claims.md)
+now binds claims to every captured owner, renews them with participant progress,
+freezes before prepare, restores before admission and releases after confirmed
+physical completion. Native contention and capacity preserve the original
+reader; uncertain cleanup keeps the original identity. The final runtime run
+passes 66 tests and the upper gate passes 102 stages. Existing Rocks, KV, SQL,
+CLI and recovery regressions pass. Public KV modes and SQL syntax remain pending.
+
+Next, qualify final-check replies delayed beyond the participant lease and bound
+the admission round before it can announce an expired reservation. Then bind
+the shared KV API to checked table/prefix scopes. Direct SQL reads must capture
+their view before any data access, and direct mutations must acquire claims even
+when the caller bypasses staging. Preserve typed refusals through the staging
+wrapper. Use mode-aware successor creation to avoid exposing a partial
 promotion of an already admitted writer. Enable BEGIN IMMEDIATE only after
 native qualification. An explicit reservation must conflict with already
 admitted ordinary writers and prevent later writer admission before private

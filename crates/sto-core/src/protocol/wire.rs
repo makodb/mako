@@ -251,6 +251,13 @@ pub enum Action {
     ExportReadView {
         owner: u32,
     },
+    AcquireWriter {
+        owner: u32,
+        claim: crate::protocol::write_reservations::Claim,
+    },
+    CancelWriter {
+        id: crate::protocol::write_reservations::Id,
+    },
 }
 impl Action {
     pub fn valid(&self) -> bool {
@@ -346,6 +353,7 @@ pub enum Value {
     Timestamp(u32),
     ReadView(ReadViewCheck),
     OwnedReadView(crate::protocol::read_lease::Id),
+    WriterClaim(crate::protocol::write_reservations::Acquisition),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

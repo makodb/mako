@@ -172,6 +172,7 @@ impl Client {
             accessed: false,
             writes: false,
             writer_admitted: false,
+            writer_claim: None,
             read_view: None,
             read_view_requested: false,
             exported_read_view: None,
@@ -298,6 +299,7 @@ pub struct Transaction<'client, 'worker> {
     accessed: bool,
     writes: bool,
     writer_admitted: bool,
+    writer_claim: Option<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
@@ -365,6 +367,69 @@ impl Transaction<'_, '_> {
             this.writer_admitted = true;
             Ok(true)
         })
+    }
+    /// Initial writer admission over an opaque table/prefix on every captured
+    /// owner. Refusals keep the original reader; errors poison the attempt.
+    /// The scope/mode cannot change after admission. Use a fresh candidate for
+    /// a stronger mode instead of promoting an already exposed ordinary writer.
+    pub fn admit_scoped_write(
+        &mut self,
+        claim: sto_core::protocol::write_reservations::Claim,
+    ) -> Result<sto_core::protocol::write_reservations::Admission> {
+        use sto_core::protocol::write_reservations::{Acquisition, Admission};
+        self.attempt(|this| {
+            // Sticky admission still requires live participants. Reservation-
+            // only traffic must renew leases just like data access does.
+            this.maintain_read_view()?;
+            if let Some(prior) = &this.writer_claim {
+                return if *prior == claim { Ok(Admission::Admitted) }
+                    else { Err(Error::new(ErrorCode::Invalid, "admitted writer scope or mode cannot change")) };
+            }
+            if this.writer_admitted || this.writes {
+                return Err(Error::new(ErrorCode::Invalid, "scoped admission must precede exposed writer work"));
+            }
+            let owners = this.read_view.clone().ok_or_else(|| Error::new(
+                ErrorCode::Invalid, "scoped writer requires a captured read view"))?;
+            let admission = this.remotes.read_view_admission(&owners)?;
+            if admission != Admission::Admitted { return Ok(admission); }
+            let mut acquired = Vec::new();
+            for &owner in &owners {
+                let Value::WriterClaim(result) = this.remotes.call(owner, Action::AcquireWriter { owner, claim: claim.clone() })? else {
+                    return Err(Error::new(ErrorCode::Transport, "missing writer claim result"));
+                };
+                match result {
+                    Acquisition::Granted(id) => {
+                        if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
+                            return Err(Error::new(ErrorCode::Transport, "invalid writer claim identity"));
+                        }
+                        acquired.push(id);
+                    }
+                    Acquisition::Conflict | Acquisition::Capacity => {
+                        this.retract_writer_claims(&acquired)?;
+                        return Ok(if result == Acquisition::Conflict { Admission::WriterBusy } else { Admission::Capacity });
+                    }
+                }
+            }
+            let admission = this.remotes.read_view_admission(&owners)?;
+            if admission != Admission::Admitted {
+                this.retract_writer_claims(&acquired)?;
+                return Ok(admission);
+            }
+            this.writer_claim = Some(claim);
+            this.writer_admitted = true;
+            Ok(Admission::Admitted)
+        })
+    }
+    fn retract_writer_claims(&mut self, acquired: &[sto_core::protocol::write_reservations::Id]) -> Result<()> {
+        let mut failure = None;
+        for &id in acquired {
+            let result = self.remotes.call(id.owner, Action::CancelWriter { id }).and_then(|reply| {
+                if reply == Value::Done { Ok(()) }
+                else { Err(Error::new(ErrorCode::Transport, "missing writer claim cancellation")) }
+            });
+            if let Err(error) = result { failure.get_or_insert(error); }
+        }
+        failure.map_or(Ok(()), Err)
     }
     /// Keep the original participants alive. Failure poisons this attempt; it
     /// never selects fresh endpoints or reconstructs a newer snapshot.
