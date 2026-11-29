@@ -66,6 +66,9 @@ and recovery ownership, with native, SQL and CLI qualification.
 participants and completed source leases, with protocol, native, recovery,
 public KV, Rocks, SQL and CLI qualification. Rollback-journal SQL modes remain
 unsupported.
+[Logical commit admission](precommit.md) now preserves explicit transactions on
+BUSY, cleans up automatic writes after declined retries and resumes original
+commit I/O. The Mako policy binding remains the next transaction checkpoint.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

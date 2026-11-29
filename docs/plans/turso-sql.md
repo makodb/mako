@@ -504,8 +504,12 @@ qualification passes 111 native, 24 recovery, 69 public KV, 32 Rocks and 49 SQL
 histories, six SQLite differential cases and the CLI suites. Its upper gate passes
 114 stages in 241.496 seconds, with 271 protocol, 59 workspace and 30 sharding
 tests. All 5373 frozen source inputs still match.
-Next, connect this contract to SQL pre-commit admission and rollback-policy
-transaction lifetimes.
+The [logical pre-commit callback](../testing/turso-sql/precommit.md) now preserves
+explicit transactions and savepoints on BUSY, rolls back automatic writes after
+the busy handler declines, and resumes pending commit I/O without readmission.
+All 54 model tests, 1870 core tests and 23360 SQL corpus cases pass, along with
+native SQL, differential, linked KV and CLI qualification. Next, bind this
+callback and EXCLUSIVE to rollback-policy transaction lifetimes.
 
 Mainline `2991e626d82d9723db8754462be891f95d588bc7` is merged after that
 checkpoint. The SQL workspace now also selects its patched RocksDB 0.25.0
@@ -519,10 +523,13 @@ Rollback-style SQL policies remain disabled. The pinned SQLite probe distinguish
 a fresh failed EXCLUSIVE, an established reader that keeps Pending after BUSY,
 and an existing writer that does not strengthen its reader lock. Explicit COMMIT
 BUSY retains the writer, while autocommit RETURNING completion BUSY rolls back
-the statement and permits a caller-driven restart. Bind those lifetimes through
-native scoped capture and durable exclusion, then implement SQL pre-commit
-admission without consuming a retryable explicit transaction. Preserve WAL
-concurrency while implementing the other policies.
+the statement and permits a caller-driven restart. The frontend now supplies
+those commit-admission lifetimes. The next adapter checkpoint will persist the
+database's policy and bind native exclusion to SQL write state. Existing readers
+that retain Pending across read-only completion need to keep their candidate
+until the last reader closes. Mode changes also need distributed connection
+ownership because SQLite can refuse leaving WAL while idle WAL peers remain
+open. Preserve WAL concurrency while implementing the other policies.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes

@@ -13,3 +13,4 @@
 0012-match-logical-sqlite-interrupt-semantics.patch
 0013-support-logical-writer-reservations.patch
 0014-expose-logical-journal-policy.patch
+0015-admit-logical-commit-before-releasing-transaction.patch

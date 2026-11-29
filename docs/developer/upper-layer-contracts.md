@@ -209,8 +209,9 @@ its exemption. Public KV staging requests exclusion before consuming its writer,
 so Pending preserves its overlay, savepoints and cursors. These adapter effects
 have native histories and source correspondence checks; the decision proofs do
 not establish the native completion facts supplied by the adapter.
-SQL pre-commit admission and rollback policies remain separate work. SQL still
-uses its WAL-compatible policy and concurrency.
+The Turso frontend now supplies pre-commit admission without consuming a
+retryable explicit transaction. Binding it to rollback policies remains separate
+work. SQL still uses its WAL-compatible policy and concurrency.
 
 ## Journal and authority contract
 

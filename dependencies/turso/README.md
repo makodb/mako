@@ -46,6 +46,10 @@ extended error code. Providers opt in to each mode; Mako supports IMMEDIATE.
 The fourteenth adds a provider journal-policy callback and rejects native
 journal controls on logical connections. Mako reports a fixed WAL-compatible
 policy and supports both IMMEDIATE and EXCLUSIVE through its own reservations.
+The fifteenth admits logical commit before releasing transaction state. BUSY
+preserves explicit transactions and savepoints; an autocommit write rolls back
+when its busy handler declines a retry. Pending commit I/O resumes the original
+outcome without requesting admission again.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
