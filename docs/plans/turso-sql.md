@@ -366,11 +366,14 @@ Phase 2 checkpoints:
   modes, cursor invalidation and full outcome mapping remain open.
   [Sequential SQLite comparisons](../testing/turso-sql/sql-differential.md) now
   cover statement conflict policies, deferred foreign keys, trigger rollback,
-  AUTOINCREMENT and atomic record-limit rejection on native Mako. Next are
-  unfinished write statements across ROLLBACK and ROLLBACK TO. The
+  AUTOINCREMENT and atomic record-limit rejection on native Mako. The
   [schema rollback checkpoint](../testing/turso-sql/schema-rollback.md) now
   invalidates persistent cursors after DDL rollback, preserves local sort
   results, and retains read cursors through row-only rollback.
+  [Unfinished-writer rollback](../testing/turso-sql/writer-rollback.md) now
+  preserves buffered RETURNING rows, aborts suspended writes and discards
+  obsolete statement marks. Cancellation and interrupt semantics are next,
+  followed by completed-reader write upgrades and strong transaction modes.
 
 ### Phase 3 SQL catalog records and indexes
 

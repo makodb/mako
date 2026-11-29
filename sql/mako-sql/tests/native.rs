@@ -877,3 +877,131 @@ fn sql_schema_rollback_invalidates_storage_cursors_but_preserves_sorted_results(
         }
     }
 }
+
+#[test]
+fn sql_rollback_keeps_buffered_returning_rows_without_reapplying_writes() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    for schema in [false, true] {
+        for savepoint in [false, true] {
+            for finish in 0..3 {
+                let namespace = 1 + u8::from(schema) * 6 + u8::from(savepoint) * 3 + finish;
+                let db = Database::new(cluster.clone(), 1, [namespace; 16]);
+                db.initialize().unwrap();
+                let conn = db.connect().unwrap();
+                conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v INTEGER); INSERT INTO t VALUES(1,10),(2,20),(3,30); BEGIN; UPDATE t SET v=11 WHERE id=1; SAVEPOINT s").unwrap();
+                if schema {
+                    conn.execute("CREATE TABLE other(x)").unwrap();
+                }
+                let mut writer = conn
+                    .prepare("UPDATE t SET v=v+1 WHERE id>=2 RETURNING id,v")
+                    .unwrap();
+                assert!(matches!(
+                    writer.step().unwrap(),
+                    turso_core::StepResult::Row
+                ));
+                conn.execute(if savepoint {
+                    "ROLLBACK TO s"
+                } else {
+                    "ROLLBACK"
+                })
+                .unwrap();
+                assert_eq!(conn.get_auto_commit(), !savepoint);
+                let expected = vec![
+                    vec![json!(if savepoint { 11 } else { 10 })],
+                    vec![json!(20)],
+                    vec![json!(30)],
+                ];
+                assert_eq!(query(&conn, "SELECT v FROM t ORDER BY id"), expected);
+                assert_eq!(
+                    conn.execute("SAVEPOINT blocked")
+                        .unwrap_err()
+                        .sqlite_result_code(),
+                    5
+                );
+                if savepoint {
+                    assert_eq!(conn.execute("COMMIT").unwrap_err().sqlite_result_code(), 5);
+                }
+                if finish == 0 {
+                    assert!(matches!(
+                        writer.step().unwrap(),
+                        turso_core::StepResult::Row
+                    ));
+                    assert_eq!(writer.row().unwrap().get::<i64>(0).unwrap(), 3);
+                    assert_eq!(writer.row().unwrap().get::<i64>(1).unwrap(), 31);
+                    assert!(matches!(
+                        writer.step().unwrap(),
+                        turso_core::StepResult::Done
+                    ));
+                } else if finish == 1 {
+                    writer.reset().unwrap();
+                }
+                drop(writer);
+                assert_eq!(query(&conn, "SELECT v FROM t ORDER BY id"), expected);
+                assert_eq!(
+                    query(&conn, "SELECT changes(),total_changes()"),
+                    vec![vec![json!(2), json!(6)]]
+                );
+                conn.execute("UPDATE t SET v=35 WHERE id=3").unwrap();
+                if savepoint {
+                    conn.execute("COMMIT").unwrap();
+                }
+                assert_eq!(
+                    query(&db.connect().unwrap(), "SELECT v FROM t WHERE id=3"),
+                    vec![vec![json!(35)]]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sql_rollback_returning_restores_trigger_effects_and_deferred_foreign_keys() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    for savepoint in [false, true] {
+        for prior_violation in [false, true] {
+            let namespace = 1 + u8::from(savepoint) * 2 + u8::from(prior_violation);
+            let db = Database::new(cluster.clone(), 1, [namespace; 16]);
+            db.initialize().unwrap();
+            let conn = db.connect().unwrap();
+            conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(id INTEGER PRIMARY KEY); INSERT INTO p VALUES(1); CREATE TABLE c(id INTEGER PRIMARY KEY,pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED); CREATE TABLE audit(id INTEGER); CREATE TRIGGER inserted AFTER INSERT ON c BEGIN INSERT INTO audit VALUES(new.id); END; BEGIN").unwrap();
+            conn.execute(if prior_violation {
+                "INSERT INTO c VALUES(1,77)"
+            } else {
+                "INSERT INTO c VALUES(1,1)"
+            })
+            .unwrap();
+            conn.execute("SAVEPOINT s").unwrap();
+            let mut writer = conn
+                .prepare("INSERT INTO c VALUES(2,99),(3,100) RETURNING id")
+                .unwrap();
+            assert!(matches!(
+                writer.step().unwrap(),
+                turso_core::StepResult::Row
+            ));
+            conn.execute(if savepoint {
+                "ROLLBACK TO s"
+            } else {
+                "ROLLBACK"
+            })
+            .unwrap();
+            drop(writer);
+            if savepoint {
+                if prior_violation {
+                    assert_eq!(conn.execute("COMMIT").unwrap_err().sqlite_result_code(), 19);
+                    assert!(!conn.get_auto_commit());
+                    conn.execute("INSERT INTO p VALUES(77)").unwrap();
+                }
+                conn.execute("COMMIT").unwrap();
+            }
+            let expected = vec![vec![json!(i64::from(savepoint))]];
+            assert_eq!(
+                query(&db.connect().unwrap(), "SELECT count(*) FROM c"),
+                expected
+            );
+            assert_eq!(
+                query(&db.connect().unwrap(), "SELECT count(*) FROM audit"),
+                expected
+            );
+        }
+    }
+}

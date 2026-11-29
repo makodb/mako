@@ -1,0 +1,99 @@
+# Rollback with an unfinished SQL writer
+
+Logical SQL connections now allow ROLLBACK and ROLLBACK TO while a write
+statement remains open. Previously, both operations returned busy. SQLite
+permits them and distinguishes buffered results from writes still in progress.
+
+A connection rollback counter records which writes have been undone. The
+executor records that counter when a statement starts writing. A suspended
+writer whose counter is stale returns SQLITE_ABORT_ROLLBACK before executing
+another instruction. It cannot resume an earlier mutation or open a new cursor
+and continue writing into the restored transaction.
+
+RETURNING already buffers its results before delivering the first row. Those
+rows remain readable after rollback, as they do in SQLite. Finishing, resetting
+or dropping the statement releases its old savepoint ownership without
+restoring writes, schema or foreign-key counters. Pending index-method work is
+discarded. The last statement can release its retained read view; it cannot
+release a sibling's view or roll back work that survived ROLLBACK TO.
+
+COMMIT, SAVEPOINT and RELEASE still return busy while a writer remains active.
+The native pager/MVCC guard is unchanged. Mako supplies synchronous KV calls
+behind this logical frontend. The logical backend contract now explicitly
+requires rollback to settle or cancel accepted mutations before returning.
+An asynchronous backend must meet that contract before using this path; a
+pending commit must retain its original outcome and identity.
+
+## Reproductions
+
+The independent SQLite 3.50.4 oracle and both integration layers exercise:
+
+- Twelve cases combining whole rollback or ROLLBACK TO, with or without DDL,
+  and consuming, resetting or finalizing a buffered RETURNING statement. They
+  check restored rows, remaining buffered rows, transaction state, busy guards,
+  changes/total_changes and a subsequent committed write.
+- Four cases combining rollback type and an earlier deferred foreign-key
+  violation. A trigger writes an audit row for every inserted row. Rollback
+  restores both tables; a prior violation still rejects COMMIT until corrected.
+- Four additional logical-model cases pause an insert after a private effect,
+  roll back, and then either resume or drop the old writer. Resumption reports
+  SQLITE_ABORT_ROLLBACK. Cleanup preserves earlier savepoint work and permits a
+  later write. These model I/O schedules are separate from the native cases.
+
+Both original model cases and the native RETURNING matrix failed before the
+fix with `StatementsInProgress("cannot rollback transaction")`. The native
+failed fixture remains at `/tmp/mako-kv-history-643590-1795961000200736706` inside
+the container. The first implementation compile failure is also retained.
+It used equality on a savepoint enum without PartialEq and nested mutable
+borrows in the halt path; both were corrected before passing runs.
+
+The next work is cancellation and interrupt semantics. In particular, an
+interrupted SQLite writer rolls back its whole explicit transaction, while a
+read-only interruption preserves preceding writes. Completed-reader write
+upgrades, IMMEDIATE/EXCLUSIVE reservations, broader error histories, Masstree,
+distributed SQL recovery and full application API compatibility remain open.
+
+## Qualification
+
+The eleventh patch produces Turso tree
+`947d6bc9318bb743ac4998d30af513252cf28c41`. A fresh checkout in
+`/build/turso-replay-11` accepted and verified all eleven patches. All 45
+source-manifest inputs matched after qualification.
+
+- All sixteen new SQLite oracle cases passed, alongside the existing lifecycle,
+  read-view, transaction-state and schema-rollback oracles.
+- The complete logical model passed 36 tests.
+- Native Mako SQL passed all 24 cases, and all six differential entries passed
+  afterward, each in a fresh process.
+- Turso core passed 1,870 tests with nine existing ignored tests.
+- The unchanged SQL corpus passed 23,360 tests with 873 skips in 99.93 seconds.
+  Snapshot-only selection and exclusions match the pinned baseline.
+- SQL Clippy and affected-file formatting passed. The CLI gate passed its
+  error-classification unit test, eight process histories with test hooks and
+  seven normal production histories, plus strict Clippy and its dependency audit.
+
+Run directories under `/var/tmp/mako-turso-sql-build` are
+`runs/20261129T141328-OMJcKH` for the model,
+`runs/20261129T141340-7GDqMr` for core,
+`runs/20261129T141454-IHB78z` for the corpus and
+`runs/20261129T141521-L90g2e` for the CLI. All raw logs, including failures, and
+source identity are hashed in [writer-rollback-logs.sha256](writer-rollback-logs.sha256).
+The native/corpus distinction matters: the corpus runs Turso's ordinary storage,
+while the Mako histories exercise the logical backend. No KV, transaction
+protocol, physical engine or Rocks implementation changed in this checkpoint.
+
+Commands ran inside the worktree's build container with Rust 1.97.1:
+
+```sh
+SQL_BUILD_DIR=/build CARGO_TARGET_DIR=/build/target CARGO_BUILD_JOBS=8 bash ci/sql.sh model
+SQL_BUILD_DIR=/build CARGO_TARGET_DIR=/build/target CARGO_BUILD_JOBS=8 bash ci/sql.sh core
+SQL_BUILD_DIR=/build CARGO_TARGET_DIR=/build/target CARGO_BUILD_JOBS=8 bash ci/sql.sh conformance
+python3 scripts/sql/build_sqlite_oracle.py --output /build/sqlite-schema-rollback-oracle --check-lifecycle --check-read-view --check-transaction-state --check-schema-rollback --check-writer-rollback
+export CARGO_TARGET_DIR=/build/mako-target CARGO_BUILD_JOBS=8 SQL_BUILD_DIR=/build
+export MAKO_SQLITE_ORACLE=/build/sqlite-oracle/sqlite3
+export MAKO_SQLITE_DIFFERENTIAL=/build/sqlite-oracle/sql-differential
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml --package mako-sql --features test-hooks --test native
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml --package mako-sql --features test-hooks --test differential
+cargo clippy --locked --manifest-path sql/Cargo.toml -p mako-sql --features test-hooks --all-targets --no-deps -- -D warnings
+bash ci/sql.sh cli
+```

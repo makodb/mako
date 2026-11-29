@@ -47,7 +47,9 @@ cover selected interleavings and do not close the DDL/index corpus.
 foreign keys, trigger rollback, AUTOINCREMENT and record-limit rejection. They
 compare typed rows, primary error codes and autocommit state after each statement.
 [Schema rollback histories](schema-rollback.md) cover persistent cursor invalidation
-and continued local-sort results; unfinished writer rollback remains open.
+and continued local-sort results. [Unfinished-writer rollback](writer-rollback.md)
+now covers buffered RETURNING, obsolete statement cleanup and model I/O waits.
+Cancellation and interrupt outcomes still need qualification.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 

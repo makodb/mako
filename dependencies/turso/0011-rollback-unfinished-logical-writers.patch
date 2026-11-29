@@ -1,0 +1,516 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 04f68409f..7857654bf 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -381,6 +381,7 @@ pub struct Connection {
+     pub(crate) logical_schema_pending: AtomicBool,
+     pub(crate) logical_schema_probe: AtomicBool,
+     pub(crate) logical_cursor_epoch: Arc<AtomicU64>,
++    pub(crate) logical_write_epoch: AtomicU64,
+     pub db: Arc<Database>,
+     pub(super) context: Option<Arc<dyn Any + Send + Sync>>,
+     pub(super) hooks: Option<Arc<dyn ConnectionHooks>>,
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index b70b4d12e..bb16b6b27 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -96,6 +96,7 @@ impl Connection {
+     }
+ 
+     pub(crate) fn rollback_logical_with_read_view(&self, keep_read_view: bool) -> Result<()> {
++        self.trip_logical_writers();
+         self.trip_logical_schema_cursors();
+         self.logical_session
+             .as_ref()
+@@ -117,6 +118,12 @@ impl Connection {
+         Ok(())
+     }
+ 
++    pub(crate) fn trip_logical_writers(&self) {
++        let previous = self.logical_write_epoch.fetch_add(1, Ordering::SeqCst);
++        assert_ne!(previous, u64::MAX, "logical write epoch exhausted");
++        self.transaction_changes.clear();
++    }
++
+     pub(crate) fn trip_logical_schema_cursors(&self) {
+         if matches!(
+             self.get_tx_state(),
+diff --git a/core/database.rs b/core/database.rs
+index 383db3805..621dcc495 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3062,6 +3062,7 @@ impl Database {
+             logical_schema_pending: AtomicBool::new(false),
+             logical_schema_probe: AtomicBool::new(false),
+             logical_cursor_epoch: Arc::new(AtomicU64::new(0)),
++            logical_write_epoch: AtomicU64::new(0),
+             context: context.value,
+             hooks: context.hooks,
+             pager: ArcSwap::new(pager),
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index e1f211990..3662e45a6 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -47,6 +47,9 @@ pub trait Session: Send + Sync {
+     /// Statement cancellation uses it to detect effects after its start mark.
+     fn write_generation(&self) -> u64;
+     fn release(&self, mark: u64) -> Result<()>;
++    /// Settle or cancel prior accepted mutations before returning. A suspended
++    /// writer will be discarded by the frontend and must not apply effects
++    /// later or require its old operation to be resumed to finish cleanup.
+     fn rollback_to(&self, mark: u64) -> Result<()>;
+     /// A successful return means the durable outcome is known. An uncertain
+     /// outcome must stay owned by the backend, fence reuse and remain resolvable.
+@@ -62,5 +65,8 @@ pub trait Session: Send + Sync {
+     /// With keep_read_view, discard this transaction's writes while preserving
+     /// its original read view, including effects from earlier completed writes
+     /// on this connection. Release write reservations and discard savepoints.
++    /// As with rollback_to, prior accepted mutations must be settled or
++    /// cancelled before return. A pending commit keeps its original outcome;
++    /// rollback must never turn an uncertain commit into a definite abort.
+     fn rollback(&self, keep_read_view: bool) -> Result<()>;
+ }
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index d32eb7ecd..81f5abbe1 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -3709,13 +3709,16 @@ pub fn op_blob_write(
+ // pointer-identity check.
+ #[cfg_attr(not(test), inline(always))]
+ pub fn op_result_row(
+-    _program: &Program,
++    program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+     _connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(ResultRow { start_reg, count }, insn);
++    if state.is_active_write && program.change_cnt_on {
++        state.logical_returning_buffer = true;
++    }
+     let row = Row {
+         values: &state.registers[*start_reg] as *const Register,
+         count: *count,
+@@ -3847,6 +3850,21 @@ pub fn halt(
+     on_error: Option<ResolveType>,
+     constraint_info: Option<&ConstraintInfo>,
+ ) -> InsnResult {
++    if state.logical_writer_invalidated(connection) {
++        // DML has already been undone. RETURNING may only drain its local
++        // result buffer and release this statement's remaining read ownership.
++        index_method_abort_statement_all(state);
++        state.end_statement(connection, pager, EndStatement::ReleaseSavepoint)?;
++        if connection.get_auto_commit() && state.can_autocommit_now(connection, true) {
++            let result = program.commit_txn(connection, pager.clone(), state, None, false);
++            return state.done_or_suspend(result);
++        }
++        if program.change_cnt_on {
++            connection.set_changes(state.n_change.load(Ordering::SeqCst));
++            connection.add_total_changes(state.n_total_change.load(Ordering::SeqCst));
++        }
++        return Ok(InsnFunctionStepResult::Done);
++    }
+     state.halt_in_progress = true;
+     let mv_store = state.mv_store(connection).cloned();
+     let auto_commit = connection.auto_commit.load(Ordering::SeqCst);
+@@ -5414,6 +5432,10 @@ pub fn op_transaction_inner(
+                             "write statement started with view changes left by an earlier statement"
+                         );
+                         state.is_active_write = true;
++                        if connection.logical_session.is_some() {
++                            state.logical_write_epoch =
++                                Some(connection.logical_write_epoch.load(Ordering::SeqCst));
++                        }
+                         state.tx_read_only_at_start = connection.is_tx_read_only();
+                         if is_main_db {
+                             state.write_baseline =
+@@ -5574,7 +5596,8 @@ pub fn op_auto_commit(
+     );
+ 
+     if valid_transition {
+-        if matches!(tx_op, TxOp::Commit | TxOp::Rollback)
++        if (matches!(tx_op, TxOp::Commit)
++            || (matches!(tx_op, TxOp::Rollback) && conn.logical_session.is_none()))
+             && conn.n_active_writes.load(Ordering::SeqCst) > 0
+         {
+             return Err(LimboError::StatementsInProgress(match tx_op {
+@@ -5755,17 +5778,12 @@ pub fn op_savepoint(
+     let conn = connection.clone();
+     let mv_store = conn.mv_store();
+ 
+-    // No savepoint operation may run while a write statement on this
+-    // connection is suspended mid-execution. SQLite rejects SAVEPOINT and
+-    // RELEASE with SQLITE_BUSY while write statements are in progress
+-    // (vdbe.c, OP_Savepoint: "cannot open/release savepoint - SQL statements
+-    // in progress"). SQLite does allow ROLLBACK TO there because it trips all
+-    // open cursors so the affected statements abort instead of resuming;
+-    // Turso has no cursor-tripping mechanism, and letting a suspended writer
+-    // resume on top of pages restored by ROLLBACK TO would interleave two
+-    // inconsistent page states. Rejecting all three keeps the rule simple:
+-    // finish or reset the active writer first.
+-    if !conn.is_nested_stmt() && conn.n_active_writes.load(Ordering::SeqCst) > 0 {
++    // Logical rollback invalidates the suspended writer. Opening/releasing a
++    // savepoint still waits for that writer; native storage keeps its guard.
++    if !conn.is_nested_stmt()
++        && conn.n_active_writes.load(Ordering::SeqCst) > 0
++        && (!matches!(*op, SavepointOp::RollbackTo) || conn.logical_session.is_none())
++    {
+         return Err(LimboError::StatementsInProgress(match *op {
+             SavepointOp::Begin => "cannot open savepoint",
+             SavepointOp::Release => "cannot release savepoint",
+@@ -5778,7 +5796,9 @@ pub fn op_savepoint(
+     // transaction change log: ROLLBACK TO undoes the view btrees together
+     // with the base tables.
+     turso_assert!(
+-        conn.is_nested_stmt() || conn.transaction_changes.is_empty(),
++        conn.is_nested_stmt()
++            || conn.transaction_changes.is_empty()
++            || (matches!(*op, SavepointOp::RollbackTo) && conn.logical_session.is_some()),
+         "savepoint operation with view changes no statement applied"
+     );
+ 
+@@ -5999,6 +6019,7 @@ pub fn op_savepoint(
+                     let Some(frame) = frames.iter().rev().find(|frame| frame.name == *name) else {
+                         return Ok(None);
+                     };
++                    conn.trip_logical_writers();
+                     conn.trip_logical_schema_cursors();
+                     if let Some(mark) = frame.logical_mark {
+                         session.rollback_to(mark)?;
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 8a9fc791c..0e39aa81a 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1274,6 +1274,8 @@ pub struct ProgramState {
+     /// Whether begin_statement was called (savepoint + FK bookkeeping active).
+     has_stmt_transaction: bool,
+     logical_statement: Option<(u64, Arc<crate::Schema>)>,
++    pub(crate) logical_write_epoch: Option<u64>,
++    pub(crate) logical_returning_buffer: bool,
+     logical_commit_keep_read: Option<bool>,
+     pub n_change: AtomicI64,
+     pub n_total_change: AtomicI64,
+@@ -1384,6 +1386,8 @@ impl ProgramState {
+             write_baseline: WriteBaseline::None,
+             has_stmt_transaction: false,
+             logical_statement: None,
++            logical_write_epoch: None,
++            logical_returning_buffer: false,
+             logical_commit_keep_read: None,
+             attached_savepoint_pagers: Vec::new(),
+             n_change: AtomicI64::new(0),
+@@ -1548,6 +1552,8 @@ impl ProgramState {
+         self.seek_state = OpSeekState::Start;
+         self.commit_state = CommitState::Ready;
+         self.logical_statement = None;
++        self.logical_write_epoch = None;
++        self.logical_returning_buffer = false;
+         self.logical_commit_keep_read = None;
+         // Drop any in-flight sequence inner-tx commit-state-machine. If
+         // it was mid-step the inner mv_tx has already been swapped back
+@@ -1610,6 +1616,11 @@ impl ProgramState {
+         }
+     }
+ 
++    pub(crate) fn logical_writer_invalidated(&self, connection: &Connection) -> bool {
++        self.logical_write_epoch
++            .is_some_and(|epoch| epoch != connection.logical_write_epoch.load(Ordering::SeqCst))
++    }
++
+     pub(crate) fn record_statement_change(&self) {
+         bump_change_count(&self.n_change);
+         bump_change_count(&self.n_total_change);
+@@ -1962,6 +1973,7 @@ impl ProgramState {
+         pager: &Arc<Pager>,
+         end_statement: EndStatement,
+     ) -> Result<()> {
++        let rolled_back = self.logical_writer_invalidated(connection);
+         let ends_write_statement = self.is_active_write;
+         if self.is_active_write {
+             let previous = connection.n_active_writes.fetch_sub(1, Ordering::SeqCst);
+@@ -1971,6 +1983,14 @@ impl ProgramState {
+             );
+             self.is_active_write = false;
+         }
++        if rolled_back {
++            // ROLLBACK/ROLLBACK TO removed this mark and restored its FK/schema
++            // state. Releasing or undoing the old mark would touch newer work.
++            self.logical_statement = None;
++            self.has_stmt_transaction = false;
++            self.auto_txn_cleanup = TxnCleanup::None;
++            return Ok(());
++        }
+         // A write statement that keeps its changes must have applied them to
+         // the materialized views first (see
+         // `Program::maintain_views_for_kept_changes`). Everything left in the
+@@ -2849,6 +2869,11 @@ impl Program {
+                         return result;
+                     }
+                 }
++                if !state.logical_returning_buffer && state.logical_writer_invalidated(connection) {
++                    return program
++                        .fail_step(state, connection, pager, LimboError::AbortRollback)
++                        .expect("rollback failure is terminal");
++                }
+                 if state.pending_fail_prepare_error.is_some() {
+                     match program.prepare_pending_fail(state, connection, pager, waker) {
+                         Some(result) => return result,
+@@ -2856,6 +2881,13 @@ impl Program {
+                     }
+                 }
+                 loop {
++                    if state.logical_writer_invalidated(connection)
++                        && !state.logical_returning_buffer
++                    {
++                        return program
++                            .fail_step(state, connection, pager, LimboError::AbortRollback)
++                            .expect("rollback failure is terminal");
++                    }
+                     // This step of the countdown also counts the instruction
+                     // as a VM step (see ProgramState::sync_step_counts).
+                     state.check_countdown = state.check_countdown.wrapping_sub(1);
+@@ -3990,6 +4022,37 @@ impl Program {
+                 }
+             }
+         }
++        if state.logical_writer_invalidated(connection) {
++            if let Err(error) =
++                state.end_statement(connection, pager, EndStatement::ReleaseSavepoint)
++            {
++                capture_abort_error(
++                    &mut abort_error,
++                    error,
++                    "Failed to discard rolled-back statement state",
++                );
++            }
++            if state.is_active_read
++                && connection.get_auto_commit()
++                && connection.get_tx_state() == TransactionState::Read
++                && connection.n_active_root_statements.load(Ordering::SeqCst)
++                    == i32::from(self_counted)
++            {
++                // Only release the old view when this statement owns its last
++                // reference. The transaction/savepoint was already rolled back.
++                if let Err(error) = connection.rollback_logical() {
++                    capture_abort_error(
++                        &mut abort_error,
++                        error,
++                        "Failed to release rolled-back writer view",
++                    );
++                }
++            }
++            if let Some(error) = abort_error {
++                return Err(error);
++            }
++            return Ok(());
++        }
+         // Errors from nested statements are handled by the parent statement.
+         if !connection.is_nested_stmt() && !self.is_trigger_subprogram() {
+             state.pending_fresh_tx = None;
+diff --git a/docs/sql-reference/statements/transactions.mdx b/docs/sql-reference/statements/transactions.mdx
+index 6dd9f31f0..2327f651f 100644
+--- a/docs/sql-reference/statements/transactions.mdx
++++ b/docs/sql-reference/statements/transactions.mdx
+@@ -227,8 +227,11 @@ statement before using it again.
+ 
+ A row-only rollback preserves read cursor positions. Results already copied
+ into a local sort buffer remain readable after either kind of rollback.
+-Unfinished write statements still prevent explicit rollback on logical
+-connections; that statement-lifetime case remains unsupported.
++A logical transaction can also roll back while a writer is unfinished.
++A writer that has returned a row can finish reading its buffered RETURNING
++results, or be reset/finalized, without restoring its writes. A writer suspended
++before producing results fails with SQLITE_ABORT_ROLLBACK when resumed.
++COMMIT, SAVEPOINT and RELEASE still report busy while a writer is active.
+ 
+ ## See Also
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index d73af9cf1..4efd214df 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1756,3 +1756,183 @@ fn logical_schema_rollback_invalidates_storage_cursors_but_preserves_sorted_resu
+         }
+     }
+ }
++#[test]
++fn logical_rollback_keeps_buffered_returning_rows_without_reapplying_writes() {
++    for schema in [false, true] {
++        for savepoint in [false, true] {
++            for finish in 0..3 {
++                let model = Model::new();
++                let conn = model.open();
++                conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v INTEGER); INSERT INTO t VALUES(1,10),(2,20),(3,30); BEGIN; UPDATE t SET v=11 WHERE id=1; SAVEPOINT s").unwrap();
++                if schema {
++                    conn.execute("CREATE TABLE other(x)").unwrap();
++                }
++                let mut writer = conn
++                    .prepare("UPDATE t SET v=v+1 WHERE id>=2 RETURNING id,v")
++                    .unwrap();
++                assert!(matches!(
++                    writer.step().unwrap(),
++                    turso_core::StepResult::Row
++                ));
++                conn.execute(if savepoint {
++                    "ROLLBACK TO s"
++                } else {
++                    "ROLLBACK"
++                })
++                .unwrap();
++                assert_eq!(conn.get_auto_commit(), !savepoint);
++                let expected = vec![
++                    vec![rusqlite::types::Value::Integer(if savepoint {
++                        11
++                    } else {
++                        10
++                    })],
++                    vec![rusqlite::types::Value::Integer(20)],
++                    vec![rusqlite::types::Value::Integer(30)],
++                ];
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT v FROM t ORDER BY id"),
++                    expected
++                );
++                assert_eq!(
++                    conn.execute("SAVEPOINT blocked")
++                        .unwrap_err()
++                        .sqlite_result_code(),
++                    5
++                );
++                if savepoint {
++                    assert_eq!(conn.execute("COMMIT").unwrap_err().sqlite_result_code(), 5);
++                }
++                if finish == 0 {
++                    assert!(matches!(
++                        writer.step().unwrap(),
++                        turso_core::StepResult::Row
++                    ));
++                    assert_eq!(writer.row().unwrap().get::<i64>(0).unwrap(), 3);
++                    assert_eq!(writer.row().unwrap().get::<i64>(1).unwrap(), 31);
++                    assert!(matches!(
++                        writer.step().unwrap(),
++                        turso_core::StepResult::Done
++                    ));
++                } else if finish == 1 {
++                    writer.reset().unwrap();
++                }
++                drop(writer);
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT v FROM t ORDER BY id"),
++                    expected
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT changes(),total_changes()"),
++                    vec![vec![
++                        rusqlite::types::Value::Integer(2),
++                        rusqlite::types::Value::Integer(6)
++                    ]]
++                );
++                conn.execute("UPDATE t SET v=35 WHERE id=3").unwrap();
++                if savepoint {
++                    conn.execute("COMMIT").unwrap();
++                }
++                assert_eq!(
++                    super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t WHERE id=3"),
++                    vec![vec![rusqlite::types::Value::Integer(35)]]
++                );
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_rollback_aborts_a_suspended_writer_without_undoing_earlier_work_twice() {
++    for savepoint in [false, true] {
++        for resume in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN; INSERT INTO t VALUES(1); SAVEPOINT s").unwrap();
++            let mut writer = conn
++                .prepare("INSERT INTO t VALUES(2),(3) RETURNING id")
++                .unwrap();
++            let completion = Completion::new_wait();
++            *model.pause_insert.lock().unwrap() = Some(completion.clone());
++            assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++            conn.execute(if savepoint {
++                "ROLLBACK TO s"
++            } else {
++                "ROLLBACK"
++            })
++            .unwrap();
++            completion.complete(0);
++            if resume {
++                let error = writer.step().expect_err("rolled-back writes cannot resume");
++                assert_eq!(error.sqlite_extended_result_code(), 516);
++            }
++            drop(writer);
++            assert_eq!(conn.get_auto_commit(), !savepoint);
++            let rows = super::common::limbo_exec_rows(&conn, "SELECT id FROM t ORDER BY id");
++            assert_eq!(
++                rows,
++                if savepoint {
++                    vec![vec![rusqlite::types::Value::Integer(1)]]
++                } else {
++                    vec![]
++                }
++            );
++            conn.execute("INSERT INTO t VALUES(4)").unwrap();
++            if savepoint {
++                conn.execute("COMMIT").unwrap();
++            }
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT id FROM t WHERE id>=2"),
++                vec![vec![rusqlite::types::Value::Integer(4)]]
++            );
++        }
++    }
++}
++#[test]
++fn logical_rollback_returning_restores_trigger_effects_and_deferred_foreign_keys() {
++    for savepoint in [false, true] {
++        for prior_violation in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(id INTEGER PRIMARY KEY); INSERT INTO p VALUES(1); CREATE TABLE c(id INTEGER PRIMARY KEY,pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED); CREATE TABLE audit(id INTEGER); CREATE TRIGGER inserted AFTER INSERT ON c BEGIN INSERT INTO audit VALUES(new.id); END; BEGIN").unwrap();
++            conn.execute(if prior_violation {
++                "INSERT INTO c VALUES(1,77)"
++            } else {
++                "INSERT INTO c VALUES(1,1)"
++            })
++            .unwrap();
++            conn.execute("SAVEPOINT s").unwrap();
++            let mut writer = conn
++                .prepare("INSERT INTO c VALUES(2,99),(3,100) RETURNING id")
++                .unwrap();
++            assert!(matches!(
++                writer.step().unwrap(),
++                turso_core::StepResult::Row
++            ));
++            conn.execute(if savepoint {
++                "ROLLBACK TO s"
++            } else {
++                "ROLLBACK"
++            })
++            .unwrap();
++            drop(writer);
++            if savepoint {
++                if prior_violation {
++                    assert_eq!(conn.execute("COMMIT").unwrap_err().sqlite_result_code(), 19);
++                    assert!(!conn.get_auto_commit());
++                    conn.execute("INSERT INTO p VALUES(77)").unwrap();
++                }
++                conn.execute("COMMIT").unwrap();
++            }
++            let expected = vec![vec![rusqlite::types::Value::Integer(i64::from(savepoint))]];
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM c"),
++                expected
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM audit"),
++                expected
++            );
++        }
++    }
++}

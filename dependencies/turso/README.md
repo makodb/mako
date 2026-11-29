@@ -36,7 +36,9 @@ active logical snapshot when an older prepared statement recompiles. The eighth
 returns logical cleanup failures together with the original operation error.
 The ninth preserves active readers across explicit read-only rollback. The
 tenth invalidates persistent cursors after schema rollback while preserving
-local sort buffers. The [experimental Mako adapter](../../sql/README.md) now
+local sort buffers. The eleventh permits rollback with unfinished logical
+writers, preserves buffered RETURNING results and rejects resumed stale writes.
+The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).
