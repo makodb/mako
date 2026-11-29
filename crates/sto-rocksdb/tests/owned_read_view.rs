@@ -209,3 +209,63 @@ fn scan_byte_budget_returns_an_error_without_consuming_the_view() {
     drop(db);
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn owned_view_rejects_storage_replacement_even_when_mutation_generation_decreases() {
+    let (path, db) = fixture();
+    for time in [10, 20, 30, 40] {
+        put(&db, b"original", Some(b"old"), time);
+    }
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let view = tx.export_read_view().unwrap();
+    let before = view.captured_generation();
+    tx.rollback();
+    drop(worker);
+
+    let donor_path = tempfile::tempdir().unwrap().keep();
+    eprintln!("publication replacement donor: {}", donor_path.display());
+    let donor = Database::open_distributed(donor_path.join("db"), 7, true).unwrap();
+    donor.distributed_table(1).unwrap();
+    let position = sto_rocksdb::Position { index: 1, term: 1 };
+    donor
+        .apply_distributed(
+            Some(&sto_rocksdb::distributed::Prefix {
+                position,
+                fingerprint: [71; 32],
+            }),
+            &[
+                Row {
+                    table: 1,
+                    key: b"one".to_vec(),
+                    value: Some(b"new".to_vec()),
+                    time_term: 10,
+                },
+                Row {
+                    table: 1,
+                    key: b"two".to_vec(),
+                    value: Some(b"new".to_vec()),
+                    time_term: 10,
+                },
+            ],
+            &Vec::new(),
+        )
+        .unwrap();
+    let checkpoint = donor_path.join("checkpoint");
+    donor.create_checkpoint(&checkpoint, position).unwrap();
+    db.publish_checkpoint(&checkpoint, position).unwrap();
+    assert!(matches!(view.check_lifetime(), Err(Error::Conflict)));
+    assert!(matches!(view.get(1, b"original"), Err(Error::Conflict)));
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    assert!(tx.read_view_facts().unwrap().captured_generation < before);
+    assert_eq!(tx.get(1, b"one").unwrap(), Some(b"new".to_vec()));
+    assert_eq!(tx.get(1, b"original").unwrap(), None);
+    tx.rollback();
+    drop(worker);
+    drop(view);
+    drop(db);
+    drop(donor);
+    std::fs::remove_dir_all(path).unwrap();
+    std::fs::remove_dir_all(donor_path).unwrap();
+}

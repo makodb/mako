@@ -34,7 +34,9 @@ pub struct Prefix {
 pub type Metadata = Vec<(Vec<u8>, Vec<u8>)>;
 /// Consecutive, already decided log effects. One native batch publishes every
 /// effect and its replay identity, ending at the final position. The caller
-/// excludes application readers while publication is in progress.
+/// excludes application readers while publication is in progress. The data
+/// generation advances once per newly published row version, including repeated
+/// keys in successive effects. Replay and metadata-only effects do not advance it.
 pub struct Batch<'a> {
     pub prefix: &'a Prefix,
     pub rows: &'a [Row],
@@ -348,8 +350,12 @@ impl Database {
         let data_generation = if published.is_empty() {
             None
         } else {
+            // Coalescing multiple decisions into one native batch must not hide
+            // foreign mutations from a retained reader. Count every installed
+            // version, including identical values with a newer logical time.
+            let mutations = u64::try_from(published.len()).map_err(|_| Error::VersionExhausted)?;
             let generation = required_u64(rocks.get(GENERATION)?, "data generation")?
-                .checked_add(1)
+                .checked_add(mutations)
                 .ok_or(Error::VersionExhausted)?;
             batch.push((GENERATION.to_vec(), Some(generation.to_be_bytes().to_vec())));
             batch.push((CLOCK.to_vec(), Some(clock.to_be_bytes().to_vec())));
@@ -435,8 +441,12 @@ impl Database {
                 value: snapshot.get(&data_key(table, key))?,
                 time_term,
             };
-            let size = row.key.len().saturating_add(row.value.as_ref().map_or(0, Vec::len));
-            if !rows.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES {
+            let size = row
+                .key
+                .len()
+                .saturating_add(row.value.as_ref().map_or(0, Vec::len));
+            if !rows.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES
+            {
                 end_of_table = false;
                 return Ok(false);
             }

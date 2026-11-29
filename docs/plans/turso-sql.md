@@ -385,16 +385,14 @@ original base plus the source transaction's committed overlay. Keep a stale
 reader usable and return BUSY_SNAPSHOT. Uncertain completion, authority loss or
 failed successor cleanup must preserve the responsible transaction identity.
 
-First establish physical publication accounting. Rocks currently increments
-its data generation once per applied batch, which can contain multiple
-transactions. Therefore `old generation + one own commit` is unsafe evidence.
-Qualify a counter that accounts for each published row mutation, including
-multiple changes to the same key within one batch. Replay must not advance it;
-a foreign mutation followed by restoration must still advance it. Check normal
-and ambiguous storage failures, restart and storage replacement before exposing
-these facts above the engine.
+[Physical publication accounting](../testing/turso-sql/publication-count.md)
+now counts every newly published distributed row version, including repeated
+keys within one batch. Replay, storage-failure recovery, ABA changes and storage
+replacement pass their focused histories. The old one-increment-per-batch rule
+could hide foreign publications; the new counter still needs completed-export
+ownership before it can establish that a successor sees the same data.
 
-Then bind each completed export to its server-confirmed own publication count.
+Next bind each completed export to its server-confirmed own publication count.
 Check every original owner and epoch when opening a successor. Capture and admit
 the new transaction through the ordinary shared KV interface, then validate the
 old view again before returning it. Do not replace the old SQL session until all
