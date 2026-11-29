@@ -7,6 +7,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "support/queued.rs"]
+mod queued;
+
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 #[derive(Default)]
 struct State {
@@ -21,6 +24,12 @@ struct State {
     lose_commit: bool,
     lose_abort: bool,
     fail_reads: bool,
+    reads: usize,
+    captures: usize,
+    read_gate: Option<queued::Gate>,
+    capture_gate: Option<queued::Gate>,
+    capture_failure: Option<Error>,
+    panic_read: bool,
 }
 #[derive(Clone, Default)]
 struct Model(Arc<Mutex<State>>);
@@ -89,6 +98,17 @@ impl Session for Attempt {
         self.id
     }
     fn capture_read_view(&mut self) -> Result<()> {
+        let gate = {
+            let mut state = self.model.0.lock().unwrap();
+            state.captures += 1;
+            state.capture_gate.take()
+        };
+        if let Some(gate) = gate {
+            gate.wait();
+        }
+        if let Some(error) = self.model.0.lock().unwrap().capture_failure.clone() {
+            return Err(error);
+        }
         self.captured = true;
         Ok(())
     }
@@ -98,6 +118,15 @@ impl Session for Attempt {
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         assert!(self.captured);
+        let (gate, panic_read) = {
+            let mut state = self.model.0.lock().unwrap();
+            state.reads += 1;
+            (state.read_gate.take(), state.panic_read)
+        };
+        if let Some(gate) = gate {
+            gate.wait();
+        }
+        assert!(!panic_read, "injected queued worker panic");
         if self.model.0.lock().unwrap().fail_reads {
             return Err(Error::new(ErrorKind::TryAgain, "lost participant"));
         }

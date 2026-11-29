@@ -505,11 +505,7 @@ fn staged_cursor_pages_read_more_than_the_collection_budget_without_truncation()
         let mut cursor = reader
             .cursor(2, Bound::Unbounded, Bound::Unbounded, reverse)
             .unwrap();
-        let expected = if reverse {
-            *b"cba"
-        } else {
-            *b"abc"
-        };
+        let expected = if reverse { *b"cba" } else { *b"abc" };
         for (index, key) in expected.into_iter().enumerate() {
             let page = reader
                 .page(
@@ -528,4 +524,108 @@ fn staged_cursor_pages_read_more_than_the_collection_budget_without_truncation()
         }
     }
     reader.commit().unwrap();
+}
+
+fn queued_result<T>(mut ticket: mako_kv::queued::Ticket<T>) -> mako_kv::Result<T> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if let std::task::Poll::Ready(result) = ticket.try_poll() {
+            return result;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "native queued operation deadline"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn queued_commands_preserve_savepoints_and_cursor_ownership_across_shards() {
+    use mako_kv::queued::QueuedSession;
+    let cluster = Cluster::new();
+    let backend = std::sync::Arc::new(cluster.backend);
+    let (mut queue, started) = QueuedSession::begin(backend.clone(), Default::default()).unwrap();
+    assert_eq!(
+        Some(queued_result(started).unwrap()),
+        queue.transaction_id()
+    );
+    queued_result(queue.put(1, b"row".to_vec(), b"earlier".to_vec()).unwrap()).unwrap();
+    let mark = queued_result(queue.savepoint().unwrap()).unwrap();
+    queued_result(
+        queue
+            .put(2, b"index".to_vec(), b"discard".to_vec())
+            .unwrap(),
+    )
+    .unwrap();
+    queued_result(queue.delete(1, b"row".to_vec()).unwrap()).unwrap();
+    queued_result(queue.rollback_to(mark).unwrap()).unwrap();
+    queued_result(queue.release(mark).unwrap()).unwrap();
+    let mut cursor = Some(
+        queued_result(
+            queue
+                .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let pending = queue.page(&mut cursor, Default::default()).unwrap();
+    assert!(cursor.is_none());
+    let (_, page) = queued_result(pending).unwrap();
+    let page = page.unwrap();
+    assert!(page.done);
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].value, b"earlier");
+    queued_result(queue.commit().unwrap()).unwrap();
+    let mut fresh = backend.begin().unwrap();
+    assert_eq!(fresh.get(1, b"row").unwrap(), Some(b"earlier".to_vec()));
+    assert_eq!(fresh.get(2, b"index").unwrap(), None);
+    fresh.commit().unwrap();
+}
+
+#[test]
+fn dropped_queued_owner_aborts_accepted_private_effects_and_releases_its_lane() {
+    use mako_kv::queued::QueuedSession;
+    let cluster = Cluster::new();
+    let backend = std::sync::Arc::new(cluster.backend);
+    let (mut queue, started) = QueuedSession::begin(backend.clone(), Default::default()).unwrap();
+    queued_result(started).unwrap();
+    queued_result(queue.put(1, b"row".to_vec(), b"private".to_vec()).unwrap()).unwrap();
+    drop(
+        queue
+            .put(2, b"index".to_vec(), b"private".to_vec())
+            .unwrap(),
+    );
+    drop(queue);
+    let mut fresh = backend.begin().unwrap();
+    assert_eq!(fresh.get(1, b"row").unwrap(), None);
+    assert_eq!(fresh.get(2, b"index").unwrap(), None);
+    fresh.put(2, b"new".as_slice(), b"committed").unwrap();
+    fresh.commit().unwrap();
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn queued_lost_commit_reply_resolves_without_overwriting_later_writes() {
+    use mako_kv::queued::QueuedSession;
+    let cluster = Cluster::new();
+    let backend = std::sync::Arc::new(cluster.backend);
+    let (mut queue, started) = QueuedSession::begin(backend.clone(), Default::default()).unwrap();
+    let id = queued_result(started).unwrap();
+    queued_result(queue.put(1, b"row".to_vec(), b"one".to_vec()).unwrap()).unwrap();
+    queued_result(queue.put(2, b"index".to_vec(), b"one".to_vec()).unwrap()).unwrap();
+    mako_kv::runtime::drop_next_commit_reply();
+    let error = queued_result(queue.commit().unwrap()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert!(queue.rollback().is_err());
+    let mut later = backend.begin().unwrap();
+    later.put(1, b"row", b"two").unwrap();
+    later.put(2, b"index", b"two").unwrap();
+    later.commit().unwrap();
+    assert_eq!(queue.resolve().unwrap(), mako_kv::Outcome::Commit);
+    let mut fresh = backend.begin().unwrap();
+    assert_eq!(fresh.get(1, b"row").unwrap(), Some(b"two".to_vec()));
+    assert_eq!(fresh.get(2, b"index").unwrap(), Some(b"two".to_vec()));
+    fresh.commit().unwrap();
 }

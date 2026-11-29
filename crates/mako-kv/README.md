@@ -41,8 +41,18 @@ reseek. Default pages hold at most 128 rows and 1 MiB. EOF is explicit, and
 successive pages can read more than the collection limit. Active and idle
 sessions both keep unread participants alive.
 
-Resumable frontend commands, abandoned-session reclamation and SQL transaction
-modes remain under development. SQL result
+`queued::QueuedSession` owns staged work on a command thread. Its typed tickets
+implement `Future`, nonblocking polling and synchronous waiting. Retain a ticket
+across yields; polling never resubmits its command. The bounded queue reports
+Busy before accepting excess work. Page submission moves an owned cursor into
+the ticket and restores it on queue refusal. Drop aborts uncommitted effects;
+an accepted commit remains terminal even if its ticket is discarded. Preserve
+the identity and use `resolve` for an uncertain completion.
+
+Construct the queued transaction at first storage access. The SQL layer still
+needs to defer this construction across BEGIN DEFERRED and empty savepoints.
+Abandoned-session reclamation and SQL transaction modes remain under
+development. SQL result
 delivery is not enabled yet.
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).

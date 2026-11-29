@@ -97,7 +97,9 @@ impl StagedSession {
     /// Capture before exposing data. Cleanup failures retain the native outcome
     /// identity; they cannot be hidden by a capture or staging error.
     pub fn begin(backend: &dyn Backend, limits: Limits) -> Result<Self> {
-        let mut inner = backend.begin()?;
+        Self::capture(backend.begin()?, limits)
+    }
+    pub(crate) fn capture(mut inner: Box<dyn Session>, limits: Limits) -> Result<Self> {
         let id = inner.id();
         if let Err(error) = inner.capture_read_view() {
             return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
