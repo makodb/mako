@@ -750,6 +750,12 @@ export MAKO_MTREE_NATIVE_LIB_DIRS="${build_dir}:${libcxx_dir}"
 export MAKO_MTREE_NATIVE_LIBS="static:-bundle=mako_native_storage,dylib=c++,dylib=c++abi,dylib=numa,dylib=pthread"
 export CARGO_TARGET_DIR="${build_dir}/rust-workspace-target"
 export CARGO_BUILD_JOBS="${jobs}"
+# Instrumented serialization of maximum-size values must fit the real protocol
+# deadlines. Use the same -O1 level as native sanitizer code, retaining debug
+# assertions and overflow checks; do not relax transaction deadlines for tests.
+export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
+export CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=true CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=true
+export CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true CARGO_PROFILE_TEST_OVERFLOW_CHECKS=true
 # Explicit --target keeps the private sysroot and instrumentation off host
 # proc-macros/build scripts, even when host and target triples are identical.
 rust_target="${rust_target:-${rust_sanitizer_target}}"
@@ -765,6 +771,9 @@ manifest="${build_dir}/rust-sto-sanitizer-manifest.txt"
     echo "rust_std_sysroot=${rust_std_sysroot}"
     echo "rust_runtime=${rust_runtime}"
     echo "rustflags=${rustflags}"
+    echo "rust_opt_level=1"
+    echo "rust_debug_assertions=true"
+    echo "rust_overflow_checks=true"
     echo "target=${rust_target}"
     echo "unwind_backend=${unwind_backend}"
     echo "unwind_config_sha256=${unwind_config_sha256}"

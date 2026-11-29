@@ -14,6 +14,7 @@ use crate::{
 };
 
 enum State {
+    Closed,
     Live(Participant),
     Persistent {
         actor: DurableParticipant,
@@ -26,6 +27,11 @@ pub(crate) struct ParticipantState {
     state: State,
 }
 impl ParticipantState {
+    /// Release the metadata worker after control jobs have drained. The runtime
+    /// retains the closed node and its range fences to reject stale messages.
+    pub fn close(&mut self) {
+        self.state = State::Closed;
+    }
     pub fn live(owner: u32, tables: Vec<RouteTable>) -> Result<Self, Status> {
         Ok(Self {
             state: State::Live(Participant::new(owner, tables)?),
@@ -63,6 +69,7 @@ impl ParticipantState {
     }
     pub fn actor(&self) -> Result<&Participant, Status> {
         match &self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(actor) => Ok(actor),
             State::Persistent {
                 actor, admission, ..
@@ -71,6 +78,7 @@ impl ParticipantState {
     }
     pub fn plans(&self) -> Result<Vec<Vec<u8>>, Status> {
         match &self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(_) => Ok(Vec::new()),
             State::Persistent {
                 actor, admission, ..
@@ -84,6 +92,7 @@ impl ParticipantState {
     }
     pub fn bind(&mut self, plan: MigrationPlan) -> Result<(), Status> {
         match &mut self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(_) => Ok(()),
             State::Persistent {
                 actor,
@@ -99,6 +108,7 @@ impl ParticipantState {
         command: Command,
     ) -> Result<ControlResult, Status> {
         match &mut self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(actor) => Ok(actor.deliver(plan, command)),
             State::Persistent {
                 actor,
@@ -117,6 +127,7 @@ impl ParticipantState {
         after: Option<&Row>,
     ) -> Result<Option<Row>, Status> {
         match &self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(actor) => transfer::capture_frozen(actor, store, plan, after),
             State::Persistent {
                 actor,
@@ -135,6 +146,7 @@ impl ParticipantState {
         source: &S,
     ) -> Result<ControlResult, Status> {
         match &mut self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(actor) => Ok(transfer::execute_final(actor, store, plan, source)),
             State::Persistent {
                 actor,
@@ -152,6 +164,7 @@ impl ParticipantState {
         plan: &MigrationPlan,
     ) -> Result<ControlResult, Status> {
         match &mut self.state {
+            State::Closed => Err(Status::Retry),
             State::Live(actor) => Ok(transfer::execute_cleanup(actor, store, plan)),
             State::Persistent {
                 actor,
