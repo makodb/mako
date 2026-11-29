@@ -38,6 +38,22 @@ fi
 run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
 
 case "${1:-core}" in
+    cli)
+        run cli-errors cargo test --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-cli --features test-hooks --bin mako_sql
+        run cli python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql-cli --features test-hooks --test process
+        run cli-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-cli --features test-hooks --all-targets --no-deps -- -D warnings
+        run cli-production python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql-cli --test process
+        run cli-production-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-cli -e normal -f '{p} [{f}]'
+        if grep -q 'test-hooks' "$run_dir/cli-production-dependencies.log"; then
+            echo 'SQL CLI production graph includes failure injection' >&2
+            exit 1
+        fi
+        ;;
     adapter)
         run oracle python3 scripts/sql/build_sqlite_oracle.py \
             --output "$sql_build_dir/sqlite-oracle" --check-transaction-state
@@ -73,6 +89,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {adapter|storage|core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|adapter|storage|core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

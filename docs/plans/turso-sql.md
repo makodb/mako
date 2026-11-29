@@ -419,6 +419,12 @@ budget failures with no partially published rows or catalog.
 - Run simultaneous independent writers and verify there is no implicit
   database-wide writer lock in normal transaction mode.
 
+The [embedded SQL command](../testing/turso-sql/sql-cli.md) now accepts batches
+or streamed input and resolves saved outcomes through the same runtime. Its
+process histories cover forced exit before/after commit, explicit rollback on
+EOF, lost replies and catalog recovery. This does not close distributed crash,
+Raft failover or migration qualification.
+
 Exit: durable SQL data and schema recover entirely from Mako; no Turso user
 database or WAL file is authoritative. Real-backend SQL tests pass in both
 storage configurations, and existing Rocks callers retain their behavior.
@@ -518,7 +524,7 @@ and phase 5's recovery exit checks.
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
-| 4 Single shard | In progress | Rocks SQL ownership and engine reopen pass; shell, broader lifecycle, crash recovery and Masstree remain |
+| 4 Single shard | In progress | Rocks SQL, embedded command and initial process recovery pass; broader lifecycle and Masstree remain |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |

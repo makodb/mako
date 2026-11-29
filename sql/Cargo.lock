@@ -1278,6 +1278,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mako-sql-cli"
+version = "0.1.0"
+dependencies = [
+ "mako-kv",
+ "mako-runtime",
+ "mako-sql",
+ "serde_json",
+ "srpc",
+ "turso_parser",
+]
+
+[[package]]
 name = "mako-sql-storage"
 version = "0.1.0"
 

@@ -19,7 +19,9 @@ bash ci/sql.sh adapter
 and the existing KV histories under this workspace's lockfile, then runs strict
 Clippy. It uses the established fresh-process runner. The root Mako workspace
 can still build without a Turso checkout. Full Turso model/core/conformance
-checks remain separate `ci/sql.sh` commands.
+checks remain separate `ci/sql.sh` commands. The `mako-sql-cli` application
+provides the [embedded `mako_sql` command](mako-sql-cli/README.md). Use
+`bash ci/sql.sh cli` for its process recovery and production-build checks.
 
 An embedded caller supplies an `Arc<dyn mako_kv::Backend>`, a physical table ID,
 and a stable 16-byte database namespace to `mako_sql::Database::new`. The table
@@ -45,9 +47,9 @@ gaps include:
 
 - Write upgrade after an earlier transaction completes while readers remain open.
 - IMMEDIATE/EXCLUSIVE reservations and remaining rollback/cancellation cases.
-- Masstree retained snapshots and SQL crash/failover histories beyond clean engine restart.
+- Masstree retained snapshots and distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
-  full compatibility coverage, C bindings and a command-line SQL program.
+  full compatibility coverage, C bindings and external SQL session transport.
 
 The logical frontend rejects mapped-out storage operations such as IMMEDIATE,
 EXCLUSIVE, ATTACH, explicit TEMP tables, VACUUM and native page pragmas. The

@@ -9,3 +9,4 @@ mod record;
 mod session;
 
 pub use session::{Connection, Database, OpenError};
+pub use turso_core::{LimboError, Numeric, Statement, StepResult, Value};

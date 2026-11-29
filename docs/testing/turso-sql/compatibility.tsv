@@ -8,7 +8,7 @@ Statements	CHECK	✅ Yes		unqualified
 Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	CREATE TABLE ... STRICT	✅ Yes		unqualified	
-Statements	CREATE TRIGGER	✅ Yes		unqualified	
+Statements	CREATE TRIGGER	✅ Yes		partial	sql-cli.md
 Statements	CREATE VIEW	✅ Yes		unqualified	
 Statements	CREATE VIRTUAL TABLE	✅ Yes		unqualified	
 Statements	DELETE	✅ Yes		partial	native-sql.md; sql-ownership.md
