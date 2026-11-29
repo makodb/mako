@@ -247,9 +247,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 34 accounting units across 1,071 owned source files:
-**301,168 nonblank lines**
-and 322,560 physical lines including blanks. Excluded
+Counted 34 accounting units across 1,073 owned source files:
+**301,591 nonblank lines**
+and 323,005 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -275,20 +275,20 @@ and 322,560 physical lines including blanks. Excluded
 | `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,855 | 0 | 1,355 | 0 | 20,500 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,876 | 0 | 1,355 | 0 | 20,521 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 35,088 | 22,063 | 11,919 | 201 | 905 | 0 | 0 / 9 | 712 |
+| `sto-core` | 35,490 | 22,224 | 12,160 | 201 | 905 | 0 | 0 / 9 | 730 |
 | `sto-masstree` | 5,786 | 2,526 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 4,650 | 3,426 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **301,168** | **152,305** | **74,289** | **46,778** | **27,680** | **116** | | |
+| **Total** | **301,591** | **152,466** | **74,530** | **46,778** | **27,701** | **116** | | |
 
 #### Declared local production dependencies
 

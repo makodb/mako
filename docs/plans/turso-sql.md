@@ -300,8 +300,10 @@ Phase 2 checkpoints:
   snapshot. The [pinned SQLite oracle comparison](../testing/turso-sql/read-view.md)
   also proves that incremental validation alone misses fixed-snapshot timing:
   a later participant can advance the view without invalidating earlier reads.
-  Next prove and qualify a retained distributed read view, including read-only
-  completion and partial-install rejection. Do not expose SQL rows on
+  The [capture/check model](../testing/turso-sql/read-view-model.md) now passes
+  exhaustive histories, formal proof and semantic negative controls. Next
+  integrate and qualify the retained view in storage/runtime, including
+  idle-view lifetime, read-only completion and partial-install rejection. Do not expose SQL rows on
   commit-time certification alone.
 - 2c: add savepoint-aware staged effects, bounded cursors and resumable command
   completion, then qualify cancellation, uncertain outcomes and dropped sessions.
