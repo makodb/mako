@@ -314,7 +314,7 @@ Phase 2 checkpoints:
   Continue phase 2c against the qualified Rocks path. This keeps the initial
   engine order already specified in phase 4 and does not remove Masstree work.
   Do not expose SQL rows on commit-time certification alone.
-- 2c in progress: savepoint-aware staged effects now pass ten model cases,
+- 2c passed on Rocks: savepoint-aware staged effects now pass ten model cases,
   including 16,807 short histories, and three native two-shard histories.
   See the [staged session checkpoint](../testing/turso-sql/staged-sessions.md).
   Its bounded upper gate passed all 79 stages in 202.800 seconds. The cursor
@@ -327,8 +327,11 @@ Phase 2 checkpoints:
   [saved-abort cleanup checkpoint](../testing/turso-sql/unprepared-cleanup.md)
   now qualifies lost participant leases, pending pin release, delayed execution,
   coordinator restart and lost registration replies. Its final bounded gate
-  passed all 79 stages in 205.076 seconds. Automatic retries for abandoned
-  sessions and SQL transaction-state mapping remain required.
+  passed all 79 stages in 205.076 seconds. The
+  [automatic cleanup checkpoint](../testing/turso-sql/cleanup-worker.md) now
+  passes all 28 KV histories, 30 Rocks API integration cases, six optional
+  Masstree regressions and the production executable audit. Its bounded gate
+  passed all 79 stages in 207.817 seconds. SQL transaction-state mapping follows.
 - 2d: map SQL transaction modes and errors, including overlapping statement
   commit timing and cursor invalidation. Verify the contract with a real adapter.
 
@@ -449,7 +452,7 @@ architecture target rather than making them silently.
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
-| 2 Shared transaction contract | In progress | Rocks views, staged effects, queued commands and saved-abort cleanup passed; automatic cleanup and SQL state mapping follow |
+| 2 Shared transaction contract | In progress | Rocks views, staged effects, queued commands and automatic cleanup passed; SQL transaction-state mapping follows |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
@@ -493,7 +496,10 @@ histories for controlled partial installation, authority loss and migration.
 Staged effects, savepoints and bounded continuation now pass model and native
 checks over that view. Queued commands now pass model and native checks as well.
 Unprepared attempts whose participant leases were lost now save Abort and can
-resolve after authority returns. Automatic cleanup retries remain phase 2c work.
+resolve after authority returns. One owned worker retries pending outcomes and
+reclaims their slots and pins after confirmation. Phase 2c has passed on Rocks.
+Phase 2d must preserve SQLite's writer completion timing and surviving read
+cursors, deferred snapshot timing, savepoints and error states.
 Masstree snapshots remain
 required for the phase 4 two-engine integration exit.
 Shared transaction

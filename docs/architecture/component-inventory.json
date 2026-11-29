@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "34b0f4befbfa433e7fc2ee0a6dee00c08138f76553a26ee860f84877812d9604",
+  "source_sha256": "777edca14282b34d4fdfdbea703a9cab8aedaae568f0fa778fa0c139aab795c1",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -36,15 +36,15 @@
     "mako-kv": {
       "path": "crates/mako-kv",
       "kind": "cargo",
-      "source": 1564,
-      "tests": 1817,
+      "source": 1746,
+      "tests": 1911,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 9,
-      "lines": 3476,
-      "nloc": 3381,
-      "pub_hits": 65,
+      "lines": 3757,
+      "nloc": 3657,
+      "pub_hits": 69,
       "out": [
         "mako-runtime",
         "mako-storage-api",
@@ -2450,9 +2450,9 @@
     {"path": "crates/mako-kv/src/error.rs", "component": "mako-kv", "category": "source", "lines": 58, "nloc": 56, "pub_hits": 9},
     {"path": "crates/mako-kv/src/lib.rs", "component": "mako-kv", "category": "source", "lines": 66, "nloc": 62, "pub_hits": 8},
     {"path": "crates/mako-kv/src/queued.rs", "component": "mako-kv", "category": "source", "lines": 370, "nloc": 367, "pub_hits": 20},
-    {"path": "crates/mako-kv/src/runtime.rs", "component": "mako-kv", "category": "source", "lines": 594, "nloc": 583, "pub_hits": 8},
+    {"path": "crates/mako-kv/src/runtime.rs", "component": "mako-kv", "category": "source", "lines": 779, "nloc": 765, "pub_hits": 12},
     {"path": "crates/mako-kv/src/staged.rs", "component": "mako-kv", "category": "source", "lines": 509, "nloc": 496, "pub_hits": 20},
-    {"path": "crates/mako-kv/tests/read_histories.rs", "component": "mako-kv", "category": "tests", "lines": 743, "nloc": 709, "pub_hits": 0},
+    {"path": "crates/mako-kv/tests/read_histories.rs", "component": "mako-kv", "category": "tests", "lines": 839, "nloc": 803, "pub_hits": 0},
     {"path": "crates/mako-kv/tests/staged.rs", "component": "mako-kv", "category": "tests", "lines": 598, "nloc": 583, "pub_hits": 0},
     {"path": "crates/mako-kv/tests/support/mod.rs", "component": "mako-kv", "category": "tests", "lines": 221, "nloc": 216, "pub_hits": 0},
     {"path": "crates/mako-kv/tests/support/queued.rs", "component": "mako-kv", "category": "tests", "lines": 317, "nloc": 309, "pub_hits": 0},

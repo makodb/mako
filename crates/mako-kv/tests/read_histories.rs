@@ -436,6 +436,102 @@ fn lost_registration_reply_cancels_the_original_descriptor_without_prepare() {
     fresh.commit().unwrap();
 }
 
+#[cfg(feature = "test-hooks")]
+#[test]
+fn abandoned_view_reclaims_its_pin_and_slot_after_owner_returns_without_manual_resolution() {
+    use std::time::{Duration, Instant};
+    let mut cluster = Cluster::new();
+    let epochs = cluster.backend.test_epoch_domain();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    tx.put(1, b"abandoned", b"local").unwrap();
+    tx.put(2, b"abandoned", b"remote").unwrap();
+    let id = tx.id();
+    let cut = epochs.cut().unwrap();
+    cluster.stop_peer();
+    drop(tx);
+    let others: Vec<_> = (0..3).map(|_| cluster.backend.begin().unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(!epochs.drained(cut).unwrap());
+    assert!(matches!(cluster.backend.begin(), Err(e) if e.kind() == ErrorKind::Busy));
+    cluster.restart_peer();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !epochs.drained(cut).unwrap() {
+        assert!(
+            Instant::now() < deadline,
+            "abandoned snapshot was never reclaimed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut fresh = loop {
+        match cluster.backend.begin() {
+            Ok(tx) => break tx,
+            Err(error) if error.kind() == ErrorKind::Busy && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("abandoned lane was never reclaimed: {error}"),
+        }
+    };
+    assert_eq!(fresh.id().worker, id.worker);
+    fresh.capture_read_view().unwrap();
+    assert_eq!(fresh.get(1, b"abandoned").unwrap(), None);
+    assert_eq!(fresh.get(2, b"abandoned").unwrap(), None);
+    fresh.commit().unwrap();
+    for other in others {
+        other.rollback().unwrap();
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn automatic_cleanup_waits_for_the_terminal_owner_and_preserves_later_writes() {
+    use std::time::{Duration, Instant};
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    tx.put(1, b"saved", b"old").unwrap();
+    tx.put(2, b"saved", b"old").unwrap();
+    let id = tx.id();
+    let pause = mako_kv::runtime::finishing_pause::arm(id).unwrap();
+    mako_kv::runtime::drop_next_commit_reply();
+    let commit = std::thread::spawn(move || tx.commit());
+    pause.wait_reached();
+    let others: Vec<_> = (0..3).map(|_| cluster.backend.begin().unwrap()).collect();
+    // The commit is saved, but its owner has not returned. Background cleanup
+    // must not release its slot before NativeSession joins that owner.
+    std::thread::sleep(Duration::from_millis(2200));
+    assert!(matches!(cluster.backend.begin(), Err(e) if e.kind() == ErrorKind::Busy));
+    let mut others = others.into_iter();
+    let mut writer = others.next().unwrap();
+    writer.put(1, b"saved", b"new").unwrap();
+    writer.put(2, b"saved", b"new").unwrap();
+    writer.commit().unwrap();
+    // Reserve that newly freed slot so only the old uncertain slot can return.
+    let occupied = cluster.backend.begin().unwrap();
+    drop(pause);
+    let error = commit.join().unwrap().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut fresh = loop {
+        match cluster.backend.begin() {
+            Ok(tx) => break tx,
+            Err(error) if error.kind() == ErrorKind::Busy && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("saved completion was never reclaimed: {error}"),
+        }
+    };
+    assert_eq!(fresh.id().worker, id.worker);
+    assert_eq!(fresh.get(1, b"saved").unwrap(), Some(b"new".to_vec()));
+    assert_eq!(fresh.get(2, b"saved").unwrap(), Some(b"new".to_vec()));
+    fresh.commit().unwrap();
+    occupied.rollback().unwrap();
+    for other in others {
+        other.rollback().unwrap();
+    }
+}
+
 #[test]
 fn staged_statement_rollback_keeps_earlier_cross_shard_writes() {
     use mako_kv::staged::{Limits, StagedSession};

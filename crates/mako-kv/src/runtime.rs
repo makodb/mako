@@ -10,7 +10,7 @@ use mako_runtime::{
 use std::{
     sync::{
         mpsc::{self, Receiver, SyncSender},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ impl RuntimeBackend {
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn test_epoch_domain(&self) -> Arc<mako_runtime::epoch::EpochDomain> {
-        self.0.node.store.epochs.clone()
+        self.shared.node.store.epochs.clone()
     }
     /// Start one durable raw-KV shard. The configured tables need not include a
     /// RocksDB default column family. This returns after listener startup; use
@@ -59,18 +59,27 @@ impl RuntimeBackend {
         check(&config)?;
         let (owner, node) = NodeOwner::start(config.clone())?;
         let lanes = vec![Lane::Free; config.workers as usize];
-        Ok(Self(Arc::new(Shared {
+        let shared = Arc::new(Shared {
             node,
             _owner: owner,
             config,
             lanes: Mutex::new(lanes),
             recovered_term: Mutex::new(None),
-        })))
+        });
+        let cleanup = Cleanup::start(Arc::downgrade(&shared))?;
+        Ok(Self {
+            shared,
+            _cleanup: cleanup,
+        })
     }
 
     /// Configured raw table names and IDs, shared by every attached API handle.
     pub fn tables(&self) -> impl Iterator<Item = (&str, u64)> + '_ {
-        self.0.config.tables.iter().map(|t| (t.name.as_str(), t.id))
+        self.shared
+            .config
+            .tables
+            .iter()
+            .map(|t| (t.name.as_str(), t.id))
     }
 
     /// Wait for recovered coordinator authority without replaying any body.
@@ -93,6 +102,8 @@ enum Lane {
     Free,
     Starting,
     Active,
+    // The body ended, but its owned command thread has not yet been joined.
+    Finishing(TransactionId),
     Pending(TransactionId),
     Resolving,
 }
@@ -104,6 +115,21 @@ struct Shared {
     recovered_term: Mutex<Option<u64>>,
 }
 impl Shared {
+    fn resolve_claimed(&self, id: TransactionId) -> Result<Outcome> {
+        let guard = Resolution {
+            shared: self,
+            id,
+            finished: false,
+        };
+        let result = client::resolve_transaction(
+            self.node.network.clone(),
+            self.node.store.clone(),
+            id,
+            TIMEOUT,
+        )
+        .map_err(|e| Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id));
+        guard.finish(result)
+    }
     fn reserve_recovered_streams(&self) -> Result<()> {
         let status = self.node.store.log.replica_status(self.config.owner);
         if !status.leader {
@@ -136,6 +162,96 @@ impl Shared {
         }
         *recovered = Some(status.term);
         Ok(())
+    }
+}
+
+/// A failed or unwound recovery never makes the occupied slot reusable.
+struct Resolution<'a> {
+    shared: &'a Shared,
+    id: TransactionId,
+    finished: bool,
+}
+impl Resolution<'_> {
+    fn finish(mut self, result: Result<Outcome>) -> Result<Outcome> {
+        let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
+        lanes[self.id.worker as usize] = if result.is_ok() {
+            Lane::Free
+        } else {
+            Lane::Pending(self.id)
+        };
+        self.finished = true;
+        result
+    }
+}
+impl Drop for Resolution<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.shared.lanes.lock().expect("coordinator lanes")[self.id.worker as usize] =
+                Lane::Pending(self.id);
+        }
+    }
+}
+
+/// One bounded recovery worker per backend. It holds no strong runtime owner
+/// while idle, visits pending slots fairly, and never executes transaction bodies.
+struct Cleanup {
+    stop: SyncSender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+impl Cleanup {
+    fn start(shared: Weak<Shared>) -> Result<Self> {
+        let (stop, stopped) = mpsc::sync_channel(1);
+        let thread = thread::Builder::new()
+            .name("mako-kv-cleanup".into())
+            .spawn(move || {
+                let mut cursor = 0;
+                while matches!(
+                    stopped.recv_timeout(Duration::from_secs(1)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    let Some(shared) = shared.upgrade() else {
+                        break;
+                    };
+                    if !shared
+                        ._owner
+                        .ready
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        || shared.reserve_recovered_streams().is_err()
+                    {
+                        continue;
+                    }
+                    let candidate = {
+                        let mut lanes = shared.lanes.lock().expect("coordinator lanes");
+                        let count = lanes.len();
+                        (0..count).find_map(|offset| {
+                            let index = (cursor + offset) % count;
+                            if let Lane::Pending(id) = lanes[index] {
+                                lanes[index] = Lane::Resolving;
+                                cursor = (index + 1) % count;
+                                Some(id)
+                            } else {
+                                None
+                            }
+                        })
+                    };
+                    if let Some(id) = candidate {
+                        let _ = shared.resolve_claimed(id);
+                    }
+                }
+            })
+            .map_err(io_error)?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = self.stop.try_send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 // SRPC's listener is affine as well. Construct and destroy RunningNode on its
@@ -201,18 +317,21 @@ impl Drop for NodeOwner {
 }
 /// Shared ownership of one embedded shard and its affine coordinator streams.
 /// Clone the Arc across API handles; begin does not start another shard server.
-pub struct RuntimeBackend(Arc<Shared>);
+pub struct RuntimeBackend {
+    shared: Arc<Shared>,
+    _cleanup: Cleanup,
+}
 impl Backend for RuntimeBackend {
     fn ready(&self) -> bool {
-        self.0
+        self.shared
             ._owner
             .ready
             .load(std::sync::atomic::Ordering::Acquire)
     }
     fn begin(&self) -> Result<Box<dyn Session>> {
-        self.0.reserve_recovered_streams()?;
+        self.shared.reserve_recovered_streams()?;
         let index = {
-            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
+            let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
             let index = lanes
                 .iter()
                 .position(|lane| matches!(lane, Lane::Free))
@@ -227,20 +346,20 @@ impl Backend for RuntimeBackend {
         };
         let (send, receive) = mpsc::sync_channel(1);
         let (ready, wait) = mpsc::sync_channel(1);
-        let shared = self.0.clone();
+        let shared = self.shared.clone();
         let thread = match thread::Builder::new()
             .name(format!("mako-kv-{index}"))
             .spawn(move || lane(shared, index, receive, ready))
         {
             Ok(thread) => thread,
             Err(error) => {
-                self.0.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+                self.shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
                 return Err(io_error(error));
             }
         };
         match wait.recv() {
             Ok(Ok(id)) => Ok(Box::new(NativeSession {
-                shared: self.0.clone(),
+                shared: self.shared.clone(),
                 index,
                 id,
                 send,
@@ -249,6 +368,10 @@ impl Backend for RuntimeBackend {
             failure => {
                 drop(send);
                 let _ = thread.join();
+                let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
+                if let Lane::Finishing(id) = lanes[index] {
+                    lanes[index] = Lane::Pending(id);
+                }
                 Err(failure
                     .unwrap_or_else(|_| {
                         Err(Error::new(
@@ -261,8 +384,8 @@ impl Backend for RuntimeBackend {
         }
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
-        if id.coordinator != self.0.config.owner
-            || id.worker >= self.0.config.workers
+        if id.coordinator != self.shared.config.owner
+            || id.worker >= self.shared.config.workers
             || id.incarnation == 0
             || id.attempt == 0
         {
@@ -271,7 +394,7 @@ impl Backend for RuntimeBackend {
             ));
         }
         {
-            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
+            let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
             match lanes[id.worker as usize] {
                 Lane::Free => (),
                 Lane::Pending(saved) if saved == id => (),
@@ -284,19 +407,7 @@ impl Backend for RuntimeBackend {
             }
             lanes[id.worker as usize] = Lane::Resolving;
         }
-        let result = client::resolve_transaction(
-            self.0.node.network.clone(),
-            self.0.node.store.clone(),
-            id,
-            TIMEOUT,
-        )
-        .map_err(|e| Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id));
-        self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize] = if result.is_ok() {
-            Lane::Free
-        } else {
-            Lane::Pending(id)
-        };
-        result
+        self.shared.resolve_claimed(id)
     }
 }
 
@@ -456,7 +567,7 @@ fn lane(
         let mut lanes = shared.lanes.lock().expect("coordinator lanes");
         let started = matches!(lanes[index], Lane::Active);
         lanes[index] = if fenced || (started && reply.is_none()) {
-            Lane::Pending(id)
+            Lane::Finishing(id)
         } else if started {
             Lane::Active
         } else {
@@ -470,10 +581,84 @@ fn lane(
             convert(error)
         }
     });
+    #[cfg(feature = "test-hooks")]
+    finishing_pause::after(id);
     if let Some(reply) = reply {
         let _ = reply.send(result.map(|()| Response::Unit));
     } else if let Err(error) = result {
         let _ = ready.send(Err(error));
+    }
+}
+
+/// Hold a terminal command thread before it returns, to qualify slot ownership.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod finishing_pause {
+    use super::{
+        mpsc, Duration, Error, ErrorKind, Mutex, Receiver, Result, SyncSender, TransactionId,
+    };
+    struct Hook {
+        id: TransactionId,
+        reached: SyncSender<()>,
+        resume: Receiver<()>,
+    }
+    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+    pub struct Pause {
+        id: TransactionId,
+        reached: Receiver<()>,
+        resume: SyncSender<()>,
+    }
+    pub fn arm(id: TransactionId) -> Result<Pause> {
+        let mut slot = HOOK.lock().expect("finishing pause");
+        if slot.is_some() {
+            return Err(Error::new(ErrorKind::Busy, "finishing pause occupied"));
+        }
+        let (reached, wait) = mpsc::sync_channel(1);
+        let (resume, paused) = mpsc::sync_channel(1);
+        *slot = Some(Hook {
+            id,
+            reached,
+            resume: paused,
+        });
+        Ok(Pause {
+            id,
+            reached: wait,
+            resume,
+        })
+    }
+    impl Pause {
+        pub fn wait_reached(&self) {
+            self.reached
+                .recv_timeout(Duration::from_secs(10))
+                .expect("terminal command did not reach pause");
+        }
+    }
+    impl Drop for Pause {
+        fn drop(&mut self) {
+            let mut slot = HOOK.lock().expect("finishing pause");
+            if slot.as_ref().is_some_and(|hook| hook.id == self.id) {
+                slot.take();
+            }
+            let _ = self.resume.try_send(());
+        }
+    }
+    pub(super) fn after(id: TransactionId) {
+        let hook = {
+            let mut slot = HOOK.lock().expect("finishing pause");
+            if slot.as_ref().is_some_and(|hook| hook.id == id) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(hook) = hook {
+            hook.reached
+                .send(())
+                .expect("finishing pause observer dropped");
+            hook.resume
+                .recv_timeout(Duration::from_secs(10))
+                .expect("finishing pause release deadline");
+        }
     }
 }
 fn serve(

@@ -56,7 +56,11 @@ cleanup saves an authoritative Abort and obtains terminal acknowledgements from
 the original owners. An unavailable owner leaves UnknownCommit and keeps the
 slot and snapshot pin fenced. `resolve` releases them after all required
 acknowledgements arrive. Delayed requests cannot reopen the aborted attempt.
-Automatic cleanup retries and SQL transaction modes remain under development.
-SQL result delivery is not enabled yet.
+One owned cleanup worker retries pending outcomes in the background. It keeps
+their slots fenced until resolution succeeds, and waits for the original
+command owner to be joined before reclaiming a slot. Explicit resolution can
+return Busy while that worker owns the same slot. Missing registrations and
+unavailable authorities remain unresolved. SQL transaction-state mapping and
+result delivery are not enabled yet.
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).
