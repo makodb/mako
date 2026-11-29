@@ -28,7 +28,9 @@ toolchain. The first patch permits logical cursors without a pager. The second r
 ordinary SQL, catalog metadata and transaction effects through backend sessions
 with an instrumented model for integration tests. The third adds named
 savepoints, shared reader lifetime and cancellation checks. The fourth rejects
-unmapped native storage operations on logical connections. This does not establish full
+unmapped native storage operations on logical connections. The fifth lets a
+writer commit while readers retain their view and defers pre-read savepoint
+capture in the model. This does not establish full
 SQLite compatibility or a usable Mako SQL backend. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).

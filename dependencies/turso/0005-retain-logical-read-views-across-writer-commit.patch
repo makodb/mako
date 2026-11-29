@@ -1,0 +1,518 @@
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 262d18a70..8c1ab73b0 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -25,7 +25,7 @@ impl Connection {
+         Ok(IOResult::Done(()))
+     }
+ 
+-    pub(crate) fn finish_logical(&self, rollback: bool) -> IOResultOr<()> {
++    pub(crate) fn finish_logical(&self, rollback: bool, keep_read_view: bool) -> IOResultOr<()> {
+         if !self.get_auto_commit() {
+             return Ok(IOResult::Done(()));
+         }
+@@ -33,7 +33,7 @@ impl Connection {
+             self.rollback_logical()?;
+         } else {
+             let session = self.logical_session.as_ref().expect("logical session");
+-            return_if_io!(session.commit());
++            return_if_io!(session.commit(keep_read_view));
+             if matches!(
+                 self.get_tx_state(),
+                 TransactionState::Write {
+@@ -42,8 +42,12 @@ impl Connection {
+             ) {
+                 self.db.update_schema_if_newer(self.schema.read().clone());
+             }
+-            self.logical_saved_schema.lock().take();
+-            self.set_tx_state(TransactionState::None);
++            *self.logical_saved_schema.lock() = keep_read_view.then(|| self.schema.read().clone());
++            self.set_tx_state(if keep_read_view {
++                TransactionState::Read
++            } else {
++                TransactionState::None
++            });
+         }
+         Ok(IOResult::Done(()))
+     }
+@@ -96,7 +100,7 @@ impl Connection {
+         let session = self.logical_session.as_ref().expect("logical session");
+         // A failed commit may be uncertain. Leave it owned by the backend;
+         // do not start a second transaction or overwrite its outcome.
+-        self.db.io.block(|| session.commit())?;
++        self.db.io.block(|| session.commit(false))?;
+         self.logical_saved_schema.lock().take();
+         self.set_tx_state(TransactionState::None);
+         if publish {
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 343e0c98d..e730079e0 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -27,8 +27,11 @@ pub trait Backend: Send + Sync {
+ /// Every yielding operation resumes the same attempt when called again.
+ /// Cursor operations and metadata belong to the session's active transaction.
+ pub trait Session: Send + Sync {
+-    /// Begin or upgrade the current transaction. Re-entry after an I/O yield
+-    /// must resume the same operation. Reads must be coherent before returning.
++    /// Begin or upgrade the current transaction. A read begin and savepoints
++    /// before the first storage access must not capture a snapshot. A write
++    /// begin upgrades the current view without silently replacing it.
++    /// Re-entry after an I/O yield resumes the same operation. Reads must be
++    /// coherent before returning, and rollback to a mark retains that view.
+     fn begin(&self, write: bool) -> IOResultOr<()>;
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>>;
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+@@ -46,7 +49,12 @@ pub trait Session: Send + Sync {
+     /// A successful return means the durable outcome is known. An uncertain
+     /// outcome must stay owned by the backend, fence reuse and remain resolvable.
+     /// Retrying this method must resume that outcome, never replay SQL effects.
+-    fn commit(&self) -> IOResultOr<()>;
++    /// If keep_read_view is true, retain the existing snapshot plus this
++    /// transaction's committed effects for open cursors and subsequent reads
++    /// on this connection. Concurrent commits must not enter that view. Release
++    /// the writer reservation, and discard savepoints. A later commit(false)
++    /// releases the remaining read view. The flag is fixed across I/O retries.
++    fn commit(&self, keep_read_view: bool) -> IOResultOr<()>;
+     /// Cleanup must not overwrite an uncertain commit decision. The backend
+     /// retains unresolved transactions even if the SQL connection is dropped.
+     fn rollback(&self) -> Result<()>;
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 3dd268a0c..7745fe67d 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1274,6 +1274,7 @@ pub struct ProgramState {
+     /// Whether begin_statement was called (savepoint + FK bookkeeping active).
+     has_stmt_transaction: bool,
+     logical_statement: Option<(u64, Arc<crate::Schema>)>,
++    logical_commit_keep_read: Option<bool>,
+     pub n_change: AtomicI64,
+     pub n_total_change: AtomicI64,
+     /// The connection's MvStore handle, revalidated with one pointer compare
+@@ -1383,6 +1384,7 @@ impl ProgramState {
+             write_baseline: WriteBaseline::None,
+             has_stmt_transaction: false,
+             logical_statement: None,
++            logical_commit_keep_read: None,
+             attached_savepoint_pagers: Vec::new(),
+             n_change: AtomicI64::new(0),
+             n_total_change: AtomicI64::new(0),
+@@ -1546,6 +1548,7 @@ impl ProgramState {
+         self.seek_state = OpSeekState::Start;
+         self.commit_state = CommitState::Ready;
+         self.logical_statement = None;
++        self.logical_commit_keep_read = None;
+         // Drop any in-flight sequence inner-tx commit-state-machine. If
+         // it was mid-step the inner mv_tx has already been swapped back
+         // (we handle that on every code path inside
+@@ -1651,7 +1654,26 @@ impl ProgramState {
+                 "active writer state without an active writer count"
+             );
+         }
+-        if connection.logical_session.is_some() || self.mv_store(connection).is_some() {
++        if connection.logical_session.is_some() {
++            // A cursor opened inside BEGIN can outlive COMMIT. It then owns
++            // cleanup of the retained implicit read view, just like a cursor
++            // that originally opened in autocommit mode.
++            if self.auto_txn_cleanup == TxnCleanup::None
++                && self.is_active_read
++                && connection.get_auto_commit()
++                && connection.get_tx_state() == TransactionState::Read
++            {
++                self.auto_txn_cleanup = TxnCleanup::RollbackTxn;
++            }
++            // A finished writer publishes its effects while sibling readers
++            // retain their view. A read-only statement waits for its siblings.
++            return self.auto_txn_cleanup == TxnCleanup::RollbackTxn
++                && (self.is_active_write
++                    || (active_writers == 0
++                        && connection.n_active_root_statements.load(Ordering::SeqCst)
++                            == i32::from(self_counted)));
++        }
++        if self.mv_store(connection).is_some() {
+             // These backends share one transaction per connection. A writer waits for
+             // sibling readers, and a reader waits for sibling readers/writers.
+             return self.auto_txn_cleanup == TxnCleanup::RollbackTxn
+@@ -3323,12 +3345,36 @@ impl Program {
+             return Ok(IOResult::Done(()));
+         }
+         let res = if connection.logical_session.is_some() {
+-            let result = connection.finish_logical(rollback)?;
++            let self_read = program_state.is_active_read;
++            let other_readers = || {
++                connection.n_active_read_statements.load(Ordering::SeqCst) > i32::from(self_read)
++            };
++            let mut keep_read = *program_state
++                .logical_commit_keep_read
++                .get_or_insert_with(other_readers);
++            let result = loop {
++                let result = connection.finish_logical(rollback, keep_read)?;
++                if result.is_io()
++                    || !keep_read
++                    || rollback
++                    || !connection.get_auto_commit()
++                    || other_readers()
++                {
++                    break result;
++                }
++                // The last sibling may have closed while commit was waiting
++                // for I/O. Finish that original commit with its original flag,
++                // then separately release its now-unused read view. Either
++                // operation may yield, and neither may replay the write.
++                keep_read = false;
++                program_state.logical_commit_keep_read = Some(false);
++            };
+             // AutoCommit must resume the same backend commit after an I/O
+             // yield, even though it already switched auto_commit to true.
+             program_state.commit_state = if result.is_io() {
+                 CommitState::Committing
+             } else {
++                program_state.logical_commit_keep_read = None;
+                 CommitState::Ready
+             };
+             Ok(result)
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index decc78c93..ee4ec4444 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -37,6 +37,7 @@ struct Model {
+     yield_create: Arc<AtomicBool>,
+     yield_commit: Arc<AtomicBool>,
+     pause_insert: Arc<Mutex<Option<Completion>>>,
++    pause_commit: Arc<Mutex<Option<Completion>>>,
+ }
+ impl Model {
+     fn new() -> Self {
+@@ -56,6 +57,7 @@ impl Model {
+             yield_create: Arc::new(AtomicBool::new(false)),
+             yield_commit: Arc::new(AtomicBool::new(false)),
+             pause_insert: Arc::new(Mutex::new(None)),
++            pause_commit: Arc::new(Mutex::new(None)),
+         }
+     }
+     fn open(&self) -> Arc<Connection> {
+@@ -75,14 +77,15 @@ impl Backend for Model {
+ }
+ #[derive(Default)]
+ struct Local {
++    active: bool,
+     image: Option<Image>,
+     version: u64,
+     write: bool,
+-    marks: Vec<(u64, Image)>,
++    marks: Vec<(u64, Option<Image>)>,
+     next_mark: u64,
+     generation: u64,
+     pending_create: Option<i64>,
+-    pending_commit: bool,
++    pending_commit: Option<bool>,
+ }
+ #[derive(Clone)]
+ struct ModelSession {
+@@ -90,8 +93,27 @@ struct ModelSession {
+     local: Arc<Mutex<Local>>,
+ }
+ impl ModelSession {
++    fn capture(&self, local: &mut Local) -> Result<()> {
++        if !local.active {
++            return Err(LimboError::InternalError(
++                "logical transaction missing".into(),
++            ));
++        }
++        if local.image.is_none() {
++            let store = self.model.store.lock().unwrap();
++            local.image = Some(store.image.clone());
++            local.version = store.version;
++            for (_, image) in &mut local.marks {
++                // Marks opened before the first read undo writes, not the read
++                // view established later. ROLLBACK TO never refreshes a view.
++                *image = Some(store.image.clone());
++            }
++        }
++        Ok(())
++    }
+     fn image<T>(&self, f: impl FnOnce(&mut Image) -> Result<T>) -> Result<T> {
+         let mut local = self.local.lock().unwrap();
++        self.capture(&mut local)?;
+         f(local
+             .image
+             .as_mut()
+@@ -110,14 +132,15 @@ impl ModelSession {
+ impl Session for ModelSession {
+     fn begin(&self, write: bool) -> IOResultOr<()> {
+         let mut local = self.local.lock().unwrap();
+-        if local.pending_commit {
++        if local.pending_commit.is_some() {
+             return Err(LimboError::Busy.into());
+         }
+-        if local.image.is_none() {
+-            let mut store = self.model.store.lock().unwrap();
+-            store.events.push("begin");
+-            local.image = Some(store.image.clone());
+-            local.version = store.version;
++        if !local.active {
++            self.model.store.lock().unwrap().events.push("begin");
++            local.active = true;
++        }
++        if write {
++            self.capture(&mut local)?;
+         }
+         local.write |= write;
+         Ok(IOResult::Done(()))
+@@ -211,7 +234,7 @@ impl Session for ModelSession {
+         let mut local = self.local.lock().unwrap();
+         local.next_mark += 1;
+         let mark = local.next_mark;
+-        let image = local.image.as_ref().unwrap().clone();
++        let image = local.image.clone();
+         local.marks.push((mark, image));
+         Ok(mark)
+     }
+@@ -224,45 +247,57 @@ impl Session for ModelSession {
+     fn rollback_to(&self, mark: u64) -> Result<()> {
+         let mut local = self.local.lock().unwrap();
+         let i = local.marks.iter().position(|(id, _)| *id == mark).unwrap();
+-        local.image = Some(local.marks[i].1.clone());
++        local.image = local.marks[i].1.clone();
+         local.marks.truncate(i + 1);
+         local.pending_create = None;
+         Ok(())
+     }
+-    fn commit(&self) -> IOResultOr<()> {
++    fn commit(&self, keep_read_view: bool) -> IOResultOr<()> {
+         let mut local = self.local.lock().unwrap();
+-        if local.pending_commit {
+-            local.pending_commit = false;
++        if let Some(keep) = local.pending_commit.take() {
++            assert_eq!(
++                keep, keep_read_view,
++                "commit retry changed its read-view flag"
++            );
+             return Ok(IOResult::Done(()));
+         }
+         let write = local.write;
+         if let Some(image) = local.image.as_ref() {
+             let mut store = self.model.store.lock().unwrap();
+-            if store.version != local.version {
++            if local.write && store.version != local.version {
+                 return Err(LimboError::Busy.into());
+             }
+             if local.write {
+                 store.image = image.clone();
+                 store.version += 1;
++                local.version = store.version;
+             }
+             store.events.push("commit");
+         }
+-        local.image = None;
++        if !keep_read_view {
++            local.image = None;
++            local.active = false;
++        }
+         local.write = false;
+         local.marks.clear();
++        if let Some(completion) = self.model.pause_commit.lock().unwrap().take() {
++            local.pending_commit = Some(keep_read_view);
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
+         if write && self.model.yield_commit.swap(false, AtomicOrdering::SeqCst) {
+-            local.pending_commit = true;
++            local.pending_commit = Some(keep_read_view);
+             return Ok(IOResult::IO(IOCompletions(Completion::new_yield())));
+         }
+         Ok(IOResult::Done(()))
+     }
+     fn rollback(&self) -> Result<()> {
+         let mut local = self.local.lock().unwrap();
+-        if local.pending_commit {
++        if local.pending_commit.is_some() {
+             return Err(LimboError::Busy);
+         }
+         self.model.store.lock().unwrap().events.push("rollback");
+         local.image = None;
++        local.active = false;
+         local.write = false;
+         local.marks.clear();
+         local.pending_create = None;
+@@ -1042,3 +1077,182 @@ fn logical_metadata_and_read_only_virtual_tables_remain_usable() {
+         ]
+     );
+ }
++
++#[test]
++fn logical_transaction_state_savepoint_defers_the_first_snapshot() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10)").unwrap();
++    let writer = model.open();
++    conn.execute("SAVEPOINT before_read").unwrap();
++    writer
++        .execute("UPDATE items SET value=11 WHERE id=1")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(11)]]
++    );
++    writer
++        .execute("UPDATE items SET value=12 WHERE id=1")
++        .unwrap();
++    conn.execute("ROLLBACK TO before_read").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(11)]]
++    );
++    conn.execute("RELEASE before_read").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(12)]]
++    );
++}
++
++#[test]
++fn logical_transaction_state_writer_commits_while_sibling_reader_survives() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10),(2,20)")
++        .unwrap();
++    let observer = model.open();
++    let mut reader = conn
++        .prepare("SELECT id,value FROM items ORDER BY id")
++        .unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("INSERT INTO items VALUES(3,30)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&observer, "SELECT count(*) FROM items WHERE id=3"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    observer
++        .execute("UPDATE items SET value=21 WHERE id=2")
++        .unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(
++        reader
++            .row()
++            .unwrap()
++            .get_values()
++            .cloned()
++            .collect::<Vec<_>>(),
++        vec![Value::from_i64(2), Value::from_i64(20)]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(20)]]
++    );
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(
++        reader
++            .row()
++            .unwrap()
++            .get_values()
++            .cloned()
++            .collect::<Vec<_>>(),
++        vec![Value::from_i64(3), Value::from_i64(30)]
++    );
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    drop(reader);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(21)]]
++    );
++}
++
++#[test]
++fn logical_transaction_state_explicit_commit_keeps_existing_read_cursors() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10),(2,20)")
++        .unwrap();
++    let observer = model.open();
++    conn.execute("BEGIN").unwrap();
++    let mut reader = conn
++        .prepare("SELECT id,value FROM items ORDER BY id")
++        .unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("COMMIT").unwrap();
++    assert!(conn.get_auto_commit());
++    observer
++        .execute("UPDATE items SET value=21 WHERE id=2")
++        .unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(20)]]
++    );
++    drop(reader);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(21)]]
++    );
++}
++
++#[test]
++fn logical_transaction_state_last_reader_drops_during_writer_commit() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10),(2,20)")
++        .unwrap();
++    let observer = model.open();
++    let mut reader = conn.prepare("SELECT id FROM items ORDER BY id").unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    let mut writer = conn.prepare("INSERT INTO items VALUES(3,30)").unwrap();
++    let completion = Completion::new_wait();
++    *model.pause_commit.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++    drop(reader);
++    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++    let release = Completion::new_wait();
++    *model.pause_commit.lock().unwrap() = Some(release.clone());
++    completion.complete(0);
++    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++    release.complete(0);
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    // Keep the finished writer prepared: its eventual Drop cannot be what
++    // releases the old read view or makes the committed rows durable.
++    observer
++        .execute("UPDATE items SET value=21 WHERE id=2")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(21)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&observer, "SELECT count(*) FROM items WHERE id=3"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    drop(writer);
++}

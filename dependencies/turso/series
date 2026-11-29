@@ -3,3 +3,4 @@
 0002-add-logical-backend-sessions-and-catalog.patch
 0003-support-logical-savepoints-and-statement-lifetimes.patch
 0004-reject-unmapped-native-storage-for-logical-connections.patch
+0005-retain-logical-read-views-across-writer-commit.patch

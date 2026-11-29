@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build_sql/sqlite-oracle")
     parser.add_argument("--check-lifecycle", action="store_true")
     parser.add_argument("--check-read-view", action="store_true")
+    parser.add_argument("--check-transaction-state", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -75,6 +76,17 @@ def main():
         fixture = Path(tempfile.mkdtemp(prefix="read-view-", dir=output))
         # Keep the database and sidecars if an assertion fails.
         subprocess.run([str(read_view), str(fixture / "database.sqlite")], check=True)
+        shutil.rmtree(fixture)
+    if args.check_transaction_state:
+        state = output / "transaction-state"
+        subprocess.run([
+            "cc", "-O2", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/transaction_state.c"),
+            str(output / "sqlite3.c"), "-lm", "-ldl", "-lpthread",
+            "-o", str(state),
+        ], check=True)
+        fixture = Path(tempfile.mkdtemp(prefix="transaction-state-", dir=output))
+        subprocess.run([str(state), str(fixture / "database.sqlite")], check=True)
         shutil.rmtree(fixture)
 
 

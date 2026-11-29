@@ -332,8 +332,12 @@ Phase 2 checkpoints:
   passes all 28 KV histories, 30 Rocks API integration cases, six optional
   Masstree regressions and the production executable audit. Its bounded gate
   passed all 79 stages in 207.817 seconds. SQL transaction-state mapping follows.
-- 2d: map SQL transaction modes and errors, including overlapping statement
-  commit timing and cursor invalidation. Verify the contract with a real adapter.
+- 2d in progress: the [first frontend checkpoint](../testing/turso-sql/transaction-state.md)
+  adds SQLite transaction-state oracles and logical commit with retained readers.
+  It covers writer visibility, explicit COMMIT with open readers, lazy pre-read
+  savepoints and readers closing during pending commit. Remaining work includes
+  failed writer cleanup, schema refresh after lazy savepoints, transaction modes,
+  cursor invalidation and verification with the real Mako adapter.
 
 ### Phase 3 SQL catalog records and indexes
 
@@ -452,7 +456,7 @@ architecture target rather than making them silently.
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
-| 2 Shared transaction contract | In progress | Rocks views, staged effects, queued commands and automatic cleanup passed; SQL transaction-state mapping follows |
+| 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
@@ -498,8 +502,10 @@ checks over that view. Queued commands now pass model and native checks as well.
 Unprepared attempts whose participant leases were lost now save Abort and can
 resolve after authority returns. One owned worker retries pending outcomes and
 reclaims their slots and pins after confirmation. Phase 2c has passed on Rocks.
-Phase 2d must preserve SQLite's writer completion timing and surviving read
-cursors, deferred snapshot timing, savepoints and error states.
+Phase 2d's first frontend change preserves writer completion timing and surviving
+read cursors in the logical model, including I/O during commit and read-view
+release. The native adapter, transaction modes, schema refresh, cancellation and
+remaining error-state histories still need qualification.
 Masstree snapshots remain
 required for the phase 4 two-engine integration exit.
 Shared transaction
