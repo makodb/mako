@@ -402,8 +402,15 @@ and resolution without replay. This does not implement IMMEDIATE/EXCLUSIVE.
 
 #### Next checkpoint: reserved transaction modes
 
-First specify and qualify a distributed writer-reservation contract, then bind
-it to BEGIN IMMEDIATE. An explicit reservation must conflict with already
+The [bounded reservation contract](../testing/turso-sql/writer-reservation-contract.md)
+now passes 12 decision/registry tests, 15 proof obligations and seven semantic
+negative controls. The full upper gate passes 101 stages. It specifies shared
+and reserved claims, prefix overlap, exact origins, frozen prepare/uncertainty,
+partial acquisition and recovery. It is not yet connected to native admission.
+
+Next, add durable claim metadata without changing existing record/checkpoint
+encodings, then bind the registry to native participants and shared KV. Enable
+BEGIN IMMEDIATE only after native qualification. An explicit reservation must conflict with already
 admitted ordinary writers and prevent later writer admission before private
 effects. Ordinary deferred writers must retain their existing concurrent OCC
 behavior when no explicit reservation is held. Scope reservations to a SQL

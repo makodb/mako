@@ -19,6 +19,7 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/sto-core/src/protocol/write_reservations.rs': ['core::overlaps(', 'core::compatible(', 'core::stronger(', 'core::may_change(', 'core::prepare(', 'core::renew(', 'core::uncertain(', 'core::may_cancel(', 'core::may_expire(', 'core::may_finish(', 'allocate(self.next, self.entries.len(), self.capacity)', 'Recovery::Loading', 'self.recovery = Recovery::Failed', 'if !self.is_ready()', 'entry.origin != origin', 'id.owner != self.owner', 'self.entries.insert('],
     'crates/mako-kv/src/staged/retained.rs': ['export_read_view()', 'inner.commit()', 'inner.rollback()', 'base.outcome()', 'self.changes.clear()', 'self.advance()', 'self.base.check()', 'self.base.begin_successor()?', 'StagedSession::capture(inner, self.state.limits)?', 'candidate.writing = true', 'ErrorKind::UnknownCommit => None', 'ErrorKind::CommittedFailure => Some(Outcome::Commit)'],
     'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(1)', 'ticket.disconnect_kind = ErrorKind::IOError', 'thread.join()', 'held.lock()'],
     'crates/mako-runtime/src/retained_client.rs': ['Phase::Pending', 'Phase::Ready(outcome)', 'Phase::Failed(error.clone())', 'state.resources.take()', 'remotes.all(ReadViewAction::Check', 'remotes.all(ReadViewAction::Renew', 'remotes.successor_state(', 'protection.check()', 'protection.captured_route(', 'protection.segments('],
@@ -119,7 +120,7 @@ def audit_configuration():
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
-    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','read_lease','redo','remote','wire','verified'}
+    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','read_lease','redo','remote','wire','write_reservations','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')
     stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
     if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
@@ -166,6 +167,27 @@ def audit():
 
 # name, source, unique executable mutation, replacement, module, function.
 CONTROLS = [
+    ('writer reservation ignores different key bytes', 'write_reservation.rs',
+     'if prefix[i] != key[i] { return false; }',
+     'if prefix[i] != key[i] { return true; }', 'write_reservation', 'is_prefix'),
+    ('writer reservation refuses equal prefixes', 'write_reservation.rs',
+     'if prefix.len() > key.len() { return false; }',
+     'if prefix.len() >= key.len() { return false; }', 'write_reservation', 'is_prefix'),
+    ('writer reservation admits competing reserved writers', 'write_reservation.rs',
+     'same_origin || !scopes_overlap || matches!((left, right), (Mode::Shared, Mode::Shared))',
+     'true || same_origin || !scopes_overlap || matches!((left, right), (Mode::Shared, Mode::Shared))',
+     'write_reservation', 'compatible'),
+    ('writer reservation silently downgrades an existing claim', 'write_reservation.rs',
+     'if matches!(current, Mode::Reserved) || matches!(requested, Mode::Reserved)',
+     'if matches!(requested, Mode::Reserved)', 'write_reservation', 'stronger'),
+    ('writer reservation expires a prepared or uncertain claim', 'write_reservation.rs',
+     '&& matches!(l.phase, Phase::Active) && now >= l.deadline && participant_cancelled',
+     '&& now >= l.deadline && participant_cancelled', 'write_reservation', 'may_expire'),
+    ('writer reservation releases unknown physical completion', 'write_reservation.rs',
+     '&& physically_confirmed\n}', '&& true\n}', 'write_reservation', 'may_finish'),
+    ('writer reservation cancels a prepared claim as partial admission', 'write_reservation.rs',
+     '&& matches!(l.phase, Phase::Active) && before_effects',
+     '&& before_effects', 'write_reservation', 'may_cancel'),
     ('materialization skips a log position', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX\n        && first <= last && last <= applied\n}', 'recovery', 'materialization_batch'),
     ('materialization publishes unapplied effects', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last\n}', 'recovery', 'materialization_batch'),
     ('checkpoint accepts a lagging RocksDB image', 'recovery.rs', '    validated && materialized == applied\n}', '    validated && materialized <= applied\n}', 'recovery', 'materialized_checkpoint'),
