@@ -32,7 +32,9 @@ unmapped native storage operations on logical connections. The fifth lets a
 writer commit while readers retain their view and defers pre-read savepoint
 capture in the model. The sixth preserves those readers on writer failure and
 keeps savepoints deferred through schema preparation. The seventh keeps an
-active logical snapshot when an older prepared statement recompiles. This does not establish full
+active logical snapshot when an older prepared statement recompiles. The eighth
+returns logical cleanup failures together with the original operation error.
+This does not establish full
 SQLite compatibility or a usable Mako SQL backend. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).

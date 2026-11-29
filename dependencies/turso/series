@@ -6,3 +6,4 @@
 0005-retain-logical-read-views-across-writer-commit.patch
 0006-defer-logical-savepoints-and-preserve-readers-on-abort.patch
 0007-preserve-logical-snapshots-during-reprepare.patch
+0008-preserve-logical-cleanup-failures-with-operation-errors.patch

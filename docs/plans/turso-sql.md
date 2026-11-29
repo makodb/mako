@@ -339,9 +339,11 @@ Phase 2 checkpoints:
   [cleanup and schema follow-up](../testing/turso-sql/state-cleanup.md) preserves
   readers on failed or abandoned writes and defers savepoint materialization
   through schema preparation. The [reprepare follow-up](../testing/turso-sql/reprepare.md)
-  keeps an older statement within its sibling's active snapshot. Remaining work
-  includes cleanup error delivery, transaction modes, cursor invalidation,
-  outcome mapping and verification with the real Mako adapter.
+  keeps an older statement within its sibling's active snapshot. The
+  [cleanup error follow-up](../testing/turso-sql/cleanup-errors.md) preserves both
+  the operation error and a failed cleanup. Native retained-view completion,
+  transaction modes, cursor invalidation, full outcome mapping and verification
+  with the real Mako adapter remain open.
 
 ### Phase 3 SQL catalog records and indexes
 
