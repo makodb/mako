@@ -478,14 +478,18 @@ keeps it fenced for exact-ID resolution. Lease expiry, restart, migration and
 leader changes must not admit a conflicting writer while an older prepared
 transaction can still publish.
 
-Next, define and expose the logical journal policy. Implement WAL-compatible
-EXCLUSIVE using the qualified writer reservation, and keep rollback-journal
-behavior as separate compatibility work. SQLite treats EXCLUSIVE like IMMEDIATE
-in WAL mode. Rollback-style exclusion needs scoped reader admission and
+The [WAL-compatible logical policy](../testing/turso-sql/wal-policy.md) now
+reports `wal` and implements EXCLUSIVE using the same scoped writer reservation
+as IMMEDIATE. Journal queries and idempotent requests preserve transaction state.
+Native pager controls that do not configure Mako now fail explicitly. Mako owns
+durability; the SQL policy introduces no SQLite WAL or page storage.
+
+Next, specify rollback-journal behavior as separate compatibility work.
+Rollback-style exclusion needs scoped reader admission and
 retained-reader ownership, including the pending lock kept by some failed
 upgrades. Existing writers also differ from new exclusive writers. Keep these
 distinctions in the oracle matrix; do not infer them from Turso's shared write
-opcode. Mako continues to own durability; no SQLite WAL or pager is introduced.
+opcode. Preserve WAL concurrency while implementing other policies.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes

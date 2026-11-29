@@ -43,6 +43,9 @@ pending writes and uncertain completion. The thirteenth passes explicit
 IMMEDIATE and EXCLUSIVE intent to a synchronous provider reservation callback,
 including promotion of an existing writer, and preserves BUSY_SNAPSHOT's
 extended error code. Providers opt in to each mode; Mako supports IMMEDIATE.
+The fourteenth adds a provider journal-policy callback and rejects native
+journal controls on logical connections. Mako reports a fixed WAL-compatible
+policy and supports both IMMEDIATE and EXCLUSIVE through its own reservations.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

@@ -316,21 +316,31 @@ fn eof_and_quit_roll_back_explicit_transactions() {
 
 #[test]
 fn immediate_transactions_commit_reopen_and_roll_back_on_eof() {
+    reserved_transactions_commit_reopen_and_roll_back_on_eof("BEGIN IMMEDIATE");
+}
+
+#[test]
+fn exclusive_transactions_commit_reopen_and_roll_back_on_eof() {
+    reserved_transactions_commit_reopen_and_roll_back_on_eof("BEGIN EXCLUSIVE");
+}
+
+fn reserved_transactions_commit_reopen_and_roll_back_on_eof(mode: &str) {
     let mut f = Fixture::new();
-    f.execute(
+    let initial = f.execute(
         true,
-        "CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN IMMEDIATE; INSERT INTO t VALUES(1); COMMIT;",
-    )
-    .success();
+        &format!("PRAGMA journal_mode; CREATE TABLE t(id INTEGER PRIMARY KEY); {mode}; INSERT INTO t VALUES(1); COMMIT;"),
+    );
+    initial.success();
+    assert_eq!(initial.rows(), vec![json!(["wal"])]);
     f.configure(false);
     let mut shell = f.spawn(true, &[]);
     shell.ready();
-    assert!(!shell.statement("BEGIN IMMEDIATE;").1);
+    assert!(!shell.statement(&format!("{mode};")).1);
     shell.statement("INSERT INTO t VALUES(2);");
     shell.finish().success();
     let out = f.execute(
         false,
-        "BEGIN IMMEDIATE; SELECT id FROM t ORDER BY id; COMMIT;",
+        &format!("{mode}; SELECT id FROM t ORDER BY id; COMMIT;"),
     );
     out.success();
     assert_eq!(out.rows(), vec![json!([1])]);

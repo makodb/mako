@@ -1,0 +1,223 @@
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index dd9d96b4a..19c238d3c 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -52,6 +52,14 @@ pub trait Session: Send + Sync {
+             "{mode:?} transaction mode is not implemented for logical storage"
+         )))
+     }
++    /// Query or select the provider's SQL-visible journal policy. The provider
++    /// owns persistence; this callback must not use the local execution pager.
++    /// Return the effective mode only after any requested change completes.
++    fn journal_mode(&self, _requested: Option<&str>) -> Result<&'static str> {
++        Err(crate::LimboError::InvalidArgument(
++            "journal policy is not implemented for logical storage".into(),
++        ))
++    }
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>>;
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()>;
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index b1d2a14ee..6cd02ff6a 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -264,6 +264,12 @@ pub fn translate_pragma(
+     };
+ 
+     let schema_was_explicit = name.namespace.is_some();
++    if matches!(
++        pragma,
++        PragmaName::LockingMode | PragmaName::WalAutocheckpoint | PragmaName::Synchronous
++    ) {
++        connection.require_native_storage("native journal controls")?;
++    }
+     let query_only = connection.get_query_only();
+ 
+     let mode = match body {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index b6cbc802e..bbb0e0123 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -19627,7 +19627,19 @@ pub fn op_journal_mode(
+     connection: &Arc<Connection>,
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.require_native_storage("native journal mode")?;
++    if let Some(session) = &connection.logical_session {
++        load_insn!(JournalMode { db, dest, new_mode }, insn);
++        if *db != crate::MAIN_DB_ID {
++            return Err(LimboError::InvalidArgument(
++                "logical journal policy is only implemented for main".into(),
++            )
++            .into());
++        }
++        let mode = session.journal_mode(new_mode.as_deref())?;
++        state.registers[*dest].set_text(Text::new(mode))?;
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
++    }
+     match op_journal_mode_inner(program, state, insn, connection, pager) {
+         Ok(result) => {
+             if !matches!(result, InsnFunctionStepResult::IO) {
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 1c418e6b2..13e0de1c4 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -312,6 +312,18 @@ PRAGMA journal_mode = wal;
+ 
+ Turso supports WAL (Write-Ahead Logging) mode. Rollback journal modes (DELETE, TRUNCATE, PERSIST, MEMORY) are not supported.
+ 
++Logical storage providers handle this pragma through `Session::journal_mode`
++when the statement executes. Mako reports `wal` as its fixed SQL concurrency
++policy. Querying the policy or requesting WAL again does not open, commit or
++roll back a transaction. As in SQLite, an unknown mode returns the current mode.
++Mako rejects other recognized modes, including OFF and Turso's native MVCC mode.
++
++For Mako, WAL compatibility describes SQL transaction behavior. Mako's own
++logging configuration controls durability; no SQLite WAL file stores user data.
++Logical connections reject `locking_mode`, `synchronous`, `wal_autocheckpoint`
++and native WAL checkpoint controls because those native pager settings do not
++configure the provider. These controls remain compatibility work.
++
+ <Info>
+ **Turso Extension**: Turso supports an experimental MVCC journal mode for concurrent writes:
+ 
+diff --git a/docs/sql-reference/statements/transactions.mdx b/docs/sql-reference/statements/transactions.mdx
+index dd99f0dbd..a645da9d9 100644
+--- a/docs/sql-reference/statements/transactions.mdx
++++ b/docs/sql-reference/statements/transactions.mdx
+@@ -39,10 +39,12 @@ If no type is specified, the transaction defaults to `DEFERRED`.
+ Logical storage providers handle explicit `IMMEDIATE` and `EXCLUSIVE` requests
+ through `Session::reserve`. This callback completes synchronously and preserves
+ an existing transaction on contention. Providers must opt in to each mode.
+-The Mako provider supports `IMMEDIATE` with a writer reservation over the SQL
+-database namespace. Reads can continue, and savepoint rollback retains the
+-reservation. Mako currently rejects `EXCLUSIVE` pending its reader-exclusion
+-and journal-mode policy.
++The Mako provider reports a fixed WAL-compatible logical policy and supports
++both `IMMEDIATE` and `EXCLUSIVE` with a writer reservation over the SQL database
++namespace. Reads can continue, and savepoint rollback retains the reservation.
++Mako owns durability through its distributed transaction log. It does not use
++a SQLite WAL or the local execution pager to persist user data. Rollback-journal
++policies, which need different reader admission, remain unsupported.
+ 
+ A stale existing snapshot reports primary code `SQLITE_BUSY` and extended code
+ `SQLITE_BUSY_SNAPSHOT` (517). Retrying requires ending that old snapshot. Ordinary
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 4cf4e780e..f41c0bbab 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -41,6 +41,7 @@ struct Model {
+     pause_insert: Arc<Mutex<Option<Completion>>>,
+     pause_commit: Arc<Mutex<Option<Completion>>>,
+     reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
++    journal_calls: Arc<Mutex<Option<Vec<Option<String>>>>>,
+ }
+ impl Model {
+     fn new() -> Self {
+@@ -64,6 +65,7 @@ impl Model {
+             pause_insert: Arc::new(Mutex::new(None)),
+             pause_commit: Arc::new(Mutex::new(None)),
+             reservation_calls: Arc::new(Mutex::new(None)),
++            journal_calls: Arc::new(Mutex::new(None)),
+         }
+     }
+     fn open(&self) -> Arc<Connection> {
+@@ -143,6 +145,16 @@ impl ModelSession {
+     }
+ }
+ impl Session for ModelSession {
++    fn journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
++        let mut calls = self.model.journal_calls.lock().unwrap();
++        let Some(calls) = calls.as_mut() else {
++            return Err(LimboError::InvalidArgument(
++                "model journal policy disabled".into(),
++            ));
++        };
++        calls.push(requested.map(str::to_owned));
++        Ok("provider")
++    }
+     fn reserve(&self, mode: ReservationMode) -> Result<()> {
+         {
+             let mut calls = self.model.reservation_calls.lock().unwrap();
+@@ -1006,6 +1018,12 @@ fn logical_unmapped_sql_storage_operations_are_rejected() {
+         "ATTACH ':memory:' AS native_only",
+         "PRAGMA wal_checkpoint",
+         "PRAGMA journal_mode=WAL",
++        "PRAGMA locking_mode",
++        "PRAGMA locking_mode=EXCLUSIVE",
++        "PRAGMA synchronous",
++        "PRAGMA synchronous=OFF",
++        "PRAGMA wal_autocheckpoint",
++        "PRAGMA wal_autocheckpoint=1",
+         "PRAGMA integrity_check",
+         "PRAGMA page_count",
+         "SELECT * FROM sqlite_dbpage",
+@@ -2171,6 +2189,67 @@ fn logical_late_interrupt_preserves_pending_commit_outcome() {
+     }
+ }
+ 
++#[test]
++fn logical_journal_policy_runs_at_step_and_keeps_transaction_effects() {
++    let model = Model::new();
++    *model.journal_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN; INSERT INTO t VALUES(1)")
++        .unwrap();
++    let version = model.store.lock().unwrap().version;
++    let state = conn.get_tx_state();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA journal_mode"),
++        vec![vec![rusqlite::types::Value::Text("provider".into())]]
++    );
++    let mut setter = conn.prepare("PRAGMA main.journal_mode=WAL").unwrap();
++    assert_eq!(
++        model.journal_calls.lock().unwrap().as_ref().unwrap().len(),
++        1
++    );
++    assert!(matches!(
++        setter.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(setter.row().unwrap().get::<String>(0).unwrap(), "provider");
++    assert!(matches!(
++        setter.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    drop(setter);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA journal_mode=backend_mode"),
++        vec![vec![rusqlite::types::Value::Text("provider".into())]]
++    );
++    assert!(!conn.get_auto_commit());
++    assert_eq!(conn.get_tx_state(), state);
++    assert_eq!(model.store.lock().unwrap().version, version);
++    assert_eq!(
++        model.journal_calls.lock().unwrap().as_ref().unwrap(),
++        &[None, Some("WAL".into()), Some("backend_mode".into())]
++    );
++    for sql in [
++        "PRAGMA temp.journal_mode",
++        "PRAGMA locking_mode",
++        "PRAGMA synchronous=OFF",
++        "PRAGMA wal_autocheckpoint=1",
++    ] {
++        assert!(
++            matches!(conn.execute(sql), Err(LimboError::InvalidArgument(_))),
++            "{sql}"
++        );
++    }
++    assert_eq!(
++        model.journal_calls.lock().unwrap().as_ref().unwrap().len(),
++        3
++    );
++    conn.execute("ROLLBACK").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}
++
+ #[test]
+ fn logical_explicit_reservation_modes_preserve_nesting_order_and_live_writer() {
+     let model = Model::new();

@@ -23,9 +23,16 @@ fn error(conn: &Connection, sql: &str, code: i32) {
 // statements and connections require this Rust lifecycle test.
 #[test]
 fn sql_fresh_immediate_retries_the_same_prepared_statement_after_busy() {
+    fresh_reserved_mode_retries_the_same_prepared_statement_after_busy("BEGIN IMMEDIATE");
+}
+#[test]
+fn sql_fresh_exclusive_retries_the_same_prepared_statement_after_busy() {
+    fresh_reserved_mode_retries_the_same_prepared_statement_after_busy("BEGIN EXCLUSIVE");
+}
+fn fresh_reserved_mode_retries_the_same_prepared_statement_after_busy(mode: &str) {
     let (_db, a, b) = setup();
-    a.execute("BEGIN IMMEDIATE").unwrap();
-    let mut begin = b.prepare("BEGIN IMMEDIATE").unwrap();
+    a.execute(mode).unwrap();
+    let mut begin = b.prepare(mode).unwrap();
     // More retries than the backend's lane capacity expose leaked candidates.
     for _ in 0..12 {
         assert!(matches!(begin.step().unwrap(), StepResult::Busy));
@@ -40,7 +47,7 @@ fn sql_fresh_immediate_retries_the_same_prepared_statement_after_busy() {
         vec![vec![json!(11)]]
     );
     b.execute("COMMIT").unwrap();
-    a.execute("BEGIN IMMEDIATE; ROLLBACK").unwrap();
+    a.execute(format!("{mode}; ROLLBACK")).unwrap();
 }
 
 #[test]
@@ -62,21 +69,35 @@ fn sql_immediate_refusal_keeps_existing_autocommit_reader_and_stale_code() {
 
 #[test]
 fn sql_nested_immediate_reserves_before_nesting_error_and_reports_busy_first() {
+    nested_reserved_mode_reserves_before_nesting_error_and_reports_busy_first("BEGIN IMMEDIATE");
+}
+#[test]
+fn sql_nested_exclusive_reserves_before_nesting_error_and_reports_busy_first() {
+    nested_reserved_mode_reserves_before_nesting_error_and_reports_busy_first("BEGIN EXCLUSIVE");
+}
+fn nested_reserved_mode_reserves_before_nesting_error_and_reports_busy_first(mode: &str) {
     let (_db, a, b) = setup();
     b.execute("BEGIN; SELECT * FROM t").unwrap();
-    a.execute("BEGIN IMMEDIATE").unwrap();
-    error(&b, "BEGIN IMMEDIATE", 5);
+    a.execute(mode).unwrap();
+    error(&b, mode, 5);
     assert!(!b.get_auto_commit());
     a.execute("ROLLBACK").unwrap();
-    error(&b, "BEGIN IMMEDIATE", 1);
+    error(&b, mode, 1);
     assert!(!b.get_auto_commit());
-    error(&a, "BEGIN IMMEDIATE", 5);
+    error(&a, mode, 5);
     b.execute("ROLLBACK").unwrap();
-    a.execute("BEGIN IMMEDIATE; COMMIT").unwrap();
+    a.execute(format!("{mode}; COMMIT")).unwrap();
 }
 
 #[test]
 fn sql_immediate_promotes_an_unfinished_returning_writer_without_replaying_rows() {
+    reserved_mode_promotes_an_unfinished_returning_writer_without_replaying_rows("BEGIN IMMEDIATE");
+}
+#[test]
+fn sql_exclusive_promotes_an_unfinished_returning_writer_without_replaying_rows() {
+    reserved_mode_promotes_an_unfinished_returning_writer_without_replaying_rows("BEGIN EXCLUSIVE");
+}
+fn reserved_mode_promotes_an_unfinished_returning_writer_without_replaying_rows(mode: &str) {
     let (_db, a, b) = setup();
     for commit in [false, true] {
         let mut writer = b
@@ -84,9 +105,9 @@ fn sql_immediate_promotes_an_unfinished_returning_writer_without_replaying_rows(
             .unwrap();
         assert!(matches!(writer.step().unwrap(), StepResult::Row));
         assert!(b.get_auto_commit());
-        b.execute("BEGIN IMMEDIATE").unwrap();
+        b.execute(mode).unwrap();
         assert!(!b.get_auto_commit());
-        error(&a, "BEGIN IMMEDIATE", 5);
+        error(&a, mode, 5);
         assert_eq!(
             query(&a, "SELECT count(*) FROM t WHERE id=3"),
             vec![vec![json!(0)]]
@@ -127,17 +148,24 @@ fn sql_immediate_reservation_survives_savepoint_undo_and_refuses_zero_row_writes
 
 #[test]
 fn sql_immediate_can_start_a_successor_while_a_completed_reader_remains_open() {
+    reserved_mode_can_start_a_successor_while_a_completed_reader_remains_open("BEGIN IMMEDIATE");
+}
+#[test]
+fn sql_exclusive_can_start_a_successor_while_a_completed_reader_remains_open() {
+    reserved_mode_can_start_a_successor_while_a_completed_reader_remains_open("BEGIN EXCLUSIVE");
+}
+fn reserved_mode_can_start_a_successor_while_a_completed_reader_remains_open(mode: &str) {
     let (_db, a, b) = setup();
     b.execute("BEGIN").unwrap();
     let mut reader = b.prepare("SELECT v FROM t ORDER BY id").unwrap();
     assert!(matches!(reader.step().unwrap(), StepResult::Row));
-    b.execute("COMMIT; BEGIN IMMEDIATE").unwrap();
-    error(&a, "BEGIN IMMEDIATE", 5);
+    b.execute(format!("COMMIT; {mode}")).unwrap();
+    error(&a, mode, 5);
     b.execute("UPDATE t SET v=21 WHERE id=2; COMMIT").unwrap();
     assert!(matches!(reader.step().unwrap(), StepResult::Row));
     assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 21);
     drop(reader);
-    a.execute("BEGIN IMMEDIATE; ROLLBACK").unwrap();
+    a.execute(format!("{mode}; ROLLBACK")).unwrap();
 }
 
 #[test]
@@ -172,13 +200,13 @@ fn sql_dropping_an_empty_immediate_connection_releases_its_reservation() {
 }
 
 #[test]
-fn sql_unsupported_exclusive_preserves_an_existing_immediate_transaction() {
+fn sql_nested_exclusive_preserves_an_existing_immediate_transaction() {
     let (_db, a, b) = setup();
     a.execute("BEGIN IMMEDIATE; UPDATE t SET v=11 WHERE id=1")
         .unwrap();
     assert!(matches!(
         a.execute("BEGIN EXCLUSIVE"),
-        Err(LimboError::InvalidArgument(_))
+        Err(LimboError::TransactionAlreadyActive)
     ));
     assert!(!a.get_auto_commit());
     error(&b, "BEGIN IMMEDIATE", 5);
@@ -193,8 +221,17 @@ fn sql_unsupported_exclusive_preserves_an_existing_immediate_transaction() {
 #[cfg(feature = "test-hooks")]
 #[test]
 fn sql_unknown_immediate_commit_resolves_once_and_keeps_the_connection_fenced() {
+    unknown_reserved_mode_commit_resolves_once_and_keeps_the_connection_fenced("BEGIN IMMEDIATE");
+}
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_unknown_exclusive_commit_resolves_once_and_keeps_the_connection_fenced() {
+    unknown_reserved_mode_commit_resolves_once_and_keeps_the_connection_fenced("BEGIN EXCLUSIVE");
+}
+#[cfg(feature = "test-hooks")]
+fn unknown_reserved_mode_commit_resolves_once_and_keeps_the_connection_fenced(mode: &str) {
     let (db, a, b) = setup();
-    a.execute("BEGIN IMMEDIATE; UPDATE t SET v=11 WHERE id=1")
+    a.execute(format!("{mode}; UPDATE t SET v=11 WHERE id=1"))
         .unwrap();
     mako_kv::runtime::drop_next_commit_reply();
     assert!(a.execute("COMMIT").is_err());
@@ -206,10 +243,11 @@ fn sql_unknown_immediate_commit_resolves_once_and_keeps_the_connection_fenced() 
         query(&b, "SELECT v FROM t WHERE id=1"),
         vec![vec![json!(11)]]
     );
-    b.execute("BEGIN IMMEDIATE; UPDATE t SET v=12 WHERE id=1; COMMIT")
+    b.execute(format!("{mode}; UPDATE t SET v=12 WHERE id=1; COMMIT"))
         .unwrap();
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
-    assert!(a.execute("BEGIN IMMEDIATE").is_err());
+    assert!(a.execute(mode).is_err());
+    assert!(a.execute("PRAGMA journal_mode").is_err());
     assert_eq!(a.last_storage_error().unwrap().transaction_id(), Some(id));
     assert_eq!(
         query(&b, "SELECT v FROM t WHERE id=1"),

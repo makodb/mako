@@ -49,7 +49,7 @@ Foreign publications return BUSY_SNAPSHOT and leave the old reader usable.
 Pending writers return ordinary BUSY. A lost successor commit reply fences the
 connection and preserves the successor transaction's identity for resolution.
 
-`BEGIN IMMEDIATE` reserves writer ownership for the database namespace. Readers
+`BEGIN IMMEDIATE` and `BEGIN EXCLUSIVE` reserve writer ownership for the database namespace. Readers
 continue, while another connection's write admission returns BUSY. An existing
 writer promotes in its original transaction without replaying private effects.
 Savepoint rollback keeps the reservation; transaction completion releases it.
@@ -57,15 +57,23 @@ A fresh failed BEGIN can retry after the competing writer finishes. An existing
 stale reader reports BUSY_SNAPSHOT, extended code 517, and keeps its old view.
 The reservation callback completes synchronously, like the current KV client.
 
+`PRAGMA journal_mode` reports `wal`, the adapter's fixed SQL concurrency policy.
+Requesting WAL again and querying the policy preserve the current transaction.
+An unknown mode returns the current mode, as in SQLite. Other recognized modes
+are rejected until their behavior is implemented. Mako's configured transaction
+log owns durability; no SQLite WAL or Turso pager stores authoritative user data.
+Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
+controls are rejected because they do not configure Mako's log or reservations.
+
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- EXCLUSIVE reader exclusion and remaining rollback/cancellation cases.
+- Rollback-journal modes with reader exclusion and remaining rollback/cancellation cases.
 - Masstree retained snapshots and distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.
 
-The logical frontend rejects mapped-out storage operations such as EXCLUSIVE,
-ATTACH, explicit TEMP tables, VACUUM and native page pragmas. The
+The logical frontend rejects mapped-out storage operations such as ATTACH,
+explicit TEMP tables, VACUUM and native page pragmas. The
 full target and remaining exit checks are in
 [the implementation plan](../docs/plans/turso-sql.md).

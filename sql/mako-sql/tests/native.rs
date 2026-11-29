@@ -4,6 +4,8 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/journal_policy.rs"]
+mod journal_policy;
 // Share the established process ownership and failed-directory preservation.
 #[path = "support/successor.rs"]
 mod successor;

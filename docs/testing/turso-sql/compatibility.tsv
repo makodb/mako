@@ -2,7 +2,7 @@ area	feature	upstream_status	upstream_notes	mako_status	evidence
 Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	ANALYZE	✅ Yes		unqualified	
 Statements	ATTACH DATABASE	✅ Yes		unqualified	
-Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md
+Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md; wal-policy.md
 Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md; successor-writers.md
 Statements	CHECK	✅ Yes		partial	sql-differential.md
 Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
@@ -80,7 +80,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_list	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_xinfo	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA integrity_check	✅ Yes		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		partial	wal-policy.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_size_limit	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_alter_table	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_file_format	✅ Yes		unqualified	
@@ -697,7 +697,7 @@ SQLite VDBE opcodes	Vacuum	🚧 Partial		unqualified
 SQLite VDBE opcodes	Variable	✅ Yes		unqualified	
 SQLite VDBE opcodes	Yield	✅ Yes		unqualified	
 SQLite VDBE opcodes	ZeroOrNull	✅ Yes		unqualified	
-[SQLite journaling modes](https://www.sqlite.org/pragma.html#pragma_journal_mode)	wal	✅ Yes		unqualified	
+[SQLite journaling modes](https://www.sqlite.org/pragma.html#pragma_journal_mode)	wal	✅ Yes		partial	wal-policy.md
 [SQLite journaling modes](https://www.sqlite.org/pragma.html#pragma_journal_mode)	wal2	❌ No	experimental feature in sqlite	unqualified	
 UUID	uuid4()	✅ Yes	UUID version 4	unqualified	
 UUID	uuid4_str()	✅ Yes	UUID v4 string alias `gen_random_uuid()` for PG compatibility	unqualified	

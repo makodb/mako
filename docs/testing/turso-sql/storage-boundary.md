@@ -79,8 +79,9 @@ before native storage. The following disposition is explicit in the fork:
 | Schema reload | Catalog and cookie read in one backend transaction |
 | Sorters, ephemeral tables and RETURNING buffers | Local temporary pager with independent layout |
 | SQL TEMP tables and ATTACH | Explicit unsupported error before native storage selection |
-| IMMEDIATE/EXCLUSIVE reservation modes | Explicit provider callback; Mako IMMEDIATE uses scoped KV reservations, while EXCLUSIVE still returns an unsupported error pending its reader/journal policy |
-| WAL/frame APIs, external restore, checkpoint, journal mode and cache flush | Explicit unsupported error at public/SQL entry points |
+| IMMEDIATE/EXCLUSIVE reservation modes | Explicit provider callback; both use scoped KV reservations under Mako's fixed WAL-compatible logical policy. Rollback-journal modes remain unsupported |
+| Journal mode | Provider callback reports the effective SQL policy without using the execution pager |
+| WAL/frame APIs, external restore, checkpoint, locking_mode, synchronous, wal_autocheckpoint and cache flush | Explicit unsupported error at public/SQL entry points |
 | Page count/limits, physical integrity checks and VACUUM | Explicit unsupported error pending logical implementations |
 | Incremental blob handles and sqlite_dbpage | Explicit unsupported error |
 | Specialized index methods and virtual table writes | Explicit unsupported error pending backend-aware integration |

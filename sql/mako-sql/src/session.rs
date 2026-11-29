@@ -401,11 +401,35 @@ impl logical::Session for Session {
     }
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
         match mode {
-            ReservationMode::Immediate => self.begin_storage_mode(Some(WriteMode::Reserved)),
-            ReservationMode::Exclusive => Err(LimboError::InvalidArgument(
-                "EXCLUSIVE reader exclusion is not implemented for Mako storage".into(),
-            )),
+            // Mako's fixed WAL-compatible SQL policy permits concurrent readers
+            // in both modes. Mako logs, not a SQLite WAL, own durability.
+            ReservationMode::Immediate | ReservationMode::Exclusive => {
+                self.begin_storage_mode(Some(WriteMode::Reserved))
+            }
         }
+    }
+    fn journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
+        self.state.lock().expect("SQL session").healthy()?;
+        if requested.is_some_and(|requested| {
+            [
+                "delete",
+                "truncate",
+                "persist",
+                "memory",
+                "off",
+                "mvcc",
+                "experimental_mvcc",
+            ]
+            .iter()
+            .any(|mode| requested.eq_ignore_ascii_case(mode))
+        }) {
+            return Err(LimboError::InvalidArgument(
+                "Mako SQL currently supports only WAL-compatible journal policy".into(),
+            ));
+        }
+        // SQLite ignores an unrecognized mode and returns the current one.
+        // WAL requests are idempotent and do not open or finish a transaction.
+        Ok("wal")
     }
     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn logical::CursorTrait>> {
         let expected = match kind {
