@@ -19,6 +19,9 @@ use std::{
 #[path="../../mako-runtime/tests/support/manager_process.rs"]
 mod manager_process;
 
+#[path = "support/shared_runtime.rs"]
+mod shared_runtime;
+
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {

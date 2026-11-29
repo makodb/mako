@@ -6,5 +6,14 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+rocksdb-engine = ["dep:mako-runtime", "dep:mako-storage-api", "mako-runtime/rocksdb-engine", "mako-runtime/logging"]
+masstree-engine = ["rocksdb-engine", "mako-runtime/masstree-engine"]
+# Failure injection is inert without the runtime feature and never enabled by default.
+test-hooks = []
+
 [dependencies]
 sto-core = { path = "../sto-core", features = ["protocol"] }
+mako-runtime = { path = "../mako-runtime", optional = true }
+mako-storage-api = { path = "../mako-storage-api", optional = true }

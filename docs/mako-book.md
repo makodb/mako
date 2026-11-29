@@ -247,19 +247,19 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 34 accounting units across 1,066 owned source files:
-**300,604 nonblank lines**
-and 321,954 physical lines including blanks. Excluded
+Counted 34 accounting units across 1,068 owned source files:
+**300,800 nonblank lines**
+and 322,167 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 100 | 100 | 0 | 0 | 0 | 0 | 1 / 1 | 14 |
-| `mako-rocksdb` | 2,781 | 1,439 | 1,313 | 0 | 29 | 0 | 4 / 0 | 93 |
+| `mako-kv` | 648 | 648 | 0 | 0 | 0 | 0 | 3 / 1 | 22 |
+| `mako-rocksdb` | 2,428 | 1,016 | 1,383 | 0 | 29 | 0 | 3 / 0 | 94 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 24,862 | 15,044 | 9,377 | 0 | 441 | 0 | 9 / 2 | 297 |
+| `mako-runtime` | 24,862 | 15,044 | 9,377 | 0 | 441 | 0 | 9 / 3 | 297 |
 | `mako-sharding` | 32,330 | 17,149 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,085 |
 | `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
@@ -275,7 +275,7 @@ and 321,954 physical lines including blanks. Excluded
 | `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,775 | 0 | 1,355 | 0 | 20,420 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,776 | 0 | 1,355 | 0 | 20,421 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -288,7 +288,7 @@ and 321,954 physical lines including blanks. Excluded
 | `sto-rocksdb` | 4,650 | 3,426 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **300,604** | **152,180** | **73,930** | **46,778** | **27,600** | **116** | | |
+| **Total** | **300,800** | **152,305** | **74,000** | **46,778** | **27,601** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -298,8 +298,8 @@ The JSON also lists external, build and development dependencies, with optional 
 | Consumer | Owned dependencies |
 | --- | --- |
 | `mako-history` | None |
-| `mako-kv` | `sto-core` |
-| `mako-rocksdb` | `mako-kv`, `mako-runtime`, `mako-storage-api`, `sto-core` |
+| `mako-kv` | `mako-runtime`, `mako-storage-api`, `sto-core` |
+| `mako-rocksdb` | `mako-kv`, `mako-runtime`, `sto-core` |
 | `mako-rocksdb-store` | None |
 | `mako-runtime` | `mako-sharding`, `mako-storage-api`, `mako-storage-masstree`, `mako-storage-rocksdb`, `raft-host`, `shard-host-core`, `srpc`, `sto-core`, `sto-rocksdb` |
 | `mako-sharding` | None |

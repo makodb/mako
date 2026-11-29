@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod error;
+#[cfg(feature = "rocksdb-engine")]
+pub mod runtime;
 
 pub use error::{Error, ErrorKind, Result};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};

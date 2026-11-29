@@ -616,6 +616,8 @@ version = "0.1.0"
 name = "mako-kv"
 version = "0.1.0"
 dependencies = [
+ "mako-runtime",
+ "mako-storage-api",
  "sto-core",
 ]
 
@@ -627,7 +629,6 @@ dependencies = [
  "mako-kv",
  "mako-runtime",
  "mako-sharding",
- "mako-storage-api",
  "rocksdb",
  "serde_json",
  "sto-core",

@@ -11,7 +11,7 @@ one supported transaction interface and the existing Mako runtime. New logic
 is Rust. The target is full SQLite SQL and application API compatibility;
 intermediate demonstrations do not establish that compatibility.
 
-Status: implementation active; phase 0 passed, phase 1 is in progress.
+Status: implementation active; phases 0 and 1 passed, phase 2 is in progress.
 Branch: `feature/turso-sql`.
 Mako baseline: `f5726dcfb5720d55e41345dfd86d84a00fbc9709`.
 Turso source baseline: `a574b02af3fd637a620b62525c6b62250c887654`.
@@ -288,14 +288,12 @@ core guarantee also needs real-adapter qualification, not only a model result.
 
 Phase 2 checkpoints:
 
-- 2a in progress: move generic transaction identity, outcomes, errors, sessions and affine
-  coordinator ownership into `mako-kv`. Keep column-family and Rocks write-option
-  adaptation in `mako-rocksdb`; retain its existing adapter entry point. Run its
-  model/native tests and the bounded upper gate after extraction. First move
-  types and sessions with the existing adapter entry point intact, then move
-  runtime ownership and qualify concrete integration before closing 2a. The
-  [type/session checkpoint](../testing/turso-sql/mako-kv-types.md) passed; runtime
-  ownership is next.
+- 2a passed: generic transaction identity, outcomes, errors, sessions and affine
+  coordinator ownership now live in `mako-kv`. Column-family and Rocks
+  write-option adaptation remain in `mako-rocksdb`, with its existing adapter
+  entry point preserved. The [type/session checkpoint](../testing/turso-sql/mako-kv-types.md)
+  and [runtime checkpoint](../testing/turso-sql/mako-kv-runtime.md) passed model,
+  concrete Rocks/Masstree, production dependency/symbol and bounded upper gates.
 - 2b: characterize current reads with history tests before changing semantics.
   Choose and prove an opaque read model across participants and scan pages.
   Do not expose SQL rows on commit-time certification alone.
@@ -421,7 +419,7 @@ architecture target rather than making them silently.
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
-| 2 Shared transaction contract | In progress | 2a types/sessions passed; runtime ownership and read histories follow |
+| 2 Shared transaction contract | In progress | 2a shared runtime passed; 2b read histories and consistency follow |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
@@ -460,9 +458,10 @@ reproducers, failure schedules, compatibility results, and benchmark settings.
 Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
-The next development checkpoint is phase 2a: extract shared transaction types,
-sessions and affine runtime ownership into `mako-kv`, preserving existing Rocks
-API behavior and re-exports. The model now executes ordinary SQL and rollback
+The next development checkpoint is phase 2b: characterize the current read
+histories, then qualify reads before SQL observes results. Shared transaction
+types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
+API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback
 through logical sessions; unmapped native storage operations are rejected.
 Phase 1 passed its model and native regression gates. SQL must not reach Mako
 clients until phase 2 qualifies reads visible before commit.
