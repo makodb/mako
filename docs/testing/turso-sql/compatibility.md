@@ -43,6 +43,9 @@ row is marked fully qualified. In particular, the transaction rows still need
 strong begin modes and completed-reader write upgrades. Initial
 [concurrent schema and uniqueness histories](schema-races.md) now pass; these
 cover selected interleavings and do not close the DDL/index corpus.
+[Sequential SQLite comparisons](sql-differential.md) now cover conflict policies,
+foreign keys, trigger rollback, AUTOINCREMENT and record-limit rejection. They
+compare typed rows, primary error codes and autocommit state after each statement.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 

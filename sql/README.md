@@ -15,8 +15,8 @@ cargo build --locked --manifest-path sql/Cargo.toml -p mako-sql --features nativ
 bash ci/sql.sh adapter
 ```
 
-`adapter` rebuilds and checks the pinned SQLite oracle, runs native SQL histories
-and the existing KV histories under this workspace's lockfile, then runs strict
+`adapter` rebuilds and checks the pinned SQLite oracle, runs native SQL histories, sequential
+result/error/transaction-state comparisons, and the existing KV histories under this workspace's lockfile, then runs strict
 Clippy. It uses the established fresh-process runner. The root Mako workspace
 can still build without a Turso checkout. Full Turso model/core/conformance
 checks remain separate `ci/sql.sh` commands. The `mako-sql-cli` application

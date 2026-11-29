@@ -1,0 +1,301 @@
+//! Compare sequential SQL effects and transaction state with pinned SQLite.
+use mako_kv::{Backend, Outcome, TransactionId};
+use mako_sql::{Connection, Database, Numeric, Value as SqlValue};
+use serde_json::{json, Value};
+use std::{
+    fs::File,
+    io::Write,
+    path::PathBuf,
+    process::Command,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+#[allow(dead_code)]
+#[path = "../../../crates/mako-kv/tests/support/mod.rs"]
+mod support;
+impl Backend for support::Cluster {
+    fn ready(&self) -> bool {
+        self.backend.ready()
+    }
+    fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin()
+    }
+    fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql(table)
+    }
+    fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
+        self.backend.resolve(id)
+    }
+}
+#[test]
+fn child_node() {
+    support::child_node();
+}
+
+struct Evidence(PathBuf);
+impl Evidence {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "mako-sql-differential-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn oracle(&self, steps: &[&str], length_limit: Option<usize>) -> Vec<Value> {
+        std::fs::write(
+            self.0.join("steps.json"),
+            serde_json::to_vec_pretty(steps).unwrap(),
+        )
+        .unwrap();
+        let input = self.0.join("input");
+        let mut file = File::create(&input).unwrap();
+        for sql in steps {
+            writeln!(file, "{}", sql.len()).unwrap();
+            file.write_all(sql.as_bytes()).unwrap();
+        }
+        drop(file);
+        let mut command = Command::new(
+            std::env::var("MAKO_SQLITE_DIFFERENTIAL")
+                .expect("build and set MAKO_SQLITE_DIFFERENTIAL to the pinned C oracle"),
+        );
+        if let Some(limit) = length_limit {
+            command.arg(limit.to_string());
+        }
+        command
+            .stdin(File::open(input).unwrap())
+            .stdout(File::create(self.0.join("oracle.jsonl")).unwrap())
+            .stderr(File::create(self.0.join("oracle.stderr")).unwrap());
+        std::fs::write(self.0.join("command"), format!("{command:?}\n")).unwrap();
+        let mut child = command.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(
+                    status.success(),
+                    "oracle status {status}; {}",
+                    self.0.display()
+                );
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("oracle deadline; {}", self.0.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = std::fs::read_to_string(self.0.join("oracle.jsonl")).unwrap();
+        let mut records = output
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let identity = records.next().unwrap();
+        let pin = include_str!("../../../dependencies/sqlite-oracle/pin.toml");
+        for field in ["version", "source_id"] {
+            let expected = pin
+                .lines()
+                .find(|line| line.starts_with(&format!("{field} = ")))
+                .unwrap()
+                .split('"')
+                .nth(1)
+                .unwrap();
+            assert_eq!(identity[field], expected);
+        }
+        let results = records.collect::<Vec<_>>();
+        assert_eq!(results.len(), steps.len());
+        results
+    }
+}
+impl Drop for Evidence {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!(
+                "preserving SQL differential evidence at {}",
+                self.0.display()
+            );
+        } else {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+}
+fn compare(steps: &[&str], length_limit: Option<usize>) {
+    let evidence = Evidence::new();
+    let expected = evidence.oracle(steps, length_limit);
+    let db = Database::new(Arc::new(support::Cluster::new_sql()), 1, [7; 16]);
+    db.initialize().unwrap();
+    let conn = db.connect().unwrap();
+    let mut actual = File::create(evidence.0.join("mako.jsonl")).unwrap();
+    for (step, (sql, expected)) in steps.iter().zip(expected).enumerate() {
+        let result = execute(&conn, sql);
+        writeln!(actual, "{result}").unwrap();
+        actual.flush().unwrap();
+        assert_eq!(
+            result,
+            expected,
+            "step {step}: {sql}; last storage error: {:?}",
+            conn.last_storage_error()
+        );
+    }
+}
+fn execute(conn: &Connection, sql: &str) -> Value {
+    let mut rows = Vec::new();
+    let rc = match conn.prepare(sql) {
+        Err(error) => error.sqlite_result_code(),
+        Ok(mut stmt) => {
+            let result = stmt.run_with_row_callback(|row| {
+                rows.push(row.get_values().map(value).collect::<Vec<_>>());
+                Ok(())
+            });
+            result.err().map_or(0, |error| error.sqlite_result_code())
+        }
+    };
+    json!({"rows":rows,"rc":rc,"autocommit":conn.get_auto_commit()})
+}
+fn value(value: &SqlValue) -> Value {
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+    match value {
+        SqlValue::Null => json!(["null", null]),
+        SqlValue::Numeric(Numeric::Integer(n)) => json!(["integer", n.to_string()]),
+        SqlValue::Numeric(Numeric::Float(n)) => {
+            json!(["real", format!("{:016x}", f64::from(*n).to_bits())])
+        }
+        SqlValue::Text(text) => json!(["text", hex(text.as_str().as_bytes())]),
+        SqlValue::Blob(blob) => json!(["blob", hex(blob)]),
+    }
+}
+
+#[test]
+fn conflict_policies_preserve_the_same_rows_and_transaction_state_as_sqlite() {
+    compare(&[
+        "CREATE TABLE t(id INTEGER PRIMARY KEY,value TEXT UNIQUE NOT NULL,n INTEGER CHECK(n>0))",
+        "INSERT INTO t VALUES(1,'a',1),(2,'b',2)",
+        "BEGIN",
+        "INSERT INTO t VALUES(3,'before',3)",
+        "INSERT OR ABORT INTO t VALUES(4,'d',4),(5,'a',5)",
+        "SELECT * FROM t ORDER BY id",
+        "INSERT OR FAIL INTO t VALUES(4,'d',4),(5,'a',5)",
+        "SELECT * FROM t ORDER BY id",
+        "INSERT OR IGNORE INTO t VALUES(6,'a',6),(7,'e',7)",
+        "INSERT OR REPLACE INTO t VALUES(8,'b',8)",
+        "SELECT * FROM t ORDER BY id",
+        "INSERT INTO t VALUES(9,NULL,9)",
+        "INSERT INTO t VALUES(9,'f',0)",
+        "SELECT * FROM t ORDER BY id",
+        "COMMIT",
+        "BEGIN",
+        "INSERT INTO t VALUES(9,'f',9)",
+        "INSERT OR ROLLBACK INTO t VALUES(10,'a',10)",
+        "SELECT * FROM t ORDER BY id",
+        "INSERT INTO t VALUES(1,'duplicate-id',1)",
+        "SELECT * FROM t ORDER BY id",
+    ],None);
+}
+
+#[test]
+fn deferred_foreign_keys_and_cascades_match_sqlite_through_failed_commit_and_savepoints() {
+    compare(&[
+        "PRAGMA foreign_keys=ON",
+        "CREATE TABLE parent(id INTEGER PRIMARY KEY)",
+        "CREATE TABLE child(id INTEGER PRIMARY KEY,pid INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)",
+        "BEGIN",
+        "INSERT INTO child VALUES(1,999)",
+        "COMMIT",
+        "INSERT INTO parent VALUES(999)",
+        "COMMIT",
+        "SELECT * FROM child ORDER BY id",
+        "BEGIN",
+        "SAVEPOINT change_parent",
+        "UPDATE child SET pid=1000",
+        "ROLLBACK TO change_parent",
+        "RELEASE change_parent",
+        "COMMIT",
+        "SELECT * FROM child ORDER BY id",
+        "CREATE TABLE cascade_child(id INTEGER PRIMARY KEY,pid INTEGER REFERENCES parent(id) ON DELETE CASCADE)",
+        "INSERT INTO cascade_child VALUES(1,999)",
+        "DELETE FROM child",
+        "BEGIN",
+        "DELETE FROM parent WHERE id=999",
+        "SELECT count(*) FROM cascade_child",
+        "ROLLBACK",
+        "SELECT count(*) FROM cascade_child",
+        "DELETE FROM parent WHERE id=999",
+        "SELECT count(*) FROM cascade_child",
+    ],None);
+}
+
+#[test]
+fn trigger_abort_fail_and_savepoint_effects_match_sqlite() {
+    compare(&[
+        "CREATE TABLE t(id INTEGER PRIMARY KEY)",
+        "CREATE TABLE audit(id INTEGER)",
+        "CREATE TRIGGER inserted AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.id); SELECT RAISE(ABORT,'stop') WHERE new.id=2; END",
+        "BEGIN",
+        "INSERT INTO t VALUES(0)",
+        "INSERT INTO t VALUES(1),(2)",
+        "SELECT * FROM t ORDER BY id",
+        "SELECT * FROM audit ORDER BY rowid",
+        "SAVEPOINT nested",
+        "INSERT INTO t VALUES(3)",
+        "ROLLBACK TO nested",
+        "RELEASE nested",
+        "COMMIT",
+        "SELECT * FROM audit ORDER BY rowid",
+        "DROP TRIGGER inserted",
+        "CREATE TRIGGER inserted AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.id); SELECT RAISE(FAIL,'stop') WHERE new.id=2; END",
+        "INSERT INTO t VALUES(1),(2),(3)",
+        "SELECT * FROM t ORDER BY id",
+        "SELECT * FROM audit ORDER BY rowid",
+    ],None);
+}
+
+#[test]
+fn autoincrement_returning_and_change_counters_match_sqlite() {
+    compare(
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT,value TEXT)",
+            "INSERT INTO t(value) VALUES('first') RETURNING id,value",
+            "SELECT last_insert_rowid(),changes(),total_changes()",
+            "BEGIN",
+            "INSERT INTO t VALUES(10,'ten')",
+            "SAVEPOINT nested",
+            "INSERT INTO t(value) VALUES('discarded') RETURNING id",
+            "ROLLBACK TO nested",
+            "RELEASE nested",
+            "INSERT INTO t(value) VALUES('eleven') RETURNING id",
+            "COMMIT",
+            "SELECT last_insert_rowid(),changes(),total_changes()",
+            "DELETE FROM t WHERE id=11",
+            "INSERT INTO t(value) VALUES('twelve') RETURNING id",
+            "SELECT * FROM sqlite_sequence",
+            "SELECT * FROM t ORDER BY id",
+            "SELECT last_insert_rowid(),changes(),total_changes()",
+        ],
+        None,
+    );
+}
+
+#[test]
+fn oversized_records_abort_only_the_statement_like_sqlite_at_the_same_length_limit() {
+    let limit = mako_sql_storage::MAX_RECORD_BYTES;
+    let near = format!("INSERT INTO t VALUES(2,zeroblob({}))", limit - 64);
+    let over = format!("INSERT INTO t VALUES(3,X'01'),(4,zeroblob({limit}))");
+    compare(
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY,value BLOB)",
+            "BEGIN",
+            "INSERT INTO t VALUES(1,X'00')",
+            &near,
+            &over,
+            "SELECT id,length(value) FROM t ORDER BY id",
+            "COMMIT",
+            "SELECT id,length(value) FROM t ORDER BY id",
+        ],
+        Some(limit),
+    );
+}

@@ -363,8 +363,11 @@ Phase 2 checkpoints:
   point and range conflicts. All 46 KV histories, three shared Rocks/KV cases
   and 89 upper stages passed. Later write upgrades remain open.
   Distributed retained-view completion, transaction
-  modes, cursor invalidation, full outcome mapping and verification with the
-  real Mako adapter remain open.
+  modes, cursor invalidation and full outcome mapping remain open.
+  [Sequential SQLite comparisons](../testing/turso-sql/sql-differential.md) now
+  cover statement conflict policies, deferred foreign keys, trigger rollback,
+  AUTOINCREMENT and atomic record-limit rejection on native Mako. Next are
+  active cursors across ROLLBACK and ROLLBACK TO, including schema changes.
 
 ### Phase 3 SQL catalog records and indexes
 

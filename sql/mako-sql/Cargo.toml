@@ -26,6 +26,10 @@ sto-core = { path = "../../crates/sto-core", features = ["protocol"] }
 name = "native"
 required-features = ["native"]
 
+[[test]]
+name = "differential"
+required-features = ["native"]
+
 # Run the existing shared-KV histories under the SQL workspace's resolved
 # dependencies as well. This is the same source and oracle, not a copied suite.
 [[test]]

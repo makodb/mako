@@ -56,10 +56,13 @@ case "${1:-core}" in
         ;;
     adapter)
         run oracle python3 scripts/sql/build_sqlite_oracle.py \
-            --output "$sql_build_dir/sqlite-oracle" --check-transaction-state
+            --output "$sql_build_dir/sqlite-oracle" --check-transaction-state --build-differential
         export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
+        export MAKO_SQLITE_DIFFERENTIAL="$sql_build_dir/sqlite-oracle/sql-differential"
         run adapter python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features test-hooks --test native
+        run adapter-differential python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql --features test-hooks --test differential
         run adapter-kv python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features test-hooks --test kv_contract
         run adapter-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
