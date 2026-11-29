@@ -41,10 +41,12 @@ if(MASSTREE_FUZZER)
     target_compile_options(fuzz_masstree PRIVATE -fsanitize=fuzzer)
     target_link_options(fuzz_masstree PRIVATE -fsanitize=fuzzer)
 endif()
-foreach(_header mtree_abi sto_storage)
+# mtree_abi is the supported C interface. The former Rust-exported sto_storage
+# ABI was retired; native transaction rows use the private C++ mtree_rows API.
+foreach(_header mtree_abi)
     add_executable(${_header}_c11_header "${CMAKE_SOURCE_DIR}/tests/${_header}_c11_header.c")
     set_target_properties(${_header}_c11_header PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_include_directories(${_header}_c11_header PRIVATE
-        "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/crates/sto-masstree-api/include")
+        "${CMAKE_SOURCE_DIR}/src")
     add_test(NAME ${_header}_c11_header COMMAND ${_header}_c11_header)
 endforeach()

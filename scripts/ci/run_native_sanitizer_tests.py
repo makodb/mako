@@ -48,10 +48,14 @@ def main():
         command.append("--all-features")
     built = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
     executables = {}
+    binary_environment = {}
     for line in built.stdout.splitlines():
         event = json.loads(line)
         if event.get("reason") == "compiler-message":
             print(event["message"].get("rendered", ""), end="", file=sys.stderr)
+        if (event.get("reason") == "compiler-artifact" and event.get("executable")
+                and "bin" in event["target"]["kind"] and not event.get("profile", {}).get("test")):
+            binary_environment[f'CARGO_BIN_EXE_{event["target"]["name"]}'] = event["executable"]
         if event.get("reason") == "compiler-artifact" and event.get("profile", {}).get("test") and event.get("executable"):
             package = Path(event["manifest_path"]).parent.name
             library = any(kind in {"lib", "rlib", "staticlib", "cdylib", "dylib"}
@@ -76,6 +80,7 @@ def main():
     try:
         for index, (identity, (executable, directory)) in enumerate(sorted(inventory.items())):
             environment = os.environ.copy()
+            environment.update(binary_environment)
             qualified = address and identity in quarantine
             if qualified:
                 environment["ASAN_OPTIONS"] = environment["ASAN_OPTIONS"].replace("detect_leaks=1", "detect_leaks=0")

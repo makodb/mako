@@ -9,6 +9,7 @@ without invoking Cargo again for every case.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -40,10 +41,14 @@ def main():
         command.append("--release")
     built = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
     executables = {}
+    environment = os.environ.copy()
     for line in built.stdout.splitlines():
         event = json.loads(line)
         if event.get("reason") == "compiler-message":
             print(event["message"].get("rendered", ""), end="", file=sys.stderr)
+        if (event.get("reason") == "compiler-artifact" and event.get("executable")
+                and "bin" in event["target"]["kind"] and not event.get("profile", {}).get("test")):
+            environment[f'CARGO_BIN_EXE_{event["target"]["name"]}'] = event["executable"]
         if event.get("reason") == "compiler-artifact" and event.get("profile", {}).get("test"):
             executable = event.get("executable")
             if executable:
@@ -62,7 +67,7 @@ def main():
                 continue
             result = subprocess.run([executable, case, "--exact", "--include-ignored",
                                      "--test-threads=1"], capture_output=True,
-                                    cwd=directory, text=True, timeout=args.timeout)
+                                    cwd=directory, env=environment, text=True, timeout=args.timeout)
             if result.returncode:
                 print(result.stdout, end="")
                 print(result.stderr, end="", file=sys.stderr)

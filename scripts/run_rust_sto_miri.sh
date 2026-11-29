@@ -10,8 +10,8 @@ if [ "${1:-}" = "--print-toolchain" ]; then
     printf '%s\n' "${RUST_STO_MIRI_TOOLCHAIN}"
     exit 0
 fi
-if [ "$#" -ne 0 ]; then
-    echo "usage: $0 [--print-toolchain]" >&2
+if [[ "$#" -gt 1 || ( "$#" -eq 1 && "$1" != "--inventory-only" ) ]]; then
+    echo "usage: $0 [--print-toolchain|--inventory-only]" >&2
     exit 2
 fi
 
@@ -45,7 +45,7 @@ while IFS= read -r QUARANTINE_CASE || [[ -n "${QUARANTINE_CASE}" ]]; do
         # unknown package here would otherwise run its exact quarantine case
         # while silently omitting the rest of its library.
         case "${QUARANTINE_PACKAGE}" in
-            masstree|sto-core|sto-masstree-api|sto-masstree) ;;
+            masstree|sto-core) ;;
             *)
                 echo "quarantine library package has no dedicated Miri lane: ${QUARANTINE_PACKAGE}" >&2
                 exit 2
@@ -182,6 +182,13 @@ for QUARANTINE_CASE in "${QUARANTINE_CASES[@]}"; do
         "${QUARANTINE_SUITE}" "${SUITE_CASES[@]}"
 done
 
+# Check ordinary libraries too: a successful zero-test invocation is not evidence.
+audit_miri_suite_quarantine masstree lib
+audit_miri_suite_quarantine sto-core lib
+if [[ "${1:-}" == "--inventory-only" ]]; then
+    exit 0
+fi
+
 run_miri_library masstree --lib --
 run_miri_library sto-core --lib --
 run_miri -p sto-core --test local_versions
@@ -208,8 +215,7 @@ for QUARANTINE_SUITE_KEY in "${QUARANTINE_SUITE_KEYS[@]}"; do
         fi
     done
     # Library ordinary tests run in their dedicated package lanes above or
-    # below, retaining their existing expensive-test exclusions. Do not run
-    # the full sto-masstree library again here without those exclusions.
+    # below. Native adapter tests run in the sanitizer workflow, not Miri.
     if [[ "${QUARANTINE_SUITE}" != "lib" ]]; then
         run_miri -p "${QUARANTINE_PACKAGE}" "${SUITE_FEATURE_ARGS[@]}" \
             "${SUITE_TARGET_ARGS[@]}" -- "${SUITE_SKIP_ARGS[@]}"
@@ -222,19 +228,6 @@ for QUARANTINE_SUITE_KEY in "${QUARANTINE_SUITE_KEYS[@]}"; do
     done
 done
 
-# With native integration disabled, these unit tests exercise codecs, cache
-# ownership, panic containment, and every hostile raw-range validator without
-# asking Miri to execute the external Masstree library. The skipped statistical
-# hash-distribution loop has no unsafe access and remains in the native gate.
-run_miri_library sto-masstree-api --lib -- \
-    --skip resolved_cache_hash_distributes_big_endian_customer_ids
-
-# The 128-seed history sweep and three high-iteration concurrency stress tests
-# belong in the native/TSan gate and are prohibitively slow under the
-# interpreter. The remaining tests retain the smaller concurrency cases
-# plus registry, publication, record-address, scan, and ownership coverage.
-run_miri_library sto-masstree --all-features --lib -- \
-    --skip history_tests:: \
-    --skip tests::concurrent_inline_and_shared_publications_never_expose_torn_bytes \
-    --skip tests::concurrent_bounded_publications_never_expose_torn_bytes \
-    --skip tests::concurrent_ready_resolution_survives_the_publication_transition_in_place
+# The transaction adapter now owns native C++ rows. Its actual test suites
+# require mtree_native_integration and run through the native sanitizer runner.
+# Do not count its empty native-disabled libraries as Miri ownership coverage.
