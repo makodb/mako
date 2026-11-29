@@ -10,6 +10,11 @@ pub(super) struct NativeReadView {
     pub id: TransactionId,
 }
 impl ReadView for NativeReadView {
+    fn outcome(&self) -> Result<Outcome> {
+        self.inner
+            .outcome()
+            .map_err(|e| convert(e).with_transaction(self.id))
+    }
     fn check(&self) -> Result<()> {
         self.inner
             .check()

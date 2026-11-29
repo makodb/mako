@@ -1,0 +1,261 @@
+//! Known terminal outcomes and the original base plus this attempt's effects.
+use super::*;
+use crate::{Outcome, ReadView};
+use std::sync::Arc;
+
+/// Completion consumes the writer even when it keeps a reader. A known abort
+/// may return a reader alongside an operation error. Unknown completion has no
+/// reader and retains the original transaction identity in its error.
+pub struct RetainedCompletion {
+    pub result: Result<()>,
+    pub outcome: Option<Outcome>,
+    pub reader: Option<RetainedSession>,
+}
+
+/// Read-only continuation with the same cursor identity and committed overlay.
+/// Opening another writer requires a separate proof of view equivalence; this
+/// type deliberately provides no fresh capture or write-upgrade operation.
+pub struct RetainedSession {
+    state: StagedSession,
+    base: Arc<dyn ReadView>,
+}
+impl RetainedSession {
+    pub fn id(&self) -> TransactionId {
+        self.state.id()
+    }
+    pub fn generation(&self) -> u64 {
+        self.state.generation()
+    }
+    pub fn check(&mut self) -> Result<()> {
+        self.state.healthy()?;
+        let result = self
+            .base
+            .check()
+            .map_err(|e| read_error(e).with_transaction(self.id()));
+        if let Err(error) = &result {
+            self.state.failed = Some(error.clone());
+        }
+        result
+    }
+    pub fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.check()?; // own committed values cannot bypass lost authority
+        self.state.get(table, key)
+    }
+    pub fn scan(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.check()?;
+        self.state.scan(table, lower, upper, reverse, limit)
+    }
+    pub fn cursor(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Cursor> {
+        self.check()?;
+        self.state.cursor(table, lower, upper, reverse)
+    }
+    pub fn page(&mut self, cursor: &mut Cursor, limits: PageLimits) -> Result<Page> {
+        self.check()?;
+        self.state.page(cursor, limits)
+    }
+}
+
+struct BaseSession {
+    id: TransactionId,
+    view: Arc<dyn ReadView>,
+}
+impl Session for BaseSession {
+    fn id(&self) -> TransactionId {
+        self.id
+    }
+    fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.view.get(table, key).map_err(read_error)
+    }
+    fn scan(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.view
+            .scan(table, lower, upper, reverse, limit)
+            .map_err(read_error)
+    }
+    fn put(&mut self, _: u64, _: &[u8], _: &[u8]) -> Result<()> {
+        Err(Error::unsupported("completed reader is immutable"))
+    }
+    fn delete(&mut self, _: u64, _: &[u8]) -> Result<()> {
+        Err(Error::unsupported("completed reader is immutable"))
+    }
+    // The physical transaction has already completed; dropping this owner only
+    // releases its reader references, without another coordinator operation.
+    fn commit(self: Box<Self>) -> Result<()> {
+        Ok(())
+    }
+    fn rollback(self: Box<Self>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl StagedSession {
+    pub fn commit_retaining(self) -> RetainedCompletion {
+        self.finish_retaining(true)
+    }
+    pub fn rollback_retaining(self) -> RetainedCompletion {
+        self.finish_retaining(false)
+    }
+
+    fn finish_retaining(mut self, commit: bool) -> RetainedCompletion {
+        if let Some(error) = self.failed.take() {
+            return self.abort_without_view(error);
+        }
+        // No private write has reached the native participants at this point.
+        let base = match self
+            .inner
+            .as_mut()
+            .expect("active staged session")
+            .export_read_view()
+        {
+            Ok(view) => view,
+            Err(error) => return self.abort_without_view(error),
+        };
+        let mut inner = self.inner.take().expect("active staged session");
+        let mut stage_failure = None;
+        if commit {
+            for ((table, key), value) in &self.changes {
+                let result = match value {
+                    Some(value) => inner.put(*table, key, value),
+                    None => inner.delete(*table, key),
+                };
+                if let Err(error) = result {
+                    stage_failure = Some(error);
+                    break;
+                }
+            }
+        }
+        let committing = commit && stage_failure.is_none();
+        let terminal = if committing {
+            inner.commit()
+        } else {
+            inner.rollback()
+        };
+        let outcome = terminal_outcome(committing, &terminal);
+        let mut result = match (terminal, stage_failure) {
+            (Err(cleanup), Some(operation)) => Err(Error::new(
+                cleanup.kind(),
+                format!("staging failed: {operation}; cleanup failed: {cleanup}"),
+            )),
+            (Ok(()), Some(error)) | (Err(error), None) => Err(error),
+            (Ok(()), None) => Ok(()),
+        }
+        .map_err(|e| e.with_transaction(self.id));
+        if outcome.is_none() {
+            return RetainedCompletion {
+                result,
+                outcome,
+                reader: None,
+            };
+        }
+        let retained = base.outcome().and_then(|saved| {
+            if Some(saved) != outcome {
+                return Err(Error::new(
+                    ErrorKind::IOError,
+                    "retained outcome does not match transaction completion",
+                ));
+            }
+            if saved == Outcome::Abort && !self.changes.is_empty() {
+                self.advance()?;
+                self.changes.clear();
+            }
+            Ok(())
+        });
+        if let Err(error) = retained {
+            let kind = if outcome == Some(Outcome::Commit) {
+                ErrorKind::CommittedFailure
+            } else {
+                ErrorKind::IOError
+            };
+            let message = match result {
+                Ok(()) => format!("transaction completed but retained reader failed: {error}"),
+                Err(operation) => {
+                    format!("transaction failed: {operation}; retained reader failed: {error}")
+                }
+            };
+            result = Err(Error::new(kind, message).with_transaction(self.id));
+            return RetainedCompletion {
+                result,
+                outcome,
+                reader: None,
+            };
+        }
+        self.undo.clear();
+        self.marks.clear();
+        self.writing = false;
+        self.bytes = self
+            .changes
+            .iter()
+            .map(|(key, value)| charge(key, value.as_deref()))
+            .sum();
+        self.inner = Some(Box::new(BaseSession {
+            id: self.id,
+            view: base.clone(),
+        }));
+        RetainedCompletion {
+            result,
+            outcome,
+            reader: Some(RetainedSession { state: self, base }),
+        }
+    }
+    fn abort_without_view(mut self, operation: Error) -> RetainedCompletion {
+        let terminal = self.inner.take().expect("active staged session").rollback();
+        let outcome = terminal_outcome(false, &terminal);
+        let error = match terminal {
+            Ok(()) => operation,
+            Err(cleanup) => Error::new(
+                cleanup.kind(),
+                format!("operation failed: {operation}; cleanup failed: {cleanup}"),
+            ),
+        };
+        let result = Err(error.with_transaction(self.id));
+        RetainedCompletion {
+            result,
+            outcome,
+            reader: None,
+        }
+    }
+}
+
+fn read_error(error: Error) -> Error {
+    // This reader exists only after a known terminal. A later read failure
+    // cannot change that completed transaction into an unknown write outcome.
+    if error.kind() == ErrorKind::UnknownCommit {
+        Error::new(ErrorKind::IOError, error.to_string())
+    } else {
+        error
+    }
+}
+
+fn terminal_outcome(commit: bool, result: &Result<()>) -> Option<Outcome> {
+    match result {
+        Ok(()) => Some(if commit {
+            Outcome::Commit
+        } else {
+            Outcome::Abort
+        }),
+        Err(error) => match error.kind() {
+            ErrorKind::UnknownCommit => None,
+            ErrorKind::CommittedFailure => Some(Outcome::Commit),
+            _ => Some(Outcome::Abort),
+        },
+    }
+}

@@ -9,9 +9,9 @@
 
 mod error;
 pub mod queued;
-pub mod staged;
 #[cfg(feature = "rocksdb-engine")]
 pub mod runtime;
+pub mod staged;
 
 pub use error::{Error, ErrorKind, Result};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
@@ -23,9 +23,18 @@ pub use sto_core::protocol::wire::{Bound, Row};
 /// release ownership. Runtime implementations maintain finite leases while idle.
 pub trait ReadView: Send + Sync {
     fn check(&self) -> Result<()>;
+    /// Confirmed outcome of the exporting transaction, while its view is live.
+    fn outcome(&self) -> Result<Outcome>;
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     /// Bounded to 1..=4096 rows and the native collection byte budget.
-    fn scan(&self, table: u64, lower: Bound, upper: Bound, reverse: bool, limit: usize) -> Result<Vec<Row>>;
+    fn scan(
+        &self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>>;
 }
 
 /// Shared coordinator resources. Connecting a client must not bypass the
@@ -78,6 +87,11 @@ pub trait Session: Send {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>>;
+    /// Ok confirms Commit. CommittedFailure also confirms Commit but loses a
+    /// requested reader. UnknownCommit requires resolution; every other error
+    /// confirms Abort. Never classify a possibly applied write as a definite abort.
     fn commit(self: Box<Self>) -> Result<()>;
+    /// Ok confirms Abort. UnknownCommit means cleanup is unresolved. Other
+    /// failures can report a lost reader after known abort, without changing it.
     fn rollback(self: Box<Self>) -> Result<()>;
 }

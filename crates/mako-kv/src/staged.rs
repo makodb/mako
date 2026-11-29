@@ -5,6 +5,8 @@
 //! effects; read dependencies and the original snapshot remain retained.
 use crate::{Backend, Bound, Error, ErrorKind, Result, Row, Session, TransactionId};
 use std::collections::BTreeMap;
+mod retained;
+pub use retained::{RetainedCompletion, RetainedSession};
 
 type Key = (u64, Vec<u8>);
 type Value = Option<Vec<u8>>;

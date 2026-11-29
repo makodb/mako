@@ -62,6 +62,143 @@ fn start(model: &Model) -> QueuedSession {
     assert_eq!(Some(started.wait().unwrap()), owner.transaction_id());
     owner
 }
+
+#[test]
+fn retained_completion_yields_once_and_moves_cursor_into_a_read_only_owner() {
+    use mako_kv::{queued::QueuedReader, staged::PageLimits};
+    let model = Model::default();
+    model.seed(1, b"a", b"base-a");
+    model.seed(1, b"b", b"base-b");
+    let mut owner = start(&model);
+    ready(owner.put(1, b"c".to_vec(), b"own-c".to_vec()).unwrap()).unwrap();
+    let mut cursor = Some(
+        ready(
+            owner
+                .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let (saved, first) = ready(
+        owner
+            .page(
+                &mut cursor,
+                PageLimits {
+                    rows: 1,
+                    bytes: 1024,
+                },
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(first.unwrap().rows[0].key, b"a");
+    let (pause, control) = gate();
+    model.0.lock().unwrap().export_gate = Some(pause);
+    let mut ticket = owner.commit_retaining().unwrap();
+    control.entered();
+    for _ in 0..100 {
+        assert!(ticket.try_poll().is_pending());
+    }
+    assert_eq!(model.0.lock().unwrap().exports, 1);
+    control.release();
+    let completion = ready(ticket).unwrap();
+    completion.result.unwrap();
+    assert_eq!(completion.outcome, Some(Outcome::Commit));
+    let mut reader = QueuedReader::new(completion.reader.unwrap()).unwrap();
+    assert_eq!(Some(reader.transaction_id()), owner.transaction_id());
+    drop(owner);
+    model.seed(1, b"b", b"later");
+    cursor = Some(saved);
+    let (saved, refused) = ready(
+        reader
+            .page(&mut cursor, PageLimits { rows: 2, bytes: 1 })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(refused.err().unwrap().kind(), ErrorKind::Incomplete);
+    cursor = Some(saved);
+    let (_, page) = ready(reader.page(&mut cursor, PageLimits::default()).unwrap()).unwrap();
+    let page = page.unwrap();
+    assert!(page.done);
+    assert_eq!(
+        page.rows
+            .into_iter()
+            .map(|row| row.value)
+            .collect::<Vec<_>>(),
+        [b"base-b".to_vec(), b"own-c".to_vec()]
+    );
+    drop(reader);
+    let state = model.0.lock().unwrap();
+    assert_eq!(
+        (state.commits, state.aborts, state.dropped_views),
+        (1, 0, 1)
+    );
+}
+
+#[test]
+fn abandoned_retained_completion_ticket_keeps_commit_and_releases_reader() {
+    let model = Model::default();
+    let mut owner = start(&model);
+    ready(owner.put(1, b"a".to_vec(), b"committed".to_vec()).unwrap()).unwrap();
+    let (pause, control) = gate();
+    model.0.lock().unwrap().export_gate = Some(pause);
+    let ticket = owner.commit_retaining().unwrap();
+    control.entered();
+    drop(ticket);
+    control.release();
+    drop(owner);
+    assert_eq!(model.rows()[&(1, b"a".to_vec())], b"committed");
+    let state = model.0.lock().unwrap();
+    assert_eq!(
+        (state.commits, state.aborts, state.dropped_views),
+        (1, 0, 1)
+    );
+}
+
+#[test]
+fn retained_queue_refusal_restores_cursor_and_reader_panic_is_not_unknown_commit() {
+    use mako_kv::queued::QueuedReader;
+    let model = Model::default();
+    model.seed(1, b"a", b"base");
+    let completion = model.session().commit_retaining();
+    completion.result.unwrap();
+    let mut reader = QueuedReader::new(completion.reader.unwrap()).unwrap();
+    let mut cursor = Some(
+        ready(
+            reader
+                .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let (pause, control) = gate();
+    model.0.lock().unwrap().read_gate = Some(pause);
+    let running = reader.get(1, b"a".to_vec()).unwrap();
+    control.entered();
+    let queued = reader.get(1, b"a".to_vec()).unwrap();
+    assert_eq!(
+        reader
+            .page(&mut cursor, Default::default())
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::Busy
+    );
+    assert!(cursor.is_some());
+    control.release();
+    ready(running).unwrap();
+    ready(queued).unwrap();
+    model.0.lock().unwrap().panic_read = true;
+    let error = ready(reader.get(1, b"a".to_vec()).unwrap()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::IOError);
+    assert_eq!(error.transaction_id(), Some(reader.transaction_id()));
+    drop(reader);
+    let state = model.0.lock().unwrap();
+    assert_eq!(
+        (state.commits, state.aborts, state.dropped_views),
+        (1, 0, 1)
+    );
+}
 fn ready<T>(mut ticket: Ticket<T>) -> Result<T> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {

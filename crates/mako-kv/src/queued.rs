@@ -4,7 +4,7 @@
 //! polling never resubmits its command. Connecting a SQL client or executing
 //! BEGIN DEFERRED must not by itself construct this transaction.
 use crate::{
-    staged::{Cursor, Limits, Page, PageLimits, Savepoint, StagedSession},
+    staged::{Cursor, Limits, Page, PageLimits, RetainedCompletion, Savepoint, StagedSession},
     Backend, Bound, Error, ErrorKind, Outcome, Result, TransactionId,
 };
 use std::{
@@ -14,6 +14,8 @@ use std::{
     task::{Context, Poll, Waker},
     thread::{self, JoinHandle},
 };
+mod reader;
+pub use reader::QueuedReader;
 
 type Identity = Arc<Mutex<Option<TransactionId>>>;
 type State = Result<StagedSession>;
@@ -33,10 +35,25 @@ pub struct Ticket<T> {
     receive: mpsc::Receiver<Result<T>>,
     wake: Arc<Mutex<Option<Waker>>>,
     finished: bool,
+    disconnect_kind: ErrorKind,
 }
 // Values remain in the channel until returned; Ticket never pins a T in place.
 impl<T> Unpin for Ticket<T> {}
 impl<T> Ticket<T> {
+    fn disconnected(&self) -> Error {
+        let error = disconnected(&self.identity);
+        if self.disconnect_kind == ErrorKind::UnknownCommit {
+            return error;
+        }
+        let mut failure = Error::new(
+            self.disconnect_kind,
+            "completed reader command owner stopped",
+        );
+        if let Some(id) = error.transaction_id() {
+            failure = failure.with_transaction(id);
+        }
+        failure
+    }
     pub fn operation_id(&self) -> u64 {
         self.sequence
     }
@@ -52,7 +69,7 @@ impl<T> Ticket<T> {
         let result = match self.receive.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return Poll::Pending,
-            Err(mpsc::TryRecvError::Disconnected) => Err(disconnected(&self.identity)),
+            Err(mpsc::TryRecvError::Disconnected) => Err(self.disconnected()),
         };
         self.finished = true;
         self.wake.lock().expect("queued completion waker").take();
@@ -67,7 +84,7 @@ impl<T> Ticket<T> {
         self.finished = true;
         self.receive
             .recv()
-            .unwrap_or_else(|_| Err(disconnected(&self.identity)))
+            .unwrap_or_else(|_| Err(self.disconnected()))
     }
 }
 impl<T> Future for Ticket<T> {
@@ -114,6 +131,7 @@ fn ticket<T>(sequence: u64, identity: &Identity) -> (Reply<T>, Ticket<T>) {
             receive,
             wake,
             finished: false,
+            disconnect_kind: ErrorKind::UnknownCommit,
         },
     )
 }
@@ -334,6 +352,26 @@ impl QueuedSession {
     }
     pub fn rollback(&mut self) -> Result<Ticket<()>> {
         self.finish(false)
+    }
+    fn finish_retaining(&mut self, commit: bool) -> Result<Ticket<RetainedCompletion>> {
+        let (reply, ticket) = self.next()?;
+        self.submit(Work::Terminal(Box::new(move |state| {
+            reply.complete(state.map(|state| {
+                if commit {
+                    state.commit_retaining()
+                } else {
+                    state.rollback_retaining()
+                }
+            }));
+        })))?;
+        self.terminal = true;
+        Ok(ticket)
+    }
+    pub fn commit_retaining(&mut self) -> Result<Ticket<RetainedCompletion>> {
+        self.finish_retaining(true)
+    }
+    pub fn rollback_retaining(&mut self) -> Result<Ticket<RetainedCompletion>> {
+        self.finish_retaining(false)
     }
     /// Resolve the original attempt through its backend. A still-running
     /// completion may return Busy; resolution never submits the body again.

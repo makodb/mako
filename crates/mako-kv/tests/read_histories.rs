@@ -11,6 +11,236 @@ fn child_node() {
 }
 
 #[test]
+fn staged_retained_commit_overlays_own_rows_and_continues_the_original_cursor() {
+    use mako_kv::staged::{Limits, PageLimits, StagedSession};
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"base-a").unwrap();
+    seed.put(1, b"b", b"base-b").unwrap();
+    seed.put(2, b"x", b"base-x").unwrap();
+    seed.commit().unwrap();
+    let mut tx = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    tx.put(1, b"a", b"own-a").unwrap();
+    tx.delete(1, b"b").unwrap();
+    tx.put(1, b"c", b"own-c").unwrap();
+    tx.put(2, b"x", b"own-x").unwrap();
+    let mut cursor = tx
+        .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+        .unwrap();
+    assert_eq!(
+        tx.page(
+            &mut cursor,
+            PageLimits {
+                rows: 1,
+                bytes: 1024
+            }
+        )
+        .unwrap()
+        .rows[0]
+            .key,
+        b"a"
+    );
+    let completion = tx.commit_retaining();
+    completion.result.unwrap();
+    assert_eq!(completion.outcome, Some(mako_kv::Outcome::Commit));
+    let mut reader = completion.reader.unwrap();
+    let mut later = cluster.backend.begin().unwrap();
+    later.put(1, b"c", b"later-c").unwrap();
+    later.put(1, b"d", b"later-d").unwrap();
+    later.put(2, b"x", b"later-x").unwrap();
+    later.commit().unwrap();
+    let page = reader.page(&mut cursor, PageLimits::default()).unwrap();
+    assert!(page.done);
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].value, b"own-c");
+    assert_eq!(reader.get(2, b"x").unwrap().unwrap(), b"own-x");
+    assert_eq!(reader.get(1, b"b").unwrap(), None);
+    assert_eq!(reader.get(1, b"d").unwrap(), None);
+}
+
+#[test]
+fn staged_retained_abort_preserves_base_after_rollback_or_stale_flush() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"old").unwrap();
+    seed.commit().unwrap();
+    for commit in [false, true] {
+        let mut tx = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+        let before = tx.get(1, b"a").unwrap();
+        tx.put(1, b"a", b"discard").unwrap();
+        tx.put(2, b"b", b"discard").unwrap();
+        let mut later = cluster.backend.begin().unwrap();
+        later.put(1, b"a", b"other").unwrap();
+        later.commit().unwrap();
+        let completion = if commit {
+            tx.commit_retaining()
+        } else {
+            tx.rollback_retaining()
+        };
+        assert_eq!(completion.outcome, Some(mako_kv::Outcome::Abort));
+        if commit {
+            assert_eq!(completion.result.unwrap_err().kind(), ErrorKind::Busy);
+        } else {
+            completion.result.unwrap();
+        }
+        let mut reader = completion.reader.unwrap();
+        assert_eq!(reader.get(1, b"a").unwrap(), before);
+        assert_eq!(reader.get(2, b"b").unwrap(), None);
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn staged_retained_unknown_commit_has_no_reader_and_resolves_without_replay() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut tx = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    let id = tx.id();
+    tx.put(1, b"a", b"committed").unwrap();
+    tx.put(2, b"b", b"committed").unwrap();
+    mako_kv::runtime::drop_next_commit_reply();
+    let completion = tx.commit_retaining();
+    let error = completion.result.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(completion.outcome, None);
+    assert!(completion.reader.is_none());
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Commit
+    );
+    let mut later = cluster.backend.begin().unwrap();
+    later.put(2, b"b", b"later").unwrap();
+    later.commit().unwrap();
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Commit
+    );
+    let mut check = cluster.backend.begin().unwrap();
+    assert_eq!(check.get(2, b"b").unwrap().unwrap(), b"later");
+    check.commit().unwrap();
+}
+
+#[test]
+fn staged_committed_overlay_refuses_reads_after_an_unread_owner_restarts() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let mut cluster = Cluster::new();
+    let mut tx = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    tx.put(1, b"own", b"committed").unwrap();
+    let completion = tx.commit_retaining();
+    completion.result.unwrap();
+    let mut reader = completion.reader.unwrap();
+    cluster.restart_peer();
+    assert!(reader.get(1, b"own").is_err());
+    let mut later = cluster.backend.begin().unwrap();
+    later.put(2, b"later", b"healthy").unwrap();
+    later.commit().unwrap();
+    assert!(reader.get(1, b"own").is_err());
+}
+
+#[test]
+fn retained_cursor_pages_cross_maximum_length_binary_keys_after_commit() {
+    use mako_kv::staged::{Limits, PageLimits, StagedSession};
+    let cluster = Cluster::new();
+    let a = vec![0; 1024];
+    let mut b = a.clone();
+    b[1023] = 1;
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, &a, b"a").unwrap();
+    seed.put(1, &b, b"b").unwrap();
+    seed.commit().unwrap();
+    let mut tx = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    let mut cursor = tx
+        .cursor(
+            1,
+            Bound::Included(a.clone()),
+            Bound::Included(b.clone()),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        tx.page(
+            &mut cursor,
+            PageLimits {
+                rows: 1,
+                bytes: 2048
+            }
+        )
+        .unwrap()
+        .rows[0]
+            .key,
+        a
+    );
+    let completion = tx.commit_retaining();
+    completion.result.unwrap();
+    let mut reader = completion.reader.unwrap();
+    let page = reader.page(&mut cursor, PageLimits::default()).unwrap();
+    assert!(page.done);
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].key, b);
+}
+
+#[test]
+fn queued_retained_reader_owns_the_cursor_after_the_writer_owner_is_dropped() {
+    use mako_kv::{
+        queued::{QueuedReader, QueuedSession},
+        staged::{Limits, PageLimits},
+    };
+    use std::sync::Arc;
+    let cluster = Cluster::new();
+    let backend = Arc::new(cluster.backend);
+    let (mut writer, started) = QueuedSession::begin(backend.clone(), Limits::default()).unwrap();
+    started.wait().unwrap();
+    writer
+        .put(1, b"a".to_vec(), b"own-a".to_vec())
+        .unwrap()
+        .wait()
+        .unwrap();
+    writer
+        .put(1, b"b".to_vec(), b"own-b".to_vec())
+        .unwrap()
+        .wait()
+        .unwrap();
+    let mut cursor = Some(
+        writer
+            .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+            .unwrap()
+            .wait()
+            .unwrap(),
+    );
+    let (saved, first) = writer
+        .page(
+            &mut cursor,
+            PageLimits {
+                rows: 1,
+                bytes: 1024,
+            },
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(first.unwrap().rows[0].key, b"a");
+    let completion = writer.commit_retaining().unwrap().wait().unwrap();
+    completion.result.unwrap();
+    let mut reader = QueuedReader::new(completion.reader.unwrap()).unwrap();
+    drop(writer);
+    let mut later = backend.begin().unwrap();
+    later.put(1, b"b", b"later").unwrap();
+    later.commit().unwrap();
+    drop(backend);
+    cursor = Some(saved);
+    let (_, next) = reader
+        .page(&mut cursor, PageLimits::default())
+        .unwrap()
+        .wait()
+        .unwrap();
+    let page = next.unwrap();
+    assert!(page.done);
+    assert_eq!(page.rows[0].value, b"own-b");
+}
+
+#[test]
 fn exported_reader_survives_commit_and_lane_reuse_without_including_own_writes() {
     let cluster = Cluster::new();
     let mut seed = cluster.backend.begin().unwrap();

@@ -19,6 +19,8 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/mako-kv/src/staged/retained.rs': ['export_read_view()', 'inner.commit()', 'inner.rollback()', 'base.outcome()', 'self.changes.clear()', 'self.advance()', 'self.base.check()', 'ErrorKind::UnknownCommit => None', 'ErrorKind::CommittedFailure => Some(Outcome::Commit)'],
+    'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(1)', 'ticket.disconnect_kind = ErrorKind::IOError', 'thread.join()', 'held.lock()'],
     'crates/mako-runtime/src/retained_client.rs': ['Phase::Pending', 'Phase::Ready(outcome)', 'Phase::Failed(error.clone())', 'state.resources.take()', 'remotes.all(ReadViewAction::Check', 'remotes.all(ReadViewAction::Renew', 'protection.check()', 'protection.captured_route(', 'protection.segments('],
     'crates/mako-kv/src/runtime/readers.rs': ['Weak<RetainedReadView>', 'ReadView for NativeReadView', 'views[index].maintain(deadline)', 'thread.join()'],
     'crates/mako-runtime/src/read_view.rs': ['Registry::new(', 'registry.reserve(', 'registry.complete(', 'registry.get(', 'registry.renew_with(', 'registry.close(', 'registry.sweep(', 'view.protection.check()', 'view.native.check_lifetime()', 'view.protection.point(', 'view.protection.range('],

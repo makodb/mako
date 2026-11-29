@@ -354,8 +354,10 @@ Phase 2 checkpoints:
   199 protocol scenarios. The [client ownership checkpoint](../testing/turso-sql/read-client.md)
   passed 36 KV histories, 30 Rocks API cases, six optional Masstree regressions
   and all 89 upper stages in 222.163 seconds. It includes eight new durable
-  two-shard histories and a known-commit/read-failure case. Staged/queued retention
-  and later write upgrades remain open.
+  two-shard histories and a known-commit/read-failure case.
+  [Staged/queued retention](../testing/turso-sql/staged-retention.md) passed 28
+  model cases, 12 relevant durable two-shard histories, three shared Rocks/KV
+  cases and all 89 upper stages in 213.217 seconds. Later write upgrades remain open.
   Distributed retained-view completion, transaction
   modes, cursor invalidation, full outcome mapping and verification with the
   real Mako adapter remain open.

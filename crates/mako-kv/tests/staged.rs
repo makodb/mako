@@ -9,6 +9,8 @@ use std::{
 
 #[path = "support/queued.rs"]
 mod queued;
+#[path = "support/retained.rs"]
+mod retained;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 #[derive(Default)]
@@ -30,6 +32,11 @@ struct State {
     capture_gate: Option<queued::Gate>,
     capture_failure: Option<Error>,
     panic_read: bool,
+    fail_export: bool,
+    lose_reader: bool,
+    exports: usize,
+    dropped_views: usize,
+    export_gate: Option<queued::Gate>,
 }
 #[derive(Clone, Default)]
 struct Model(Arc<Mutex<State>>);
@@ -62,6 +69,7 @@ impl Backend for Model {
             },
             writes: false,
             captured: false,
+            exported: None,
         }))
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
@@ -81,8 +89,23 @@ struct Attempt {
     id: TransactionId,
     writes: bool,
     captured: bool,
+    exported: Option<Arc<retained::ModelView>>,
 }
 impl Attempt {
+    fn complete_view(&self, outcome: Outcome, unknown: bool, lost: bool) {
+        if let Some(view) = &self.exported {
+            *view.completed.lock().unwrap() = if unknown {
+                Err(Error::new(
+                    ErrorKind::UnknownCommit,
+                    "completion reply lost",
+                ))
+            } else if lost {
+                Err(Error::new(ErrorKind::IOError, "reader lease lost"))
+            } else {
+                Ok(outcome)
+            };
+        }
+    }
     fn stage(&mut self) -> Result<()> {
         let mut state = self.model.0.lock().unwrap();
         state.staged += 1;
@@ -94,6 +117,33 @@ impl Attempt {
     }
 }
 impl Session for Attempt {
+    fn export_read_view(&mut self) -> Result<Arc<dyn mako_kv::ReadView>> {
+        assert!(
+            self.captured && !self.writes,
+            "export precedes every native write"
+        );
+        if let Some(view) = &self.exported {
+            return Ok(view.clone());
+        }
+        let gate = {
+            let mut state = self.model.0.lock().unwrap();
+            state.exports += 1;
+            if state.fail_export {
+                return Err(Error::unsupported("model export refused"));
+            }
+            state.export_gate.take()
+        };
+        if let Some(gate) = gate {
+            gate.wait();
+        }
+        let view = Arc::new(retained::ModelView {
+            model: self.model.clone(),
+            rows: self.rows.clone(),
+            completed: Mutex::new(Err(Error::new(ErrorKind::Busy, "pending"))),
+        });
+        self.exported = Some(view.clone());
+        Ok(view)
+    }
     fn id(&self) -> TransactionId {
         self.id
     }
@@ -184,8 +234,10 @@ impl Session for Attempt {
         state.commits += 1;
         if self.writes && state.version != self.version {
             state.decisions.insert(self.id, Outcome::Abort);
+            self.complete_view(Outcome::Abort, false, state.lose_reader);
             return Err(Error::new(ErrorKind::Busy, "write conflict"));
         }
+        self.complete_view(Outcome::Commit, state.lose_commit, state.lose_reader);
         if self.writes {
             state.rows = self.rows;
             state.version += 1;
@@ -200,6 +252,7 @@ impl Session for Attempt {
         let mut state = self.model.0.lock().unwrap();
         state.aborts += 1;
         state.decisions.insert(self.id, Outcome::Abort);
+        self.complete_view(Outcome::Abort, state.lose_abort, state.lose_reader);
         if state.lose_abort {
             return Err(Error::new(ErrorKind::UnknownCommit, "lost abort reply"));
         }

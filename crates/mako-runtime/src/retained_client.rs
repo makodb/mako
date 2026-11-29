@@ -145,6 +145,14 @@ impl RetainedReadView {
     pub fn check(&self) -> Result<()> {
         self.read(|remotes, _| remotes.all(ReadViewAction::Check, Instant::now() + self.timeout))
     }
+    pub fn outcome(&self) -> Result<Outcome> {
+        self.check()?;
+        match &self.state.lock().phase {
+            Phase::Ready(outcome) => Ok(*outcome),
+            Phase::Failed(error) => Err(error.clone()),
+            Phase::Pending => unreachable!("a checked view cannot become pending again"),
+        }
+    }
     /// Maintenance never blocks behind a foreground RPC. Busy views are retried
     /// on the next round; each server still enforces its absolute lease deadline.
     pub fn maintain(&self, deadline: Instant) -> Result<()> {
