@@ -127,6 +127,7 @@ impl Group {
         })();
         match result {
             Ok(next) => self.handle(Message::Propose {
+                _bytes: None,
                 term,
                 command: Command::Membership(next),
                 reply,

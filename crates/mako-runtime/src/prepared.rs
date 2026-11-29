@@ -31,6 +31,7 @@ pub(crate) struct NativeEngine {
     prepared_rows: Option<Vec<sto_core::protocol::redo::Row>>,
     receipt: Option<GatewayReceipt>,
     last_progress: Instant,
+    staged_bytes: usize,
 }
 impl NativeEngine {
     pub(crate) fn new(store: &Arc<Store>, network: Arc<Network>) -> Result<Self> {
@@ -49,6 +50,7 @@ impl NativeEngine {
             prepared_rows: None,
             receipt: None,
             last_progress: Instant::now(),
+            staged_bytes: 0,
         })
     }
     fn store(&self) -> Result<Arc<Store>> {
@@ -409,6 +411,7 @@ impl ParticipantEngine for NativeEngine {
             self.prepared_rows = None;
             self.receipt = None;
             self.phase = Phase::Executing;
+            self.staged_bytes = 0;
             store
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
@@ -425,6 +428,16 @@ impl ParticipantEngine for NativeEngine {
         if request.action == Action::Abort {
             self.abort_unprepared()?;
             return Ok(Value::Done);
+        }
+        if let Action::Stage { writes } = &request.action {
+            let limit = if store.journal.durable() { sto_core::limits::MAX_TRANSACTION_BYTES }
+                else { sto_core::protocol::journal::MAX_VOLATILE_PREPARE_BYTES };
+            let bytes = writes.iter().fold(self.staged_bytes, |n, w| n.saturating_add(w.key.len()).saturating_add(w.value.len()));
+            if bytes > limit {
+                self.abort_unprepared()?;
+                return Err(Error::new(ErrorCode::Capacity, "cumulative staged values exceed transaction byte limit"));
+            }
+            self.staged_bytes = bytes;
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let result = execute(
@@ -684,18 +697,26 @@ fn execute(
         } => {
             protection.range(access, lower, upper)?;
             let table = store.table(access.table)?;
-            let result = participant
-                .scan(
-                    &table.tree,
-                    lower.as_ref(),
-                    upper.as_ref(),
-                    *reverse,
-                    *limit,
-                )
-                .map_err(engine)?;
+            let mut lower = lower.clone();
+            let mut upper = upper.clone();
+            let mut rows = Vec::new();
+            let mut read_dependency = 0;
+            let mut bytes = 0usize;
+            while rows.len() < *limit {
+                let page = participant.scan(&table.tree, lower.as_ref(), upper.as_ref(), *reverse, 1)
+                    .map_err(engine)?;
+                read_dependency = read_dependency.max(page.read_dependency);
+                let Some(row) = page.rows.into_iter().next() else { break; };
+                bytes = bytes.saturating_add(row.key.len()).saturating_add(row.value.len()).saturating_add(20);
+                if bytes > MAX_BYTES - 256 {
+                    return Err(Error::new(ErrorCode::Capacity, "scan response exceeds RPC limit"));
+                }
+                if *reverse { upper = Bound::Excluded(row.key.clone()); }
+                else { lower = Bound::Excluded(row.key.clone()); }
+                rows.push(row);
+            }
             let value = Value::Scan {
-                rows: result
-                    .rows
+                rows: rows
                     .into_iter()
                     .map(|r| Row {
                         key: r.key,
@@ -703,7 +724,7 @@ fn execute(
                         time_term: r.time_term,
                     })
                     .collect(),
-                read_dependency: result.read_dependency,
+                read_dependency,
             };
             // Refuse before terminal effects; the complete response adds a small
             // fixed identity/envelope overhead to the encoded value.

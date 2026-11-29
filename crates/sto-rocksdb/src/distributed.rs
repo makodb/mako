@@ -412,6 +412,7 @@ impl Database {
         let mut rows = Vec::new();
         let mut end_of_table = true;
         let mut failure = None;
+        let mut bytes = 0usize;
         snapshot.scan(&start, Some(&end), false, usize::MAX, &mut |key, value| {
             let key = &key[10..];
             if after.is_some_and(|after| key <= after) {
@@ -428,12 +429,19 @@ impl Database {
                     return Ok(false);
                 }
             };
-            rows.push(Row {
+            let row = Row {
                 table,
                 key: key.to_vec(),
                 value: snapshot.get(&data_key(table, key))?,
                 time_term,
-            });
+            };
+            let size = row.key.len().saturating_add(row.value.as_ref().map_or(0, Vec::len));
+            if !rows.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES {
+                end_of_table = false;
+                return Ok(false);
+            }
+            bytes = bytes.saturating_add(size);
+            rows.push(row);
             Ok(true)
         })?;
         if let Some(error) = failure {

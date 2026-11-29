@@ -278,15 +278,8 @@ impl Writer {
         if value.len() > (isize::MAX as usize)-8 || self.bytes.len() > (isize::MAX as usize)-8-value.len() { return Status::Exhausted; }
         let status = self.write_u64(value.len() as u64);
         if !matches!(status,Status::Ok) { return status; }
-        let mut i = 0usize;
-        while i < value.len()
-            invariant i <= value.len(), self.view() == old(self).view()+word64(value.len() as u64)+value@.take(i as int),
-                old(self).view().len()+8+value.len() <= isize::MAX as int,
-            decreases value.len()-i,
-        {
-            self.bytes.push(value[i]); i += 1;
-            proof { assert(self.view() =~= old(self).view()+word64(value.len() as u64)+value@.take(i as int)); }
-        }
+        self.bytes.extend_from_slice(value);
+        proof { assert(self.view() =~= old(self).view()+word64(value.len() as u64)+value@); }
         Status::Ok
     }
     pub fn write_table(&mut self,t: &RouteTable) -> (result: Status)

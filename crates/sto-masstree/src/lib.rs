@@ -1026,9 +1026,17 @@ impl Table {
             .scan(worker, request)
             .map_err(access)?;
         let mut records = Vec::new();
+        let mut bytes = 0usize;
+        let mut end = chunk.end;
         for row in chunk.entries {
             let key = row.key().to_vec();
             let read = selected(row.read(None, None, true).map_err(access)?);
+            let size = key.len().saturating_add(read.value.as_ref().map_or(0, |v| v.as_ref().len()));
+            if !records.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES {
+                end = false;
+                break;
+            }
+            bytes = bytes.saturating_add(size);
             records.push(CheckpointRecord {
                 key,
                 value: read.value,
@@ -1040,7 +1048,7 @@ impl Table {
         }
         Ok(CheckpointPage {
             rows: records,
-            end: chunk.end,
+            end,
         })
     }
 }

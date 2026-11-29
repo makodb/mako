@@ -21,6 +21,9 @@ pub const ADMIN_ABORT: u32 = 102;
 const PLAN_TAG: u32 = 0x31504b4d;
 pub const COPY_ROWS: usize = 512;
 pub const COPY_BYTES: usize = 1 << 20;
+// A soft page target may be exceeded by one native row. Both peers enforce
+// this hard envelope limit, including the coordinate, key and framing.
+pub const COPY_FRAME_BYTES: usize = (16 << 20) + COPY_BYTES + (64 << 10);
 
 pub fn checked(status: Status) -> Result<(), Status> {
     match status { Status::Ok => Ok(()), error => Err(error) }
@@ -137,6 +140,8 @@ pub fn decode_capture(data: &[u8], nodes: u32) -> Result<(MigrationPlan, Option<
     Ok((plan,after,encoded))
 }
 pub fn encode_rows(generation: u64, rows: &[Row], eof: bool) -> Result<Vec<u8>, Status> {
+    let size = rows.iter().try_fold(20usize, |n, r| n.checked_add(24)?.checked_add(r.coordinate.len())?.checked_add(r.key.len())?.checked_add(r.value.len()));
+    if rows.len() > COPY_ROWS || size.is_none_or(|n| n > COPY_FRAME_BYTES) { return Err(Status::Exhausted); }
     let mut w = Writer::new();
     checked(w.write_u64(generation))?;
     checked(w.write_u32(u32::from(eof)))?;
@@ -149,6 +154,7 @@ pub fn encode_rows(generation: u64, rows: &[Row], eof: bool) -> Result<Vec<u8>, 
     Ok(w.into_bytes())
 }
 pub fn decode_rows(data: &[u8], plan: &MigrationPlan, after: Option<&Row>) -> Result<(Vec<Row>, bool), Status> {
+    if data.len() > COPY_FRAME_BYTES { return Err(Status::Exhausted); }
     let mut r = Reader::new(data);
     if r.read_u64()? != plan.generation { return Err(Status::Invalid); }
     let eof = match r.read_u32()? { 0 => false, 1 => true, _ => return Err(Status::Invalid) };

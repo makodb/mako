@@ -20,19 +20,19 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,562 | 27,306 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,044 | 33,225 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
-| SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,063 | 35,088 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,638 | 27,382 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,426 | 4,650 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,435 | 8,552 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,518 | 2,860 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,043 | 33,224 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
+| SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,646 |
-| **Total** | | 151,936 | 299,787 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,653 |
+| **Total** | | 152,159 | 300,266 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.

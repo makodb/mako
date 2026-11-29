@@ -3,7 +3,8 @@ use crate::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const MAX_COMMAND_BYTES: usize = 16 * 1024 * 1024;
+// Materialization can contain rows plus the retained transaction metadata.
+pub const MAX_COMMAND_BYTES: usize = 2 * sto_core::limits::MAX_MESSAGE_BYTES;
 pub const MAX_KEY_BYTES: usize = 1024 * 1024;
 pub const MAX_OPERATIONS: usize = 100_000;
 const MAGIC: &[u8; 8] = b"STORDB01";

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 /// Largest opaque proposal accepted by the host's bounded replication frame.
 /// Checkpoints have no total-size cap and use a separate chunked protocol.
-pub const MAX_COMMAND_BYTES: usize = 8 << 20;
+pub const MAX_COMMAND_BYTES: usize = raft_store::journal::MAX_PAYLOAD;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Position {
@@ -94,7 +94,7 @@ impl Default for Config {
             election_timeout: Duration::from_secs(3),
             heartbeat_interval: Duration::from_millis(40),
             rpc_timeout: Duration::from_secs(1),
-            max_command_bytes: 4 << 20,
+            max_command_bytes: MAX_COMMAND_BYTES,
             snapshot_chunk_bytes: 1 << 20,
             queue_capacity: 1024,
         }
@@ -216,6 +216,7 @@ struct Shared {
     status: Arc<Mutex<Status>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     max_command_bytes: usize,
+    payloads: srpc::request_queue::ByteBudget,
     #[cfg(feature = "test-hooks")]
     isolation: Isolation,
 }
@@ -254,10 +255,13 @@ impl Host {
         if bytes.len() > self.shared.max_command_bytes {
             return Err(AdmissionError::TooLarge);
         }
+        let permit = self.shared.payloads.reserve(bytes.len())
+            .ok_or_else(|| AdmissionError::Unavailable("proposal byte budget full".into()))?;
         let (tx, rx) = mpsc::sync_channel(1);
         self.shared
             .tx
             .try_send(runtime::Message::Propose {
+                _bytes: Some(permit),
                 term: expected_term,
                 command: wire::Command::Data(Arc::from(bytes)),
                 reply: tx,

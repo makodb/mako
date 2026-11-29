@@ -749,7 +749,7 @@ unsafe extern "C" fn peer(
                 operation,
                 payload,
             },
-            Duration::from_secs(3),
+            rpc_timeout(operation),
         )? {
             Reply::Migration { status, payload } => {
                 unsafe {
@@ -764,6 +764,20 @@ unsafe extern "C" fn peer(
             )),
         }
     })
+}
+
+/// Bulk control verbs include durable row I/O, not merely a control round trip.
+/// Keep ordinary coordination/discovery deadlines short. A timeout still gives
+/// no completion certificate; the manager retries the same migration identity.
+pub(crate) fn rpc_timeout(operation: u32) -> Duration {
+    use mako_sharding::wire;
+    if matches!(operation, wire::CAPTURE | wire::LIVE_CAPTURE | wire::PRECOPY | wire::FINAL_COPY)
+        || operation == wire::command_operation(mako_sharding::types::Command::Retire)
+    {
+        Duration::from_secs(30)
+    } else {
+        Duration::from_secs(3)
+    }
 }
 
 pub(crate) fn dispatch(owner: u32, operation: u32, payload: Vec<u8>, respond: Respond) {

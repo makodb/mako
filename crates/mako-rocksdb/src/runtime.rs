@@ -581,6 +581,7 @@ fn serve(
         return (tx.abort(), None);
     }
     while let Ok((command, reply)) = receive.recv() {
+        let scanning = matches!(&command, Command::Scan(..));
         let table = |table| w::TableKey {
             table,
             warehouse: 0,
@@ -624,7 +625,12 @@ fn serve(
             }
             Command::Abort => return (tx.abort(), Some(reply)),
         }
-        .map_err(|error| convert(error).with_transaction(tx.id()));
+        .map_err(|error| {
+            let error = if scanning && error.code == w::ErrorCode::Capacity {
+                Error::new(ErrorKind::Incomplete, error.to_string())
+            } else { convert(error) };
+            error.with_transaction(tx.id())
+        });
         let _ = reply.send(result);
     }
     (tx.abort(), None)

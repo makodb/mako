@@ -5,9 +5,9 @@ pub const VERSION: u32 = 2;
 pub const RPC_ID: i32 = 0x4d4b5201;
 /// Maximum encoded scan request; runtime asserts agreement with sharding.
 pub const SCAN_REQUEST_CAPACITY: usize = 1024;
-pub const MAX_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_KEY: usize = 1024;
-pub const MAX_VALUE: usize = u16::MAX as usize;
+pub use crate::limits::{MAX_KEY, MAX_MESSAGE_BYTES as MAX_BYTES, MAX_VALUE};
+/// Manager/configuration traffic keeps its smaller independent bound.
+pub const MAX_CONTROL_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_ROWS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -95,7 +95,9 @@ pub struct GatewayRequest {
     pub session: u64,
     pub kind: u32,
     pub target: Option<Target>,
+    #[serde(with = "serde_bytes")]
     pub key: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub value: Vec<u8>,
     pub forwarded: bool,
 }
@@ -107,6 +109,7 @@ pub struct GatewayResponse {
     pub status: i32,
     pub outcome: u32,
     pub op_result: bool,
+    #[serde(with = "serde_bytes")]
     pub value: Vec<u8>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -165,6 +168,7 @@ pub struct RouteRequest {
     pub table: Option<u64>,
     pub name: Option<String>,
     pub warehouse: u32,
+    #[serde(with = "serde_bytes")]
     pub key: Vec<u8>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -177,7 +181,9 @@ pub enum Mutation {
 pub struct Write {
     pub access: Access,
     pub mutation: Mutation,
+    #[serde(with = "serde_bytes")]
     pub key: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub value: Vec<u8>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -205,10 +211,12 @@ impl Bound {
 pub enum Action {
     ScanPage {
         access: Access,
+        #[serde(with = "serde_bytes")]
         request: Vec<u8>,
     },
     Get {
         access: Access,
+        #[serde(with = "serde_bytes")]
         key: Vec<u8>,
     },
     Scan {
@@ -299,18 +307,22 @@ pub struct TransactionResponse {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Row {
+    #[serde(with = "serde_bytes")]
     pub key: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub value: Vec<u8>,
     pub time_term: u32,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Page {
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
         read_dependency: u32,
     },
     Done,
     Point {
+        #[serde(with = "serde_bytes")]
         value: Option<Vec<u8>>,
         time_term: u32,
     },
@@ -346,6 +358,7 @@ pub enum Message {
     Migration {
         owner: u32,
         operation: u32,
+        #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
     Transaction(TransactionRequest),
@@ -372,6 +385,7 @@ pub enum Reply {
     Participant(Response),
     Migration {
         status: u32,
+        #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
     Error(Error),
@@ -396,6 +410,12 @@ fn codec() -> impl Options {
 pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     codec()
         .serialize(&(VERSION, value))
+        .map_err(|e| Error::new(ErrorCode::Capacity, e.to_string()))
+}
+/// Check admission without first allocating a serialized copy of the payload.
+pub fn encoded_size<T: Serialize>(value: &T) -> Result<usize> {
+    codec().serialized_size(&(VERSION, value))
+        .map(|n| n as usize)
         .map_err(|e| Error::new(ErrorCode::Capacity, e.to_string()))
 }
 pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T> {

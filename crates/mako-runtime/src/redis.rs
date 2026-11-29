@@ -186,7 +186,7 @@ impl Worker<'_> {
         if (self.config.replication.is_some()
             || self.config.persistence.is_some()
             || !self.config.replica_groups.is_empty())
-            && commands.iter().map(Command::bytes).sum::<usize>() > MAX_BYTES / 2
+            && commands.iter().map(Command::bytes).sum::<usize>() > 2 * 1024 * 1024
         {
             return Err(Error::new(
                 ErrorCode::Capacity,

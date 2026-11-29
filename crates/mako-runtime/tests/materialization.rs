@@ -456,7 +456,7 @@ fn byte_and_row_limits_flush_large_single_effects() {
 }
 
 #[test]
-fn maximum_size_bootstrap_rows_materialize_in_bounded_pages() {
+fn bootstrap_rows_materialize_across_multiple_bounded_pages() {
     let root = tempfile::tempdir().unwrap();
     let log = Log::<Mode>::new(Duration::from_secs(5)).unwrap();
     let store = Store::with_engine(
@@ -483,7 +483,7 @@ fn maximum_size_bootstrap_rows_materialize_in_bounded_pages() {
         key[..4].copy_from_slice(&n.to_be_bytes());
         key
     };
-    let value = vec![7; MAX_VALUE];
+    let value = vec![7; u16::MAX as usize];
     {
         let mut worker = store.database.worker().unwrap();
         let table = store.open(&mut worker, target().access.table, 1).unwrap();

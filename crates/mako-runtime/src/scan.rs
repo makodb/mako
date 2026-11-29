@@ -11,6 +11,9 @@ use mako_sharding::{
 };
 use mako_storage_api as sto;
 
+const _: () = assert!(core::PAGE_CAPACITY >= MAX_VALUE + MAX_KEY + 40);
+const _: () = assert!(core::PAGE_CAPACITY + 256 < MAX_BYTES);
+
 /// Normalize bounds only. Continuation cursors always retain the exact last
 /// binary key and exclude it; appending a byte to a cursor would skip keys.
 pub fn bounds(lower: Bound, upper: Bound) -> (Vec<u8>, Option<Vec<u8>>) {
@@ -88,6 +91,7 @@ impl Driver {
         Ok(bytes)
     }
     pub fn consume(&mut self, bytes: &[u8], output: &mut Vec<Row>, limit: usize) -> Result<bool> {
+        let mut used = output.iter().map(|row| row.key.len() + row.value.len()).sum::<usize>();
         let mut page = self.0.begin_page(bytes).map_err(shard_error)?;
         while let Some((key, value)) = page.next().map_err(shard_error)? {
             let timestamp: [u8; 4] = value
@@ -95,6 +99,10 @@ impl Driver {
                 .ok_or_else(|| Error::new(ErrorCode::Transport, "scan row has no version"))?
                 .try_into()
                 .expect("four-byte span");
+            used = used.saturating_add(key.len()).saturating_add(value.len() - 4);
+            if used > sto_core::limits::MAX_TRANSACTION_BYTES {
+                return Err(Error::new(ErrorCode::Capacity, "scan exceeds 32 MiB; use narrower bounds"));
+            }
             output.push(Row {
                 key: key.to_vec(),
                 value: value[4..].to_vec(),
@@ -148,7 +156,7 @@ pub fn produce(
         .clone()
         .map_or(Bound::Unbounded, Bound::Excluded);
     protection.range(access, &range_lower, &range_upper)?;
-    let lower = if !request.bounds.reverse {
+    let mut lower = if !request.bounds.reverse {
         request
             .bounds
             .cursor
@@ -157,7 +165,7 @@ pub fn produce(
     } else {
         range_lower
     };
-    let upper = if request.bounds.reverse {
+    let mut upper = if request.bounds.reverse {
         request
             .bounds
             .cursor
@@ -167,29 +175,30 @@ pub fn produce(
         range_upper
     };
     let table = store.table(access.table)?;
-    let rows = participant
-        .scan(
-            &table.tree,
-            lower.as_ref(),
-            upper.as_ref(),
-            request.bounds.reverse,
-            core::PAGE_ROWS + 1,
-        )
-        .map_err(engine)?;
+    let reverse = request.bounds.reverse;
     let mut page = Page::new(request).map_err(shard_error)?;
-    for row in rows.rows {
+    let mut dependency = 0;
+    // One lookahead row bounds memory even if every row is 16 MiB. Preserve
+    // the same range dependencies and exclusive binary continuation keys.
+    loop {
+        let rows = participant.scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1)
+            .map_err(engine)?;
+        dependency = dependency.max(rows.read_dependency);
+        let Some(row) = rows.rows.into_iter().next() else { break; };
         let mut value = Vec::with_capacity(row.value.len() + 4);
         value.extend_from_slice(&row.time_term.to_le_bytes());
         value.extend_from_slice(&row.value);
         if !page.add(&row.key, &value).map_err(shard_error)? {
             break;
         }
+        if reverse { upper = Bound::Excluded(row.key); }
+        else { lower = Bound::Excluded(row.key); }
     }
-    let mut bytes = vec![0; core::PAGE_CAPACITY];
+    let mut bytes = vec![0; page.encoded_len()];
     let length = page.finish(&mut bytes).map_err(shard_error)?;
     bytes.truncate(length);
     Ok(Value::Page {
         bytes,
-        read_dependency: rows.read_dependency,
+        read_dependency: dependency,
     })
 }

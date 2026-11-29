@@ -10,6 +10,7 @@ use sto_core::protocol::{
     journal::{self, Member, Outcome, Record, Transaction, TransactionId},
 };
 use mako_storage_api as api;
+const _: () = assert!(mako_sharding::wire::COPY_FRAME_BYTES + 256 < crate::wire::MAX_BYTES);
 use std::{
     io::Read,
     ops::Bound,

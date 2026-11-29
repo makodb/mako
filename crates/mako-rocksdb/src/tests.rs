@@ -319,7 +319,7 @@ fn iterator_limit_rejects_truncation_and_large_values() {
         ErrorKind::Incomplete
     );
     model.state.lock().unwrap().rows.clear();
-    for n in 0..65u32 {
+    for n in 0..3u32 {
         model
             .state
             .lock()

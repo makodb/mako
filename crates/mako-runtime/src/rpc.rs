@@ -7,6 +7,7 @@ use srpc::{
     reactor::PollThread,
     serializable::{BinaryWriteArchive, BufferSource},
     server::{PendingRequestGuard, Request, Server, Service, WeakServerConnection},
+    request_queue::{ByteBudget, BytePermit},
 };
 use std::{
     collections::HashMap,
@@ -21,6 +22,7 @@ struct Pending {
     xid: i64,
     guard: Option<Box<PendingRequestGuard>>,
     connection: WeakServerConnection,
+    _bytes: Option<BytePermit>,
 }
 impl Pending {
     fn send(self, reply: Reply) {
@@ -50,21 +52,29 @@ impl Pending {
         );
     }
 }
-struct RpcService(Arc<Handler>);
+struct RpcService(Arc<Handler>, ByteBudget);
 impl Service for RpcService {
     fn __reg_to__(&mut self, server: &mut Server, index: usize) -> i32 {
         server.reg_fast_rpc(wire::RPC_ID, index)
     }
     fn __dispatch__(&self, _: i32, request: Box<Request>, connection: WeakServerConnection) {
+        let permit = self.1.reserve(request.body.len());
         let decoded = request
             .body
             .get(request.src.pos()..)
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid RPC frame cursor"))
-            .and_then(wire::decode::<Message>);
+            .and_then(|bytes| {
+                if permit.is_none() {
+                    Err(Error::new(ErrorCode::Busy, "RPC payload admission full"))
+                } else {
+                    wire::decode::<Message>(bytes)
+                }
+            });
         let pending = Pending {
             xid: request.xid,
             guard: request.pending_guard,
             connection,
+            _bytes: permit,
         };
         match decoded {
             Ok(message) => (self.0)(message, Box::new(move |reply| pending.send(reply))),
@@ -86,7 +96,7 @@ impl RpcServer {
         let address = CString::new(address)
             .map_err(|_| Error::new(ErrorCode::Invalid, "NUL in listen address"))?;
         let mut server = Server::new(Some(network.poll.clone()));
-        server.reg_service(Box::new(RpcService(Arc::new(handler))));
+        server.reg_service(Box::new(RpcService(Arc::new(handler), ByteBudget::new(128 << 20))));
         // SAFETY: this NUL-terminated address stays alive throughout start.
         let status = unsafe { server.start(address.as_ptr()) };
         if status != 0 {
@@ -125,6 +135,7 @@ pub struct Network {
     poll: Arc<PollThread>,
     clients: Mutex<HashMap<String, Arc<Client>>>,
     client_limit: usize,
+    payloads: ByteBudget,
 }
 impl Default for Network {
     fn default() -> Self {
@@ -132,6 +143,7 @@ impl Default for Network {
             poll: PollThread::create(),
             clients: Mutex::new(HashMap::new()),
             client_limit: usize::MAX,
+            payloads: ByteBudget::new(128 << 20),
         }
     }
 }
@@ -200,6 +212,8 @@ impl Network {
             || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
             || matches!(&message, Message::TransactionOutcome { resolve: true, .. });
         // Oversized local encoding cannot have sent an effect.
+        let _permit = self.payloads.reserve(wire::encoded_size(&message)?)
+            .ok_or_else(|| Error::new(ErrorCode::Busy, "outbound RPC byte budget full"))?;
         let bytes = wire::encode(&message)?;
         let client = self.client(endpoint, deadline)?;
         if Instant::now() >= deadline {

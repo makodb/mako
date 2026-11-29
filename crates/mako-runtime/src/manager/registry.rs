@@ -6,7 +6,7 @@ pub const CHANGE: u32 = 204;
 pub const REPLICATION: u32 = 205;
 /// Reserve space for nested wire versions, cluster identity and membership/RPC
 /// envelopes. Never commit a registry that clients cannot subsequently read.
-pub(crate) const MAX_REGISTRY_BYTES: u64 = crate::wire::MAX_BYTES as u64 - 1024;
+pub(crate) const MAX_REGISTRY_BYTES: u64 = crate::wire::MAX_CONTROL_BYTES as u64 - 1024;
 
 pub(crate) fn valid_endpoint(address: &str) -> bool {
     address.len() <= 512

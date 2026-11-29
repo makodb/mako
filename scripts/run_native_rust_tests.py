@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--package", action="append", required=True)
     parser.add_argument("--features")
     parser.add_argument("--test", action="append", default=[])
+    parser.add_argument("--case", action="append", default=[], help="exact case name; repeat to select cases")
     parser.add_argument("--lib", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--timeout", type=int, default=180)
@@ -50,12 +51,15 @@ def main():
     if built.returncode:
         return built.returncode
     count = 0
+    selected = set()
     for executable, directory in sorted(executables.items()):
         listing = subprocess.check_output([executable, "--list", "--format", "terse"],
                                           cwd=directory, text=True, timeout=args.timeout)
         cases = [line.removesuffix(": test") for line in listing.splitlines()
                  if line.endswith(": test")]
         for case in cases:
+            if args.case and case not in args.case:
+                continue
             result = subprocess.run([executable, case, "--exact", "--include-ignored",
                                      "--test-threads=1"], capture_output=True,
                                     cwd=directory, text=True, timeout=args.timeout)
@@ -69,6 +73,9 @@ def main():
                 raise RuntimeError(f"test did not run: {executable} {case}\n{result.stdout}")
             print(f"PASS {Path(executable).name}::{case}", flush=True)
             count += 1
+            selected.add(case)
+    if set(args.case) - selected:
+        raise RuntimeError(f"requested cases not found: {sorted(set(args.case) - selected)}")
     if not count:
         raise RuntimeError("Cargo produced no runnable native tests")
     print(f"native Rust tests: {count} passed in fresh processes")

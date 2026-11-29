@@ -616,6 +616,7 @@ version = "0.1.0"
 name = "mako-rocksdb"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "mako-runtime",
  "mako-sharding",
  "mako-storage-api",
@@ -1127,6 +1128,7 @@ dependencies = [
  "bincode",
  "parking_lot",
  "serde",
+ "serde_bytes",
  "trybuild",
  "verus_builtin",
  "verus_builtin_macros",

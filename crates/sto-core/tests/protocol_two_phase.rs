@@ -477,7 +477,7 @@ fn volatile_aggregate_intents_do_not_expand_rpc_or_durable_frame_limits() {
         .map(|key| Row {
             table: 1,
             key: key.to_be_bytes().to_vec(),
-            value: Some(vec![7; 32 * 1024]),
+            value: Some(vec![7; 256 * 1024]),
             time_term: transaction.time_term,
         })
         .collect();

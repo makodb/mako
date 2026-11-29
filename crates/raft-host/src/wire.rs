@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub(crate) const RPC: i32 = 0x4d52_4801;
-pub(crate) const FRAME_LIMIT: u64 = 16 << 20;
+// Below SRPC's 64 MiB payload ceiling, including its own framing.
+pub(crate) const FRAME_LIMIT: u64 = (64 << 20) - (64 << 10);
 
 // Membership-aware peers use a new wire version. Older peers must not vote
 // or acknowledge entries whose configuration semantics they do not implement.
@@ -19,8 +20,18 @@ pub(crate) fn version(sync_writes: bool) -> u32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum Command {
     Noop,
-    Data(Arc<[u8]>),
+    Data(#[serde(with = "arc_bytes")] Arc<[u8]>),
     Membership(Membership),
+}
+// Preserve the Vec/slice bincode layout but copy the byte span in bulk.
+mod arc_bytes {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(bytes)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Arc<[u8]>, D::Error> {
+        serde_bytes::ByteBuf::deserialize(deserializer).map(|bytes| Arc::from(bytes.into_vec()))
+    }
 }
 impl Command {
     pub fn data(&self) -> Option<&[u8]> {
@@ -170,6 +181,23 @@ impl raft_store::Codec<Command> for CommandCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn maximum_application_command_fits_frame_and_preserves_slice_encoding() {
+        #[derive(Serialize)]
+        enum Plain { Noop, Data(Vec<u8>) }
+        assert_eq!(encode(&Plain::Noop).unwrap(), encode(&Command::Noop).unwrap());
+        let small = vec![0, 255, 7];
+        assert_eq!(encode(&Plain::Data(small.clone())).unwrap(),
+            encode(&Command::Data(Arc::from(small))).unwrap());
+        let bytes = vec![7; crate::MAX_COMMAND_BYTES];
+        let encoded = encode(&Command::Data(Arc::from(bytes.clone()))).unwrap();
+        assert!(encoded.len() < FRAME_LIMIT as usize);
+        let decoded: Command = decode(&encoded).unwrap();
+        assert_eq!(decoded.data().unwrap(), bytes);
+        assert!(raft_store::journal::decode_command(&raft_store::journal::encode_command(Some(&bytes))).is_ok());
+        let oversized = vec![0; crate::MAX_COMMAND_BYTES + 2];
+        assert!(raft_store::journal::decode_command(&oversized).is_err());
+    }
     #[test]
     fn positions_above_u32_survive_wire_and_core_restore() {
         let position = Position {

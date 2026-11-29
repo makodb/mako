@@ -247,19 +247,19 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,057 owned source files:
-**299,787 nonblank lines**
-and 321,085 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,060 owned source files:
+**300,266 nonblank lines**
+and 321,576 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-rocksdb` | 2,722 | 1,512 | 1,181 | 0 | 29 | 0 | 3 / 0 | 101 |
+| `mako-rocksdb` | 2,860 | 1,518 | 1,313 | 0 | 29 | 0 | 3 / 0 | 101 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 24,786 | 14,968 | 9,377 | 0 | 441 | 0 | 9 / 2 | 297 |
-| `mako-sharding` | 32,331 | 17,150 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,083 |
+| `mako-runtime` | 24,862 | 15,044 | 9,377 | 0 | 441 | 0 | 9 / 2 | 297 |
+| `mako-sharding` | 32,330 | 17,149 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,085 |
 | `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
@@ -271,23 +271,23 @@ and 321,085 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,907 | 0 | 0 | 18,242 | 665 | 0 | 0 / 0 | 0 |
 | `raft-core` | 14,372 | 9,112 | 1,061 | 4,199 | 0 | 0 | 0 / 2 | 441 |
-| `raft-host` | 6,708 | 5,046 | 1,662 | 0 | 0 | 0 | 3 / 1 | 60 |
+| `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 4,636 | 3,419 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,451 | 0 | 1,264 | 0 | 20,187 | 0 | 0 / 0 | 0 |
+| `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
+| `repository-tooling` | 21,458 | 0 | 1,271 | 0 | 20,187 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
-| `srpc` | 37,694 | 19,992 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,205 |
+| `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 34,940 | 22,032 | 11,802 | 201 | 905 | 0 | 0 / 8 | 707 |
-| `sto-masstree` | 5,778 | 2,518 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
+| `sto-core` | 35,088 | 22,063 | 11,919 | 201 | 905 | 0 | 0 / 8 | 712 |
+| `sto-masstree` | 5,786 | 2,526 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 4,641 | 3,417 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
+| `sto-rocksdb` | 4,650 | 3,426 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **299,787** | **151,936** | **73,590** | **46,778** | **27,367** | **116** | | |
+| **Total** | **300,266** | **152,159** | **73,846** | **46,778** | **27,367** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -376,7 +376,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,034 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,037 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,884 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
@@ -384,7 +384,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
 | [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,475 |
 | [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | 1,437 |
-| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,428 |
+| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,436 |
 
 <!-- component-inventory:end -->
 
@@ -397,19 +397,19 @@ The same protocol handles one participant and many participants.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 34,940 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,562 | 27,306 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,417 | 4,641 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,427 | 8,544 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,512 | 2,722 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,044 | 33,225 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,577 | 25,716 |
-| SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,946 | 38,648 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,063 | 35,088 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,638 | 27,382 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,426 | 4,650 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,435 | 8,552 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,518 | 2,860 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,043 | 33,224 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
+| SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,646 |
-| **Total** | | 151,936 | 299,787 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,653 |
+| **Total** | | 152,159 | 300,266 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -1104,9 +1104,11 @@ The native SDK accepts owned keys and values. Routed requests include the table,
 owner and ownership generation. Paged scans verify cursor identity, ordering,
 bounds, explicit EOF and snapshot provenance before returning rows to the caller.
 Transaction resource and wire limits remain enforced independently of the scan
-page size. Individual wire messages and durable journal commands are bounded to
-4 MiB. Volatile prepared intents may aggregate bounded messages up to 128 MiB,
-which supports chunked large Redis values without enlarging the RPC frame limit.
+page size. A durable prepare record is limited to 32 MiB including its keys and
+transaction metadata. Application RPCs and local/Raft journal commands allow
+32 MiB plus 64 KiB for outer envelopes. Volatile prepared intents may aggregate
+bounded messages up to 128 MiB. The durable Redis command-data limit remains
+2 MiB; the native RocksDB API's limits are documented below.
 
 ## Rust RocksDB compatibility
 
@@ -1193,7 +1195,7 @@ records are not re-encoded. Startup takes time proportional to the data size;
 Masstree also loads the working image into memory. The previous writer must be
 stopped throughout adoption. An active native writer, incompatible comparator,
 reserved metadata family, malformed database, key above 1,024 bytes, or value
-above 65,535 bytes causes an explicit error. Custom merge operators,
+above 16 MiB causes an explicit error. Custom merge operators,
 user-defined timestamp comparators and TTL semantics are unsupported.
 
 Adoption persists its identity before moving the directory or writing metadata.
@@ -1281,15 +1283,63 @@ unsupported values of implemented options return an error. For `transaction_opt`
 that error is reported by the first operation or commit. No C/C++ public
 compatibility layer is included.
 
-Iterators eagerly collect at most 4,096 rows and 4 MiB. Exceeding either limit
+Iterators eagerly collect at most 4,096 rows and 32 MiB. Exceeding either limit
 returns an Incomplete item, never a successful truncated range. Use narrower
 bounds for larger scans. A DB iterator certifies its read transaction before
 returning rows. A transaction iterator leaves final certification to commit;
 its buffered rows do not change after later writes in that transaction. Iterators
 can themselves yield errors, so collect or handle their `Result` items.
-Keys are limited to 1,024 bytes and values to 65,535 bytes. Batches are limited
-to 4,096 operations and 4 MiB of key/value bytes; encoded durable transaction
-limits can reject a smaller batch because they also include metadata.
+Keys are limited to 1,024 bytes and values to 16 MiB. Batches are limited
+to 4,096 operations and 32 MiB of key/value bytes. A durable participant's
+encoded prepare record must fit in 32 MiB, including metadata, so a batch can
+fail below the logical byte limit. An explicit transaction also limits cumulative
+staged key/value bytes per participant to 32 MiB; rewriting a key consumes that
+budget again. Over-budget work fails without committing a partial transaction.
+
+### Larger native values
+
+Both direct RocksDB and optional Masstree accept binary values up to 16 MiB.
+A value remains one ordinary RocksDB user row. Transport, log and checkpoint
+handling do not create chunk keys or encode a wrapper inside the user value.
+Opening an existing native RocksDB database applies the same value limit.
+
+| Boundary | Limit |
+| --- | ---: |
+| User key / value | 1,024 bytes / 16 MiB |
+| Encoded durable prepare, per participant | 32 MiB including metadata |
+| Application RPC / local or replicated log payload | 32 MiB + 64 KiB |
+| Raft transport frame | 64 MiB - 64 KiB, below SRPC's frame ceiling |
+| Routed scan page | 64 rows, at most 16 MiB + 2 KiB |
+| Collected Rust API iterator | 4,096 rows / 32 MiB of keys and values |
+| Migration copy page | 1 MiB target, at most 17 MiB + 64 KiB |
+
+Scan and recovery pages stop by bytes as well as row count. A maximum-size row
+fits by itself and advances the exclusive cursor; an oversized row or collection
+is an error, never a successful end-of-range indication. Runtime scans retain
+one lookahead row instead of collecting a row-count-sized batch of large values.
+Checkpoint export also bounds bytes before copying native buffers into Rust.
+
+Application RPC ingress and egress, participant dispatch, Raft proposal admission
+and Raft ingress each have a 128 MiB payload budget in addition to existing queue
+counts. Reservations follow queued work and release on response or rejection.
+These are admission budgets, not a bound on the database working image or retained
+prepared state. A prepared transaction continues to hold its protection until its
+saved decision is resolved. Registry and configuration limits stay at 4 MiB.
+
+Bulk migration operations allow 30 seconds for transfer and durable row I/O;
+ordinary control and discovery requests keep their three-second deadline.
+A timeout cannot certify completion. Retried work retains its migration identity.
+Byte-buffer serialization and the checked sharding codec use bulk copies with
+the same encoded bytes and ordering/cursor contracts.
+
+The isolated `protocol_large_values` suite checks the 64 KiB boundary, 1 MiB and
+16 MiB values, an exactly full encoded prepare, one-byte overflow and preservation
+of the bincode layout. Native API cases separately cover ordinary RocksDB
+adoption, both engines, near-32 MiB atomic writes, process-kill recovery, engine
+switching, three-replica leader loss and migration with forward/reverse scans.
+The maximum-value native fixtures include incompressible binary data. The usual
+upper gate remains independent of concrete engines. See the
+[implementation plan](plans/large-values.md) for qualification evidence.
 
 ### Isolation and uncertain results
 

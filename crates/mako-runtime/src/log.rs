@@ -27,6 +27,7 @@ use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
 mod materialization;
 pub use materialization::Options as MaterializationOptions;
+const _: () = assert!(raft_host::MAX_COMMAND_BYTES >= crate::wire::MAX_BYTES);
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct JournalCommand {
@@ -93,8 +94,8 @@ impl Replay {
                                     application.ensure_tables(&[table.log_id]).map_err(engine)?;
                                     let mut after = None;
                                     loop {
-                                        // 128 maximum-size protocol rows fit below
-                                        // the native 16 MiB materialization bound.
+                                        // The storage component also bounds
+                                        // page bytes when values are large.
                                         let page = worker
                                             .checkpoint_page(&table.tree, after.as_deref(), 128)
                                             .map_err(engine)?;

@@ -3,7 +3,7 @@
 //! Errors may follow a saved record: resolve by reading or repeating that record.
 use crate::protocol::{
     redo::Row,
-    wire::{Error, ErrorCode, Result, MAX_BYTES},
+    wire::{Error, ErrorCode, Result},
 };
 use bincode::Options;
 use crate::protocol::verified::two_phase::{self as core, Decision};
@@ -201,7 +201,7 @@ pub fn transition(
         return Err(invalid("transaction durability or participant mismatch"));
     }
     let limit = if durable {
-        MAX_BYTES
+        crate::limits::MAX_TRANSACTION_BYTES
     } else {
         MAX_VOLATILE_PREPARE_BYTES
     };

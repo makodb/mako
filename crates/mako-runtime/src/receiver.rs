@@ -54,6 +54,7 @@ pub(crate) struct ParticipantService {
     control: Mutex<Option<JoinHandle<()>>>,
     actors: Mutex<BTreeMap<(u32, u32), Actor>>,
     queue_capacity: usize,
+    payloads: srpc::request_queue::ByteBudget,
     listener: Mutex<Option<Listener>>,
 }
 impl ParticipantService {
@@ -84,6 +85,7 @@ impl ParticipantService {
             control: Mutex::new(None),
             actors: Mutex::new(BTreeMap::new()),
             queue_capacity,
+            payloads: srpc::request_queue::ByteBudget::new(128 << 20),
             listener: Mutex::new(None),
         });
         let weak = Arc::downgrade(&service);
@@ -382,11 +384,24 @@ impl ParticipantService {
             )),
         }
     }
-    fn send(&self, work: Dispatch) {
+    fn send(&self, mut work: Dispatch) {
         if self.stopped.load(Ordering::Acquire) {
             (work.respond)(Reply::Error(Error::new(ErrorCode::Closed, "shard stopped")));
             return;
         }
+        // Covers embedded callers too; the response closure carries this
+        // reservation through control and participant queues until completion.
+        let size = work.message.as_ref().map(encoded_size).transpose();
+        let permit = match size {
+            Ok(size) => self.payloads.reserve(size.unwrap_or(0)),
+            Err(error) => { (work.respond)(Reply::Error(error)); return; }
+        };
+        let Some(permit) = permit else {
+            (work.respond)(Reply::Error(Error::new(ErrorCode::Busy, "participant payload admission full")));
+            return;
+        };
+        let respond = work.respond;
+        work.respond = Box::new(move |reply| { let _permit = permit; respond(reply); });
         if let Err(error) = self.sender.as_ref().expect("live service").try_send(work) {
             let (work, code) = match error {
                 mpsc::TrySendError::Full(work) => (work, ErrorCode::Busy),

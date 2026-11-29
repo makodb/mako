@@ -17,6 +17,7 @@ pub(crate) struct ReplyToken {
     connection: WeakServerConnection,
     _pending: Option<Box<PendingRequestGuard>>,
     isolation: crate::Isolation,
+    _bytes: Option<srpc::request_queue::BytePermit>,
 }
 impl ReplyToken {
     pub fn send(self, response: Response) {
@@ -48,18 +49,26 @@ impl ReplyToken {
 struct RpcService {
     tx: mpsc::SyncSender<Message>,
     isolation: crate::Isolation,
+    payloads: srpc::request_queue::ByteBudget,
 }
 impl Service for RpcService {
     fn __reg_to__(&mut self, server: &mut Server, index: usize) -> i32 {
         server.reg_fast_rpc(wire::RPC, index)
     }
     fn __dispatch__(&self, _: i32, mut request: Box<Request>, connection: WeakServerConnection) {
+        let permit = self.payloads.reserve(request.body.len());
+        let admitted = permit.is_some();
         let token = ReplyToken {
             xid: request.xid,
             connection,
             _pending: request.pending_guard.take(),
             isolation: self.isolation.clone(),
+            _bytes: permit,
         };
+        if !admitted {
+            token.send(Response::Error("Raft inbound byte budget full".into()));
+            return;
+        }
         if self.isolation.active() {
             token.send(Response::Error("Raft peer isolated by test hook".into()));
             return;
@@ -90,7 +99,7 @@ pub(crate) fn listen(
     isolation: crate::Isolation,
 ) -> Result<Server, String> {
     let mut server = Server::new(Some(poll));
-    server.reg_service(Box::new(RpcService { tx, isolation }));
+    server.reg_service(Box::new(RpcService { tx, isolation, payloads: srpc::request_queue::ByteBudget::new(128 << 20) }));
     let address = CString::new(config.listen.as_str()).map_err(|e| e.to_string())?;
     // SAFETY: NUL-terminated address is live for the entire synchronous call.
     let code = unsafe { server.start(address.as_ptr()) };

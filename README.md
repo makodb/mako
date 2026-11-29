@@ -132,6 +132,10 @@ native code; stable Rust has no UBSan compiler mode. See
   segmented logs and applied-only local stores are refused intact. Old Mako
   formats have no compatibility reader or upgrade tool. Mixed old/new transaction-protocol operation is unsupported.
   See [the book](docs/mako-book.md) for durability and recovery limits.
+- The Rust RocksDB API supports values up to 16 MiB. Durable prepare records
+  have a separate 32 MiB encoded limit per participant, including metadata.
+  Oversized transactions fail without partial writes. See
+  [value and transport limits](docs/mako-book.md#larger-native-values).
 - Both data engines store raw user keys and values in native RocksDB column
   families, with transaction metadata in a separate family. The Rust API can
   adopt a stopped ordinary RocksDB database after scanning its rows. Existing

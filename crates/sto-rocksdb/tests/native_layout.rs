@@ -214,7 +214,7 @@ fn unsupported_rows_reserved_families_and_wrong_schema_are_rejected() {
                 "orders",
                 BlobOp::Put {
                     key: &vec![b'k'; if case == "large-key" { 1025 } else { 1 }],
-                    val: &vec![b'v'; if case == "large-value" { 65536 } else { 1 }],
+                    val: &vec![b'v'; if case == "large-value" { sto_core::limits::MAX_VALUE + 1 } else { 1 }],
                 },
             )])
             .unwrap();

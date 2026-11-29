@@ -319,7 +319,7 @@ impl mako_sharding::manager::Host for Host {
                     operation,
                     payload: payload.to_vec(),
                 },
-                Duration::from_secs(3),
+                crate::migration::rpc_timeout(operation),
             )
             .map_err(crate::migration::status)?
         {

@@ -9,7 +9,8 @@ use crate::{
 pub const FORMAT: &[u8] = b"mako-rocks-log/1";
 pub const KEY_FORMAT: &[u8] = b"f";
 pub const KEY_AUTHORITY: &[u8] = b"a";
-pub const MAX_PAYLOAD: usize = 8 << 20;
+/// Opaque application record, including its envelope. Independent of STO.
+pub const MAX_PAYLOAD: usize = (32 << 20) + (64 << 10);
 
 /// Identical no-op and application payload encoding for both ordering drivers.
 pub fn encode_command(command: Option<&[u8]>) -> Vec<u8> {

@@ -374,6 +374,9 @@ impl MetadataKv for Kv {
         let Ok(bytes) = crate::wire::encode(&Command::Metadata(batch.clone())) else {
             return CommitResult::NotCommitted;
         };
+        if bytes.len() > crate::wire::MAX_CONTROL_BYTES {
+            return CommitResult::NotCommitted;
+        }
         let proposal = match &self.log.host {
             Host::Local(h) => h.propose(self.term, bytes),
             Host::Raft(h) => h.propose(self.term, bytes),
@@ -487,7 +490,7 @@ mod tests {
         recovered.shutdown();
     }
     #[test]
-    fn manager_checkpoint_can_exceed_one_rpc_payload() {
+    fn manager_checkpoint_can_exceed_one_control_payload() {
         let root = tempfile::tempdir().unwrap();
         let mut cfg = config(root.path());
         let log = Log::start(&cfg).unwrap();
@@ -506,7 +509,7 @@ mod tests {
             bincode::serialize(&*log.machine.state.lock())
                 .unwrap()
                 .len()
-                > crate::wire::MAX_BYTES
+                > crate::wire::MAX_CONTROL_BYTES
         );
         log.checkpoint().unwrap();
         drop(kv);

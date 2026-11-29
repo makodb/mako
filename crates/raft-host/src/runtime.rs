@@ -26,6 +26,7 @@ pub(crate) enum Message {
         reply: AdmissionReply,
     },
     Propose {
+        _bytes: Option<srpc::request_queue::BytePermit>,
         term: u64,
         command: Command,
         reply: AdmissionReply,
@@ -203,6 +204,7 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
         status: status.clone(),
         thread: Mutex::new(None),
         max_command_bytes: cfg.max_command_bytes,
+        payloads: srpc::request_queue::ByteBudget::new(128 << 20),
         #[cfg(feature = "test-hooks")]
         isolation: isolation.clone(),
     });
@@ -758,6 +760,7 @@ impl Group {
                 }
             }
             Message::Propose {
+                _bytes,
                 term,
                 command,
                 reply,

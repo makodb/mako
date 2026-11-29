@@ -4,7 +4,7 @@ from pathlib import Path
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED = {'arc-swap','vstd','verus_builtin','verus_builtin_macros','serde','bincode','parking_lot'}
+ALLOWED = {'arc-swap','vstd','verus_builtin','verus_builtin_macros','serde','serde_bytes','bincode','parking_lot'}
 
 def validate(manifest):
     if set(manifest.get('dependencies', {})) != ALLOWED:

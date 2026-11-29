@@ -33,9 +33,9 @@ use std::{
 
 pub const DEFAULT_COLUMN_FAMILY_NAME: &str = "default";
 pub const MAX_ITERATOR_ROWS: usize = 4096;
-pub const MAX_ITERATOR_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_ITERATOR_BYTES: usize = sto_core::limits::MAX_TRANSACTION_BYTES;
 pub const MAX_BATCH_OPERATIONS: usize = 4096;
-pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_BATCH_BYTES: usize = sto_core::limits::MAX_TRANSACTION_BYTES;
 
 #[derive(Clone, Debug)]
 pub struct ColumnFamily {
@@ -504,7 +504,7 @@ impl Transaction<'_> {
             {
                 return Err(Error::new(
                     ErrorKind::Incomplete,
-                    "iterator exceeds 4096 rows or 4 MiB; use narrower bounds",
+                    "iterator exceeds 4096 rows or 32 MiB; use narrower bounds",
                 ));
             }
             Ok(rows)
@@ -560,7 +560,7 @@ fn validate_key(key: &[u8]) -> Result<()> {
 }
 fn validate_value(value: &[u8]) -> Result<()> {
     if value.len() > MAX_VALUE {
-        Err(Error::invalid("value exceeds 65535 bytes"))
+        Err(Error::invalid("value exceeds 16 MiB"))
     } else {
         Ok(())
     }

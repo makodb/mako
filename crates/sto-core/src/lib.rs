@@ -20,6 +20,7 @@ pub mod error;
 pub mod hook;
 pub mod identity;
 pub mod legacy_tid;
+pub mod limits;
 pub mod lock;
 pub mod object;
 pub mod runtime;

@@ -207,7 +207,7 @@ mod tests {
         let mut page = Page::new(request(false)).ok().unwrap();
         for key in [b"a".as_slice(), b"a\0", b"a\0\0", b"b"] { assert!(page.add(key, b"v").ok().unwrap()); }
         page.budget.more = true;
-        let mut bytes = [0; PAGE_CAPACITY];
+        let mut bytes = vec![0; PAGE_CAPACITY];
         let n = page.finish(&mut bytes).ok().unwrap();
         let mut keys = Vec::new();
         assert!(!scan.consume(&bytes[..n], |k,_| { keys.push(k.to_vec()); true }).ok().unwrap());
@@ -221,7 +221,7 @@ mod tests {
     fn reverse_boundary_early_stop_and_malformed_page() {
         let mut page = Page::new(request(true)).ok().unwrap();
         for key in [b"z".as_slice(), b"a\0", b"a", b""] { assert!(page.add(key,b"v").ok().unwrap()); }
-        let mut bytes = [0; PAGE_CAPACITY];
+        let mut bytes = vec![0; PAGE_CAPACITY];
         let n = page.finish(&mut bytes).ok().unwrap();
         let mut scan = FullScan::new(request(true));
         let mut calls = 0;
@@ -251,8 +251,8 @@ mod tests {
     #[test]
     fn oversized_and_out_of_range_rows_are_errors_not_eof() {
         let mut page = Page::new(request(false)).ok().unwrap();
-        assert!(page.add(b"a",&[0; PAGE_CAPACITY]).is_err());
-        let mut bytes = [0; PAGE_CAPACITY];
+        assert!(page.add(b"a",&vec![0; PAGE_CAPACITY]).is_err());
+        let mut bytes = vec![0; PAGE_CAPACITY];
         assert!(page.finish(&mut bytes).is_err());
         let mut page = Page::new(request(false)).ok().unwrap();
         assert!(page.add(&[255],b"outside exclusive bound").is_err());
@@ -267,7 +267,7 @@ mod tests {
         let mut first = Page::new(request(true)).ok().unwrap();
         assert!(first.add(b"a\0",b"one").ok().unwrap());
         first.budget.more = true;
-        let mut bytes = [0; PAGE_CAPACITY];
+        let mut bytes = vec![0; PAGE_CAPACITY];
         let n = first.finish(&mut bytes).ok().unwrap();
         assert!(!scan.consume(&bytes[..n],|_,_| true).ok().unwrap());
         let mut encoded = [0; REQUEST_CAPACITY];
@@ -296,7 +296,7 @@ mod tests {
         }
         assert_eq!(page.maximum.key.as_ref(),keys.last());
         for key in keys.iter().rev() { assert!(page.add(key,b"").ok().unwrap()); }
-        let mut bytes = [0; PAGE_CAPACITY];
+        let mut bytes = vec![0; PAGE_CAPACITY];
         let n = page.finish(&mut bytes).ok().unwrap();
         let mut delivered = Vec::new();
         assert!(scan.consume(&bytes[..n],|key,value| {
@@ -315,7 +315,7 @@ mod tests {
         let mut page = Page::new(unbounded()).ok().unwrap();
         assert!(page.add(b"",&vec![0; PAGE_CAPACITY-36]).ok().unwrap());
         assert!(!page.add(b"a",b"").ok().unwrap());
-        let mut bytes = [0; PAGE_CAPACITY];
+        let mut bytes = vec![0; PAGE_CAPACITY];
         let n = page.finish(&mut bytes).ok().unwrap();
         assert_eq!(n,PAGE_CAPACITY);
         let mut scan = FullScan::new(unbounded());
@@ -366,7 +366,7 @@ mod tests {
         wrong.identity.snapshot_version += 1;
         let mut page = Page::new(wrong).ok().unwrap();
         assert!(page.add(b"k",b"v").ok().unwrap());
-        let mut bytes = [0; PAGE_CAPACITY];
+        let mut bytes = vec![0; PAGE_CAPACITY];
         let n = page.finish(&mut bytes).ok().unwrap();
         let mut scan = FullScan::new(request(false));
         assert!(scan.consume(&bytes[..n],|_,_| panic!("wrong snapshot reached callback")).is_err());

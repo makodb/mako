@@ -38,6 +38,10 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("preserving failed RocksDB API fixture at {}", self.0.display());
+            return;
+        }
         let _ = std::fs::remove_dir_all(&self.0);
         let mut control = self.0.as_os_str().to_owned(); control.push(".mako");
         let _ = std::fs::remove_dir_all(std::path::PathBuf::from(control));
@@ -339,10 +343,11 @@ fn peer_child() {
     let cfg: Config =
         serde_json::from_str(&std::env::var("MAKO_ROCKS_API_CONFIG").unwrap()).unwrap();
     let ready = std::env::var("MAKO_ROCKS_API_READY").unwrap();
-    if mode == "facade" {
+    if mode == "facade" || mode == "large-facade" {
         let db = open_config(cfg);
         let tx = db.transaction();
         tx.put(b"crash", b"committed").unwrap();
+        if mode == "large-facade" { tx.put(b"large", vec![0xa5; sto_core::limits::MAX_VALUE]).unwrap(); }
         tx.put_cf(db.cf_handle("other").unwrap(), b"other", b"durable")
             .unwrap();
         let id = tx.transaction_id().unwrap();
@@ -418,11 +423,12 @@ fn replicated_crash_and_saved_identity_resolution() {
 fn masstree_crash_reopens_direct_rocks_with_same_api() {
     crash(true, false);
 }
-fn crash(masstree: bool, raft: bool) {
+fn crash(masstree: bool, raft: bool) { crash_payload(masstree, raft, false); }
+fn crash_payload(masstree: bool, raft: bool, large: bool) {
     let root = Directory::new();
     let peers = BTreeMap::from([(0, addresses(1).remove(0))]);
     let mut cfg = config(&root.0, 0, &peers, masstree, raft);
-    let peer = Peer::start(&cfg, &root.0, "facade");
+    let peer = Peer::start(&cfg, &root.0, if large { "large-facade" } else { "facade" });
     let id: TransactionId = serde_json::from_slice(&std::fs::read(&peer.ready).unwrap()).unwrap();
     drop(peer);
     cfg.engine = EngineConfig::RocksDb {
@@ -438,6 +444,7 @@ fn crash(masstree: bool, raft: bool) {
     let db = open_config(cfg);
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
     assert_eq!(db.get(b"crash").unwrap(), Some(b"committed".to_vec()));
+    if large { assert_eq!(db.get(b"large").unwrap().unwrap(), vec![0xa5; sto_core::limits::MAX_VALUE]); }
     assert_eq!(
         db.get_cf(db.cf_handle("other").unwrap(), b"other").unwrap(),
         Some(b"durable".to_vec())
@@ -450,12 +457,17 @@ fn crash(masstree: bool, raft: bool) {
 fn migration_routes_points_and_scans_through_the_same_api() { migration_contract(false); }
 #[test]
 fn adopted_native_rows_migrate_through_the_same_transaction_api() { migration_contract(true); }
-fn migration_contract(adopt: bool) {
+fn migration_contract(adopt: bool) { migration_values(adopt, false); }
+fn migration_values(adopt: bool, large: bool) {
     use mako_sharding::{
         types::TxnId,
         wire as control,
     };
     let root = Directory::new();
+    let stays = if large { vec![3; 1024 * 1024] } else { b"stays".to_vec() };
+    let moves = if large { vec![4; sto_core::limits::MAX_VALUE] } else { b"moves".to_vec() };
+    let local_value = if large { vec![5; 1024 * 1024] } else { b"local".to_vec() };
+    let remote_value = if large { vec![6; sto_core::limits::MAX_VALUE] } else { b"remote".to_vec() };
     let peers: BTreeMap<_, _> = addresses(2)
         .into_iter()
         .enumerate()
@@ -474,12 +486,12 @@ fn migration_contract(adopt: bool) {
         std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
         let mut opts = rocksdb::Options::default(); opts.create_if_missing(true); opts.create_missing_column_families(true);
         let raw = rocksdb::DB::open_cf(&opts,directory,["default","other"]).unwrap();
-        raw.put(b"a",b"stays").unwrap(); raw.put(b"z",b"moves").unwrap();
+        raw.put(b"a",&stays).unwrap(); raw.put(b"z",&moves).unwrap();
     }
     let db = open_config(local);
     peer.wait_ready();
-    if !adopt { db.put(b"a", b"stays").unwrap(); db.put(b"z", b"moves").unwrap(); }
-    assert_eq!(db.get(b"z").unwrap(),Some(b"moves".to_vec()));
+    if !adopt { db.put(b"a", &stays).unwrap(); db.put(b"z", &moves).unwrap(); }
+    assert_eq!(db.get(b"z").unwrap(),Some(moves.clone()));
     let network = Network::default();
     let admin=|operation,payload:Vec<u8>|control::decode_outcome(&manager.connection.call(&network,operation,&payload).unwrap()).unwrap();
     let nonce = TxnId {
@@ -505,13 +517,17 @@ fn migration_contract(adopt: bool) {
             break;
         }
         assert_eq!(outcome, 0);
-        assert!(Instant::now() < end);
+        if Instant::now() >= end {
+            let page = mako_runtime::manager::inspection::Page { after: 0, limit: 10 };
+            let status = manager.call(mako_runtime::manager::inspection::MIGRATIONS, &mako_runtime::wire::encode(&page).unwrap());
+            panic!("migration deadline: {:?}", mako_runtime::wire::decode::<mako_runtime::manager::inspection::MigrationPage>(&status));
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(db.get(b"z").unwrap(), Some(b"moves".to_vec()));
+    assert_eq!(db.get(b"z").unwrap(), Some(moves.clone()));
     let tx = db.transaction();
-    tx.put(b"a", b"local").unwrap();
-    tx.put(b"z", b"remote").unwrap();
+    tx.put(b"a", &local_value).unwrap();
+    tx.put(b"z", &remote_value).unwrap();
     tx.commit().unwrap();
     let rows: Vec<_> = db
         .iterator(IteratorMode::Start)
@@ -520,8 +536,8 @@ fn migration_contract(adopt: bool) {
     assert_eq!(
         rows,
         [
-            (b"a".as_slice().into(), b"local".as_slice().into()),
-            (b"z".as_slice().into(), b"remote".as_slice().into())
+            (b"a".as_slice().into(), local_value.as_slice().into()),
+            (b"z".as_slice().into(), remote_value.as_slice().into())
         ]
     );
     let reverse: Vec<_> = db
@@ -538,7 +554,8 @@ fn adopted_native_data_survives_replicated_failover() { replicated_failover(true
 #[test]
 #[cfg(feature="masstree-engine")]
 fn adopted_native_data_survives_masstree_replicated_failover() { replicated_failover(true, true); }
-fn replicated_failover(adopt: bool, masstree: bool) {
+fn replicated_failover(adopt: bool, masstree: bool) { failover_value(adopt, masstree, b"saved".to_vec()); }
+fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
     let root = Directory::new();
     let apps = addresses(3);
     let rafts = addresses(3);
@@ -601,7 +618,7 @@ fn replicated_failover(adopt: bool, masstree: bool) {
     let db = replicas[first].as_ref().unwrap();
     if adopt { assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"original".to_vec())); }
     let tx = db.transaction();
-    tx.put(b"failover", b"saved").unwrap();
+    tx.put(b"failover", &value).unwrap();
     let id = tx.transaction_id().unwrap();
     tx.commit().unwrap();
     drop(replicas[first].take());
@@ -610,7 +627,7 @@ fn replicated_failover(adopt: bool, masstree: bool) {
     let db = replicas[next].as_ref().unwrap();
     if adopt { assert_eq!(db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff").unwrap(), Some(b"second family".to_vec())); }
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
-    assert_eq!(db.get(b"failover").unwrap(), Some(b"saved".to_vec()));
+    assert_eq!(db.get(b"failover").unwrap(), Some(value));
 }
 
 fn native_fixture(path: &Path) {
@@ -783,3 +800,6 @@ fn embedded_shards_discover_new_members_and_hold_removal_until_transactions_fini
     assert_eq!(destination.get(b"key").unwrap(),Some(b"seed".to_vec()));
     drop(source);drop(destination);manager.stop();
 }
+
+#[path = "native/large_values.rs"]
+mod large_values;
