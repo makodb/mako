@@ -1,0 +1,433 @@
+# Turso SQL processing over Mako
+
+Use Yesquel's separation of SQL processing from transactional storage. Turso
+parses, plans, and executes SQL. Mako owns distributed key-value data,
+concurrency control, sharding, replication, durable commit, and recovery.
+Replace Turso's persistent table and index backend above its pager. Ordinary
+SQL tables must use Mako transactions directly.
+
+The existing RocksDB-compatible API remains supported. Both APIs will share
+one supported transaction interface and the existing Mako runtime. New logic
+is Rust. The target is full SQLite SQL and application API compatibility;
+intermediate demonstrations do not establish that compatibility.
+
+Status: implementation active; phase 0 baseline qualification is in progress.
+Branch: `feature/turso-sql`.
+Mako baseline: `f5726dcfb5720d55e41345dfd86d84a00fbc9709`.
+Turso source baseline: `a574b02af3fd637a620b62525c6b62250c887654`.
+The Turso revision is an inspection baseline, not a qualified dependency pin.
+Phase 0 must establish reproducible builds before adopting it.
+
+## Architecture and ownership
+
+```mermaid
+flowchart TD
+    App[SQL applications] --> Turso[Turso parser planner and executor]
+    Turso --> SQL[Mako SQL catalog records and ordered cursors]
+    SQL --> KV[Shared transactional KV client interface]
+    Rocks[RocksDB compatible applications] --> Facade[mako-rocksdb]
+    Facade --> KV
+    KV --> Runtime[Mako distributed transaction runtime]
+    Runtime --> Storage[Storage adapters sharding Raft and recovery]
+```
+
+Yesquel reused SQLite's query processor and implemented its storage operations
+through transactional ordered maps. Its `dtree.cpp` provides an example of the
+replacement boundary. Reuse that separation, not its old SQLite version or its
+entire distributed tree implementation. Mako already supplies distributed
+transactions and ordered storage. [Yesquel paper][yesquel-paper],
+[Yesquel storage implementation][yesquel-code].
+
+Turso has a `CursorTrait` and supports alternate cursor implementations, but
+the trait exposes a concrete `Pager`. Its transaction, savepoint, and DDL
+operations also call its pager or MVCC store directly. The implementation
+therefore needs a persistent storage abstraction beyond the cursor trait.
+[Turso cursor interface][turso-cursor], [Turso executor][turso-executor].
+
+| Responsibility | Owner |
+| --- | --- |
+| Parsing, planning, bytecode, expressions, functions, SQL constraints and triggers | Turso |
+| SQL catalog, logical table/index IDs, record interpretation, comparison rules, cursor adaptation | Mako SQL adapter with Turso types where appropriate |
+| Transactional reads and writes, read consistency, savepoint storage effects, commit outcome | Shared Mako transaction interface |
+| OCC, distributed prepare and decision, fencing, routing, migration, persistence, Raft | Existing Mako runtime and components |
+| Sort buffers, ephemeral indexes, connection-private temporary data | Local execution storage, with correct SQL rollback semantics |
+
+Turso's persistent MVCC store, WAL, page cache, checkpointing, and file locks
+must not govern Mako-backed user data. Existing Turso storage can remain for
+temporary execution and differential tests. Temporary state must never become
+the sole copy of committed SQL data or schema.
+
+Multiple SQL connections share runtime resources and own distinct transaction
+sessions. Opening a connection must not start another shard server. Support
+embedded SQL processing first. Multiple application processes must reach the
+same distributed transaction service without opening its live RocksDB files.
+The gateway's existing auto-commit sessions are not a SQL transaction transport.
+
+## Shared transaction interface
+
+Start from `Backend` and `Session` in
+[`mako-rocksdb/src/backend.rs`](../../crates/mako-rocksdb/src/backend.rs), and
+reuse the production coordinator adapter in
+[`mako-rocksdb/src/runtime.rs`](../../crates/mako-rocksdb/src/runtime.rs).
+Promote the reusable client contract into a small `mako-kv` package if the
+phase 0 dependency inventory confirms that split. Preserve existing Rocks API
+signatures and behavior through adapters or re-exports.
+
+This is a client transaction boundary. The existing `mako-storage-api` serves
+physical storage participants and must not become a route around distributed
+coordination. The SQL adapter must not manipulate private STO write sets,
+native rows, Raft records, or routing state directly.
+
+The shared contract needs:
+
+- Explicit session ownership, begin, commit, abort, stable transaction identity,
+  and resolution of uncertain outcomes.
+- Point reads, absence reads, puts, deletes, and read-your-writes behavior.
+- Ordered, bounded cursor pages with seek and reverse traversal. Retain the
+  transaction and routing context across pages, including empty ranges and EOF.
+- A defined read-consistency guarantee before results reach the SQL executor
+  or application. Document when a transaction must abort and restart.
+- Savepoint marks, rollback-to, and release for staged effects, with cursor
+  invalidation and continued use of the outer transaction.
+- Typed failures, capacity limits, cancellation, and explicit resource cleanup.
+
+Keep engine workers on their owning threads. Turso may suspend and resume an
+operation; an affine Mako transaction must remain on its worker. Resumption
+must complete the original operation without submitting it twice. Cancellation
+after possible commit must preserve outcome resolution and fencing.
+
+## Decisions that must be resolved early
+
+### Read consistency and transaction outcomes
+
+The Rocks facade documents OCC validation and does not promise an MVCC
+snapshot. Determine what the current runtime guarantees on every read, across
+shards, and across successive scan pages. Certification at final commit alone
+does not prove that rows already returned by `sqlite3_step` form a consistent
+view. A transaction-local cache alone does not establish that guarantee either.
+
+Choose and qualify a read model before exposing general SQL results. If the
+runtime needs a consistent read view, incremental validation, or retained
+history, implement it in Mako's transaction layer with the corresponding proof
+and history tests. Buffering one statement may help a restricted prototype,
+but does not by itself solve multi-statement read transactions. Do not import
+Turso's transaction manager or serialize all writers to avoid this work.
+
+One SQL transaction uses one Mako transaction across its tables, indexes, and
+attached logical databases within the same Mako cluster. Integrate Turso's
+implicit autocommit statements, explicit transactions, deferred constraints,
+and active-statement lifetime rules. Read-only transactions must also finish
+with the required consistency checks.
+
+Specify `BEGIN DEFERRED`, `IMMEDIATE`, and `EXCLUSIVE` individually. SQLite's
+locking promises cannot silently become ordinary optimistic transactions.
+Normal independent writers should remain concurrent; any explicit stronger
+reservation mode must have a documented, tested implementation.
+
+Map definite conflicts and aborts separately from unknown commit outcomes.
+Persist or otherwise recover the outcome identity before losing the SQL
+session that owns it. Never report a definite rollback or automatically rerun
+SQL after possible submission. Automatic retries also need restrictions around
+returned rows and side-effecting user functions.
+
+### Savepoints and statement failure
+
+Support both named savepoints and the internal statement savepoints used for
+constraint failure. A failed statement must preserve earlier successful work
+when SQLite requires it. `ABORT`, `FAIL`, `IGNORE`, `REPLACE`, and whole
+transaction rollback have different effects.
+
+A provisional design is a savepoint-aware mutation overlay above a retained
+Mako read transaction. Rollback restores staged mutations and cursor state;
+retaining extra read dependencies is conservative but may cause additional
+conflicts. Validate this design against Mako's existing mutation and read paths
+before adopting it. If participant changes are necessary, specify them at the
+shared boundary. Do not implement rollback by committing compensating writes.
+SQL-visible state such as schema caches and deferred foreign-key counters must
+roll back with the storage effects.
+
+### Records and ordered indexes
+
+Use logical database and tree IDs rather than persistent SQLite page numbers.
+Represent rowid tables as signed integer keys and SQLite-compatible record
+payloads. Indexes and `WITHOUT ROWID` tables require ordered composite records.
+Keep the logical layout versioned and separate from Mako's internal metadata.
+
+The first comparison experiment must cover integer/real equivalence and order,
+NULL, text and blobs, ascending/descending columns, composite prefixes, unique
+constraints, and collations. SQLite record bytes are not an order-preserving
+KV key encoding.
+
+Prefer direct ordered KV records when a proven encoding preserves the required
+comparison. Arbitrary collation callbacks may require an adapter-owned ordered
+tree whose nodes are Mako KV objects and whose comparisons use Turso's SQL
+comparison routines. Choose using correctness tests and measured operation
+counts. A custom tree must reuse Mako transactions for node changes and remain
+free of its own distributed commit or replication protocol. Reject unsupported
+collations explicitly during a prototype; retain them as compatibility work.
+
+Catalog, tree allocation, schema versions, rows, and index changes share the
+transaction. Read schema versions as dependencies and invalidate stale prepared
+statements. IDs need safe allocation and lifetime rules across drop/recreate,
+rollback, migration, and recovery. SQL DDL should use logical namespaces inside
+configured Mako tables rather than require dynamic column-family creation.
+Range placement must avoid putting every SQL record on a single shard.
+
+### Bounds and compatibility
+
+The current Rocks facade materializes bounded iterators and has no savepoint
+API. Its keys are limited to 1,024 bytes, values to 16 MiB, and batches to 4,096
+operations and 32 MiB. Durable prepare records have a separate encoded limit.
+See the [current API contract](../mako-book.md#rust-rocksdb-compatibility).
+
+SQL scans must page without silently ending at an API collection limit.
+Large records, composite keys, and transactions need an explicit strategy.
+Chunking a value cannot make a transaction exceed the durable prepare limit
+safely. Prototypes may reject over-budget statements atomically; broader
+compatibility requires qualified changes to the underlying limits or storage
+protocol. Never split a SQL transaction into independently visible commits.
+
+Maintain a compatibility inventory separating upstream Turso gaps, adapter
+gaps, Mako resource limits, and deliberate distributed extensions. The inspected
+Turso baseline has incomplete window functions, generated columns,
+`WITHOUT ROWID`, and C APIs. [Pinned compatibility document][turso-compat].
+Those remain work for this project; keeping them in an inventory does not make
+them compatible.
+
+Retain full SQLite SQL and application API compatibility as the destination.
+Pin the SQLite version used as the differential oracle. Track storage-facing
+APIs separately: backup/restore, incremental blobs, serialization, `VACUUM`,
+integrity checks, `ATTACH`, pragmas, extensions, and application bindings.
+Mako's native distributed data layout will differ from SQLite's file layout;
+import/export must translate it if file interoperability is required by those
+APIs. Never return successful no-ops for unsupported storage operations.
+
+Raw Rocks API writes into SQL-owned catalog, row, or index namespaces can break
+SQL constraints. Enforce namespace ownership in both API paths and test
+rejection of unauthorized raw writes. Cross-API row interoperability
+requires a documented encoding and invariant-preserving access API; it is not
+implied by sharing a transaction runtime.
+
+## Phases and exit checks
+
+The phase order is deliberate. Resolve backend separation, read semantics,
+and index comparison before broad feature work. Each phase can span several
+small patches. A phase finishes only when its exit checks have recorded results.
+
+### Phase 0 Baselines and dependency inventory
+
+- Pin a reproducible Turso source revision and SQLite oracle. Check toolchain,
+  Cargo feature, native dependency, and license requirements inside Docker.
+  Keep the Mako Rust toolchain pin unless a specific incompatibility requires
+  a separately recorded toolchain change.
+- Record the unmodified Turso test baseline and the relevant Mako Rocks API
+  and upper-layer baseline. Keep pre-existing failures distinct from regressions.
+- Inventory durable storage access from Turso connection/database setup,
+  cursor creation, execution, transaction completion, savepoints, catalog,
+  recovery, and specialized index methods. Include paths outside `CursorTrait`.
+- Choose a reproducible dependency mechanism: reachable pinned source plus
+  tracked patches or pinned fork commits. Avoid floating `main` dependencies.
+
+Exit: reproducible commands and source hashes, a storage call-site inventory,
+an initial compatibility inventory, and a buildable dependency strategy.
+
+### Phase 1 Separate Turso execution from persistent storage
+
+- Add a backend contract for sessions, cursors, logical tree/catalog operations,
+  and transaction lifecycle. Split pager-specific cursor methods from logical
+  record operations rather than satisfy them with dummy pagers.
+- Implement the contract for existing Turso storage and an instrumented model
+  backend. Keep ordinary table/index opcodes and SQL compilation reusable.
+- Exercise create table, insert, indexed lookup, update, delete, commit, and
+  rollback against the model. Route schema writes through the same backend.
+- Inventory any remaining direct durable pager or MVCC calls. Keep temporary
+  storage explicit and separate from persistent table selection.
+
+Exit: ordinary SQL reaches the model backend, existing Turso backend tests
+still pass, and no persistent user-data operation bypasses backend selection.
+If the change spreads through the executor, revise this boundary before adding
+Mako integration. A virtual table or VFS demonstration does not pass this phase.
+
+### Phase 2 Shared Mako client contract and SQL transaction semantics
+
+- Extract the reusable Rocks session adapter with unchanged existing behavior.
+  Keep its model tests independent of physical engines and Turso.
+- Resolve and test the read-consistency model, including results observable
+  before commit, absence reads, phantoms, and reads across participants.
+- Add bounded cursor continuation, savepoint effects, cancellation, and outcome
+  resolution. Preserve worker affinity and migration routing protection.
+- Define SQL error/state transitions and explicit transaction modes. Audit the
+  transport needed by external SQL processes; reuse the distributed coordinator
+  rather than the auto-commit gateway or a second transaction implementation.
+- Update core proofs and negative controls if a transaction invariant changes.
+
+Exit: shared contract tests, existing Rocks API tests, and affected protocol
+checks pass. Model histories cover savepoint rollback, paged reads, uncertain
+commit, dropped sessions, and resumed I/O without duplicate effects. Any new
+core guarantee also needs real-adapter qualification, not only a model result.
+
+### Phase 3 SQL catalog records and indexes
+
+- Implement logical databases/trees, record storage, catalog metadata, schema
+  versions, rowid allocation, and index cursor semantics.
+- Select the comparison strategy with differential tests against SQLite and
+  Turso. Test custom collations or retain an explicit failing compatibility case
+  until their comparison-aware path is implemented.
+- Make index creation, updates, uniqueness checks, and catalog publication
+  atomic. Test unique-key races and concurrent schema changes.
+- Specify safe reclamation after drop, large record handling, key limits, and
+  scan paging. Keep SQL-owned namespaces inaccessible to ordinary raw writes.
+
+Exit: model-backed SQL tests cover schema rollback, secondary indexes,
+read-your-writes, forward/reverse seeks, cursor restoration, ordering, and
+budget failures with no partially published rows or catalog.
+
+### Phase 4 Single shard end-to-end integration
+
+- Connect the Turso backend to a real Mako runtime with synchronous LocalLog
+  and direct RocksDB storage first. Add optional Masstree through the same API.
+- Provide a minimal Rust SQL connection API and `mako_sql` shell as a leaf
+  consumer. Support prepared statements, bindings, rows, explicit transactions,
+  and clear error/outcome reporting.
+- Test close/reopen, statement reset/drop, savepoints, constraints, triggers,
+  schema changes, and multiple connections against the SQLite oracle.
+- Run simultaneous independent writers and verify there is no implicit
+  database-wide writer lock in normal transaction mode.
+
+Exit: durable SQL data and schema recover entirely from Mako; no Turso user
+database or WAL file is authoritative. Real-backend SQL tests pass in both
+storage configurations, and existing Rocks callers retain their behavior.
+
+### Phase 5 Distributed SQL and recovery
+
+- Run SQL transactions across shards and SQL processors across processes.
+  Verify indexed scans cross range boundaries in both directions.
+- Exercise Raft replication, leader changes, coordinator/participant crashes,
+  migration, and shard/replica administration during transactions and scans.
+- Inject failures before prepare, after durable decision, during participant
+  application, and after commit but before the SQL response. Reconnect and
+  resolve the original identity.
+- Cover transactions spanning SQL tables, indexes, schema changes, and attached
+  logical databases. Reject unsupported external attachments before effects.
+
+Exit: transaction histories and logical invariant checks show no partial row,
+index, or catalog commits; no duplicate execution after lost replies; and no
+stale or incomplete results silently accepted during migration. Restart and
+failover retain acknowledged commits under the configured durability contract.
+
+### Phase 6 SQLite compatibility closure
+
+- Turn the compatibility inventory into executable cases with an owner layer
+  and exact expected result. Run the applicable upstream Turso corpus and SQLite
+  differential, SQL logic, and API tests against the Mako backend.
+- Close upstream frontend gaps needed for the target version, including
+  `WITHOUT ROWID`, generated columns, window behavior, collations, view triggers,
+  and extension differences. Maintain or upstream fixes as appropriate.
+- Qualify statement conflict behavior, deferred constraints, nested triggers,
+  schema invalidation, multiple active statements, and user-defined functions.
+- Implement and test the requested C API/bindings and storage-facing operations
+  listed above. Separate SQL compatibility from physical file representation.
+
+Exit: every required inventory item passes. Remaining exceptions prevent a
+full-compatibility claim; do not silently redefine the target as a subset.
+Publish interim experimental support with exact limits while closure continues.
+
+### Phase 7 Performance packaging and maintenance
+
+- Measure point operations, indexed lookups, range scans, joins, write contention,
+  concurrent writers, and representative OLTP in matched local/distributed runs.
+  Compare direct Mako KV, stock Turso, and stock SQLite where meaningful.
+- Record SQL overhead, RPC counts, throughput, latency percentiles, abort rates,
+  memory, and scaling. Optimize batching and prefetch only after correctness;
+  never weaken read validation or durability to improve a benchmark.
+- Package the pinned dependency and patch series, connection API, shell,
+  examples, operational recovery instructions, and compatibility matrix.
+- Define a repeatable Turso upgrade procedure: replay patches, rerun backend
+  tests, compare compatibility, and run the Mako integration/failure gates.
+
+Exit: reproducible artifacts, documented measurements and limitations, matching
+source/evidence hashes, and a repeatable upstream update process. Performance
+targets are set from controlled baselines, not invented before measurement.
+
+## Pacing and checkpoint discipline
+
+Use evidence-based milestones rather than calendar promises. Advance one
+phase at a time. During execution, each work session should complete one
+reviewable change and the checks that establish its behavior. Split phases 2,
+3, 5, and 6 into smaller checkpoints as their inventories expose the work.
+
+At each checkpoint:
+
+1. State the behavior being added and the failing case or missing contract.
+2. Make the smallest coherent implementation change, with its focused checks.
+3. Run those checks in the build container against a fixed source revision.
+4. Record changed paths, source identity, commands, outcomes, and known gaps.
+5. Update this plan with the next concrete action before moving on.
+
+At stable checkpoints, fetch `origin/mako-dev` and merge new mainline commits
+into `feature/turso-sql`. Commit each qualified change before integration,
+record the old and new mainline revisions, and rerun the checks affected by
+the merge. Never update another worktree to perform this synchronization.
+Check for mainline changes before starting a new phase and before delivery.
+
+Do not move past failed exit checks to accumulate more features. For a repeated
+failure, reduce it to a reproducer and revise the affected contract. A necessary
+read-model or comparison redesign becomes a named subphase, not a hidden detour.
+Resume from the recorded checkpoint without repeating qualified work unless
+dependencies or source changes invalidate it. Routine implementation choices
+do not need repeated approval; surface changes to the agreed compatibility or
+architecture target rather than making them silently.
+
+| Phase | Status | Next evidence needed |
+| --- | --- | --- |
+| Planning | Complete | Plan reviewed against current source boundaries |
+| 0 Baselines | In progress | Pinned build and storage call-site inventory |
+| 1 Turso separation | Not started | Existing and model backend SQL tests |
+| 2 Shared transaction contract | Not started | Read, cursor, savepoint, outcome histories |
+| 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
+| 4 Single shard | Not started | Durable SQL integration and concurrent writers |
+| 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
+| 6 Compatibility | Not started | Completed versioned compatibility inventory |
+| 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
+
+## Validation and evidence
+
+Follow the [development guide](../developer/development.md). Builds, executable
+tests, and proofs run inside the build container. Use this worktree's build
+outputs, data directories, and owned processes. Keep source fixed while a
+qualification run is executing and preserve failed logs.
+
+Keep small shared-contract/protocol tests in the bounded upper gate. Turso's
+full build, SQL differential corpus, native adapters, sanitizers, and cluster
+failure campaigns belong in separate gates. Do not make the five-minute upper
+gate compile Turso or physical engines.
+
+Existing commands to select by changed behavior include:
+
+```sh
+./docker_build.sh ci upper
+./docker_build.sh ci nativeRust
+./docker_build.sh ci replication
+```
+
+Add focused SQL build/test commands as part of phases 1 and 4 and document
+their actual names then. Use existing fresh-process runners where native state
+can be poisoned. Run relevant Clippy, source/dependency audits, and sanitizers
+for changed production boundaries. Broaden checks after meaningful integration
+changes, not by repeatedly running unrelated suites.
+
+Maintain implementation evidence under `docs/testing/turso-sql/` as it is
+produced: source and dependency pins, test corpus identity, commands, raw logs,
+reproducers, failure schedules, compatibility results, and benchmark settings.
+Use history/invariant checks for concurrency. Sequential SQL-result agreement
+alone does not establish transaction correctness.
+
+The first development checkpoint is phase 0: obtain the pinned Turso source in
+an isolated dependency checkout, build the unmodified baseline in Docker, and
+enumerate the persistent storage calls that the new backend must replace.
+
+[yesquel-paper]: https://cs.nyu.edu/~mwalfish/papers/yesquel-sosp15.pdf
+[yesquel-code]: https://github.com/mkaguilera/yesquel/blob/master/src/dtree.cpp
+[turso-cursor]: https://github.com/tursodatabase/turso/blob/a574b02af3fd637a620b62525c6b62250c887654/core/storage/btree.rs#L723
+[turso-executor]: https://github.com/tursodatabase/turso/blob/a574b02af3fd637a620b62525c6b62250c887654/core/vdbe/execute.rs#L4497
+[turso-compat]: https://github.com/tursodatabase/turso/blob/a574b02af3fd637a620b62525c6b62250c887654/COMPAT.md
