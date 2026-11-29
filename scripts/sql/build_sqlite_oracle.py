@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Build the fixed SQLite differential oracle inside the build container."""
+
+import argparse
+import hashlib
+from pathlib import Path
+import subprocess
+import tomllib
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    if not (Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()):
+        raise SystemExit("Build the SQLite oracle inside the Mako build container")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ROOT / "build_sql/sqlite-oracle")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    pin = tomllib.loads((ROOT / "dependencies/sqlite-oracle/pin.toml").read_text())
+    archive = output / "source.zip"
+    if not archive.exists():
+        # Publish only a fully downloaded archive. A failed download is kept for
+        # diagnosis without being accepted as the cache on the next invocation.
+        download = output / "source.zip.download"
+        with urllib.request.urlopen(pin["url"], timeout=60) as response:
+            download.write_bytes(response.read())
+        download.replace(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != pin["archive_sha256"]:
+        raise SystemExit(f"SQLite archive checksum mismatch: {archive}")
+    with zipfile.ZipFile(archive) as source:
+        files = {name: source.read(f'{pin["directory"]}/{name}') for name in (
+            "sqlite3.c", "sqlite3.h", "sqlite3ext.h", "shell.c",
+        )}
+    if hashlib.sha3_256(files["sqlite3.c"]).hexdigest() != pin["source_sha3_256"]:
+        raise SystemExit("SQLite source does not match its published release hash")
+    for name, data in files.items():
+        (output / name).write_bytes(data)
+    binary = output / "sqlite3"
+    subprocess.run([
+        "cc", "-O2", "-DSQLITE_ENABLE_MATH_FUNCTIONS", "-DSQLITE_ENABLE_FTS5",
+        "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_COLUMN_METADATA",
+        "-DSQLITE_ENABLE_DBSTAT_VTAB", "shell.c", "sqlite3.c", "-lm", "-ldl",
+        "-lpthread", "-o", str(binary),
+    ], cwd=output, check=True)
+    identity = subprocess.check_output([str(binary), "--version"], text=True).strip()
+    if not identity.startswith(f'{pin["version"]} {pin["source_id"]} '):
+        raise SystemExit(f"Unexpected SQLite oracle identity: {identity}")
+    print(identity)
+    print(f"SQLite oracle: {binary}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,46 @@
+# SQLite compatibility qualification
+
+The target oracle is SQLite 3.50.4. Its source archive and published source
+hash are pinned in `dependencies/sqlite-oracle/pin.toml`. Build it with
+`bash ci/sql.sh oracle` inside the container. The source hash comes from
+the [SQLite release record](https://www.sqlite.org/releaselog/3_50_4.html).
+
+Turso's pinned `COMPAT.md` also targets 3.50.4. Its locked `rusqlite` 0.37.0
+dependency bundles SQLite 3.50.2 through `libsqlite3-sys` 0.35.0. Upstream
+Rust tests remain useful regression checks, but they do not replace our
+versioned 3.50.4 oracle.
+
+No SQL feature has yet been qualified on Mako. Upstream's support claims are
+inputs to the inventory, not evidence that the same feature works after
+storage replacement. Every inventory row needs a reproducer or corpus,
+an outcome, and a source identity before closure.
+
+| Area | Initial upstream finding | Mako qualification required |
+| --- | --- | --- |
+| Ordinary tables, indexes, CRUD, joins and aggregates | Available upstream | Model, single-shard, distributed, restart, and SQLite differential checks |
+| DDL and catalog | Available upstream | Transactional schema visibility, rollback, concurrent prepare, restart |
+| Transactions and savepoints | Available with documented statement lifecycle differences | Read consistency before results, statement rollback, nested savepoints, outcome resolution |
+| WITHOUT ROWID | Experimental, effectively insert-only | Updates, deletes, UPSERT, secondary indexes, uniqueness, foreign keys and composite keys |
+| Window functions | Missing functions and custom frames | Full function and frame corpus |
+| Generated columns | Virtual only, partial affinity | Stored columns, affinity, indexes and schema changes |
+| View triggers | INSTEAD OF triggers unsupported | Trigger compilation, writes and rollback |
+| Text representation | Invalid UTF-8 bytes change when converted to text | Byte-preserving SQLite text behavior across expressions, storage and bindings |
+| Collations | Custom collations missing; unknown names can use default silently | Comparison identity, unknown-name errors, registration and distributed index ordering |
+| Same-connection active writes | Some interleavings return busy or reset differently | SQLite statement lifecycle and commit/reset/error behavior |
+| C API | Numerous missing calls and stubs | Versioned symbol inventory and behavior tests, including UTF-16 and callbacks |
+| Backup and BLOB API | Missing C entry points; internal functionality differs | Incremental BLOB lifetime, transactional backup/import/export |
+| ATTACH, TEMP and pragmas | Native pager semantics | Distributed atomicity scope, temporary rollback, explicit storage mappings |
+| FTS and extensions | Tantivy FTS differs from SQLite FTS3/4/5 | SQLite extension compatibility and lifecycle |
+| Recovery and durability | Turso WAL/MVCC controls native storage | Mako-owned durable decisions, failover, migration, crash and cancellation histories |
+
+The complete upstream table inventory is in [compatibility.tsv](compatibility.tsv).
+It records every feature row from the pinned `COMPAT.md`, including entries
+claimed as supported. All Mako statuses start as `unqualified`.
+The inventory retains upstream descriptions by the Turso authors under their
+[MIT license](../../../dependencies/turso/LICENSE.md).
+
+Run Turso's unchanged SQL regression corpus with `bash ci/sql.sh conformance`.
+Snapshot-only tests are excluded by the upstream testing guide's
+`--snapshot-filter __never__` selection and must be recorded as exclusions.
+Keep upstream failures separate from new backend failures. Passing this corpus
+alone does not establish full SQLite compatibility.

@@ -11,12 +11,13 @@ one supported transaction interface and the existing Mako runtime. New logic
 is Rust. The target is full SQLite SQL and application API compatibility;
 intermediate demonstrations do not establish that compatibility.
 
-Status: implementation active; phase 0 baseline qualification is in progress.
+Status: implementation active; phase 0 passed, phase 1 is next.
 Branch: `feature/turso-sql`.
 Mako baseline: `f5726dcfb5720d55e41345dfd86d84a00fbc9709`.
 Turso source baseline: `a574b02af3fd637a620b62525c6b62250c887654`.
-The Turso revision is an inspection baseline, not a qualified dependency pin.
-Phase 0 must establish reproducible builds before adopting it.
+The Turso revision is pinned in `dependencies/turso/pin.toml`; the unmodified
+core and SQL regression suites passed with Mako's toolchain. See the
+[baseline evidence](../testing/turso-sql/baseline.md).
 
 ## Architecture and ownership
 
@@ -381,7 +382,7 @@ architecture target rather than making them silently.
 | Phase | Status | Next evidence needed |
 | --- | --- | --- |
 | Planning | Complete | Plan reviewed against current source boundaries |
-| 0 Baselines | In progress | Pinned build and storage call-site inventory |
+| 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Not started | Existing and model backend SQL tests |
 | 2 Shared transaction contract | Not started | Read, cursor, savepoint, outcome histories |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
@@ -422,9 +423,11 @@ reproducers, failure schedules, compatibility results, and benchmark settings.
 Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
-The first development checkpoint is phase 0: obtain the pinned Turso source in
-an isolated dependency checkout, build the unmodified baseline in Docker, and
-enumerate the persistent storage calls that the new backend must replace.
+The next development checkpoint is phase 1: remove the mandatory pager
+dependency from logical cursors, preserve native backend behavior, then add
+backend selection for transactions, catalog access and ordinary table/index
+operations. Source preparation and SQL checks are available through
+`scripts/sql/prepare_turso.py` and `ci/sql.sh`.
 
 [yesquel-paper]: https://cs.nyu.edu/~mwalfish/papers/yesquel-sosp15.pdf
 [yesquel-code]: https://github.com/mkaguilera/yesquel/blob/master/src/dtree.cpp

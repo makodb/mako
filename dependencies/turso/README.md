@@ -1,0 +1,29 @@
+# Turso SQL processor dependency
+
+`pin.toml` identifies the upstream source, original lockfile and license.
+`series` lists our patches in application order. The checked-out source stays
+under the ignored `build_sql/turso` directory. Mako owns the distributed
+storage integration; this dependency supplies SQL processing.
+
+Prepare the source from the repository root:
+
+```sh
+python3 scripts/sql/prepare_turso.py
+python3 scripts/sql/prepare_turso.py --verify-only
+```
+
+The script refuses to discard edits, switch an existing checkout to a different
+revision, or accept a partially applied patch series. After editing Turso,
+save the reviewed diff as a patch here and update `series`. Verification must
+then report the expected patched tree. To try a different pin, use a new
+`--source` directory and qualify it before changing this manifest.
+
+Build with Mako's pinned Rust 1.97.1 in the build container. Turso declares
+Rust 1.88 upstream; the shared build uses the newer Mako compiler. Use its
+checked-in `Cargo.lock` with `--locked`. Upstream source and dependency license
+notices remain in the checkout as `LICENSE.md`, `NOTICE.md`, and `licenses/`.
+
+The current pin is under baseline qualification. It is not a claim of full
+SQLite compatibility or a usable Mako SQL backend. See the
+[implementation plan](../../docs/plans/turso-sql.md) and
+[storage inventory](../../docs/testing/turso-sql/storage-boundary.md).

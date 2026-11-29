@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SQL checks have a separate build and budget from the bounded upper gate.
+set -euo pipefail
+if [[ ! -f /.dockerenv && ! -f /run/.containerenv ]]; then
+    echo 'Run ci/sql.sh inside the Mako build container' >&2
+    exit 1
+fi
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+root="$PWD"
+source_dir="${TURSO_SOURCE_DIR:-$root/build_sql/turso}"
+sql_build_dir="${SQL_BUILD_DIR:-$root/build_sql}"
+mkdir -p "$sql_build_dir/runs"
+sql_build_dir="$(cd "$sql_build_dir" && pwd)"
+run_dir="$(mktemp -d "$sql_build_dir/runs/$(date -u +%Y%m%dT%H%M%S)-XXXXXX")"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$sql_build_dir/target}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+
+run() {
+    local name="$1"
+    shift
+    echo "sql: $name; $run_dir/$name.log"
+    local status=0
+    "$@" >"$run_dir/$name.log" 2>&1 || status=$?
+    if [[ "$status" != 0 ]]; then
+        tail -60 "$run_dir/$name.log"
+        return "$status"
+    fi
+}
+
+turso() { (cd "$source_dir" && "$@"); }
+conformance() { (cd "$source_dir/sqlite/conformance" && "$@"); }
+
+run compiler rustc --version
+if ! grep -q '^rustc 1.97.1 ' "$run_dir/compiler.log"; then
+    echo 'Use the Mako Rust 1.97.1 toolchain' >&2
+    exit 1
+fi
+run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
+
+case "${1:-core}" in
+    core)
+        run core turso cargo test --locked -p turso_core --lib
+        ;;
+    conformance)
+        run runner-build turso cargo build --locked -p sqltest-sqlite --bin sqltest
+        run conformance conformance "$CARGO_TARGET_DIR/debug/sqltest" run \
+            sqlite-sqltests turso-sqltests ../../testing/shared-sqltests \
+            --backend rust --jobs "$CARGO_BUILD_JOBS" \
+            --snapshot-mode no --snapshot-filter __never__
+        ;;
+    oracle)
+        run oracle python3 scripts/sql/build_sqlite_oracle.py --output "$sql_build_dir/sqlite-oracle"
+        ;;
+    prepare-tests)
+        run prepare-tests python3 scripts/sql/test_prepare_turso.py
+        ;;
+    *) echo 'Usage: bash ci/sql.sh {core|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+esac
+echo "sql: PASS; $run_dir"
