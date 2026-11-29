@@ -23,7 +23,14 @@ after initial setup to require existing durable files. The namespace is a stable
 share a physical table configured with `access: sql`.
 
 `--init` initializes SQL catalog metadata transactionally. Later runs can omit
-it. Without `--execute`, the program reads SQL from stdin. A semicolon completes
+it. New databases default to WAL-compatible concurrency. Use
+`--init --journal-policy delete` to create a database with rollback-style reader
+exclusion. `--journal-policy wal` selects WAL-compatible concurrency explicitly.
+The policy persists in Mako metadata. An explicit selection must match an
+existing database; it cannot switch that database's policy. Plain `--init`
+preserves either existing policy. `PRAGMA journal_mode` reports `wal` or `delete`.
+
+Without `--execute`, the program reads SQL from stdin. A semicolon completes
 input outside strings, comments and unfinished trigger bodies. Multiline SQL
 and a final statement without a semicolon at EOF are supported. `.quit` closes the
 session when no SQL text is pending. EOF and `.quit` roll back an explicit

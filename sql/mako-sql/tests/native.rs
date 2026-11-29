@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 #[path = "support/journal_policy.rs"]
 mod journal_policy;
+#[path = "support/rollback_policy.rs"]
+mod rollback_policy;
 // Share the established process ownership and failed-directory preservation.
 #[path = "support/successor.rs"]
 mod successor;

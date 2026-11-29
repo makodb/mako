@@ -70,11 +70,16 @@ fn run() -> Result<(), Failure> {
             table,
             namespace,
             initialize,
+            journal_policy,
             execute,
         } => {
             let db = Database::new(backend, table, namespace);
             if initialize {
-                db.initialize().map_err(Failure::open)?;
+                match journal_policy {
+                    Some(policy) => db.initialize_with_policy(policy),
+                    None => db.initialize(),
+                }
+                .map_err(Failure::open)?;
             }
             let conn = db.connect().map_err(Failure::open)?;
             emit(&mut output, json!({"type":"ready"}))?;

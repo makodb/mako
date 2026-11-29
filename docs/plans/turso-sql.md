@@ -508,8 +508,13 @@ The [logical pre-commit callback](../testing/turso-sql/precommit.md) now preserv
 explicit transactions and savepoints on BUSY, rolls back automatic writes after
 the busy handler declines, and resumes pending commit I/O without readmission.
 All 54 model tests, 1870 core tests and 23360 SQL corpus cases pass, along with
-native SQL, differential, linked KV and CLI qualification. Next, bind this
-callback and EXCLUSIVE to rollback-policy transaction lifetimes.
+native SQL, differential, linked KV and CLI qualification. The
+[persisted rollback policy](../testing/turso-sql/rollback-policy.md) now binds this
+callback and EXCLUSIVE to native reader exclusion. Its 12 focused native
+histories, pinned SQLite oracle and CLI creation/reopen history pass. Full
+qualification passes 22 storage tests, 61 native SQL histories, six SQLite
+differential cases, 69 linked KV histories and the CLI suites. All 5386 frozen
+inputs match; unchanged runtime and upper-gate inputs retain their prior results.
 
 Mainline `2991e626d82d9723db8754462be891f95d588bc7` is merged after that
 checkpoint. The SQL workspace now also selects its patched RocksDB 0.25.0
@@ -519,17 +524,18 @@ including repeated invalid column-family listings. The metadata and test logs
 are `logs/sql-rocks-listing-merge-metadata-02.{json,log}` and
 `logs/sql-rocks-listing-merge-store-01.log` under `/var/tmp/mako-turso-sql-build`.
 
-Rollback-style SQL policies remain disabled. The pinned SQLite probe distinguishes
+Rollback policy can now be selected when a database is created. The pinned SQLite probe distinguishes
 a fresh failed EXCLUSIVE, an established reader that keeps Pending after BUSY,
 and an existing writer that does not strengthen its reader lock. Explicit COMMIT
 BUSY retains the writer, while autocommit RETURNING completion BUSY rolls back
 the statement and permits a caller-driven restart. The frontend now supplies
-those commit-admission lifetimes. The next adapter checkpoint will persist the
-database's policy and bind native exclusion to SQL write state. Existing readers
+those commit-admission lifetimes. The adapter persists the database's policy and
+binds native exclusion to SQL write state. Existing readers
 that retain Pending across read-only completion need to keep their candidate
 until the last reader closes. Mode changes also need distributed connection
 ownership because SQLite can refuse leaving WAL while idle WAL peers remain
-open. Preserve WAL concurrency while implementing the other policies.
+open. Runtime switching and other journal modes remain disabled. Preserve WAL
+concurrency while implementing those policies.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes

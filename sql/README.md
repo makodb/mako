@@ -31,7 +31,11 @@ and can access only their namespace within that physical table. Ordinary KV sess
 and the gateway reject SQL-owned tables; Rocks omits them from its column families.
 The ownership setting is part of the durable schema identity and cannot change
 on reopen. SQL namespaces separate logical catalogs within the owned table.
-`initialize` creates metadata transactionally;
+`initialize` creates metadata transactionally and preserves an existing policy.
+New databases default to WAL-compatible concurrency. To create a rollback-policy
+database, call `initialize_with_policy(JournalPolicy::Rollback)`. This explicit
+initializer verifies an existing policy and refuses a mismatch. Connections read
+the policy from Mako metadata before opening the frontend.
 `connect` opens a SQL connection without starting another Mako runtime. The
 connection exposes Turso's preparation, binding, execution and row APIs.
 
@@ -49,7 +53,7 @@ Foreign publications return BUSY_SNAPSHOT and leave the old reader usable.
 Pending writers return ordinary BUSY. A lost successor commit reply fences the
 connection and preserves the successor transaction's identity for resolution.
 
-`BEGIN IMMEDIATE` and `BEGIN EXCLUSIVE` reserve writer ownership for the database namespace. Readers
+Under the WAL policy, `BEGIN IMMEDIATE` and `BEGIN EXCLUSIVE` reserve writer ownership for the database namespace. Readers
 continue, while another connection's write admission returns BUSY. An existing
 writer promotes in its original transaction without replaying private effects.
 Savepoint rollback keeps the reservation; transaction completion releases it.
@@ -57,10 +61,19 @@ A fresh failed BEGIN can retry after the competing writer finishes. An existing
 stale reader reports BUSY_SNAPSHOT, extended code 517, and keeps its old view.
 The reservation callback completes synchronously, like the current KV client.
 
-`PRAGMA journal_mode` reports `wal`, the adapter's fixed SQL concurrency policy.
-Requesting WAL again and querying the policy preserve the current transaction.
-An unknown mode returns the current mode, as in SQLite. Other recognized modes
-are rejected until their behavior is implemented. Mako's configured transaction
+Under the rollback policy, ordinary writes reserve the namespace and EXCLUSIVE
+also excludes foreign readers. Explicit COMMIT or outermost RELEASE can return
+BUSY while retaining private rows and savepoints. Pending exclusion blocks new
+readers while existing readers finish. An automatic write rolls back when its
+busy handler declines a retry; a later caller step can restart the statement.
+An existing reader's failed EXCLUSIVE keeps pending exclusion until that reader
+finishes, including across read-only COMMIT or ROLLBACK.
+
+`PRAGMA journal_mode` reports `wal` or `delete` from the database's policy.
+Requesting the same mode and querying the policy preserve the current transaction.
+An unknown mode returns the current mode, as in SQLite. Switching modes and other
+recognized modes are rejected until their distributed ownership and behavior are
+implemented. Mako's configured transaction
 log owns durability; no SQLite WAL or Turso pager stores authoritative user data.
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
@@ -68,7 +81,7 @@ controls are rejected because they do not configure Mako's log or reservations.
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Rollback-journal modes with reader exclusion and remaining rollback/cancellation cases.
+- Journal-mode switching, other rollback modes and remaining cancellation cases.
 - Masstree retained snapshots and distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.

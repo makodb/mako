@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--check-interrupt", action="store_true")
     parser.add_argument("--check-successor", action="store_true")
     parser.add_argument("--check-reserved-lifecycle", action="store_true")
+    parser.add_argument("--check-rollback-policy", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -72,6 +73,16 @@ def main():
         raise SystemExit(f"Unexpected SQLite oracle identity: {identity}")
     print(identity)
     print(f"SQLite oracle: {binary}")
+    if args.check_rollback_policy:
+        oracle = output / "rollback-policy"
+        subprocess.run([
+            "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/rollback_policy.c"),
+            str(engine), "-lm", "-ldl", "-lpthread", "-o", str(oracle),
+        ], check=True)
+        fixture = Path(tempfile.mkdtemp(prefix="rollback-policy-", dir=output))
+        subprocess.run([str(oracle), str(fixture / "database.sqlite")], check=True)
+        shutil.rmtree(fixture)
     if args.check_reserved_lifecycle:
         oracle = output / "reserved-lifecycle"
         subprocess.run([

@@ -11,7 +11,7 @@ mod database;
 mod tree;
 
 pub use codec::MAX_RECORD_BYTES;
-pub use database::{Database, Kind, Tree};
+pub use database::{Database, JournalPolicy, Kind, Tree};
 pub use tree::{Record, Seek};
 
 /// Globally unique within the database, even across failed or rolled-back work.

@@ -324,6 +324,40 @@ fn exclusive_transactions_commit_reopen_and_roll_back_on_eof() {
     reserved_transactions_commit_reopen_and_roll_back_on_eof("BEGIN EXCLUSIVE");
 }
 
+#[test]
+fn rollback_policy_creation_reopens_and_refuses_an_existing_policy_change() {
+    let mut f = Fixture::new();
+    let initial = f.spawn(true, &["--init", "--journal-policy", "delete", "--execute",
+        "PRAGMA journal_mode; CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN EXCLUSIVE; INSERT INTO t VALUES(1); COMMIT;"]).finish();
+    initial.success();
+    assert_eq!(initial.rows(), vec![json!(["delete"])]);
+    f.configure(false);
+    let reopened = f.execute(true, "PRAGMA journal_mode; SELECT id FROM t;");
+    reopened.success();
+    assert_eq!(reopened.rows(), vec![json!(["delete"]), json!([1])]);
+    let mismatch = f
+        .spawn(
+            true,
+            &[
+                "--init",
+                "--journal-policy",
+                "wal",
+                "--execute",
+                "INSERT INTO t VALUES(2);",
+            ],
+        )
+        .finish();
+    assert_eq!(mismatch.status.code(), Some(4));
+    let mut shell = f.spawn(true, &[]);
+    shell.ready();
+    shell.statement("BEGIN EXCLUSIVE;");
+    shell.statement("INSERT INTO t VALUES(3);");
+    shell.finish().success();
+    let out = f.execute(false, "PRAGMA journal_mode; SELECT id FROM t;");
+    out.success();
+    assert_eq!(out.rows(), vec![json!(["delete"]), json!([1])]);
+}
+
 fn reserved_transactions_commit_reopen_and_roll_back_on_eof(mode: &str) {
     let mut f = Fixture::new();
     let initial = f.execute(
@@ -386,6 +420,15 @@ fn invalid_table_selection_and_arguments_create_no_storage() {
         .finish();
     assert_eq!(out.status.code(), Some(2));
     assert!(!f.root.join("data").exists());
+    for args in [
+        vec!["--journal-policy", "delete"],
+        vec!["--init", "--journal-policy", "invalid"],
+    ] {
+        let out = f.spawn(true, &args).finish();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(!f.root.join("data").exists());
+        assert!(!f.root.join("log").exists());
+    }
 }
 
 #[cfg(feature = "test-hooks")]

@@ -730,3 +730,144 @@ fn malformed_node_bytes_never_panic_or_publish_changes() {
     // Keep the original empty tree usable after the independent corrupt images.
     assert!(tree.first(&mut base).unwrap().is_none());
 }
+
+#[test]
+fn rollback_policy_header_preserves_catalog_and_cookie_access() {
+    let (mut s, db, tree) = setup();
+    db.write_cookie(&mut s, 1, 42).unwrap();
+    insert(&mut s, tree, 7);
+    let mut header = db.scope_prefix();
+    header.extend([0, 0]);
+    assert_eq!(s.rows[&header], vec![1]);
+    s.rows.insert(header, vec![2, 0]);
+    assert_eq!(db.read_cookie(&mut s, 1).unwrap(), 42);
+    assert_eq!(tree.count(&mut s).unwrap(), 1);
+    db.initialize(&mut s).unwrap();
+}
+
+#[test]
+fn journal_policy_is_persistent_and_default_open_preserves_both_classes() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    for policy in [Wal, Rollback] {
+        let mut s = Memory::default();
+        let db = Database::new([1; 16]);
+        db.initialize_with_policy(&mut s, policy).unwrap();
+        db.write_cookie(&mut s, 17, 42).unwrap();
+        let before = s.rows.clone();
+        let reopened = Database::new([1; 16]);
+        assert_eq!(reopened.journal_policy(&mut s).unwrap(), policy);
+        reopened.initialize(&mut s).unwrap();
+        reopened.initialize_with_policy(&mut s, policy).unwrap();
+        assert_eq!(s.rows, before);
+        let mut header = db.scope_prefix();
+        header.extend([0, 0]);
+        assert_eq!(
+            s.rows[&header],
+            if policy == Wal { vec![1] } else { vec![2, 0] }
+        );
+        // Independent previous-format decoder: new rollback databases cannot
+        // silently open under a frontend that assumes WAL concurrency.
+        assert_eq!(s.rows[&header].as_slice() == [1], policy == Wal);
+    }
+    let mut s = Memory::default();
+    let db = Database::new([2; 16]);
+    db.initialize(&mut s).unwrap();
+    assert_eq!(db.journal_policy(&mut s).unwrap(), Wal);
+}
+
+#[test]
+fn journal_policy_initialization_cannot_switch_an_existing_database() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    for (actual, requested) in [(Wal, Rollback), (Rollback, Wal)] {
+        let mut s = Memory::default();
+        let db = Database::new([1; 16]);
+        db.initialize_with_policy(&mut s, actual).unwrap();
+        let tree = db.create_tree(&mut s, Kind::Table).unwrap();
+        insert(&mut s, tree, 7);
+        let outer = s.savepoint().unwrap();
+        db.write_cookie(&mut s, 1, 99).unwrap();
+        let before = s.rows.clone();
+        s.clear_trace();
+        assert!(matches!(
+            db.initialize_with_policy(&mut s, requested),
+            Err(Error::Invalid("database journal policy differs"))
+        ));
+        assert_eq!(s.rows, before);
+        assert!(s.writes.is_empty());
+        assert_eq!(db.journal_policy(&mut s).unwrap(), actual);
+        s.rollback_to(outer).unwrap();
+        s.release(outer).unwrap();
+        assert_eq!(db.read_cookie(&mut s, 1).unwrap(), 0);
+        assert_eq!(tree.count(&mut s).unwrap(), 1);
+    }
+}
+
+#[test]
+fn journal_policy_creation_rolls_back_each_failed_write_and_can_retry() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    for policy in [Wal, Rollback] {
+        let db = Database::new([1; 16]);
+        let mut success = Memory::default();
+        db.initialize_with_policy(&mut success, policy).unwrap();
+        for nth in 1..=success.writes.len() {
+            let mut s = Memory {
+                failure: Some(nth),
+                ..Memory::default()
+            };
+            assert!(db.initialize_with_policy(&mut s, policy).is_err());
+            assert!(s.rows.is_empty());
+            assert!(s.marks.is_empty());
+            db.initialize_with_policy(&mut s, policy).unwrap();
+            assert_eq!(db.journal_policy(&mut s).unwrap(), policy);
+        }
+    }
+}
+
+#[test]
+fn journal_policy_decoder_rejects_unknown_and_malformed_headers_without_effects() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    let (base, db, _) = setup();
+    let mut header = db.scope_prefix();
+    header.extend([0, 0]);
+    for bytes in [
+        vec![],
+        vec![0],
+        vec![1, 0],
+        vec![2],
+        vec![2, 2],
+        vec![2, 0, 0],
+        vec![3, 0],
+    ] {
+        let mut s = base.clone();
+        s.rows.insert(header.clone(), bytes);
+        let before = s.rows.clone();
+        assert!(matches!(db.journal_policy(&mut s), Err(Error::Corrupt(_))));
+        assert!(matches!(db.initialize(&mut s), Err(Error::Corrupt(_))));
+        for policy in [Wal, Rollback] {
+            assert!(matches!(
+                db.initialize_with_policy(&mut s, policy),
+                Err(Error::Corrupt(_))
+            ));
+        }
+        assert_eq!(s.rows, before);
+    }
+    let mut s = base;
+    s.rows.insert(header, vec![2, 1]);
+    assert_eq!(db.journal_policy(&mut s).unwrap(), Wal);
+}
+
+#[test]
+fn journal_policies_are_independent_between_namespaces() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    let mut s = Memory::default();
+    let wal = Database::new([1; 16]);
+    let rollback = Database::new([2; 16]);
+    wal.initialize_with_policy(&mut s, Wal).unwrap();
+    rollback.initialize_with_policy(&mut s, Rollback).unwrap();
+    assert_eq!(wal.journal_policy(&mut s).unwrap(), Wal);
+    assert_eq!(rollback.journal_policy(&mut s).unwrap(), Rollback);
+    wal.write_cookie(&mut s, 1, 7).unwrap();
+    rollback.write_cookie(&mut s, 1, 9).unwrap();
+    assert_eq!(wal.read_cookie(&mut s, 1).unwrap(), 7);
+    assert_eq!(rollback.read_cookie(&mut s, 1).unwrap(), 9);
+}

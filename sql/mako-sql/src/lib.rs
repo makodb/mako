@@ -8,5 +8,6 @@ mod kv;
 mod record;
 mod session;
 
+pub use mako_sql_storage::JournalPolicy;
 pub use session::{Connection, Database, OpenError};
 pub use turso_core::{LimboError, Numeric, Statement, StepResult, Value};

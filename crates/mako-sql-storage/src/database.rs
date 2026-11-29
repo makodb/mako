@@ -6,6 +6,13 @@ pub enum Kind {
     Table,
     Index,
 }
+/// SQL concurrency policy persisted with the database header. This is not a
+/// physical journal format; the transactional KV provider owns durability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalPolicy {
+    Wal,
+    Rollback,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Database {
     namespace: [u8; 16],
@@ -59,8 +66,14 @@ impl Database {
         key
     }
     fn check<S: Read>(&self, s: &mut S) -> Result<(), S::Error> {
+        self.journal_policy(s).map(|_| ())
+    }
+    /// Legacy format 1 databases use the original WAL-compatible policy.
+    /// Format 2 records a policy explicitly and is rejected by older readers.
+    pub fn journal_policy<S: Read>(&self, s: &mut S) -> Result<JournalPolicy, S::Error> {
         match s.get(&self.control(0)).map_err(Error::Backend)? {
-            Some(v) if v == [1] => Ok(()),
+            Some(v) if v == [1] || v == [2, 1] => Ok(JournalPolicy::Wal),
+            Some(v) if v == [2, 0] => Ok(JournalPolicy::Rollback),
             Some(_) => Err(Error::Corrupt("database format")),
             None => Err(Error::Corrupt("uninitialized SQL database")),
         }
@@ -68,9 +81,29 @@ impl Database {
     /// Transactional and idempotent. Concurrent first creators are certified by
     /// the provider's absent-key/range dependencies at transaction completion.
     pub fn initialize<S: Write>(&self, s: &mut S) -> Result<(), S::Error> {
+        self.initialize_policy(s, None)
+    }
+    /// Create with the requested policy or verify an existing database has it.
+    /// This never changes the policy of an existing database. Default
+    /// initialization preserves either existing policy and creates WAL if absent.
+    pub fn initialize_with_policy<S: Write>(
+        &self,
+        s: &mut S,
+        policy: JournalPolicy,
+    ) -> Result<(), S::Error> {
+        self.initialize_policy(s, Some(policy))
+    }
+    fn initialize_policy<S: Write>(
+        &self,
+        s: &mut S,
+        policy: Option<JournalPolicy>,
+    ) -> Result<(), S::Error> {
         atomic(s, |s| {
             if s.get(&self.control(0)).map_err(Error::Backend)?.is_some() {
-                self.check(s)?;
+                let actual = self.journal_policy(s)?;
+                if policy.is_some_and(|requested| requested != actual) {
+                    return Err(Error::Invalid("database journal policy differs"));
+                }
                 if self.catalog().load(s)?.kind != Kind::Table {
                     return Err(Error::Corrupt("catalog kind"));
                 }
@@ -85,7 +118,11 @@ impl Database {
             self.catalog().create(s, Kind::Table)?;
             s.put(&self.control(1), &2i64.to_be_bytes())
                 .map_err(Error::Backend)?;
-            s.put(&self.control(0), &[1]).map_err(Error::Backend)
+            let header: &[u8] = match policy.unwrap_or(JournalPolicy::Wal) {
+                JournalPolicy::Wal => &[1],
+                JournalPolicy::Rollback => &[2, 0],
+            };
+            s.put(&self.control(0), header).map_err(Error::Backend)
         })
     }
     fn next_id<S: Read>(&self, s: &mut S) -> Result<i64, S::Error> {

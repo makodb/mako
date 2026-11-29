@@ -209,9 +209,14 @@ its exemption. Public KV staging requests exclusion before consuming its writer,
 so Pending preserves its overlay, savepoints and cursors. These adapter effects
 have native histories and source correspondence checks; the decision proofs do
 not establish the native completion facts supplied by the adapter.
-The Turso frontend now supplies pre-commit admission without consuming a
-retryable explicit transaction. Binding it to rollback policies remains separate
-work. SQL still uses its WAL-compatible policy and concurrency.
+The Turso frontend supplies pre-commit admission without consuming a retryable
+explicit transaction. SQL now persists a fixed WAL or rollback policy in its
+catalog header. Rollback writes reserve the namespace and request reader
+exclusion before commit. A failed EXCLUSIVE keeps an existing reader's candidate;
+read-only completion can keep Pending until the last reader closes. These SQL
+lifetime bindings are covered by native histories, separately from the protocol
+proofs. Database-wide policy changes still require a connection ownership
+contract and remain disabled.
 
 ## Journal and authority contract
 

@@ -2,9 +2,10 @@ use crate::cursor::Cursor;
 use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
 use mako_kv::staged::{Limits, Savepoint, StagedSession};
 use mako_kv::{
-    Backend as KvBackend, Error, ErrorKind, Outcome, SqlScope, TransactionId, WriteMode,
+    Backend as KvBackend, Error, ErrorKind, Outcome, ReaderExclusion, SqlScope, TransactionId,
+    WriteMode,
 };
-use mako_sql_storage::{Database as Catalog, Kind, Read, Rows};
+use mako_sql_storage::{Database as Catalog, JournalPolicy, Kind, Read, Rows};
 use std::sync::{Arc, Mutex};
 use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, ReservationMode, Tree};
 use turso_core::{ConnectOpts, LimboError, Result};
@@ -60,13 +61,30 @@ impl Database {
     /// the original transaction identity. The caller must resolve an uncertain
     /// outcome rather than repeat initialization blindly.
     pub fn initialize(&self) -> std::result::Result<(), OpenError> {
-        self.initialize_storage().map_err(OpenError::from_storage)
+        self.initialize_storage(None)
+            .map_err(OpenError::from_storage)
     }
-    fn initialize_storage(&self) -> mako_sql_storage::Result<(), Failure> {
+    /// Create with this SQL concurrency policy, or verify that an existing
+    /// database already uses it. This does not switch an existing policy.
+    pub fn initialize_with_policy(
+        &self,
+        policy: JournalPolicy,
+    ) -> std::result::Result<(), OpenError> {
+        self.initialize_storage(Some(policy))
+            .map_err(OpenError::from_storage)
+    }
+    fn initialize_storage(
+        &self,
+        policy: Option<JournalPolicy>,
+    ) -> mako_sql_storage::Result<(), Failure> {
         use mako_sql_storage::Error as StorageError;
         let backend_error = |e| StorageError::Backend(Failure::Kv(e));
         let mut writer = Writer::new(self.begin_storage().map_err(backend_error)?, self.table);
-        let result = self.catalog.initialize(&mut writer).and_then(|()| {
+        let initialized = match policy {
+            Some(policy) => self.catalog.initialize_with_policy(&mut writer, policy),
+            None => self.catalog.initialize(&mut writer),
+        };
+        let result = initialized.and_then(|()| {
             // These defaults are properties of the SQLite dialect, not pages.
             if self
                 .catalog
@@ -91,9 +109,26 @@ impl Database {
         }
         writer.session.commit().map_err(backend_error)
     }
+    fn read_policy(&self) -> mako_sql_storage::Result<JournalPolicy, Failure> {
+        use mako_sql_storage::Error as StorageError;
+        let backend_error = |e| StorageError::Backend(Failure::Kv(e));
+        let mut reader = Writer::new(self.begin_storage().map_err(backend_error)?, self.table);
+        let operation = self.catalog.journal_policy(&mut reader);
+        match (operation, reader.session.rollback()) {
+            (Ok(policy), Ok(())) => Ok(policy),
+            (Err(operation), Ok(())) => Err(operation),
+            (Ok(_), Err(cleanup)) => Err(backend_error(cleanup)),
+            (Err(operation), Err(cleanup)) => Err(StorageError::Cleanup {
+                operation: Box::new(operation),
+                cleanup: Box::new(backend_error(cleanup)),
+            }),
+        }
+    }
     pub fn connect(&self) -> std::result::Result<Connection, OpenError> {
+        let policy = self.read_policy().map_err(OpenError::from_storage)?;
         let session = Arc::new(Session {
             database: self.clone(),
+            policy,
             state: Arc::new(Mutex::new(State::default())),
         });
         let db = turso_core::Database::open_logical(
@@ -161,6 +196,8 @@ enum Source {
 #[derive(Default)]
 struct State {
     begun: bool,
+    sql_write: bool,
+    exclusion_requested: bool,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
@@ -208,6 +245,7 @@ impl State {
 #[derive(Clone)]
 pub(crate) struct Session {
     database: Database,
+    policy: JournalPolicy,
     state: Arc<Mutex<State>>,
 }
 pub(crate) enum View<'a> {
@@ -235,13 +273,14 @@ impl Session {
             unreachable!("retained source required")
         };
         let candidate = reader.session.begin_successor_mode(mode)?;
-        self.adopt_candidate(state, candidate, None)
+        self.adopt_candidate(state, candidate, None, false)
     }
     fn adopt_candidate(
         &self,
         state: &mut State,
         mut candidate: StagedSession,
         mode: Option<WriteMode>,
+        exclusive: bool,
     ) -> mako_kv::Result<()> {
         let id = candidate.id();
         // Bind marks and replace the source only after admission and mark
@@ -249,6 +288,9 @@ impl Session {
         let marks: mako_kv::Result<Vec<_>> = (|| {
             if let Some(mode) = mode {
                 candidate.admit_write_mode(mode)?;
+            }
+            if exclusive && candidate.exclude_readers()? != ReaderExclusion::Granted {
+                return Err(Error::new(ErrorKind::TryAgain, "SQL readers still active"));
             }
             state.marks.iter().map(|_| candidate.savepoint()).collect()
         })();
@@ -266,6 +308,7 @@ impl Session {
             }
         };
         state.source = Source::Active(Writer::new(candidate, self.database.table));
+        state.exclusion_requested = exclusive;
         for ((_, token), mark) in state.marks.iter_mut().zip(marks) {
             *token = Some(mark);
         }
@@ -275,25 +318,75 @@ impl Session {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
         if let Some(mode) = requested {
-            let fresh = matches!(state.source, Source::Empty);
-            let result = match &mut state.source {
-                Source::Active(writer) => writer.session.admit_write_mode(mode),
-                Source::Retained(_) => self.upgrade_retained(&mut state, mode),
-                Source::Empty => self
-                    .database
-                    .begin_storage()
-                    .and_then(|candidate| self.adopt_candidate(&mut state, candidate, Some(mode))),
-            };
-            if let Err(e) = result {
-                state.error(&e);
-                return Err(if !fresh && e.kind() == ErrorKind::Busy {
-                    LimboError::BusySnapshot
-                } else {
-                    kv_error(e)
-                });
-            }
+            self.admit_mode(&mut state, mode)?;
+            state.sql_write = true;
         }
         state.begun = true;
+        Ok(())
+    }
+    fn admit_mode(&self, state: &mut State, mode: WriteMode) -> Result<()> {
+        let fresh = matches!(state.source, Source::Empty);
+        let result = match &mut state.source {
+            Source::Active(writer) => writer.session.admit_write_mode(mode),
+            Source::Retained(_) => self.upgrade_retained(state, mode),
+            Source::Empty => self
+                .database
+                .begin_storage()
+                .and_then(|candidate| self.adopt_candidate(state, candidate, Some(mode), false)),
+        };
+        result.map_err(|e| {
+            state.error(&e);
+            if !fresh && e.kind() == ErrorKind::Busy {
+                LimboError::BusySnapshot
+            } else {
+                kv_error(e)
+            }
+        })
+    }
+    fn exclude(&self, state: &mut State) -> Result<()> {
+        let Source::Active(writer) = &mut state.source else {
+            return Err(LimboError::InternalError(
+                "SQL exclusion requires a writer candidate".into(),
+            ));
+        };
+        match writer.session.exclude_readers() {
+            Ok(admission) => {
+                state.exclusion_requested = true;
+                if admission == ReaderExclusion::Granted {
+                    Ok(())
+                } else {
+                    Err(LimboError::Busy)
+                }
+            }
+            Err(error) => {
+                state.error(&error);
+                Err(kv_error(error))
+            }
+        }
+    }
+    fn reserve_exclusive(&self) -> Result<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        if state.sql_write {
+            // SQLite does not strengthen reader exclusion when the connection
+            // was already in WRITE before a nested BEGIN EXCLUSIVE.
+            self.admit_mode(&mut state, WriteMode::Reserved)?;
+        } else if matches!(state.source, Source::Empty) {
+            // A fresh refusal must release the candidate, including partial
+            // owner gates. Existing readers instead retain Pending below.
+            let result = self.database.begin_storage().and_then(|candidate| {
+                self.adopt_candidate(&mut state, candidate, Some(WriteMode::Reserved), true)
+            });
+            if let Err(error) = result {
+                state.error(&error);
+                return Err(kv_error(error));
+            }
+        } else {
+            self.admit_mode(&mut state, WriteMode::Reserved)?;
+            self.exclude(&mut state)?;
+        }
+        state.begun = true;
+        state.sql_write = true;
         Ok(())
     }
     fn capture(&self, state: &mut State) -> Result<()> {
@@ -307,7 +400,7 @@ impl Session {
             let result = self
                 .database
                 .begin_storage()
-                .and_then(|candidate| self.adopt_candidate(state, candidate, None));
+                .and_then(|candidate| self.adopt_candidate(state, candidate, None, false));
             if let Err(e) = result {
                 state.error(&e);
                 return Err(kv_error(e));
@@ -355,6 +448,27 @@ impl Session {
         if !commit {
             state.advance()?;
         }
+        let pending_reader = state.exclusion_requested && !state.sql_write;
+        if pending_reader && keep {
+            // Read-only completion does not release SQLite's pending lock
+            // while an unfinished reader still uses it. Keep the private
+            // candidate; the final reader close will abort it below.
+            if let Some(mark) = state.marks.iter().find_map(|(_, token)| *token) {
+                let Source::Active(writer) = &mut state.source else {
+                    return Err(LimboError::InternalError(
+                        "SQL pending reader lost its candidate".into(),
+                    ));
+                };
+                if let Err(error) = writer.session.release(mark) {
+                    state.error(&error);
+                    return Err(kv_error(error));
+                }
+            }
+            state.marks.clear();
+            state.begun = true;
+            return Ok(());
+        }
+        let publish = commit && !pending_reader;
         let source = std::mem::take(&mut state.source);
         let result = match source {
             Source::Empty => Ok(()),
@@ -365,7 +479,7 @@ impl Session {
                 Ok(())
             }
             Source::Active(writer) if keep => {
-                let completed = if commit {
+                let completed = if publish {
                     writer.session.commit_retaining()
                 } else {
                     writer.session.rollback_retaining()
@@ -379,7 +493,7 @@ impl Session {
                 completed.result
             }
             Source::Active(writer) => {
-                if commit {
+                if publish {
                     writer.session.commit()
                 } else {
                     writer.session.rollback()
@@ -387,6 +501,8 @@ impl Session {
             }
         };
         state.marks.clear();
+        state.sql_write = false;
+        state.exclusion_requested = false;
         state.begun = keep && !matches!(state.source, Source::Empty);
         result.map_err(|e| {
             state.error(&e);
@@ -396,20 +512,34 @@ impl Session {
 }
 impl logical::Session for Session {
     fn begin(&self, write: bool) -> IOResultOr<()> {
-        self.begin_storage_mode(write.then_some(WriteMode::Shared))?;
+        let mode = match self.policy {
+            JournalPolicy::Wal => WriteMode::Shared,
+            JournalPolicy::Rollback => WriteMode::Reserved,
+        };
+        self.begin_storage_mode(write.then_some(mode))?;
         Ok(IOResult::Done(()))
     }
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
-        match mode {
-            // Mako's fixed WAL-compatible SQL policy permits concurrent readers
-            // in both modes. Mako logs, not a SQLite WAL, own durability.
-            ReservationMode::Immediate | ReservationMode::Exclusive => {
-                self.begin_storage_mode(Some(WriteMode::Reserved))
-            }
+        if self.policy == JournalPolicy::Rollback && mode == ReservationMode::Exclusive {
+            self.reserve_exclusive()
+        } else {
+            self.begin_storage_mode(Some(WriteMode::Reserved))
         }
+    }
+    fn prepare_commit(&self) -> Result<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        if self.policy == JournalPolicy::Rollback && state.sql_write {
+            self.exclude(&mut state)?;
+        }
+        Ok(())
     }
     fn journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
         self.state.lock().expect("SQL session").healthy()?;
+        let current = match self.policy {
+            JournalPolicy::Wal => "wal",
+            JournalPolicy::Rollback => "delete",
+        };
         if requested.is_some_and(|requested| {
             [
                 "delete",
@@ -417,19 +547,21 @@ impl logical::Session for Session {
                 "persist",
                 "memory",
                 "off",
+                "wal",
                 "mvcc",
                 "experimental_mvcc",
             ]
             .iter()
             .any(|mode| requested.eq_ignore_ascii_case(mode))
+                && !requested.eq_ignore_ascii_case(current)
         }) {
             return Err(LimboError::InvalidArgument(
-                "Mako SQL currently supports only WAL-compatible journal policy".into(),
+                "Mako SQL does not yet support changing this database's journal policy".into(),
             ));
         }
         // SQLite ignores an unrecognized mode and returns the current one.
-        // WAL requests are idempotent and do not open or finish a transaction.
-        Ok("wal")
+        // Same-policy requests do not open or finish a transaction.
+        Ok(current)
     }
     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn logical::CursorTrait>> {
         let expected = match kind {
