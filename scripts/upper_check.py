@@ -187,7 +187,7 @@ def main():
                     summaries=re.findall(r'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;',result.stdout)
                     if not summaries or any(int(s[1]) or int(s[2]) for s in summaries): raise RuntimeError('tests skipped or failed')
                     total+=sum(int(s[0]) for s in summaries)
-                if total<({'workspace':36,'sharding':30,'distributed-sto':190}[name]): raise RuntimeError('scenario coverage decreased')
+                if total<({'workspace':36,'sharding':30,'distributed-sto':196}[name]): raise RuntimeError('scenario coverage decreased')
                 report[name+'_tests']=total
         host.check_pins()
         if args.bootstrap:
@@ -202,8 +202,8 @@ def main():
             print(SUMMARY.search(result.stdout)[0],flush=True)
         proof('production-sharding','src/cluster/lib.rs',minimum=1495)
         proof('storage-host-core',host.ENTRY,minimum=40)
-        # 53 production obligations, including read-view ordering; 10 historical and 1 retention.
-        proof('distributed-sto-decisions',core.ENTRY,minimum=53)
+        # 61 production obligations, including read views and leases; 10 historical and 1 retention.
+        proof('distributed-sto-decisions',core.ENTRY,minimum=61)
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
         core.controls(proof)

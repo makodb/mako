@@ -19,6 +19,7 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/sto-core/src/protocol/read_lease.rs': ['core::allocate(', 'core::live(', 'core::may_read(', 'core::complete(', 'core::renew(', 'core::may_close(', 'entry.origin != origin', 'now < self.now', 'id.owner != self.owner', 'self.entries.insert('],
     'crates/mako-runtime/src/replication.rs': ['host.change_membership_at(', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
     'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
     'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete('],
@@ -110,7 +111,7 @@ def audit_configuration():
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
-    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','wire','verified'}
+    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','read_lease','redo','remote','wire','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')
     stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
     if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
@@ -203,6 +204,28 @@ CONTROLS = [
     ('read view publishes before every check', 'read_view.rs',
      'if self.members[i] != 2 { return false; }',
      'if false { return false; }', 'read_view', 'Round::ready'),
+    ('read lease remains live at its deadline', 'read_lease.rs',
+     '        && now < l.deadline\n}', '        && now <= l.deadline\n}', 'read_lease', 'live'),
+    ('read lease accepts another incarnation', 'read_lease.rs',
+     'l.incarnation == incarnation && l.serial == serial\n        && now < l.deadline',
+     'l.serial == serial\n        && now < l.deadline', 'read_lease', 'live'),
+    ('read lease exposes a pending participant', 'read_lease.rs',
+     '&& matches!(l.phase, Phase::Committed | Phase::Aborted)', '&& true', 'read_lease', 'may_read'),
+    ('read lease renews without healthy authority', 'read_lease.rs',
+     'if !live(l, incarnation, serial, now) || !healthy',
+     'if !live(l, incarnation, serial, now)', 'read_lease', 'renew'),
+    ('read lease renewal shortens its deadline', 'read_lease.rs',
+     '|| deadline < l.deadline || deadline <= now', '|| deadline <= now', 'read_lease', 'renew'),
+    ('read lease accepts an unconfirmed terminal', 'read_lease.rs',
+     'if !live(l, incarnation, serial, now) || !confirmed',
+     'if !live(l, incarnation, serial, now)', 'read_lease', 'complete'),
+    ('read lease changes a confirmed terminal', 'read_lease.rs',
+     '|| (!matches!(l.phase, Phase::Pending) && !same)',
+     '|| false', 'read_lease', 'complete'),
+    ('read lease closes another serial', 'read_lease.rs',
+     '&& serial == l.serial\n}', '&& true\n}', 'read_lease', 'may_close'),
+    ('read lease reuses a serial', 'read_lease.rs',
+     'Some(next + 1)\n}', 'Some(next)\n}', 'read_lease', 'allocate'),
 ]
 
 def controls(run_proof):

@@ -345,7 +345,10 @@ Phase 2 checkpoints:
   [native ownership checkpoint](../testing/turso-sql/owned-read-view.md) adds
   bounded Rocks snapshot exports independent of transaction/worker lifetimes.
   It passed 32 storage tests, four adapter histories, 28 KV histories, 30 Rocks
-  API cases and all 79 upper stages in 206.895 seconds. Distributed retained-view leases, transaction
+  API cases and all 79 upper stages in 206.895 seconds. The
+  [read-lease contract](../testing/turso-sql/read-lease.md) passed all 88 upper
+  stages in 221.594 seconds, including 196 protocol scenarios and 61 proof
+  obligations. Runtime integration of retained-view leases, transaction
   modes, cursor invalidation, full outcome mapping and verification with the
   real Mako adapter remain open.
 

@@ -4,3 +4,4 @@ pub mod admission;
 pub mod two_phase;
 pub mod recovery;
 pub mod read_view;
+pub mod read_lease;
