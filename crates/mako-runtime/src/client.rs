@@ -372,52 +372,96 @@ impl Transaction<'_, '_> {
     /// owner. Refusals keep the original reader; errors poison the attempt.
     /// The scope/mode cannot change after admission. Use a fresh candidate for
     /// a stronger mode instead of promoting an already exposed ordinary writer.
+    /// Success must arrive within half the native idle lease, including reply
+    /// delivery. A late reply poisons the attempt and requires ordinary abort.
     pub fn admit_scoped_write(
         &mut self,
         claim: sto_core::protocol::write_reservations::Claim,
     ) -> Result<sto_core::protocol::write_reservations::Admission> {
         use sto_core::protocol::write_reservations::{Acquisition, Admission};
         self.attempt(|this| {
-            // Sticky admission still requires live participants. Reservation-
-            // only traffic must renew leases just like data access does.
-            this.maintain_read_view()?;
-            if let Some(prior) = &this.writer_claim {
-                return if *prior == claim { Ok(Admission::Admitted) }
-                    else { Err(Error::new(ErrorCode::Invalid, "admitted writer scope or mode cannot change")) };
-            }
-            if this.writer_admitted || this.writes {
-                return Err(Error::new(ErrorCode::Invalid, "scoped admission must precede exposed writer work"));
-            }
-            let owners = this.read_view.clone().ok_or_else(|| Error::new(
-                ErrorCode::Invalid, "scoped writer requires a captured read view"))?;
-            let admission = this.remotes.read_view_admission(&owners)?;
-            if admission != Admission::Admitted { return Ok(admission); }
-            let mut acquired = Vec::new();
-            for &owner in &owners {
-                let Value::WriterClaim(result) = this.remotes.call(owner, Action::AcquireWriter { owner, claim: claim.clone() })? else {
-                    return Err(Error::new(ErrorCode::Transport, "missing writer claim result"));
-                };
-                match result {
-                    Acquisition::Granted(id) => {
-                        if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
-                            return Err(Error::new(ErrorCode::Transport, "invalid writer claim identity"));
+            let started = Instant::now();
+            let admission = (|| {
+                // Sticky admission still requires live participants. Reservation-
+                // only traffic must renew leases just like data access does.
+                this.maintain_read_view()?;
+                if let Some(prior) = &this.writer_claim {
+                    return if *prior == claim {
+                        Ok(Admission::Admitted)
+                    } else {
+                        Err(Error::new(
+                            ErrorCode::Invalid,
+                            "admitted writer scope or mode cannot change",
+                        ))
+                    };
+                }
+                if this.writer_admitted || this.writes {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "scoped admission must precede exposed writer work",
+                    ));
+                }
+                let owners = this.read_view.clone().ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::Invalid,
+                        "scoped writer requires a captured read view",
+                    )
+                })?;
+                let admission = this.remotes.read_view_admission(&owners)?;
+                if admission != Admission::Admitted {
+                    return Ok(admission);
+                }
+                let mut acquired = Vec::new();
+                for &owner in &owners {
+                    let Value::WriterClaim(result) = this.remotes.call(
+                        owner,
+                        Action::AcquireWriter {
+                            owner,
+                            claim: claim.clone(),
+                        },
+                    )?
+                    else {
+                        return Err(Error::new(
+                            ErrorCode::Transport,
+                            "missing writer claim result",
+                        ));
+                    };
+                    match result {
+                        Acquisition::Granted(id) => {
+                            if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
+                                return Err(Error::new(
+                                    ErrorCode::Transport,
+                                    "invalid writer claim identity",
+                                ));
+                            }
+                            acquired.push(id);
                         }
-                        acquired.push(id);
-                    }
-                    Acquisition::Conflict | Acquisition::Capacity => {
-                        this.retract_writer_claims(&acquired)?;
-                        return Ok(if result == Acquisition::Conflict { Admission::WriterBusy } else { Admission::Capacity });
+                        Acquisition::Conflict | Acquisition::Capacity => {
+                            this.retract_writer_claims(&acquired)?;
+                            return Ok(if result == Acquisition::Conflict {
+                                Admission::WriterBusy
+                            } else {
+                                Admission::Capacity
+                            });
+                        }
                     }
                 }
+                let admission = this.remotes.read_view_admission(&owners)?;
+                if admission != Admission::Admitted {
+                    this.retract_writer_claims(&acquired)?;
+                    return Ok(admission);
+                }
+                this.writer_claim = Some(claim);
+                this.writer_admitted = true;
+                Ok(Admission::Admitted)
+            })()?;
+            if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "writer admission reply exceeded the participant lease budget",
+                ));
             }
-            let admission = this.remotes.read_view_admission(&owners)?;
-            if admission != Admission::Admitted {
-                this.retract_writer_claims(&acquired)?;
-                return Ok(admission);
-            }
-            this.writer_claim = Some(claim);
-            this.writer_admitted = true;
-            Ok(Admission::Admitted)
+            Ok(admission)
         })
     }
     fn retract_writer_claims(&mut self, acquired: &[sto_core::protocol::write_reservations::Id]) -> Result<()> {

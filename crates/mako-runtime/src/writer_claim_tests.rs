@@ -447,6 +447,104 @@ fn lost_partial_cancellation_reply_requires_abort_and_keeps_the_original_identit
 }
 
 #[test]
+fn a_final_check_reply_cannot_admit_a_reservation_after_its_participants_expire() {
+    use std::sync::mpsc;
+    let disks = [Disk::new(), Disk::new()];
+    let nodes = [
+        Node::open(&disks[0].0, 0, true),
+        Node::open(&disks[1].0, 1, true),
+    ];
+    let acquired = Arc::new(AtomicBool::new(false));
+    let (hold, held) = mpsc::sync_channel(1);
+    let service = nodes[1].service.clone();
+    let mut proxy = RpcServer::start(&nodes[1].network, "127.0.0.1:0", move |message, respond| {
+        if matches!(&message, Message::Participant(r) if matches!(r.action, Action::AcquireWriter { .. })) {
+            acquired.store(true, Ordering::Release);
+        }
+        let pause = matches!(&message, Message::Participant(r) if matches!(r.action, Action::CheckReadView { .. }))
+            && acquired.swap(false, Ordering::AcqRel);
+        let hold = hold.clone();
+        service.dispatch(message, Box::new(move |reply| {
+            if pause { hold.try_send((reply, respond)).unwrap_or_else(|_| panic!("final check hold occupied")); }
+            else { respond(reply); }
+        }));
+    }).unwrap();
+    let network = nodes[0].network.clone();
+    let store = nodes[0].store.clone();
+    let endpoint = proxy.address().to_owned();
+    let (finished, result) = mpsc::sync_channel(1);
+    let thread = std::thread::spawn(move || {
+        let mut client = Client::new(
+            network,
+            BTreeMap::from([(1, endpoint)]),
+            Stream { node: 0, worker: 0 },
+            0,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let mut worker = store.database.worker().unwrap();
+        let mut tx = client.begin(store, &mut worker).unwrap();
+        tx.capture_read_view().unwrap();
+        let admission = tx.admit_scoped_write(claim(Mode::Reserved));
+        if admission.is_err() {
+            assert_eq!(
+                tx.get(
+                    &Target {
+                        owner: 0,
+                        log_id: 1,
+                        access: access()
+                    },
+                    b"db/a"
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::Transport,
+                "late admission must poison the original attempt"
+            );
+        }
+        finished.send((admission, tx.abort())).unwrap();
+    });
+    let (reply, respond) = held.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        matches!(&reply, Reply::Participant(r) if matches!(r.result, Ok(Value::ReadView(check)) if check.is_current()))
+    );
+    // Hold an already successful final response while both affine owners reach
+    // their real idle expiry. Returning this old reply cannot revive the claim.
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    while nodes
+        .iter()
+        .any(|n| !n.store.writer_claims.registry.lock().is_empty())
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "participants did not expire"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut client = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
+    let mut worker = nodes[0].store.database.worker().unwrap();
+    let mut other = client.begin(nodes[0].store.clone(), &mut worker).unwrap();
+    other.capture_read_view().unwrap();
+    assert_eq!(
+        other.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+        Admission::Admitted
+    );
+    respond(reply);
+    let (admission, cleanup) = result.recv_timeout(Duration::from_secs(10)).unwrap();
+    thread.join().unwrap();
+    assert_eq!(admission.unwrap_err().code, ErrorCode::Transport);
+    cleanup.unwrap();
+    for node in &nodes {
+        assert_eq!(node.store.writer_claims.registry.lock().len(), 1);
+    }
+    other.abort().unwrap();
+    for node in &nodes {
+        assert!(node.store.writer_claims.registry.lock().is_empty());
+    }
+    proxy.shutdown();
+}
+
+#[test]
 fn drop_and_fenced_shutdown_release_active_claims_only_after_aborting_private_writes() {
     let disk = Disk::new();
     let node = Node::open(&disk.0, 0, true);

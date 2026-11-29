@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const IDLE_MILLIS: u64 = 30_000;
+
 pub(crate) struct NativeEngine {
     worker: sto::Worker,
     store: Weak<Store>,
@@ -459,7 +461,7 @@ impl NativeEngine {
         self.prepared_rows = Some(rows);
         self.receipt = prepared.receipt;
         self.writer_claim = writer_claim;
-        self.last_progress = Instant::now() - Duration::from_secs(31);
+        self.last_progress = Instant::now() - Duration::from_millis(IDLE_MILLIS + 1_000);
         if let Err(error) = &result {
             store.fence(error.clone());
         }
@@ -738,7 +740,7 @@ pub(crate) fn transaction(
 
 pub(crate) fn resolve_idle(lane: &mut Lane<NativeEngine>) {
     let engine = lane.engine_mut();
-    if engine.last_progress.elapsed() < Duration::from_secs(30) {
+    if engine.last_progress.elapsed() < Duration::from_millis(IDLE_MILLIS) {
         return;
     }
     if engine.retained && matches!(engine.phase, Phase::Executing | Phase::Locked) {

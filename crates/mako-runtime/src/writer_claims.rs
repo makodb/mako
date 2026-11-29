@@ -7,7 +7,7 @@ use sto_core::protocol::{
     write_reservations::{Acquisition, Claim, Id, Registry, MAX_WRITER_CLAIMS},
 };
 
-const LEASE_MILLIS: u64 = 30_000;
+const LEASE_MILLIS: u64 = crate::prepared::IDLE_MILLIS;
 
 pub(crate) struct Held {
     pub id: Id,

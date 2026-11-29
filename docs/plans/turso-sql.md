@@ -422,9 +422,13 @@ reader; uncertain cleanup keeps the original identity. The final runtime run
 passes 66 tests and the upper gate passes 102 stages. Existing Rocks, KV, SQL,
 CLI and recovery regressions pass. Public KV modes and SQL syntax remain pending.
 
-Next, qualify final-check replies delayed beyond the participant lease and bound
-the admission round before it can announce an expired reservation. Then bind
-the shared KV API to checked table/prefix scopes. Direct SQL reads must capture
+[Late admission replies](../testing/turso-sql/writer-admission-time.md) now have
+an elapsed-time check. A history that expires both original participants and
+admits a competing writer rejects the delayed old response. All 67 native
+tests and the complete upper gate pass for that correction.
+
+Next, bind the shared KV API to checked table/prefix scopes. Enforce those scopes
+before private overlay access as well as native I/O. Direct SQL reads must capture
 their view before any data access, and direct mutations must acquire claims even
 when the caller bypasses staging. Preserve typed refusals through the staging
 wrapper. Use mode-aware successor creation to avoid exposing a partial

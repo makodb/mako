@@ -131,12 +131,11 @@ BUILD_DIR=/build/mako-upper bash ci/upper.sh --cpus 8
 
 ## Next work
 
-First qualify delayed final-check replies that cross the participant lease
-interval. Admission needs an elapsed-time bound so an old successful reply
-cannot announce a reservation after its participant has expired. This remains
-an exit check before the shared KV and SQL APIs expose reserved mode.
+The follow-up [admission timing check](writer-admission-time.md) now qualifies
+delayed final-check replies that cross the participant lease interval. It adds
+an elapsed-time bound before admission can announce success.
 
-Then bind the public shared KV interface to checked table/prefix scopes, including
+Bind the public shared KV interface to checked table/prefix scopes, including
 direct puts and deletes and the legacy whole-table SQL entry point. Carry typed
 admission through staging without poisoning a reader on contention. Add a
 mode-aware successor that acquires its final claim before exposure and retains
