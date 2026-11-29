@@ -387,8 +387,11 @@ readers, lost replies and SQLite ordering comparisons. Native integration also
 found and fixed explicit read-only rollback releasing a surviving cursor.
 The [ownership and restart checkpoint](../testing/turso-sql/sql-ownership.md)
 adds explicit SQL table admission, raw API isolation, distinct logical namespaces
-and native engine reopen. Further schema/index races, full lifecycle mapping,
-crash recovery and failover remain open before these phases can close.
+and native engine reopen. The [schema/index histories](../testing/turso-sql/schema-races.md)
+cover competing unique inserts and catalog creation, schema reprepare, active
+readers across drop/recreate and failed unique-index creation. Full lifecycle
+mapping, broader SQL coverage, crash recovery and failover remain open before
+these phases can close.
 
 - Implement logical databases/trees, record storage, catalog metadata, schema
   versions, rowid allocation, and index cursor semantics.
@@ -514,7 +517,7 @@ and phase 5's recovery exit checks.
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
-| 3 SQL storage | In progress | Logical trees, native SQL and ownership implemented; schema/index races, large records and reclamation remain |
+| 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Rocks SQL ownership and engine reopen pass; shell, broader lifecycle, crash recovery and Masstree remain |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |

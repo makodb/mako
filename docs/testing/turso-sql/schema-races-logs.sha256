@@ -1,0 +1,4 @@
+b116c95d6c5425af80d75b2e77389a3efca4f069fe67576abc87cb2cbfa12b1a  logs/sql-schema-races-clippy-01.log
+e82fedd46f9eb5de29108d59692d18d05832955461e0a3c1fe3b001b8c44db7d  logs/sql-schema-races-native-01.log
+920d49e0de9db024ffb6ff2b7f5b170caf7bba5aeafc2af5c5666641844c9f32  logs/sql-schema-races-native-02.log
+b830f5e42520805f015f8907788f72698d6d689d616525f371f58af704e3e867  source:sql/mako-sql/tests/native.rs

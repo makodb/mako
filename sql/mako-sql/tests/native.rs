@@ -277,6 +277,9 @@ fn durable_sql_ownership_cannot_be_removed_on_reopen() {
 }
 fn query(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
     let mut stmt = conn.prepare(sql).unwrap();
+    statement_rows(&mut stmt)
+}
+fn statement_rows(stmt: &mut turso_core::Statement) -> Vec<Vec<Value>> {
     let mut rows = Vec::new();
     stmt.run_with_row_callback(|row| {
         rows.push(
@@ -296,6 +299,167 @@ fn query(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
     })
     .unwrap();
     rows
+}
+
+#[test]
+fn competing_unique_inserts_publish_one_row_and_abort_the_loser() {
+    let db = database();
+    let left = db.connect().unwrap();
+    left.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT UNIQUE)")
+        .unwrap();
+    let right = db.connect().unwrap();
+    left.execute("BEGIN; INSERT INTO t VALUES(1,'same')")
+        .unwrap();
+    right
+        .execute("BEGIN; INSERT INTO t VALUES(2,'same')")
+        .unwrap();
+    left.execute("COMMIT").unwrap();
+    assert!(right.execute("COMMIT").is_err());
+    assert_eq!(
+        right.last_storage_error().unwrap().kind(),
+        mako_kv::ErrorKind::Busy
+    );
+    assert!(
+        right.get_auto_commit(),
+        "a definitely aborted Mako transaction cannot remain active in SQL"
+    );
+    assert_eq!(
+        query(&right, "SELECT id FROM t WHERE value='same'"),
+        vec![vec![json!(1)]]
+    );
+    assert_eq!(
+        query(&right, "SELECT id FROM t NOT INDEXED"),
+        vec![vec![json!(1)]]
+    );
+    right
+        .execute("BEGIN; INSERT INTO t VALUES(2,'different'); COMMIT")
+        .unwrap();
+    assert_eq!(query(&left, "SELECT count(*) FROM t"), vec![vec![json!(2)]]);
+}
+
+#[test]
+fn competing_catalog_changes_abort_without_publishing_the_losing_schema() {
+    let db = database();
+    let left = db.connect().unwrap();
+    let right = db.connect().unwrap();
+    left.execute(
+        "BEGIN; CREATE TABLE left_table(id INTEGER PRIMARY KEY); INSERT INTO left_table VALUES(1)",
+    )
+    .unwrap();
+    right.execute("BEGIN; CREATE TABLE right_table(value TEXT UNIQUE); INSERT INTO right_table VALUES('right')").unwrap();
+    left.execute("COMMIT").unwrap();
+    assert!(right.execute("COMMIT").is_err());
+    assert!(right.get_auto_commit());
+    assert!(right.prepare("SELECT * FROM right_table").is_err());
+    assert_eq!(
+        query(&right, "SELECT * FROM left_table"),
+        vec![vec![json!(1)]]
+    );
+    right.execute("CREATE TABLE after_abort(value TEXT UNIQUE); INSERT INTO after_abort VALUES('survives')").unwrap();
+    let reopened = db.connect().unwrap();
+    assert_eq!(
+        query(
+            &reopened,
+            "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name"
+        ),
+        vec![vec![json!("after_abort")], vec![json!("left_table")]]
+    );
+    assert_eq!(
+        query(&reopened, "SELECT value FROM after_abort"),
+        vec![vec![json!("survives")]]
+    );
+}
+
+#[test]
+fn prepared_sql_reloads_a_changed_catalog_before_its_first_row() {
+    let db = database();
+    let left = db.connect().unwrap();
+    left.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO t VALUES(1,'before')",
+    )
+    .unwrap();
+    let right = db.connect().unwrap();
+    let mut prepared = left.prepare("SELECT * FROM t ORDER BY id").unwrap();
+    right
+        .execute("ALTER TABLE t ADD COLUMN extra INTEGER DEFAULT 7; UPDATE t SET value='after'")
+        .unwrap();
+    assert_eq!(
+        statement_rows(&mut prepared),
+        vec![vec![json!(1), json!("after"), json!(7)]]
+    );
+    prepared.reset().unwrap();
+    right.execute("DROP TABLE t; CREATE TABLE t(id INTEGER PRIMARY KEY, replacement INTEGER); INSERT INTO t VALUES(2,9)").unwrap();
+    assert_eq!(
+        statement_rows(&mut prepared),
+        vec![vec![json!(2), json!(9)]]
+    );
+}
+
+#[test]
+fn an_active_reader_keeps_old_catalog_and_tree_generations_across_drop_recreate() {
+    let db = database();
+    let left = db.connect().unwrap();
+    left.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT); CREATE INDEX values_idx ON t(value); INSERT INTO t VALUES(1,'old-a'),(2,'old-b')").unwrap();
+    let right = db.connect().unwrap();
+    let mut reader = left
+        .prepare("SELECT id,value FROM t INDEXED BY values_idx ORDER BY value")
+        .unwrap();
+    assert!(matches!(
+        reader.step().unwrap(),
+        turso_core::StepResult::Row
+    ));
+    right.execute("DROP TABLE t; CREATE TABLE t(id INTEGER PRIMARY KEY, extra INTEGER); INSERT INTO t VALUES(2,99)").unwrap();
+    assert!(matches!(
+        reader.step().unwrap(),
+        turso_core::StepResult::Row
+    ));
+    assert_eq!(reader.row().unwrap().get::<String>(1).unwrap(), "old-b");
+    assert_eq!(
+        query(&left, "SELECT value FROM t WHERE id=2"),
+        vec![vec![json!("old-b")]]
+    );
+    assert!(matches!(
+        reader.step().unwrap(),
+        turso_core::StepResult::Done
+    ));
+    drop(reader);
+    assert_eq!(
+        query(&left, "SELECT extra FROM t WHERE id=2"),
+        vec![vec![json!(99)]]
+    );
+    assert!(left.prepare("SELECT value FROM t").is_err());
+}
+
+#[test]
+fn failed_unique_index_creation_rolls_back_its_catalog_and_preserves_prior_work() {
+    let db = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO t VALUES(1,'same'),(2,'same'); BEGIN; INSERT INTO t VALUES(3,'before-index')").unwrap();
+    assert!(conn
+        .execute("CREATE UNIQUE INDEX unique_values ON t(value)")
+        .is_err());
+    assert!(!conn.get_auto_commit());
+    assert_eq!(
+        query(
+            &conn,
+            "SELECT count(*) FROM sqlite_schema WHERE name='unique_values'"
+        ),
+        vec![vec![json!(0)]]
+    );
+    assert_eq!(
+        query(&conn, "SELECT value FROM t WHERE id=3"),
+        vec![vec![json!("before-index")]]
+    );
+    conn.execute("UPDATE t SET value='different' WHERE id=2; CREATE UNIQUE INDEX unique_values ON t(value); COMMIT").unwrap();
+    let reopened = db.connect().unwrap();
+    assert_eq!(
+        query(
+            &reopened,
+            "SELECT id FROM t INDEXED BY unique_values ORDER BY value"
+        ),
+        vec![vec![json!(3)], vec![json!(2)], vec![json!(1)]]
+    );
+    assert!(reopened.execute("INSERT INTO t VALUES(4,'same')").is_err());
 }
 
 #[test]

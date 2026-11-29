@@ -40,8 +40,9 @@ It records every feature row from the pinned `COMPAT.md`, including entries
 claimed as supported. Mako statuses are `unqualified` where native coverage has
 not started and `partial` where the linked histories cover some behavior. No
 row is marked fully qualified. In particular, the transaction rows still need
-strong begin modes and completed-reader write upgrades, and the DDL/index rows
-still need concurrent schema and uniqueness histories.
+strong begin modes and completed-reader write upgrades. Initial
+[concurrent schema and uniqueness histories](schema-races.md) now pass; these
+cover selected interleavings and do not close the DDL/index corpus.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 
