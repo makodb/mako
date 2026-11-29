@@ -90,6 +90,56 @@ impl Remotes {
         }
         Ok(owners)
     }
+    /// Ask every original owner, retaining partial exclusion on a typed refusal.
+    /// The native caller supplies live Reserved ownership and preserves this
+    /// transaction on Pending/Capacity. Errors require original-ID cleanup.
+    pub fn exclude_readers(
+        &mut self,
+        owners: &[u32],
+        scope: &crate::protocol::write_reservations::Scope,
+        sources: Option<&BTreeMap<u32, crate::protocol::read_lease::Id>>,
+    ) -> Result<crate::protocol::reader_exclusion::Admission> {
+        use crate::protocol::reader_exclusion::Admission;
+        if owners.is_empty()
+            || owners != self.owners()
+            || sources.is_some_and(|sources| {
+                sources.keys().copied().collect::<Vec<_>>() != owners
+                    || sources.iter().any(|(&owner, id)| {
+                        id.owner != owner || id.incarnation == 0 || id.serial == 0
+                    })
+            })
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "reader exclusion membership or source changed",
+            ));
+        }
+        let mut admission = Admission::Granted;
+        for &owner in owners {
+            let Value::ReaderExclusion(reply) = self.call(
+                owner,
+                Action::ExcludeReaders {
+                    owner,
+                    scope: scope.clone(),
+                    source: sources.and_then(|sources| sources.get(&owner)).copied(),
+                },
+            )?
+            else {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "missing reader exclusion reply",
+                ));
+            };
+            match reply {
+                Admission::Capacity => admission = Admission::Capacity,
+                Admission::Pending if admission != Admission::Capacity => {
+                    admission = Admission::Pending
+                }
+                _ => (),
+            }
+        }
+        Ok(admission)
+    }
     /// A stale result keeps the retained view; transport/storage errors retain
     /// their ordinary cleanup requirements. No participant may be added here.
     pub fn read_view_is_current(&mut self, owners: &[u32]) -> Result<bool> {
@@ -332,6 +382,11 @@ pub enum SuccessorState {
 }
 
 impl RemoteReadViews {
+    /// Original lease capabilities, never replacement views. The owning client
+    /// must establish completion and authority before transferring them.
+    pub fn source_leases(&self) -> BTreeMap<u32, crate::protocol::read_lease::Id> {
+        self.peers.iter().map(|(&owner, (_, id))| (owner, *id)).collect()
+    }
     /// Check every original participant without replacing endpoints or leases.
     /// A stale generation or pending writer leaves the old reader usable.
     pub fn successor_state(&self, deadline: Instant) -> Result<SuccessorState> {

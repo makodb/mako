@@ -193,8 +193,24 @@ prepare. A new journal record and checkpoint tag preserve granted exclusion with
 redo; older decoders reject these tags. Only confirmed physical completion
 releases the gate and writer. Format and native binding tests cover these trusted
 effects; the decision proofs do not establish storage persistence or concurrency.
-Production exclusion requests remain separate work. SQL still uses its
-WAL-compatible policy and concurrency.
+
+Production exclusion requests now visit every original captured owner, including
+owners after a typed Pending or Capacity reply. The participant checks its exact
+live, final Reserved claim under the common writer/reader mutex. It owns each
+Pending or Granted gate before replying. The client retains partial gates and
+private effects on typed refusal; transport and authority failures poison the
+original attempt. Reply delivery is included in the admission lease budget.
+
+A SQL successor carries the original completed source's per-owner read lease
+IDs and retains its source owner. Initial exclusion borrows the completed native
+view before taking the admission mutex. The gate records that exact source.
+Retries advance the existing gate without reopening a closed source or changing
+its exemption. Public KV staging requests exclusion before consuming its writer,
+so Pending preserves its overlay, savepoints and cursors. These adapter effects
+have native histories and source correspondence checks; the decision proofs do
+not establish the native completion facts supplied by the adapter.
+SQL pre-commit admission and rollback policies remain separate work. SQL still
+uses its WAL-compatible policy and concurrency.
 
 ## Journal and authority contract
 

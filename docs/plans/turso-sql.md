@@ -498,8 +498,14 @@ The [durable exclusion binding](../testing/turso-sql/durable-exclusion.md) now
 persists granted exclusion with Reserved ownership and redo. Recovery restores
 both before admission opens, and only confirmed physical completion releases
 them. Format, native, recovery, public KV, Rocks, SQL, CLI and upper qualification
-pass. Production exclusion requests and exact completed-source transfer remain
-next.
+pass. The [production request binding](../testing/turso-sql/exclusion-requests.md)
+now implements all-owner requests and exact completed-source transfer. Full
+qualification passes 111 native, 24 recovery, 69 public KV, 32 Rocks and 49 SQL
+histories, six SQLite differential cases and the CLI suites. Its upper gate passes
+114 stages in 241.496 seconds, with 271 protocol, 59 workspace and 30 sharding
+tests. All 5373 frozen source inputs still match.
+Next, connect this contract to SQL pre-commit admission and rollback-policy
+transaction lifetimes.
 
 Mainline `2991e626d82d9723db8754462be891f95d588bc7` is merged after that
 checkpoint. The SQL workspace now also selects its patched RocksDB 0.25.0

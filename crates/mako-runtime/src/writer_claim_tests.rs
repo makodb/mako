@@ -30,6 +30,9 @@ mod readers;
 #[path = "durable_exclusion_tests.rs"]
 mod exclusion;
 
+#[path = "exclusion_request_tests.rs"]
+mod exclusion_requests;
+
 struct Disk(PathBuf);
 impl Disk {
     fn new() -> Self {
@@ -804,6 +807,10 @@ fn lost_prepare_and_unavailable_abort_keep_the_claim_until_original_resolution()
 }
 
 fn lost_prepare_claim(promote: bool) {
+    lost_prepare_claim_with_exclusion(promote, false);
+}
+
+fn lost_prepare_claim_with_exclusion(promote: bool, exclusive: bool) {
     let disks = [Disk::new(), Disk::new()];
     let nodes = [
         Node::open(&disks[0].0, 0, true),
@@ -827,7 +834,12 @@ fn lost_prepare_claim(promote: bool) {
     let mut source = nodes[0].client(0, BTreeMap::from([(1, proxy.address().to_owned())]));
     let mut worker = nodes[0].store.database.worker().unwrap();
     let mut tx = source.begin(nodes[0].store.clone(), &mut worker).unwrap();
-    tx.capture_read_view().unwrap();
+    if exclusive {
+        tx.capture_scoped_read_view(claim(Mode::Reserved).scope)
+            .unwrap();
+    } else {
+        tx.capture_read_view().unwrap();
+    }
     assert_eq!(
         tx.admit_scoped_write(claim(if promote {
             Mode::Shared
@@ -854,11 +866,26 @@ fn lost_prepare_claim(promote: bool) {
             Admission::Admitted
         );
     }
+    if exclusive {
+        assert_eq!(
+            tx.exclude_readers().unwrap(),
+            sto_core::protocol::reader_exclusion::Admission::Granted
+        );
+    }
     let id = tx.id();
     assert_eq!(tx.commit().unwrap_err().code, ErrorCode::Unknown);
     assert!(source.is_fenced());
-    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
+    assert!(nodes[0]
+        .store
+        .writer_claims
+        .registry
+        .lock()
+        .writers
+        .is_empty());
+    assert_eq!(
+        nodes[1].store.writer_claims.registry.lock().writers.len(),
+        1
+    );
     assert_eq!(
         nodes[0].store.journal.lookup(id).unwrap().unwrap().decision,
         Some(Outcome::Abort)
@@ -866,14 +893,33 @@ fn lost_prepare_claim(promote: bool) {
     let entry = nodes[1].store.journal.lookup(id).unwrap().unwrap();
     assert!(entry.unresolved());
     assert_eq!(
+        entry.participant.as_ref().unwrap().reader_exclusion,
+        exclusive
+    );
+    assert_eq!(
+        nodes[1]
+            .store
+            .writer_claims
+            .registry
+            .lock()
+            .readers
+            .gate_count(),
+        usize::from(exclusive)
+    );
+    assert_eq!(
         entry.participant.unwrap().writer,
         Some(claim(Mode::Reserved))
     );
     let mut other = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
     let mut next = other.begin(nodes[0].store.clone(), &mut worker).unwrap();
-    if promote {
+    if promote || exclusive {
         // Prepared row locks also exclude creation of a newer snapshot.
-        assert_eq!(next.capture_read_view().unwrap_err().code, ErrorCode::Busy);
+        let capture = if exclusive {
+            next.capture_scoped_read_view(claim(Mode::Reserved).scope)
+        } else {
+            next.capture_read_view()
+        };
+        assert_eq!(capture.unwrap_err().code, ErrorCode::Busy);
         next.abort().unwrap();
         unavailable.store(false, Ordering::Release);
         assert_eq!(
@@ -888,6 +934,15 @@ fn lost_prepare_claim(promote: bool) {
         );
         for node in &nodes {
             assert!(node.store.writer_claims.registry.lock().writers.is_empty());
+            assert_eq!(
+                node.store
+                    .writer_claims
+                    .registry
+                    .lock()
+                    .readers
+                    .gate_count(),
+                0
+            );
         }
         let mut next = other.begin(nodes[0].store.clone(), &mut worker).unwrap();
         next.capture_read_view().unwrap();

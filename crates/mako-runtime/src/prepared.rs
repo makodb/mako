@@ -626,13 +626,32 @@ impl ParticipantEngine for NativeEngine {
                         if let Some(held) = &self.writer_claim {
                             if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
                         } else {
-                            self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None });
+                            self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None });
                         }
                     }
                     protection.check()?;
                     Ok(Value::WriterClaim(acquisition))
                 })
             }
+        } else if let Action::ExcludeReaders { owner, scope, source } = &request.action {
+            (|| {
+                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.scope() != scope) {
+                    return Err(Error::new(ErrorCode::Invalid, "reader exclusion requires its original scoped capture"));
+                }
+                let held = self.writer_claim.as_mut().ok_or_else(|| Error::new(ErrorCode::Invalid, "reader exclusion requires a writer"))?;
+                if held.claim.scope != *scope {
+                    return Err(Error::new(ErrorCode::Invalid, "reader exclusion scope changed"));
+                }
+                // Borrow the View before entering Claims. A saved gate keeps its
+                // exact exemption even after the source lease has closed.
+                let view = if held.exclusion.is_none() {
+                    source.map(|id| store.read_views.get(id)).transpose()?
+                } else { None };
+                let reader = view.as_ref().map(|view| view.completed_reader(scope)).transpose()?;
+                let admission = store.writer_claims.exclude(held, origin, *source, reader.as_deref(), protection)?;
+                protection.check()?;
+                Ok(Value::ReaderExclusion(admission))
+            })()
         } else if let Action::PromoteWriter { owner, claim } = &request.action {
             if *owner != store.owner || !self.captured_view
                 || claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
@@ -1047,7 +1066,7 @@ fn execute(
         }
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
-        Action::CaptureScopedReadView { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
+        Action::CaptureScopedReadView { .. } | Action::ExcludeReaders { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
         Action::AcquireWriter { .. } | Action::CancelWriter { .. }
         | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }
         | Action::RevertWriterPromotion { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),

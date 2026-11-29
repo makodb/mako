@@ -17,6 +17,7 @@ pub mod staged;
 pub use error::{Error, ErrorKind, Result};
 pub use scope::SqlScope;
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
+pub use sto_core::protocol::reader_exclusion::Admission as ReaderExclusion;
 pub use sto_core::protocol::wire::{Bound, Row};
 pub use sto_core::protocol::write_reservations::{Admission as WriteAdmission, Mode as WriteMode};
 
@@ -129,6 +130,12 @@ pub trait Session: Send {
                 "reserved writer admission is unsupported",
             )),
         }
+    }
+    /// Exclude new foreign readers after Reserved SQL writer admission. Pending
+    /// and Capacity retain the original transaction and any partial gates.
+    /// Errors require ordinary cleanup with the original transaction identity.
+    fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
+        Err(Error::unsupported("scoped reader exclusion is unsupported"))
     }
     /// Export before native writes. Repeated calls share one owner. The source
     /// session activates it after every completion acknowledgement; losing a

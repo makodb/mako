@@ -206,3 +206,75 @@ fn promotion_refusals_preserve_overlay_marks_and_original_identity() {
     );
     tx.commit().unwrap();
 }
+
+#[test]
+fn pending_exclusion_preserves_overlay_marks_and_cursor_until_the_same_attempt_can_commit() {
+    let model = model();
+    model.0.lock().unwrap().exclusions.extend([
+        Ok(ReaderExclusion::Pending),
+        Ok(ReaderExclusion::Capacity),
+        Ok(ReaderExclusion::Granted),
+    ]);
+    let mut tx = session(&model);
+    let id = tx.id();
+    tx.put(1, b"db/row", b"private").unwrap();
+    let mark = tx.savepoint().unwrap();
+    let generation = tx.generation();
+    let mut cursor = tx
+        .cursor(
+            1,
+            Bound::Included(b"db/".to_vec()),
+            Bound::Excluded(b"db0".to_vec()),
+            false,
+        )
+        .unwrap();
+    for expected in [
+        ReaderExclusion::Pending,
+        ReaderExclusion::Capacity,
+        ReaderExclusion::Granted,
+    ] {
+        assert_eq!(tx.exclude_readers().unwrap(), expected);
+        assert_eq!(tx.id(), id);
+        assert_eq!(tx.generation(), generation);
+        assert_eq!(tx.get(1, b"db/row").unwrap(), Some(b"private".to_vec()));
+        assert_eq!(model.rows()[&(1, b"db/row".to_vec())], b"base");
+        assert_eq!(model.0.lock().unwrap().staged, 0);
+    }
+    let page = tx
+        .page(&mut cursor, mako_kv::staged::PageLimits::default())
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].value, b"private");
+    tx.put(1, b"db/row", b"undo").unwrap();
+    tx.rollback_to(mark).unwrap();
+    tx.release(mark).unwrap();
+    assert_eq!(model.0.lock().unwrap().exclusion_calls, 3);
+    assert_eq!(
+        model.0.lock().unwrap().admitted_modes,
+        vec![WriteMode::Shared, WriteMode::Reserved]
+    );
+    tx.commit().unwrap();
+    assert_eq!(model.rows()[&(1, b"db/row".to_vec())], b"private");
+}
+
+#[test]
+fn unknown_exclusion_keeps_the_original_error_and_requires_explicit_cleanup() {
+    let model = model();
+    let mut tx = session(&model);
+    let id = tx.id();
+    tx.put(1, b"db/row", b"private").unwrap();
+    let mark = tx.savepoint().unwrap();
+    model.0.lock().unwrap().exclusions.push_back(Err(Error::new(
+        ErrorKind::UnknownCommit,
+        "lost exclusion ownership reply",
+    )));
+    let error = tx.exclude_readers().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(tx.exclude_readers().unwrap_err().transaction_id(), Some(id));
+    assert!(tx.get(1, b"db/row").is_err());
+    assert!(tx.rollback_to(mark).is_err());
+    assert_eq!(model.0.lock().unwrap().exclusion_calls, 1);
+    tx.rollback().unwrap();
+    assert_eq!(model.rows()[&(1, b"db/row".to_vec())], b"base");
+}

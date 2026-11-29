@@ -42,6 +42,7 @@ fn pending_exclusion_cannot_lock_prepare_or_cancel_before_physical_abort() {
         claim: c.clone(),
         promotion_pending: false,
         exclusion: Some(gate),
+        exclusion_source: None,
     };
     assert_eq!(
         claims

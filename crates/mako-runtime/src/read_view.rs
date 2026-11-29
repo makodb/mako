@@ -22,6 +22,34 @@ pub(crate) struct View {
     reader: Option<Arc<crate::writer_claims::Reader>>,
 }
 
+impl View {
+    pub(crate) fn completed_reader(
+        &self,
+        scope: &sto_core::protocol::write_reservations::Scope,
+    ) -> Result<Arc<crate::writer_claims::Reader>> {
+        self.protection.check()?;
+        self.native.check_lifetime().map_err(engine)?;
+        if self.own_mutations.lock().is_none() {
+            return Err(Error::new(
+                ErrorCode::Unknown,
+                "reader source completion is unconfirmed",
+            ));
+        }
+        let reader = self
+            .reader
+            .as_ref()
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "reader source has no SQL scope"))?;
+        if reader.scope() != scope {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "reader source scope changed",
+            ));
+        }
+        reader.check(&self.protection)?;
+        Ok(reader.clone())
+    }
+}
+
 pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewResponse {
     let result = (|| {
         if request.id.owner != store.owner || !request.action.valid() {

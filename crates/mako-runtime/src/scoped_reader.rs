@@ -25,6 +25,15 @@ impl Reader {
     pub(crate) fn scope(&self) -> &Scope {
         &self.scope
     }
+    // Called only under the common Claims mutex, after the source View has
+    // confirmed its original physical completion and is retained by the caller.
+    pub(super) fn source_under(
+        &self,
+        registry: &sto_core::protocol::reader_exclusion::Registry,
+        scope: &Scope,
+    ) -> Result<sto_core::protocol::reader_exclusion::Source> {
+        registry.completed_source(self.id, self.origin, scope, true, true)
+    }
     pub(crate) fn check(&self, protection: &Protection) -> Result<()> {
         protection.check()?;
         self.claims.check_reader(self.id, self.origin)
@@ -94,7 +103,11 @@ impl Reader {
             {
                 Err(outside())
             }
-            Action::CaptureScopedReadView { scope, .. } if *scope != self.scope => Err(outside()),
+            Action::CaptureScopedReadView { scope, .. } | Action::ExcludeReaders { scope, .. }
+                if *scope != self.scope =>
+            {
+                Err(outside())
+            }
             _ => Ok(()),
         }
     }

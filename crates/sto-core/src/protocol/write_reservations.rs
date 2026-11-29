@@ -318,6 +318,30 @@ impl Registry {
         Ok(())
     }
 
+    /// Establish the exact live Reserved fact for reader exclusion under the
+    /// caller's common writer/reader mutex. Provisional promotions do not qualify.
+    pub fn check_reserved(
+        &mut self,
+        id: Id,
+        origin: Origin,
+        scope: &Scope,
+        now: u64,
+        healthy: bool,
+    ) -> Result<()> {
+        self.tick(now)?;
+        self.promotion_ready()?;
+        let entry = self.entry(id, origin)?;
+        if entry.scope != *scope
+            || entry.mode != Mode::Reserved
+            || !core::promotion_is_final(entry.promotion)
+            || !core::may_change(entry.lease, id.incarnation, id.serial, now, healthy)
+        {
+            return Err(conflict(
+                "reader exclusion requires exact live Reserved ownership",
+            ));
+        }
+        Ok(())
+    }
     /// Provisionally strengthen an existing Shared claim without releasing its
     /// ownership. The returned fresh ID replaces the old claim ID and identifies
     /// this promotion. Confirm on every owner before exposing Reserved admission;

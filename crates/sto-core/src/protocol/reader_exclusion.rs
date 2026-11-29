@@ -45,6 +45,15 @@ pub enum ReadAdmission {
     Blocked,
     Capacity,
 }
+/// A participant's exclusion reply. Registry gate identities remain owned by
+/// that participant until its original transaction physically completes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Admission {
+    Granted,
+    Pending,
+    Capacity,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Exclusion {
     Pending(GateId),

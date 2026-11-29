@@ -62,6 +62,14 @@ impl ReadView for NativeReadView {
                 .and(Err(transient_admission(error, id))),
             Err(error) => Err(error),
         };
+        let checked = checked.and_then(|()| {
+            if matches!(self.access, TableScope::Sql(_)) {
+                let Response::Unit = candidate.call(Command::BindExclusionSource(self.inner.clone()))? else {
+                    unreachable!("source binding result")
+                };
+            }
+            Ok(())
+        });
         match checked {
             Ok(()) => Ok(candidate),
             Err(operation) => match candidate.rollback() {

@@ -9,7 +9,7 @@ use std::{
 use sto_core::protocol::{
     read_lease::Origin,
     reader_exclusion::{self, GateId, Phase, ReadAdmission, ReaderId},
-    write_reservations::{Acquisition, Claim, Id, MAX_WRITER_CLAIMS, Mode, Registry},
+    write_reservations::{Acquisition, Claim, Id, Mode, Registry, MAX_WRITER_CLAIMS},
 };
 
 #[path = "scoped_reader.rs"]
@@ -30,6 +30,7 @@ pub(crate) struct Held {
     pub claim: Claim,
     pub promotion_pending: bool,
     pub exclusion: Option<GateId>,
+    pub exclusion_source: Option<sto_core::protocol::read_lease::Id>,
 }
 pub(crate) struct Claims {
     started: Instant,
@@ -104,6 +105,7 @@ impl Claims {
                     claim,
                     promotion_pending: false,
                     exclusion,
+                    exclusion_source: None,
                 })
             })();
             if let Err(error) = &result {
@@ -142,6 +144,12 @@ impl Claims {
         protection: &Protection,
     ) -> Result<Acquisition> {
         protection.check()?;
+        if held.exclusion.is_some() {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                "reader exclusion fixes Reserved ownership",
+            ));
+        }
         let acquisition =
             self.with(|r, now| r.promote(held.id, origin, now, LEASE_MILLIS, true))?;
         if let Acquisition::Granted(id) = acquisition {
@@ -170,11 +178,85 @@ impl Claims {
         protection: &Protection,
     ) -> Result<()> {
         protection.check()?;
+        if held.exclusion.is_some() {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                "reader exclusion fixes Reserved ownership",
+            ));
+        }
         self.with(|r, now| r.revert_promotion(held.id, origin, now, true))?;
         held.claim.mode = Mode::Shared;
         held.promotion_pending = false;
         Ok(())
     }
+    pub(crate) fn exclude(
+        &self,
+        held: &mut Held,
+        origin: Origin,
+        source: Option<sto_core::protocol::read_lease::Id>,
+        reader: Option<&Reader>,
+        protection: &Protection,
+    ) -> Result<reader_exclusion::Admission> {
+        use reader_exclusion::{Admission, Exclusion};
+        protection.check()?;
+        self.with_state(|state, now| {
+            if held.claim.mode != Mode::Reserved || held.promotion_pending {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires final Reserved ownership",
+                ));
+            }
+            state
+                .writers
+                .renew(held.id, origin, now, LEASE_MILLIS, true)?;
+            state
+                .writers
+                .check_reserved(held.id, origin, &held.claim.scope, now, true)?;
+            let result = if let Some(gate) = held.exclusion {
+                if held.exclusion_source != source {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "reader exclusion source changed",
+                    ));
+                }
+                state.readers.advance(gate, origin, true, true)?
+            } else {
+                let exemption = match (source, reader) {
+                    (None, None) => None,
+                    (Some(_), Some(reader)) => {
+                        Some(reader.source_under(&state.readers, &held.claim.scope)?)
+                    }
+                    _ => {
+                        return Err(Error::new(
+                            ErrorCode::Invalid,
+                            "reader exclusion source is not confirmed",
+                        ))
+                    }
+                };
+                state
+                    .readers
+                    .request(origin, held.claim.scope.clone(), exemption, true, true)?
+            };
+            match result {
+                Exclusion::Pending(gate) | Exclusion::Granted(gate) => {
+                    // Own partial admission before any later check or reply.
+                    held.exclusion = Some(gate);
+                    held.exclusion_source = source;
+                    Ok(if matches!(result, Exclusion::Granted(_)) {
+                        Admission::Granted
+                    } else {
+                        Admission::Pending
+                    })
+                }
+                Exclusion::Capacity => Ok(Admission::Capacity),
+                Exclusion::Blocked => Err(Error::new(
+                    ErrorCode::Conflict,
+                    "Reserved writer conflicts with another reader gate",
+                )),
+            }
+        })
+    }
+
     pub(crate) fn prepare(
         &self,
         held: &Held,

@@ -27,6 +27,7 @@ pub struct RetainedReadView {
     owner: u32,
     migration: bool,
     timeout: Duration,
+    scope: Option<sto_core::protocol::write_reservations::Scope>,
 }
 impl RetainedReadView {
     pub(crate) fn new(
@@ -35,6 +36,7 @@ impl RetainedReadView {
         owner: u32,
         migration: bool,
         timeout: Duration,
+        scope: Option<sto_core::protocol::write_reservations::Scope>,
     ) -> Self {
         Self {
             state: Mutex::new(State {
@@ -45,6 +47,7 @@ impl RetainedReadView {
             owner,
             migration,
             timeout: timeout.min(Duration::from_secs(10)),
+            scope,
         }
     }
     fn fail(state: &mut State, error: Error) -> Error {
@@ -141,6 +144,30 @@ impl RetainedReadView {
                 Self::fail(&mut state, error)
             }
         })
+    }
+    pub(crate) fn exclusion_sources(
+        &self,
+        scope: &sto_core::protocol::write_reservations::Scope,
+        owners: &[u32],
+    ) -> Result<std::collections::BTreeMap<u32, sto_core::protocol::read_lease::Id>> {
+        if self.scope.as_ref() != Some(scope) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "completed source SQL scope changed",
+            ));
+        }
+        let sources = self.read(|remotes, _| {
+            remotes.all(ReadViewAction::Check, Instant::now() + self.timeout)?;
+            Ok(remotes.source_leases())
+        })?;
+        if sources.keys().copied().collect::<Vec<_>>() != owners {
+            // A refused candidate must not invalidate an otherwise usable source.
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "completed source participants changed",
+            ));
+        }
+        Ok(sources)
     }
     /// Report whether a newly captured transaction could match this completed
     /// base plus its own effects. Callers must still validate the successor.

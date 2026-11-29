@@ -174,6 +174,17 @@ impl StagedSession {
         self.write_mode = Some(mode);
         Ok(())
     }
+    /// Reserve the writer and request reader exclusion before consuming this
+    /// staged session. Typed refusal preserves private rows, marks and cursors.
+    /// Savepoint rollback does not release an acquired reader gate.
+    pub fn exclude_readers(&mut self) -> Result<crate::ReaderExclusion> {
+        self.healthy()?;
+        if self.scope.is_none() {
+            return Err(Error::unsupported("reader exclusion requires a SQL scope").with_transaction(self.id));
+        }
+        self.admit_write_mode(WriteMode::Reserved)?;
+        self.call(|inner| inner.exclude_readers())
+    }
     fn check_point(&self, table: u64, key: &[u8]) -> Result<()> {
         if let Some(scope) = &self.scope {
             scope

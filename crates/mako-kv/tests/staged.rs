@@ -1,7 +1,7 @@
 use mako_kv::{
     staged::{Limits, StagedSession},
     Backend, Bound, Error, ErrorKind, Outcome, Result, Row, Session, SqlScope, TransactionId,
-    WriteAdmission, WriteMode,
+    ReaderExclusion, WriteAdmission, WriteMode,
 };
 use std::{
     collections::BTreeMap,
@@ -81,6 +81,8 @@ struct State {
     requested_scopes: Vec<SqlScope>,
     admissions: std::collections::VecDeque<WriteAdmission>,
     admitted_modes: Vec<WriteMode>,
+    exclusions: std::collections::VecDeque<Result<ReaderExclusion>>,
+    exclusion_calls: usize,
 }
 #[derive(Clone, Default)]
 struct Model(Arc<Mutex<State>>);
@@ -185,6 +187,11 @@ impl Session for Attempt {
         } else {
             WriteAdmission::SnapshotChanged
         })
+    }
+    fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
+        let mut state = self.model.0.lock().unwrap();
+        state.exclusion_calls += 1;
+        state.exclusions.pop_front().unwrap_or(Ok(ReaderExclusion::Granted))
     }
     fn export_read_view(&mut self) -> Result<Arc<dyn mako_kv::ReadView>> {
         assert!(

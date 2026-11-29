@@ -513,3 +513,46 @@ fn recovery_cannot_turn_an_active_claim_into_prepared_metadata_or_clear_failure(
     assert_eq!(r.finish_recovery().unwrap_err().code, ErrorCode::Fatal);
     assert_eq!(r.len(), 1);
 }
+
+#[test]
+fn reader_exclusion_requires_the_exact_live_final_reserved_claim() {
+    let mut r = registry(8);
+    let scope = scope(b"db/");
+    let a = granted(
+        r.acquire(origin(1), scope.clone(), Mode::Shared, 0, 100, true)
+            .unwrap(),
+    );
+    assert!(r.check_reserved(a, origin(1), &scope, 1, true).is_err());
+    let b = granted(r.promote(a, origin(1), 2, 100, true).unwrap());
+    assert!(r.check_reserved(b, origin(1), &scope, 3, true).is_err());
+    r.confirm_promotion(b, origin(1), 4, true).unwrap();
+    r.check_reserved(b, origin(1), &scope, 5, true).unwrap();
+    assert!(r.check_reserved(a, origin(1), &scope, 6, true).is_err());
+    assert!(r.check_reserved(b, origin(2), &scope, 7, true).is_err());
+    assert!(r
+        .check_reserved(
+            b,
+            origin(1),
+            &Scope::new(1, b"db/child".to_vec()).unwrap(),
+            8,
+            true
+        )
+        .is_err());
+    assert!(r.check_reserved(b, origin(1), &scope, 9, false).is_err());
+    r.begin_recovery().unwrap();
+    assert!(r.check_reserved(b, origin(1), &scope, 10, true).is_err());
+    r.finish_recovery().unwrap();
+    r.check_reserved(b, origin(1), &scope, 101, true).unwrap();
+    assert!(r.check_reserved(b, origin(1), &scope, 102, true).is_err());
+    r.finish(b, origin(1), true).unwrap();
+    let fresh = granted(
+        r.acquire(origin(2), scope.clone(), Mode::Reserved, 103, 100, true)
+            .unwrap(),
+    );
+    r.check_reserved(fresh, origin(2), &scope, 104, true)
+        .unwrap();
+    r.prepare(fresh, origin(2), 105, true).unwrap();
+    assert!(r
+        .check_reserved(fresh, origin(2), &scope, 106, true)
+        .is_err());
+}

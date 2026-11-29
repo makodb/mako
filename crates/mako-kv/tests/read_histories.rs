@@ -8,6 +8,8 @@ use support::Cluster;
 mod successor;
 #[path = "support/writer_scopes.rs"]
 mod writer_scopes;
+#[path = "support/reader_exclusion.rs"]
+mod reader_exclusion;
 
 #[test]
 fn child_node() {

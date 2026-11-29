@@ -431,6 +431,7 @@ impl TableScope {
 impl RuntimeBackend {
     fn begin_access(&self, access: TableScope) -> Result<Box<dyn Session>> {
         begin_access(&self.shared, &self._cleanup, &self.readers, access)
+            .map(|session| session as Box<dyn Session>)
     }
 }
 
@@ -439,7 +440,7 @@ fn begin_access(
     cleanup: &Arc<Cleanup>,
     readers: &Arc<ReadMaintenance>,
     access: TableScope,
-) -> Result<Box<dyn Session>> {
+) -> Result<Box<NativeSession>> {
     shared.reserve_recovered_streams()?;
     let index = {
         let mut lanes = shared.lanes.lock().expect("coordinator lanes");
@@ -506,6 +507,8 @@ enum Command {
     CheckReadView,
     AdmitWrite,
     AdmitScoped(sto_core::protocol::write_reservations::Claim),
+    BindExclusionSource(Arc<mako_runtime::retained_client::RetainedReadView>),
+    ExcludeReaders,
     ExportReadView,
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
@@ -518,6 +521,7 @@ enum Response {
     Unit,
     Bool(bool),
     Admission(WriteAdmission),
+    Exclusion(crate::ReaderExclusion),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
     ReadView(Arc<mako_runtime::retained_client::RetainedReadView>),
@@ -645,6 +649,15 @@ impl Session for NativeSession {
             self.admitted = Some(mode);
         }
         Ok(admission)
+    }
+    fn exclude_readers(&mut self) -> Result<crate::ReaderExclusion> {
+        if !matches!(self.access, TableScope::Sql(_)) || self.admitted != Some(WriteMode::Reserved) {
+            return Err(Error::invalid("reader exclusion requires a Reserved SQL session").with_transaction(self.id));
+        }
+        match self.call(Command::ExcludeReaders)? {
+            Response::Exclusion(admission) => Ok(admission),
+            _ => unreachable!(),
+        }
     }
     fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
         self.ensure_sql_read_view()?;
@@ -918,6 +931,8 @@ fn serve(
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
             Command::AdmitScoped(claim) => tx.admit_scoped_write(claim).map(Response::Admission),
+            Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit),
+            Command::ExcludeReaders => tx.exclude_readers().map(Response::Exclusion),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)

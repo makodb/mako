@@ -175,6 +175,7 @@ impl Client {
             writer_claim: None,
             read_view: None,
             read_scope: None,
+            exclusion_source: None,
             read_view_requested: false,
             exported_read_view: None,
             last_read_view_heartbeat: Instant::now(),
@@ -303,6 +304,7 @@ pub struct Transaction<'client, 'worker> {
     writer_claim: Option<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
     read_scope: Option<sto_core::protocol::write_reservations::Scope>,
+    exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
     exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
@@ -322,7 +324,7 @@ impl Transaction<'_, '_> {
             let remotes = this.remotes.export_read_views(owners)?;
             let view = Arc::new(crate::retained_client::RetainedReadView::new(
                 remotes, this.protection.as_ref().expect("transaction epoch").clone(),
-                this.store.owner, this.store.migration, this.timeout,
+                this.store.owner, this.store.migration, this.timeout, this.read_scope.clone(),
             ));
             this.exported_read_view = Some(view.clone());
             Ok(view)
@@ -489,6 +491,82 @@ impl Transaction<'_, '_> {
                 return Err(Error::new(
                     ErrorCode::Transport,
                     "writer admission reply exceeded the participant lease budget",
+                ));
+            }
+            Ok(admission)
+        })
+    }
+    /// Retain the exact completed source before exposing a SQL successor. This
+    /// does not refresh the candidate's snapshot or admit reader exclusion.
+    pub fn bind_exclusion_source(
+        &mut self,
+        source: Arc<crate::retained_client::RetainedReadView>,
+    ) -> Result<()> {
+        self.attempt(|this| {
+            if let Some((prior, _)) = &this.exclusion_source {
+                return if Arc::ptr_eq(prior, &source) {
+                    Ok(())
+                } else {
+                    Err(Error::new(ErrorCode::Invalid, "successor source changed"))
+                };
+            }
+            if this.accessed || this.writes {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "source transfer must precede successor access",
+                ));
+            }
+            let scope = this.read_scope.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "source transfer requires scoped capture",
+                )
+            })?;
+            let owners = this.read_view.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "source transfer requires a certified view",
+                )
+            })?;
+            let sources = source.exclusion_sources(scope, owners)?;
+            this.exclusion_source = Some((source, sources));
+            Ok(())
+        })
+    }
+    /// Request exclusion on every original owner. Pending/Capacity retain all
+    /// partial gates and private effects; errors poison this exact attempt.
+    pub fn exclude_readers(&mut self) -> Result<sto_core::protocol::reader_exclusion::Admission> {
+        self.attempt(|this| {
+            let started = Instant::now();
+            this.maintain_read_view()?;
+            let claim = this.writer_claim.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires Reserved ownership",
+                )
+            })?;
+            if claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
+                || this.read_scope.as_ref() != Some(&claim.scope)
+            {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires the captured Reserved scope",
+                ));
+            }
+            let owners = this.read_view.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires a certified view",
+                )
+            })?;
+            let sources = this.exclusion_source.as_ref().map(|(_, sources)| sources);
+            let admission = this
+                .remotes
+                .exclude_readers(owners, &claim.scope, sources)?;
+            if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "reader exclusion reply exceeded the participant lease budget",
                 ));
             }
             Ok(admission)

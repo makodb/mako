@@ -272,6 +272,11 @@ pub enum Action {
         owner: u32,
         scope: crate::protocol::write_reservations::Scope,
     },
+    ExcludeReaders {
+        owner: u32,
+        scope: crate::protocol::write_reservations::Scope,
+        source: Option<crate::protocol::read_lease::Id>,
+    },
 }
 impl Action {
     pub fn valid(&self) -> bool {
@@ -292,6 +297,8 @@ impl Action {
                         .all(|w| w.key.len() <= MAX_KEY && w.value.len() <= MAX_VALUE)
             }
             Self::Install { timestamp } => *timestamp > 0,
+            Self::ExcludeReaders { owner, source, .. } => source.is_none_or(|source|
+                source.owner == *owner && source.incarnation != 0 && source.serial != 0),
             _ => true,
         }
     }
@@ -368,6 +375,7 @@ pub enum Value {
     ReadView(ReadViewCheck),
     OwnedReadView(crate::protocol::read_lease::Id),
     WriterClaim(crate::protocol::write_reservations::Acquisition),
+    ReaderExclusion(crate::protocol::reader_exclusion::Admission),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
