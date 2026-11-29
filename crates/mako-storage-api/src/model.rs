@@ -1,6 +1,9 @@
 //! Deterministic in-memory specification adapter for protocol/conformance tests.
 //! Coarse table predicates deliberately permit extra conflicts. This is not a
 //! production OCC implementation or a durable storage backend.
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
+use sto_core::clock::distributed::DistributedTerm;
 use super::*;
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -8,7 +11,7 @@ type Key = (u64, Vec<u8>);
 #[derive(Clone, Default)]
 struct Cell {
     value: Option<Vec<u8>>,
-    time_term: u32,
+    commit_time: CommitTime,
     generation: u64,
 }
 #[derive(Default)]
@@ -22,7 +25,7 @@ struct State {
     locks: BTreeMap<Key, u64>,
     ranges: BTreeMap<u64, u64>,
     next_worker: u64,
-    clock: u32,
+    clock: MakoTimestamp,
 }
 #[derive(Clone, Default)]
 struct Model(Arc<Mutex<State>>);
@@ -65,7 +68,7 @@ impl TableBackend for ModelTable {
 #[derive(Default)]
 struct Attempt {
     term: u32,
-    dependency: u32,
+    dependency: MakoTimestamp,
     reads: BTreeMap<Key, u64>,
     scans: BTreeMap<u64, u64>,
     writes: BTreeMap<Key, (u16, Option<Vec<u8>>)>,
@@ -96,7 +99,7 @@ impl ModelWorker {
         Ok(table.id)
     }
     fn begin_attempt(&mut self, term: u32) -> Result<Guard<'_>> {
-        if self.attempt.is_some() || term >= 10 {
+        if self.attempt.is_some() {
             return Err(Error::invalid("busy worker or invalid term"));
         }
         self.attempt = Some(Attempt {
@@ -142,7 +145,7 @@ impl WorkerBackend for ModelWorker {
             .map(|(key, cell)| CheckpointRow {
                 key: key.clone(),
                 value: cell.value.clone(),
-                time_term: cell.time_term,
+                commit_time: cell.commit_time,
             })
             .collect();
         Ok(CheckpointPage {
@@ -182,7 +185,7 @@ impl WorkerBackend for ModelWorker {
         table: &Table,
         key: &[u8],
         value: Option<&[u8]>,
-        time_term: u32,
+        commit_time: CommitTime,
     ) -> Result<()> {
         let id = self.table(table)?;
         if self.attempt.is_some() {
@@ -192,25 +195,25 @@ impl WorkerBackend for ModelWorker {
             table: 1,
             key: key.to_vec(),
             value: value.map(Vec::from),
-            time_term,
+            commit_time,
         };
         row.validate().map_err(|e| Error::invalid(e.to_string()))?;
         let mut state = self.state.lock().unwrap();
         if state.locks.contains_key(&(id, key.to_vec())) || state.ranges.contains_key(&id) {
             return Err(conflict());
         }
-        state.clock = state.clock.max(time_term / 10);
+        state.clock = state.clock.max(commit_time.timestamp());
         let tree = state.tables.get_mut(&id).unwrap();
         if tree
             .rows
             .get(key)
-            .is_some_and(|c| !row.supersedes(c.time_term))
+            .is_some_and(|c| !row.supersedes(c.commit_time))
         {
             return Ok(());
         }
         let cell = tree.rows.entry(key.to_vec()).or_default();
         cell.value = row.value;
-        cell.time_term = time_term;
+        cell.commit_time = commit_time;
         cell.generation += 1;
         tree.generation += 1;
         Ok(())
@@ -262,10 +265,10 @@ impl Guard<'_> {
             return Err(conflict());
         }
         a.reads.insert(owned.clone(), cell.generation);
-        a.dependency = a.dependency.max(cell.time_term / 10);
+        a.dependency = a.dependency.max(cell.commit_time.timestamp());
         Ok(VersionedValue {
             value: a.writes.get(&owned).map_or(cell.value, |(_, v)| v.clone()),
-            time_term: cell.time_term,
+            commit_time: cell.commit_time,
         })
     }
 }
@@ -294,7 +297,7 @@ impl ParticipantBackend for Guard<'_> {
             table: table_id,
             key: key.to_vec(),
             value: Some(value.to_vec()),
-            time_term: 10,
+            commit_time: CommitTime::new(MakoTimestamp::new(1, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
         }
         .validate()
         .map_err(|e| Error::invalid(e.to_string()))?;
@@ -357,9 +360,9 @@ impl ParticipantBackend for Guard<'_> {
         let mut rows = BTreeMap::new();
         for (key, cell) in &tree.rows {
             if in_range(key) {
-                a.dependency = a.dependency.max(cell.time_term / 10);
+                a.dependency = a.dependency.max(cell.commit_time.timestamp());
                 if let Some(value) = &cell.value {
-                    rows.insert(key.clone(), (value.clone(), cell.time_term));
+                    rows.insert(key.clone(), (value.clone(), cell.commit_time));
                 }
             }
         }
@@ -368,7 +371,7 @@ impl ParticipantBackend for Guard<'_> {
                 if let Some(value) = value {
                     rows.insert(
                         key.clone(),
-                        (value.clone(), tree.rows.get(key).map_or(0, |c| c.time_term)),
+                        (value.clone(), tree.rows.get(key).map_or(CommitTime::ZERO, |c| c.commit_time)),
                     );
                 } else {
                     rows.remove(key);
@@ -377,10 +380,10 @@ impl ParticipantBackend for Guard<'_> {
         }
         let mut rows: Vec<_> = rows
             .into_iter()
-            .map(|(key, (value, time_term))| VersionedRow {
+            .map(|(key, (value, commit_time))| VersionedRow {
                 key,
                 value,
-                time_term,
+                commit_time,
             })
             .collect();
         if reverse {
@@ -418,14 +421,14 @@ impl ParticipantBackend for Guard<'_> {
         }
         Ok(())
     }
-    fn timestamp(&mut self) -> Result<u32> {
+    fn timestamp(&mut self) -> Result<MakoTimestamp> {
         self.attempt()?;
         let mut state = self.worker.state.lock().unwrap();
         let a = self.worker.attempt.as_ref().unwrap();
         state.clock = state
             .clock
             .max(a.dependency)
-            .checked_add(1)
+            .checked_successor(1)
             .ok_or_else(|| Error::invalid("timestamp exhausted"))?;
         Ok(state.clock)
     }
@@ -450,9 +453,9 @@ impl ParticipantBackend for Guard<'_> {
         a.validated = true;
         Ok(())
     }
-    fn prepared_rows(&mut self, time_term: u32) -> Result<Vec<RedoRow>> {
+    fn prepared_rows(&mut self, commit_time: CommitTime) -> Result<Vec<RedoRow>> {
         let a = self.attempt()?;
-        if !a.validated || a.installed || time_term % 10 != a.term || time_term / 10 <= a.dependency
+        if !a.validated || a.installed || commit_time.term().get() != a.term || commit_time.timestamp() <= a.dependency
         {
             return Err(Error::invalid("invalid prepare"));
         }
@@ -463,31 +466,28 @@ impl ParticipantBackend for Guard<'_> {
                     table: *table,
                     key: key.clone(),
                     value: value.clone(),
-                    time_term,
+                    commit_time,
                 };
                 r.validate().map_err(|e| Error::invalid(e.to_string()))?;
                 Ok(r)
             })
             .collect()
     }
-    fn install(&mut self, timestamp: u32) -> Result<()> {
+    fn install(&mut self, timestamp: MakoTimestamp) -> Result<()> {
         let a = self.attempt()?;
         if !a.validated || a.installed || timestamp <= a.dependency {
             return Err(Error::invalid(
                 "install without validation or ordered timestamp",
             ));
         }
-        let time_term = timestamp
-            .checked_mul(10)
-            .and_then(|t| t.checked_add(a.term))
-            .ok_or_else(|| Error::invalid("timestamp exhausted"))?;
+        let commit_time = CommitTime::new(timestamp, DistributedTerm::new(a.term).map_err(|e| Error::invalid(e.to_string()))?);
         let mut state = self.worker.state.lock().unwrap();
         let a = self.worker.attempt.as_mut().unwrap();
         for ((t, k), (_, value)) in &a.writes {
             let tree = state.tables.get_mut(t).unwrap();
             let cell = tree.rows.entry(k.clone()).or_default();
             cell.value = value.clone();
-            cell.time_term = time_term;
+            cell.commit_time = commit_time;
             cell.generation += 1;
             tree.generation += 1;
         }

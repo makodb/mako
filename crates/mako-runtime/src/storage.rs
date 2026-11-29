@@ -98,6 +98,18 @@ pub struct Store {
 }
 type Materializer = dyn Fn(TableKey) -> Result<Table> + Send + Sync;
 impl Store {
+    /// Capture a relaxed read boundary without retaining a migration pin.
+    pub fn read_snapshot(&self) -> Result<crate::wire::ReadSnapshot> {
+        let protection = self.protect()?;
+        let timestamp = sto_core::clock::distributed::global_distributed()
+            .reserve()
+            .map_err(|e| Error::new(ErrorCode::Capacity, e.to_string()))?;
+        Ok(crate::wire::ReadSnapshot {
+            timestamp,
+            routing_version: protection.routing_version(),
+        })
+    }
+
     #[cfg(feature = "masstree-engine")]
     pub fn new(owner: u32, migration: bool, log: Arc<dyn CommitLog>) -> Result<Arc<Self>> {
         Self::with_engine(
@@ -116,10 +128,11 @@ impl Store {
         let epochs = Arc::new(EpochDomain::default());
         Ok(Arc::new(Self {
             #[cfg(feature = "logging")]
-            raft: OnceLock::new(),            database,
+            raft: OnceLock::new(),
+            database,
             owner,
             migration,
-            membership:OnceLock::new(),
+            membership: OnceLock::new(),
             ranges: mako_storage_api::range_lock::RangeLocks::new(epochs.clone()),
             epochs,
             term: AtomicU32::new(0),
@@ -199,21 +212,29 @@ impl Store {
             .collect()
     }
     pub fn protect(&self) -> Result<Protection> {
-        self.protect_inner(false,false)
+        self.protect_inner(false, false)
     }
-    pub(crate) fn protect_coordinator(&self)->Result<Protection> {self.protect_inner(false,true)}
+    pub(crate) fn protect_coordinator(&self) -> Result<Protection> {
+        self.protect_inner(false, true)
+    }
     // Recovered intents have already passed routing admission. They may only
     // resolve their saved decision, never execute new reads/writes under this
     // protection. Pin them before publishing migration admission or a drain cut.
     pub(crate) fn protect_recovered(&self) -> Result<Protection> {
-        self.protect_inner(true,false)
+        self.protect_inner(true, false)
     }
-    fn protect_inner(&self, recovered: bool, coordinator:bool) -> Result<Protection> {
+    fn protect_inner(&self, recovered: bool, coordinator: bool) -> Result<Protection> {
         self.health()?;
         let permit = self.log.admit()?;
         let pin = if !recovered {
-            if let Some(membership)=self.membership.get() {membership.enter(self,coordinator)?} else {self.epochs.enter()}
-        } else {self.epochs.enter()};
+            if let Some(membership) = self.membership.get() {
+                membership.enter(self, coordinator)?
+            } else {
+                self.epochs.enter()
+            }
+        } else {
+            self.epochs.enter()
+        };
         let snapshot = if self.migration && !recovered {
             Some(
                 runtime()
@@ -287,7 +308,9 @@ impl Store {
                 ));
             }
             match participant.outcome {
-                Some(sto_core::protocol::journal::Outcome::Commit) => return Ok(Some(receipt.response)),
+                Some(sto_core::protocol::journal::Outcome::Commit) => {
+                    return Ok(Some(receipt.response))
+                }
                 Some(sto_core::protocol::journal::Outcome::Abort) => (),
                 None => {
                     return Err(Error::new(
@@ -322,6 +345,10 @@ pub(crate) struct ScanSegment {
     pub route: Route,
 }
 impl Protection {
+    pub(crate) fn routing_version(&self) -> Option<u64> {
+        self.snapshot.as_ref().map(|s| s.routing().version)
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         if let Some(error) = self.fault.read().as_ref() {
             return Err(error.clone());
@@ -443,7 +470,8 @@ impl Protection {
                 Coordinates::Warehouse => warehouse_coordinate(access.table.warehouse).to_vec(),
             };
             check(snapshot.point(access.table.table, &coordinate, route))?;
-            self.ranges.point(&self._pin, access.table.table, &coordinate)?;
+            self.ranges
+                .point(&self._pin, access.table.table, &coordinate)?;
         }
         Ok(())
     }

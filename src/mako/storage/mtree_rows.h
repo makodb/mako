@@ -12,17 +12,20 @@ struct mt_row_budget;
 struct mt_row;
 struct mt_value;
 struct mt_write;
+// Native ABI structs carry full-width fields; persistent codecs never copy padding.
+struct mt_timestamp { uint64_t physical_us; uint32_t logical; uint32_t origin; };
+struct mt_commit_time { struct mt_timestamp timestamp; uint32_t epoch; };
 struct mt_row_view {
   const unsigned char *data;
   size_t size;
   uint64_t version;
-  uint32_t time_term;
+  struct mt_commit_time commit_time;
   uint32_t present;
 };
 struct mt_visibility {
   uint32_t term;
-  uint32_t stable[10]; // UINT32_MAX denotes unknown.
-  uint32_t failed;     // UINT32_MAX denotes no failure bound.
+  struct mt_timestamp stable[10]; // Maximum HLC denotes unknown.
+  struct mt_timestamp failed; // Maximum HLC denotes no failure bound.
 };
 mt_status mako_row_budget_create(uint64_t, struct mt_row_budget **) noexcept;
 void mako_row_budget_drop(struct mt_row_budget *) noexcept;
@@ -46,7 +49,7 @@ mt_status mako_rows_lookup_copy(struct mt_rows *, mt_thread *, const void *, siz
     struct mt_row_view *, mt_status *) noexcept;
 uint64_t mako_rows_generation(const struct mt_rows *) noexcept;
 uint64_t mako_rows_count(const struct mt_rows *) noexcept;
-void mako_rows_floor(struct mt_rows *, uint32_t) noexcept;
+void mako_rows_floor(struct mt_rows *, struct mt_timestamp) noexcept;
 void mako_row_key(const struct mt_row *, const unsigned char **,
                   size_t *) noexcept;
 // The safe handle layer proves that each row belongs to the supplied live
@@ -72,7 +75,7 @@ mt_status mako_write_prepare(struct mt_rows *, struct mt_row *, uint32_t owner,
                              struct mt_write **) noexcept;
 void mako_write_drop(struct mt_write *) noexcept;
 mt_status mako_row_install(struct mt_rows *, struct mt_row *, uint32_t owner, struct mt_write *,
-                           uint64_t version, uint32_t time_term) noexcept;
+                           uint64_t version, struct mt_commit_time commit_time) noexcept;
 mt_status mako_row_unlock(struct mt_rows *, struct mt_row *, uint32_t owner,
                           uint32_t disposition) noexcept;
 #ifdef __cplusplus

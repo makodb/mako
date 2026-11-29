@@ -12,9 +12,11 @@ use crate::{
 use mako_rocksdb_store::{BlobOp, Blobs};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{atomic::Ordering, Weak};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 
 pub(crate) const PROFILE: &[u8] = &[0, 11];
-pub(crate) const PROFILE_VALUE: &[u8] = b"DISTRIBUTED-STO-01";
+pub(crate) const PROFILE_VALUE: &[u8] = b"DISTRIBUTED-STO-02";
 pub(crate) const IDENTITY: &[u8] = &[0, 12];
 pub(crate) const BASELINE: &[u8] = &[0, 14];
 const CLOCK: &[u8] = &[0, 13];
@@ -24,7 +26,7 @@ pub struct Row {
     pub table: u64,
     pub key: Vec<u8>,
     pub value: Option<Vec<u8>>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug)]
 pub struct Prefix {
@@ -52,13 +54,27 @@ pub(crate) fn time_key(table: u64, key: &[u8]) -> Vec<u8> {
     result.extend_from_slice(key);
     result
 }
-pub(crate) fn decode_time(value: Option<Vec<u8>>) -> Result<u32> {
-    value.map_or(Ok(0), |v| {
-        Ok(u32::from_be_bytes(v.as_slice().try_into().map_err(
-            |_| Error::Corruption("logical timestamp length".into()),
-        )?))
+pub(crate) fn decode_time(value: Option<Vec<u8>>) -> Result<CommitTime> {
+    value.map_or(Ok(CommitTime::ZERO), |v| {
+        CommitTime::from_be_bytes(
+            v.as_slice()
+                .try_into()
+                .map_err(|_| Error::Corruption("commit metadata length".into()))?,
+        )
+        .ok_or_else(|| Error::Corruption("invalid HLC commit metadata".into()))
     })
 }
+fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
+    value.map_or(Ok(MakoTimestamp::ZERO), |v| {
+        MakoTimestamp::from_be_bytes(
+            v.as_slice()
+                .try_into()
+                .map_err(|_| Error::Corruption("HLC floor length".into()))?,
+        )
+        .ok_or_else(|| Error::Corruption("invalid HLC floor".into()))
+    })
+}
+
 impl Database {
     /// Identity of adopted initial data, retained through updates/checkpoints.
     /// Empty newly created databases use the ordinary empty Raft baseline.
@@ -147,9 +163,9 @@ impl Database {
         self.sync_writes
     }
 
-    pub fn distributed_clock(&self) -> Result<u32> {
+    pub fn distributed_clock(&self) -> Result<MakoTimestamp> {
         self.ensure_distributed()?;
-        decode_time(self.rocks().get(CLOCK)?)
+        decode_clock(self.rocks().get(CLOCK)?)
     }
     /// `None` is reserved for bootstrap, logical import, and MemoryLog tests.
     /// Production decisions include their authoritative log position and digest.
@@ -264,14 +280,18 @@ impl Database {
         }
         // Rows may recur in successive commands. Validate against the preceding
         // command's result, not a stale read of the pre-batch database.
-        let mut shadow = BTreeMap::<(u64, Vec<u8>), (Option<Vec<u8>>, u32, u64)>::new();
+        let mut shadow = BTreeMap::<(u64, Vec<u8>), (Option<Vec<u8>>, CommitTime, u64)>::new();
         let mut counts = BTreeMap::new();
+        let mut history = BTreeMap::new();
         let mut published = Vec::new();
-        let mut clock = decode_time(rocks.get(CLOCK)?)?;
+        let mut clock = decode_clock(rocks.get(CLOCK)?)?;
         let mut bytes = 0usize;
         for input in inputs {
             let mut seen = BTreeSet::new();
             for row in input.rows {
+                if !row.commit_time.is_zero() && !row.commit_time.is_valid() {
+                    return Err(Error::InvalidCommand("invalid HLC commit metadata"));
+                }
                 bytes = bytes
                     .saturating_add(row.key.len())
                     .saturating_add(row.value.as_ref().map_or(0, Vec::len));
@@ -297,8 +317,25 @@ impl Database {
                         )?,
                     ),
                 };
-                if old_version != 0 && row.time_term <= old_time {
-                    if row.time_term == old_time && row.value != old_value {
+                // Archive adopted rows before overwriting them, and retain late
+                // commits without replacing the current version.
+                if old_version != 0 {
+                    crate::history::stage(
+                        &rocks,
+                        &mut history,
+                        &Row {
+                            table: row.table,
+                            key: row.key.clone(),
+                            value: old_value.clone(),
+                            commit_time: old_time,
+                        },
+                    )?;
+                }
+                crate::history::stage(&rocks, &mut history, row)?;
+                if old_version != 0 && row.commit_time.timestamp() <= old_time.timestamp() {
+                    if row.commit_time.timestamp() == old_time.timestamp()
+                        && (row.commit_time != old_time || row.value != old_value)
+                    {
                         return Err(Error::Corruption(
                             "equal logical time with different payload".into(),
                         ));
@@ -321,15 +358,15 @@ impl Database {
                 batch.push((key, row.value.clone()));
                 batch.push((
                     time_key(row.table, &row.key),
-                    Some(row.time_term.to_be_bytes().to_vec()),
+                    Some(row.commit_time.to_be_bytes().to_vec()),
                 ));
                 batch.push((
                     version_key(row.table, &row.key),
                     Some(generation.to_be_bytes().to_vec()),
                 ));
-                shadow.insert(identity, (row.value.clone(), row.time_term, generation));
+                shadow.insert(identity, (row.value.clone(), row.commit_time, generation));
                 published.push((Key::Row(row.table, row.key.clone()), generation));
-                clock = clock.max(row.time_term / 10);
+                clock = clock.max(row.commit_time.timestamp());
             }
             let mut keys = BTreeSet::new();
             for (key, value) in input.metadata {
@@ -345,6 +382,7 @@ impl Database {
                 batch.push((physical, Some(value.clone())));
             }
         }
+        batch.extend(history.into_iter().map(|(key, value)| (key, Some(value))));
         let data_generation = if published.is_empty() {
             None
         } else {
@@ -422,7 +460,7 @@ impl Database {
                 end_of_table = false;
                 return Ok(false);
             }
-            let time_term = match decode_time(Some(value.to_vec())) {
+            let commit_time = match decode_time(Some(value.to_vec())) {
                 Ok(t) => t,
                 Err(e) => {
                     failure = Some(e);
@@ -433,10 +471,14 @@ impl Database {
                 table,
                 key: key.to_vec(),
                 value: snapshot.get(&data_key(table, key))?,
-                time_term,
+                commit_time,
             };
-            let size = row.key.len().saturating_add(row.value.as_ref().map_or(0, Vec::len));
-            if !rows.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES {
+            let size = row
+                .key
+                .len()
+                .saturating_add(row.value.as_ref().map_or(0, Vec::len));
+            if !rows.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES
+            {
                 end_of_table = false;
                 return Ok(false);
             }

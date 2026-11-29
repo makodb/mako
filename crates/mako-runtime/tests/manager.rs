@@ -1,4 +1,6 @@
 #![cfg(all(feature = "logging", feature = "rocksdb-engine"))]
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
 use mako_runtime::{
     gateway_client::GatewayClient,
     manager::Connection,
@@ -1270,7 +1272,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     let transaction = Transaction {
         version: journal::VERSION,
         id,
-        time_term: timestamp * 10,
+        commit_time: CommitTime::new(timestamp, DistributedTerm::new(0).unwrap()),
         durable: true,
         members: vec![
             Member {

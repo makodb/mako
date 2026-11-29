@@ -2,6 +2,8 @@
 //! existing affine ownership and locks; this adapter introduces no raw lifetimes.
 #![forbid(unsafe_code)]
 
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 use mako_storage_api as api;
 use std::{any::Any, ops::Bound, sync::Arc};
 use sto_masstree_api::native;
@@ -21,7 +23,11 @@ pub fn error(e: native::Error) -> api::Error {
 }
 pub fn database() -> api::Result<api::Database> {
     Ok(api::Database::new(Masstree(
-        native::Database::new(native::DatabaseConfig::default()).map_err(error)?,
+        native::Database::new(native::DatabaseConfig {
+            max_items_per_txn: 20_000,
+            max_locks_per_txn: 20_000,
+            ..native::DatabaseConfig::default()
+        }).map_err(error)?,
     )))
 }
 struct Masstree(native::Database);
@@ -70,7 +76,7 @@ impl api::WorkerBackend for Worker {
                 .map(|row| api::CheckpointRow {
                     key: row.key,
                     value: row.value,
-                    time_term: row.time_term,
+                    commit_time: row.commit_time,
                 })
                 .collect(),
             end: page.end,
@@ -104,10 +110,10 @@ impl api::WorkerBackend for Worker {
         table: &api::Table,
         key: &[u8],
         value: Option<&[u8]>,
-        time_term: u32,
+        commit_time: CommitTime,
     ) -> api::Result<()> {
         self.0
-            .replay(native_table(table)?, key, value, time_term)
+            .replay(native_table(table)?, key, value, commit_time)
             .map_err(error)
     }
     fn abort(&mut self) -> api::Result<()> {
@@ -153,7 +159,7 @@ impl api::ParticipantBackend for Participant<'_> {
         let v = self.0.get(native_table(t)?, k).map_err(error)?;
         Ok(api::VersionedValue {
             value: v.value,
-            time_term: v.time_term,
+            commit_time: v.commit_time,
         })
     }
     fn mutate(
@@ -193,7 +199,7 @@ impl api::ParticipantBackend for Participant<'_> {
                 .map(|r| api::VersionedRow {
                     key: r.key,
                     value: r.value,
-                    time_term: r.time_term,
+                    commit_time: r.commit_time,
                 })
                 .collect(),
             read_dependency: scan.read_dependency,
@@ -202,15 +208,15 @@ impl api::ParticipantBackend for Participant<'_> {
     fn lock(&mut self) -> api::Result<()> {
         self.0.lock().map_err(error)
     }
-    fn timestamp(&mut self) -> api::Result<u32> {
+    fn timestamp(&mut self) -> api::Result<MakoTimestamp> {
         self.0.timestamp().map_err(error)
     }
     fn validate(&mut self) -> api::Result<()> {
         self.0.validate().map_err(error)
     }
-    fn prepared_rows(&mut self, time_term: u32) -> api::Result<Vec<api::RedoRow>> {
+    fn prepared_rows(&mut self, commit_time: CommitTime) -> api::Result<Vec<api::RedoRow>> {
         self.0
-            .prepared_rows(time_term / 10)
+            .prepared_rows(commit_time.timestamp())
             .map_err(error)
             .map(|rows| {
                 rows.into_iter()
@@ -218,13 +224,13 @@ impl api::ParticipantBackend for Participant<'_> {
                         table: row.table,
                         key: row.key,
                         value: row.value,
-                        time_term: row.time_term,
+                        commit_time: row.commit_time,
                     })
                     .collect()
             })
     }
 
-    fn install(&mut self, timestamp: u32) -> api::Result<()> {
+    fn install(&mut self, timestamp: MakoTimestamp) -> api::Result<()> {
         self.0.install(timestamp).map_err(error)
     }
     fn finish(self: Box<Self>, committed: bool) -> api::Result<api::ParticipantReport> {
@@ -232,7 +238,7 @@ impl api::ParticipantBackend for Participant<'_> {
         Ok(api::ParticipantReport {
             disposition: r.disposition,
             phase: r.phase,
-            time_term: r.time_term,
+            commit_time: r.commit_time,
             read_dependency: r.read_dependency,
             empty: r.empty,
         })

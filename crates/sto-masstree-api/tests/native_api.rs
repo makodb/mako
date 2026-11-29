@@ -1,5 +1,8 @@
 #![cfg(mtree_native_integration)]
 
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 // This executable uses the public Rust API and its default native runtime.
 // Legacy FFI unit fixtures deliberately initialize a smaller process-wide
 // runtime, so they run in their own test executable.
@@ -11,7 +14,7 @@ fn prepared_rows_freezes_payload_without_installing_or_releasing_the_participant
     let db = Database::new(DatabaseConfig::default()).unwrap();
     let mut worker = db.worker().unwrap();
     let table = worker.create_table(TableConfig::default()).unwrap();
-    worker.replay(&table, b"key", Some(b"before"), 100).unwrap();
+    worker.replay(&table, b"key", Some(b"before"), commit(10)).unwrap();
     let mut participant = worker.begin_participant(0).unwrap();
     assert_eq!(
         participant.get(&table, b"key").unwrap().value.as_deref(),
@@ -41,25 +44,25 @@ fn owned_replay_preserves_source_metadata_tombstones_and_clock() {
     let db = Database::new(DatabaseConfig::default()).unwrap();
     let mut worker = db.worker().unwrap();
     let table = worker.create_table(TableConfig::default()).unwrap();
-    worker.replay(&table, b"row", Some(b"latest"), 900).unwrap();
-    worker.replay(&table, b"row", Some(b"old"), 800).unwrap();
+    worker.replay(&table, b"row", Some(b"latest"), commit(90)).unwrap();
+    worker.replay(&table, b"row", Some(b"old"), commit(80)).unwrap();
     worker
-        .replay(&table, b"row", Some(b"duplicate"), 900)
+        .replay(&table, b"row", Some(b"duplicate"), commit(90))
         .unwrap();
     let mut participant = worker.begin_participant(0).unwrap();
     let read = participant.get(&table, b"row").unwrap();
     assert_eq!(read.value.as_deref(), Some(b"latest".as_slice()));
-    assert_eq!(read.time_term, 900);
-    assert!(participant.timestamp().unwrap() > 90);
+    assert_eq!(read.commit_time, commit(90));
+    assert!(participant.timestamp().unwrap() > stamp(90));
     drop(participant);
-    worker.replay(&table, b"row", None, 1000).unwrap();
+    worker.replay(&table, b"row", None, commit(100)).unwrap();
     worker
-        .replay(&table, b"row", Some(b"stale resurrect"), 950)
+        .replay(&table, b"row", Some(b"stale resurrect"), commit(95))
         .unwrap();
     let mut participant = worker.begin_participant(0).unwrap();
     let read = participant.get(&table, b"row").unwrap();
     assert_eq!(read.value, None);
-    assert_eq!(read.time_term, 1000);
+    assert_eq!(read.commit_time, commit(100));
     drop(participant);
     assert_eq!(table.len(), 0);
     drop(worker);
@@ -67,7 +70,7 @@ fn owned_replay_preserves_source_metadata_tombstones_and_clock() {
     let mut other_worker = other.worker().unwrap();
     assert_eq!(
         other_worker
-            .replay(&table, b"row", Some(b"foreign"), 1100)
+            .replay(&table, b"row", Some(b"foreign"), commit(110))
             .unwrap_err()
             .kind,
         ErrorKind::InvalidUse
@@ -192,3 +195,8 @@ fn table_from_another_database_is_rejected_before_access() {
     );
     tx.abort().unwrap();
 }
+
+
+
+fn stamp(physical: u64) -> MakoTimestamp { MakoTimestamp::new(physical, 0, 1).unwrap() }
+fn commit(physical: u64) -> CommitTime { CommitTime::new(stamp(physical), DistributedTerm::new(0).unwrap()) }

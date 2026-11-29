@@ -4,13 +4,14 @@ use crate::{
     storage::{Protection, Store},
     wire::*,
 };
+use mako_storage_api as sto;
+use std::{collections::BTreeMap, io::Read, sync::Arc, time::Duration};
+use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::{
     commit::{self, Effects},
     journal::{self, Outcome, Record},
     remote::Remotes,
 };
-use mako_storage_api as sto;
-use std::{collections::BTreeMap, io::Read, sync::Arc, time::Duration};
 
 pub use crate::wire::Target;
 
@@ -33,7 +34,7 @@ impl Client {
         term: u32,
         timeout: Duration,
     ) -> Result<Self> {
-        if term >= 10 || timeout.is_zero() {
+        if timeout.is_zero() {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "invalid term or RPC deadline",
@@ -130,9 +131,13 @@ impl Client {
             endpoint: endpoint.clone(),
             owner: store.owner,
         });
-        let registry=store.membership.get().map(|m|m.snapshot());
-        let mut endpoints = registry.as_ref().map_or_else(||(*self.endpoints).clone(), |r|r.endpoints());
-        let replicas=registry.as_ref().map_or_else(||self.replicas.clone(),|r|r.replicas());
+        let registry = store.membership.get().map(|m| m.snapshot());
+        let mut endpoints = registry
+            .as_ref()
+            .map_or_else(|| (*self.endpoints).clone(), |r| r.endpoints());
+        let replicas = registry
+            .as_ref()
+            .map_or_else(|| self.replicas.clone(), |r| r.replicas());
         endpoints.insert(store.owner, endpoint);
         let mut remotes = Remotes::new(
             transport,
@@ -164,6 +169,8 @@ impl Client {
             failed: None,
             receipt: None,
             retain_snapshot: false,
+            read_snapshot: None,
+            wrote: false,
         })
     }
     /// A body error runs cleanup before returning. Unknown outcomes and failed
@@ -222,7 +229,14 @@ pub fn resolve_transaction(
     };
     let mut failure = None;
     for member in &transaction.members {
-        if member.owner!=store.owner && store.membership.get().is_some_and(|m|m.retired(member.owner)) {continue;}
+        if member.owner != store.owner
+            && store
+                .membership
+                .get()
+                .is_some_and(|m| m.retired(member.owner))
+        {
+            continue;
+        }
         let endpoints = if member.owner == store.owner {
             vec![endpoint.clone()]
         } else {
@@ -234,7 +248,7 @@ pub fn resolve_transaction(
             let message = Message::Transaction(TransactionRequest {
                 id,
                 lease: member.lease,
-                term: transaction.time_term % 10,
+                term: transaction.commit_time.term().get(),
                 action: TransactionAction::Decide {
                     transaction: transaction.clone(),
                     outcome,
@@ -260,7 +274,9 @@ pub fn resolve_transaction(
         }
     }
     if let Some(error) = failure {
-        if let Some(membership) = store.membership.get() { let _ = membership.refresh(&store); }
+        if let Some(membership) = store.membership.get() {
+            let _ = membership.refresh(&store);
+        }
         return Err(Error::new(
             ErrorCode::Unknown,
             format!("saved {outcome:?}; completion pending: {error}"),
@@ -280,6 +296,8 @@ pub struct Transaction<'client, 'worker> {
     failed: Option<Error>,
     receipt: Option<GatewayReceipt>,
     retain_snapshot: bool,
+    read_snapshot: Option<ReadSnapshot>,
+    wrote: bool,
 }
 impl Transaction<'_, '_> {
     fn routed_target(
@@ -306,6 +324,33 @@ impl Transaction<'_, '_> {
             target.access.route = Some(route);
         }
         Ok(target)
+    }
+
+    /// Restrict this attempt to historical reads and rollback cleanup.
+    pub fn set_read_snapshot(&mut self, snapshot: ReadSnapshot) -> Result<()> {
+        if self.wrote
+            || !snapshot.timestamp.is_valid()
+            || self.read_snapshot.is_some_and(|old| old != snapshot)
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot cannot join a read/write attempt",
+            ));
+        }
+        if self
+            .protection
+            .as_ref()
+            .expect("transaction epoch")
+            .routing_version()
+            != snapshot.routing_version
+        {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "snapshot routing generation changed; create a new snapshot",
+            ));
+        }
+        self.read_snapshot = Some(snapshot);
+        Ok(())
     }
     /// Point access uses the same captured routing epoch as routed scans.
     pub fn get_routed(
@@ -344,6 +389,36 @@ impl Transaction<'_, '_> {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false))
+    }
+    /// Read one bounded page. An empty result certifies EOF across all captured
+    /// routing segments; continuation uses the last returned binary key.
+    pub fn scan_routed_page(
+        &mut self,
+        schema: &crate::migration::Schema,
+        table: TableKey,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        if self.read_snapshot.is_none() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "paged scans require a read-only snapshot",
+            ));
+        }
+        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true))
+    }
+    fn scan_routed_with(
+        &mut self,
+        schema: &crate::migration::Schema,
+        table: TableKey,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: (usize, bool),
+    ) -> Result<Vec<Row>> {
+        let (limit, single_page) = limit;
         self.attempt(|this| {
             if limit == 0 {
                 return Ok(Vec::new());
@@ -377,9 +452,9 @@ impl Transaction<'_, '_> {
                         segment.upper,
                         reverse,
                         &mut rows,
-                        limit,
+                        (limit, single_page),
                     )?;
-                    if rows.len() == limit {
+                    if rows.len() == limit || (single_page && !rows.is_empty()) {
                         break;
                     }
                 }
@@ -394,7 +469,14 @@ impl Transaction<'_, '_> {
                     target.owner = route.owner;
                     target.access.route = Some(route);
                 }
-                this.scan_pages(&target, lower, upper, reverse, &mut rows, limit)?;
+                this.scan_pages(
+                    &target,
+                    lower,
+                    upper,
+                    reverse,
+                    &mut rows,
+                    (limit, single_page),
+                )?;
             }
             Ok(rows)
         })
@@ -406,23 +488,31 @@ impl Transaction<'_, '_> {
         upper: Option<Vec<u8>>,
         reverse: bool,
         rows: &mut Vec<Row>,
-        limit: usize,
+        limit: (usize, bool),
     ) -> Result<()> {
+        let (limit, single_page) = limit;
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
             let request = driver.request()?;
             let response = self.remotes.call(
                 target.owner,
-                Action::ScanPage {
-                    access: target.access.clone(),
-                    request,
+                match self.read_snapshot {
+                    Some(snapshot) => Action::SnapshotScanPage {
+                        access: target.access.clone(),
+                        request,
+                        timestamp: snapshot.timestamp,
+                    },
+                    None => Action::ScanPage {
+                        access: target.access.clone(),
+                        request,
+                    },
                 },
             )?;
             let Value::Page { bytes, .. } = response else {
                 return Err(Error::new(ErrorCode::Transport, "missing scan page"));
             };
-            if driver.consume(&bytes, rows, limit)? {
+            if driver.consume(&bytes, rows, limit)? || (single_page && !rows.is_empty()) {
                 return Ok(());
             }
         }
@@ -459,9 +549,16 @@ impl Transaction<'_, '_> {
             }
             match this.remotes.call(
                 target.owner,
-                Action::Get {
-                    access: target.access.clone(),
-                    key: key.to_vec(),
+                match this.read_snapshot {
+                    Some(snapshot) => Action::SnapshotGet {
+                        access: target.access.clone(),
+                        key: key.to_vec(),
+                        timestamp: snapshot.timestamp,
+                    },
+                    None => Action::Get {
+                        access: target.access.clone(),
+                        key: key.to_vec(),
+                    },
                 },
             )? {
                 Value::Point { value, .. } => Ok(value),
@@ -479,6 +576,13 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
+        if self.read_snapshot.is_some() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot attempt is read-only",
+            ));
+        }
+        self.wrote = true;
         self.attempt(|this| {
             if key.len() > MAX_KEY || value.len() > MAX_VALUE {
                 return Err(Error::new(
@@ -499,6 +603,12 @@ impl Transaction<'_, '_> {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        if self.read_snapshot.is_some() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot scans require routed paging",
+            ));
+        }
         self.attempt(|this| {
             let action = Action::Scan {
                 access: target.access.clone(),
@@ -523,6 +633,13 @@ impl Transaction<'_, '_> {
         })
     }
     pub fn commit(mut self) -> Result<()> {
+        if self.read_snapshot.is_some() {
+            self.abort()?;
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot attempts finish with rollback, not commit",
+            ));
+        }
         if let Err(error) = self.protection.as_ref().expect("transaction epoch").check() {
             self.failed.get_or_insert(error);
         }
@@ -536,7 +653,7 @@ impl Transaction<'_, '_> {
             remotes: &mut self.remotes,
             store: &self.store,
             owners,
-            proposal: 0,
+            proposal: MakoTimestamp::ZERO,
             durable: None,
             receipt: self.receipt.take(),
             registered: false,
@@ -610,7 +727,7 @@ struct NativeEffects<'a> {
     remotes: &'a mut Remotes,
     store: &'a Store,
     owners: Vec<u32>,
-    proposal: u32,
+    proposal: MakoTimestamp,
     durable: Option<bool>,
     receipt: Option<GatewayReceipt>,
     registered: bool,
@@ -625,6 +742,12 @@ impl Effects for NativeEffects<'_> {
             .transaction_call(self.owners[member], TransactionAction::Lock)?
         {
             TransactionValue::Locked { timestamp, durable } => {
+                if !timestamp.is_valid() {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "invalid participant HLC proposal",
+                    ));
+                }
                 if self.durable.is_some_and(|expected| expected != durable) {
                     return Err(Error::new(
                         ErrorCode::Invalid,
@@ -642,15 +765,22 @@ impl Effects for NativeEffects<'_> {
         }
     }
     fn register(&mut self) -> Result<journal::Transaction> {
-        use sto_core::clock::distributed::{DistributedTerm, DistributedTimeTerm, DistributedTimestamp};
-        let timestamp = DistributedTimestamp::new(self.proposal)
-            .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
+        use sto_core::clock::distributed::{CommitTime, DistributedTerm};
+        let origin = self
+            .store
+            .owner
+            .checked_add(1)
+            .ok_or_else(|| Error::new(ErrorCode::Capacity, "timestamp origin exhausted"))?;
+        let timestamp = self
+            .proposal
+            .with_origin(origin)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid timestamp origin"))?;
         let term = DistributedTerm::new(self.remotes.identity().term)
             .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
         let transaction = journal::Transaction {
             version: journal::VERSION,
             id: self.remotes.transaction_id(),
-            time_term: DistributedTimeTerm::new(timestamp, term).encode_legacy(),
+            commit_time: CommitTime::new(timestamp, term),
             durable: self.durable.expect("locked membership"),
             members: self.remotes.members(),
         };

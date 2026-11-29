@@ -44,6 +44,12 @@ pub struct RocksBlobs {
 }
 
 impl RocksBlobs {
+    pub fn property_int_value(&self, name: &str) -> Result<Option<u64>, BlobError> {
+        if name == "mako.native-sequence-number" {
+            return Ok(Some(self.db.latest_sequence_number()));
+        }
+        self.db.property_int_value(name).map_err(error)
+    }
     /// Open or create with ordered writes and point-in-time WAL recovery.
     pub fn open(path: &Path, durability: Durability) -> Result<Self, BlobError> {
         Self::open_with_recovery(path, durability, false, true)
@@ -67,6 +73,9 @@ impl RocksBlobs {
         // Keep the existing buffer, cache and background-thread defaults.
         let mut options = Options::default();
         options.create_if_missing(create);
+        options.set_use_fsync(true);
+        options.set_paranoid_checks(true);
+        options.set_track_and_verify_wals_in_manifest(true);
         options.set_wal_recovery_mode(if strict {
             DBRecoveryMode::AbsoluteConsistency
         } else {

@@ -10,6 +10,8 @@ use mako_sharding::{
     types::{Grant, TxnId, NO_SNAPSHOT},
 };
 use mako_storage_api as sto;
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 
 const _: () = assert!(core::PAGE_CAPACITY >= MAX_VALUE + MAX_KEY + 40);
 const _: () = assert!(core::PAGE_CAPACITY + 256 < MAX_BYTES);
@@ -85,28 +87,49 @@ impl Driver {
         Ok(Self(FullScan::new(request)))
     }
     pub fn request(&self) -> Result<Vec<u8>> {
-        let mut bytes = vec![0; core::REQUEST_CAPACITY];
+        let request = &self.0.request;
+        let length = 84usize
+            .saturating_add(request.identity.coordinate.len())
+            .saturating_add(request.bounds.lo.len())
+            .saturating_add(request.bounds.hi.as_ref().map_or(0, Vec::len))
+            .saturating_add(request.bounds.cursor.as_ref().map_or(0, Vec::len));
+        if length > core::REQUEST_CAPACITY {
+            return Err(Error::new(
+                ErrorCode::Capacity,
+                "scan bounds exceed request capacity",
+            ));
+        }
+        let mut bytes = vec![0; length];
         let length = self.0.request.encode(&mut bytes).map_err(shard_error)?;
         bytes.truncate(length);
         Ok(bytes)
     }
     pub fn consume(&mut self, bytes: &[u8], output: &mut Vec<Row>, limit: usize) -> Result<bool> {
-        let mut used = output.iter().map(|row| row.key.len() + row.value.len()).sum::<usize>();
+        let mut used = output
+            .iter()
+            .map(|row| row.key.len() + row.value.len())
+            .sum::<usize>();
         let mut page = self.0.begin_page(bytes).map_err(shard_error)?;
         while let Some((key, value)) = page.next().map_err(shard_error)? {
-            let timestamp: [u8; 4] = value
-                .get(..4)
+            let timestamp: [u8; CommitTime::ENCODED_LEN] = value
+                .get(..CommitTime::ENCODED_LEN)
                 .ok_or_else(|| Error::new(ErrorCode::Transport, "scan row has no version"))?
                 .try_into()
-                .expect("four-byte span");
-            used = used.saturating_add(key.len()).saturating_add(value.len() - 4);
+                .expect("fixed-width commit metadata");
+            used = used
+                .saturating_add(key.len())
+                .saturating_add(value.len() - CommitTime::ENCODED_LEN);
             if used > sto_core::limits::MAX_TRANSACTION_BYTES {
-                return Err(Error::new(ErrorCode::Capacity, "scan exceeds 32 MiB; use narrower bounds"));
+                return Err(Error::new(
+                    ErrorCode::Capacity,
+                    "scan exceeds 32 MiB; use narrower bounds",
+                ));
             }
             output.push(Row {
                 key: key.to_vec(),
-                value: value[4..].to_vec(),
-                time_term: u32::from_le_bytes(timestamp),
+                value: value[CommitTime::ENCODED_LEN..].to_vec(),
+                commit_time: CommitTime::from_be_bytes(timestamp)
+                    .ok_or_else(|| Error::new(ErrorCode::Transport, "invalid scan HLC"))?,
             });
             if output.len() == limit {
                 page.stop();
@@ -124,6 +147,7 @@ pub fn produce(
     transaction: Identity,
     access: &Access,
     bytes: &[u8],
+    at: Option<MakoTimestamp>,
 ) -> Result<Value> {
     let request = BoundRequest::decode(bytes).map_err(shard_error)?;
     let expected = identity(
@@ -177,22 +201,44 @@ pub fn produce(
     let table = store.table(access.table)?;
     let reverse = request.bounds.reverse;
     let mut page = Page::new(request).map_err(shard_error)?;
-    let mut dependency = 0;
+    let mut dependency = MakoTimestamp::ZERO;
     // One lookahead row bounds memory even if every row is 16 MiB. Preserve
     // the same range dependencies and exclusive binary continuation keys.
     loop {
-        let rows = participant.scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1)
-            .map_err(engine)?;
+        let rows = if let Some(at) = at {
+            sto::VersionedScan {
+                rows: store
+                    .log
+                    .snapshot_scan(table.log_id, lower.clone(), upper.clone(), reverse, 1, at)?
+                    .into_iter()
+                    .map(|row| sto::VersionedRow {
+                        key: row.key,
+                        value: row.value,
+                        commit_time: row.commit_time,
+                    })
+                    .collect(),
+                read_dependency: MakoTimestamp::ZERO,
+            }
+        } else {
+            participant
+                .scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1)
+                .map_err(engine)?
+        };
         dependency = dependency.max(rows.read_dependency);
-        let Some(row) = rows.rows.into_iter().next() else { break; };
-        let mut value = Vec::with_capacity(row.value.len() + 4);
-        value.extend_from_slice(&row.time_term.to_le_bytes());
+        let Some(row) = rows.rows.into_iter().next() else {
+            break;
+        };
+        let mut value = Vec::with_capacity(row.value.len() + CommitTime::ENCODED_LEN);
+        value.extend_from_slice(&row.commit_time.to_be_bytes());
         value.extend_from_slice(&row.value);
         if !page.add(&row.key, &value).map_err(shard_error)? {
             break;
         }
-        if reverse { upper = Bound::Excluded(row.key); }
-        else { lower = Bound::Excluded(row.key); }
+        if reverse {
+            upper = Bound::Excluded(row.key);
+        } else {
+            lower = Bound::Excluded(row.key);
+        }
     }
     let mut bytes = vec![0; page.encoded_len()];
     let length = page.finish(&mut bytes).map_err(shard_error)?;

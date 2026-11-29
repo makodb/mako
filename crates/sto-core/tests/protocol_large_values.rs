@@ -1,4 +1,7 @@
 #![cfg(feature = "protocol")]
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
+use sto_core::clock::distributed::DistributedTerm;
 use sto_core::{
     limits::*,
     protocol::{
@@ -18,7 +21,7 @@ fn prepare() -> Record {
                 incarnation: 1,
                 attempt: 1,
             },
-            time_term: 100,
+            commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
             durable: true,
             members: vec![Member {
                 owner: 0,
@@ -31,13 +34,13 @@ fn prepare() -> Record {
                 table: 1,
                 key: b"a".to_vec(),
                 value: Some(vec![]),
-                time_term: 100,
+                commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
             },
             Row {
                 table: 1,
                 key: b"b".to_vec(),
                 value: Some(vec![]),
-                time_term: 100,
+                commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
             },
         ],
         receipt: None,
@@ -79,7 +82,7 @@ fn native_values_cross_old_boundary_and_reject_maximum_plus_one() {
             table: 1,
             key: b"key".to_vec(),
             value: Some(vec![7; size]),
-            time_term: 100,
+            commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
         };
         row.validate().unwrap();
         assert_eq!(
@@ -91,7 +94,7 @@ fn native_values_cross_old_boundary_and_reject_maximum_plus_one() {
         table: 1,
         key: b"key".to_vec(),
         value: Some(vec![7; MAX_VALUE + 1]),
-        time_term: 100,
+        commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
     };
     assert!(row.validate().is_err());
 }
@@ -103,19 +106,19 @@ fn byte_buffer_optimization_preserves_the_existing_bincode_layout() {
         table: u16,
         key: Vec<u8>,
         value: Option<Vec<u8>>,
-        time_term: u32,
+        commit_time: CommitTime,
     }
     let row = Row {
         table: 1,
         key: vec![0, 255],
         value: Some(vec![1, 2, 3]),
-        time_term: 100,
+        commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
     };
     let plain = Plain {
         table: row.table,
         key: row.key.clone(),
         value: row.value.clone(),
-        time_term: row.time_term,
+        commit_time: row.commit_time,
     };
     assert_eq!(wire::encode(&row).unwrap(), wire::encode(&plain).unwrap());
 }

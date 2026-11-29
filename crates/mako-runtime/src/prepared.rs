@@ -4,16 +4,17 @@ use crate::{
     storage::{engine, Protection, Store},
     wire::*,
 };
-use sto_core::protocol::{
-    contracts::ParticipantEngine,
-    journal::{Entry, Outcome, Record, Transaction, TransactionId},
-    participant::Lane,
-};
-use sto_core::protocol::verified::two_phase::{self as core, Phase};
 use mako_storage_api as sto;
 use std::{
     sync::{atomic::Ordering, Arc, Weak},
     time::{Duration, Instant},
+};
+use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::verified::two_phase::{self as core, Phase};
+use sto_core::protocol::{
+    contracts::ParticipantEngine,
+    journal::{Entry, Outcome, Record, Transaction, TransactionId},
+    participant::Lane,
 };
 
 pub(crate) struct NativeEngine {
@@ -27,11 +28,13 @@ pub(crate) struct NativeEngine {
     lease: Option<u64>,
     term: Option<u32>,
     transaction: Option<Transaction>,
-    proposal: Option<u32>,
+    proposal: Option<MakoTimestamp>,
     prepared_rows: Option<Vec<sto_core::protocol::redo::Row>>,
     receipt: Option<GatewayReceipt>,
     last_progress: Instant,
     staged_bytes: usize,
+    snapshot_only: bool,
+    wrote: bool,
 }
 impl NativeEngine {
     pub(crate) fn new(store: &Arc<Store>, network: Arc<Network>) -> Result<Self> {
@@ -51,6 +54,8 @@ impl NativeEngine {
             receipt: None,
             last_progress: Instant::now(),
             staged_bytes: 0,
+            snapshot_only: false,
+            wrote: false,
         })
     }
     fn store(&self) -> Result<Arc<Store>> {
@@ -72,6 +77,12 @@ impl NativeEngine {
         Ok(())
     }
     fn lock(&mut self, id: TransactionId, lease: u64, term: u32) -> Result<TransactionValue> {
+        if self.snapshot_only {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot participant cannot prepare",
+            ));
+        }
         let store = self.store()?;
         if self.id == Some(id) {
             if let Some(timestamp) = self.proposal {
@@ -117,6 +128,12 @@ impl NativeEngine {
         transaction: &Transaction,
         receipt: Option<&GatewayReceipt>,
     ) -> Result<TransactionValue> {
+        if self.snapshot_only {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot participant cannot prepare",
+            ));
+        }
         let store = self.store()?;
         if self.id != Some(transaction.id) || !self.retained {
             return Err(Error::new(
@@ -155,7 +172,7 @@ impl NativeEngine {
             let result = (|| {
                 participant.validate().map_err(engine)?;
                 participant
-                    .prepared_rows(transaction.time_term)
+                    .prepared_rows(transaction.commit_time)
                     .map_err(engine)
             })();
             // Retain even if append or validation later refuses. Only a saved
@@ -243,7 +260,7 @@ impl NativeEngine {
                 if outcome == Outcome::Commit {
                     let mut participant = self.worker.resume_participant().map_err(engine)?;
                     match participant
-                        .install(transaction.time_term / 10)
+                        .install(transaction.commit_time.timestamp())
                         .map_err(engine)
                     {
                         Ok(()) => participant.finish(true).map(|_| ()).map_err(engine),
@@ -279,7 +296,7 @@ impl NativeEngine {
         let transaction = entry.transaction;
         store
             .term
-            .fetch_max(transaction.time_term % 10, Ordering::AcqRel);
+            .fetch_max(transaction.commit_time.term().get(), Ordering::AcqRel);
         if self.retained {
             if self.transaction.as_ref() == Some(&transaction) {
                 // Reacquire authority for a new term without dropping locks.
@@ -293,7 +310,7 @@ impl NativeEngine {
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self
             .worker
-            .begin_participant(transaction.time_term % 10)
+            .begin_participant(transaction.commit_time.term().get())
             .map_err(engine)?;
         let result = (|| {
             for row in &rows {
@@ -349,7 +366,7 @@ impl NativeEngine {
             participant.lock().map_err(engine)?;
             participant.validate().map_err(engine)?;
             let restored = participant
-                .prepared_rows(transaction.time_term)
+                .prepared_rows(transaction.commit_time)
                 .map_err(engine)?;
             if restored != rows {
                 return Err(Error::new(
@@ -364,7 +381,7 @@ impl NativeEngine {
         self.phase = Phase::Prepared;
         self.id = Some(transaction.id);
         self.lease = transaction.member(store.owner).map(|member| member.lease);
-        self.term = Some(transaction.time_term % 10);
+        self.term = Some(transaction.commit_time.term().get());
         self.transaction = Some(transaction);
         self.prepared_rows = Some(rows);
         self.receipt = prepared.receipt;
@@ -393,8 +410,18 @@ impl ParticipantEngine for NativeEngine {
     }
     fn retain_uncertain(&mut self) {}
     fn execute(&mut self, request: &Request, begin: bool) -> Result<Value> {
-        if begin && request.action != Action::Abort && self.store()?.membership.get().is_some_and(|m|!m.origin(request.stream.node)) {
-            return Err(Error::new(ErrorCode::RouteChanged,"coordinator is not active in the registry"));
+        if begin
+            && request.action != Action::Abort
+            && self
+                .store()?
+                .membership
+                .get()
+                .is_some_and(|m| !m.origin(request.stream.node))
+        {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "coordinator is not active in the registry",
+            ));
         }
         let store = self.store()?;
         store.health()?;
@@ -412,6 +439,8 @@ impl ParticipantEngine for NativeEngine {
             self.receipt = None;
             self.phase = Phase::Executing;
             self.staged_bytes = 0;
+            self.snapshot_only = false;
+            self.wrote = false;
             store
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
@@ -429,13 +458,40 @@ impl ParticipantEngine for NativeEngine {
             self.abort_unprepared()?;
             return Ok(Value::Done);
         }
+        let historical = matches!(
+            request.action,
+            Action::SnapshotGet { .. } | Action::SnapshotScanPage { .. }
+        );
+        if (historical && (self.wrote || !matches!(self.phase, Phase::Executing)))
+            || (self.snapshot_only
+                && matches!(
+                    request.action,
+                    Action::Stage { .. } | Action::Install { .. } | Action::Validate
+                ))
+        {
+            self.abort_unprepared()?;
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "snapshot participant is read-only",
+            ));
+        }
+        self.snapshot_only |= historical;
         if let Action::Stage { writes } = &request.action {
-            let limit = if store.journal.durable() { sto_core::limits::MAX_TRANSACTION_BYTES }
-                else { sto_core::protocol::journal::MAX_VOLATILE_PREPARE_BYTES };
-            let bytes = writes.iter().fold(self.staged_bytes, |n, w| n.saturating_add(w.key.len()).saturating_add(w.value.len()));
+            self.wrote = true;
+            let limit = if store.journal.durable() {
+                sto_core::limits::MAX_TRANSACTION_BYTES
+            } else {
+                sto_core::protocol::journal::MAX_VOLATILE_PREPARE_BYTES
+            };
+            let bytes = writes.iter().fold(self.staged_bytes, |n, w| {
+                n.saturating_add(w.key.len()).saturating_add(w.value.len())
+            });
             if bytes > limit {
                 self.abort_unprepared()?;
-                return Err(Error::new(ErrorCode::Capacity, "cumulative staged values exceed transaction byte limit"));
+                return Err(Error::new(
+                    ErrorCode::Capacity,
+                    "cumulative staged values exceed transaction byte limit",
+                ));
             }
             self.staged_bytes = bytes;
         }
@@ -486,7 +542,7 @@ pub(crate) fn transaction(
             && lane.engine().lease == Some(request.lease)
             && lane.engine().term == Some(request.term));
     let result = (|| {
-        if request.term >= 10 || request.lease == 0 {
+        if request.lease == 0 {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "invalid transaction request",
@@ -508,7 +564,7 @@ pub(crate) fn transaction(
             | TransactionAction::Decide { transaction, .. } => {
                 transaction.validate()?;
                 if transaction.id != request.id
-                    || transaction.time_term % 10 != request.term
+                    || transaction.commit_time.term().get() != request.term
                     || transaction
                         .member(owner)
                         .is_none_or(|member| member.lease != request.lease)
@@ -663,7 +719,9 @@ fn decision(
     // Refresh only after cached recovery addresses fail. Ordinary decisions
     // remain available without a manager round trip; the next retry can use
     // replacement replicas, and a failed refresh never invents an outcome.
-    if let Some(membership) = store.membership.get() { let _ = membership.refresh(store); }
+    if let Some(membership) = store.membership.get() {
+        let _ = membership.refresh(store);
+    }
     Err(failure)
 }
 
@@ -676,8 +734,39 @@ fn execute(
 ) -> Result<Value> {
     protection.check()?;
     match action {
-        Action::ScanPage { access, request } => {
-            crate::scan::produce(store, protection, participant, identity, access, request)
+        Action::ScanPage { access, request } => crate::scan::produce(
+            store,
+            protection,
+            participant,
+            identity,
+            access,
+            request,
+            None,
+        ),
+        Action::SnapshotScanPage {
+            access,
+            request,
+            timestamp,
+        } => crate::scan::produce(
+            store,
+            protection,
+            participant,
+            identity,
+            access,
+            request,
+            Some(*timestamp),
+        ),
+        Action::SnapshotGet {
+            access,
+            key,
+            timestamp,
+        } => {
+            protection.point(access, key)?;
+            let table = store.table(access.table)?;
+            Ok(Value::Point {
+                value: store.log.snapshot_get(table.log_id, key, *timestamp)?,
+                commit_time: sto_core::clock::distributed::CommitTime::ZERO,
+            })
         }
         Action::Get { access, key } => {
             protection.point(access, key)?;
@@ -685,7 +774,7 @@ fn execute(
             let result = participant.get(&table.tree, key).map_err(engine)?;
             Ok(Value::Point {
                 value: result.value,
-                time_term: result.time_term,
+                commit_time: result.commit_time,
             })
         }
         Action::Scan {
@@ -700,19 +789,31 @@ fn execute(
             let mut lower = lower.clone();
             let mut upper = upper.clone();
             let mut rows = Vec::new();
-            let mut read_dependency = 0;
+            let mut read_dependency = MakoTimestamp::ZERO;
             let mut bytes = 0usize;
             while rows.len() < *limit {
-                let page = participant.scan(&table.tree, lower.as_ref(), upper.as_ref(), *reverse, 1)
+                let page = participant
+                    .scan(&table.tree, lower.as_ref(), upper.as_ref(), *reverse, 1)
                     .map_err(engine)?;
                 read_dependency = read_dependency.max(page.read_dependency);
-                let Some(row) = page.rows.into_iter().next() else { break; };
-                bytes = bytes.saturating_add(row.key.len()).saturating_add(row.value.len()).saturating_add(20);
+                let Some(row) = page.rows.into_iter().next() else {
+                    break;
+                };
+                bytes = bytes
+                    .saturating_add(row.key.len())
+                    .saturating_add(row.value.len())
+                    .saturating_add(36);
                 if bytes > MAX_BYTES - 256 {
-                    return Err(Error::new(ErrorCode::Capacity, "scan response exceeds RPC limit"));
+                    return Err(Error::new(
+                        ErrorCode::Capacity,
+                        "scan response exceeds RPC limit",
+                    ));
                 }
-                if *reverse { upper = Bound::Excluded(row.key.clone()); }
-                else { lower = Bound::Excluded(row.key.clone()); }
+                if *reverse {
+                    upper = Bound::Excluded(row.key.clone());
+                } else {
+                    lower = Bound::Excluded(row.key.clone());
+                }
                 rows.push(row);
             }
             let value = Value::Scan {
@@ -721,7 +822,7 @@ fn execute(
                     .map(|r| Row {
                         key: r.key,
                         value: r.value,
-                        time_term: r.time_term,
+                        commit_time: r.commit_time,
                     })
                     .collect(),
                 read_dependency,

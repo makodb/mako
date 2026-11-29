@@ -17,7 +17,7 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
             incarnation: 17,
             attempt: 1,
         },
-        time_term: 500,
+        commit_time: CommitTime::new(MakoTimestamp::new(50, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
         durable,
         members: vec![Member {
             owner: 0,
@@ -36,7 +36,7 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     assert!(prepared.unresolved());
     assert_eq!(log.apply(&prepare).unwrap(), prepared);
     let mut changed = transaction.clone();
-    changed.time_term += 1;
+    changed.commit_time = CommitTime::new(changed.commit_time.timestamp(), DistributedTerm::new(changed.commit_time.term().get()+1).unwrap());
     assert!(log.apply(&Record::Begin(changed)).is_err());
     let mut wrong_policy = transaction.clone();
     wrong_policy.id.attempt += 1;
@@ -69,3 +69,9 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     assert_eq!(log.lookup(transaction.id).unwrap(), Some(finished.clone()));
     assert_eq!(log.entries().unwrap(), vec![finished]);
 }
+
+use sto_core::clock::distributed::CommitTime;
+
+use sto_core::clock::MakoTimestamp;
+
+use sto_core::clock::distributed::DistributedTerm;

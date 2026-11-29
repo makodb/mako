@@ -8,6 +8,9 @@ use mako_runtime::{
     wire::*,
 };
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 fn target() -> Target {
     Target {
         owner: 0,
@@ -102,7 +105,7 @@ fn rocks_local_checkpoint_reopens_atomic_data_and_metadata() {
     let root = tempfile::tempdir().unwrap();
     let (log, store) = start(root.path(), true);
     assert_eq!(
-        store.log.append(&[], 0).unwrap_err().code,
+        store.log.append(&[], CommitTime::ZERO).unwrap_err().code,
         ErrorCode::Invalid
     );
     assert_eq!(
@@ -166,7 +169,10 @@ fn persistent_log_rejects_a_proposal_from_another_admission_term() {
             incarnation: 99,
             attempt: 1,
         },
-        time_term: 20,
+        commit_time: CommitTime::new(
+            MakoTimestamp::new(2, 0, 1).unwrap(),
+            DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: vec![Member {
             owner: 0,
@@ -186,4 +192,63 @@ fn persistent_log_rejects_a_proposal_from_another_admission_term() {
     assert!(log.lookup(transaction.id).unwrap().is_some());
     drop(permit);
     stop(log, store);
+}
+
+#[test]
+fn restart_recovers_hlc_floor_from_a_transaction_without_user_rows() {
+    use sto_core::protocol::journal::{
+        Journal, Member, Record, Transaction, TransactionId, VERSION,
+    };
+    let floor = MakoTimestamp::new((1u64 << 60) + 9, 12345, 37).unwrap();
+    if let Some(root) = std::env::var_os("MAKO_HLC_RECOVERY_CHILD") {
+        let (log, store) = start(Path::new(&root), false);
+        {
+            let mut worker = store.database.worker().unwrap();
+            let mut p = worker.begin_participant(0).unwrap();
+            p.lock().unwrap();
+            assert!(
+                p.timestamp().unwrap() > floor,
+                "recovered empty journal records must advance the allocator"
+            );
+            p.finish(false).unwrap();
+        }
+        stop(log, store);
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    log.apply(&Record::Begin(Transaction {
+        version: VERSION,
+        id: TransactionId {
+            coordinator: 0,
+            worker: 0,
+            incarnation: 99,
+            attempt: 1,
+        },
+        commit_time: CommitTime::new(floor, DistributedTerm::new(123).unwrap()),
+        durable: true,
+        members: vec![Member {
+            owner: 0,
+            endpoints: vec!["127.0.0.1:1".into()],
+            lease: 1,
+        }],
+    }))
+    .unwrap();
+    stop(log, store);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "restart_recovers_hlc_floor_from_a_transaction_without_user_rows",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("MAKO_HLC_RECOVERY_CHILD", root.path())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
 }

@@ -4,11 +4,11 @@
 //! C++ owns committed buffers, histories, lock words and publication. Rust owns
 //! transaction-local native handles and STO observations. There is no Rust row
 //! registry, value mirror, or alternative committed-value representation.
+use sto_core::clock::distributed::{DistributedTerm, CommitTime, MakoTimestamp};
 pub mod rows;
 use masstree::{Error as NativeError, NativeStatus, Runtime as NativeRuntime, Worker};
 pub use masstree::{KeyBound as ScanBound, ScanDirection};
 use std::{fmt, ops::Deref, sync::Arc};
-use sto_core::clock::distributed::{DistributedTerm, DistributedTimeTerm, DistributedTimestamp};
 use sto_core::*;
 
 #[derive(Clone, Debug)]
@@ -195,8 +195,8 @@ impl ScanRecord {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadVisibility {
     pub current_term: DistributedTerm,
-    pub stable_through: [Option<u32>; 10],
-    pub failed_shard_through: Option<u32>,
+    pub stable_through: [Option<MakoTimestamp>; 10],
+    pub failed_shard_through: Option<MakoTimestamp>,
 }
 impl ReadVisibility {
     pub const fn latest(current_term: DistributedTerm) -> Self {
@@ -208,33 +208,33 @@ impl ReadVisibility {
     }
     fn native(self) -> rows::Visibility {
         rows::Visibility {
-            term: u32::from(self.current_term.get()),
-            stable: self.stable_through.map(|v| v.unwrap_or(u32::MAX)),
-            failed: self.failed_shard_through.unwrap_or(u32::MAX),
+            term: self.current_term.get(),
+            stable: self.stable_through.map(|v| v.unwrap_or(MakoTimestamp::MAX)),
+            failed: self.failed_shard_through.unwrap_or(MakoTimestamp::MAX),
         }
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedRead {
     pub value: Option<Value>,
-    pub metadata: Option<DistributedTimeTerm>,
+    pub metadata: Option<CommitTime>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedScanRecord {
     pub key: Vec<u8>,
     pub value: Value,
-    pub metadata: Option<DistributedTimeTerm>,
+    pub metadata: Option<CommitTime>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedScan {
     pub rows: Vec<VersionedScanRecord>,
-    pub dependency: Option<DistributedTimestamp>,
+    pub dependency: Option<MakoTimestamp>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointRecord {
     pub key: Vec<u8>,
     pub value: Option<Value>,
-    pub metadata: Option<DistributedTimeTerm>,
+    pub metadata: Option<CommitTime>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointPage {
@@ -248,13 +248,8 @@ pub struct WriteSnapshot {
     pub value: Option<Value>,
 }
 #[inline]
-fn metadata(raw: u32) -> Option<DistributedTimeTerm> {
-    (raw != 0).then(|| {
-        DistributedTimeTerm::new(
-            DistributedTimestamp::new(raw / 10).expect("native timestamp"),
-            DistributedTerm::new(raw % 10).expect("native term"),
-        )
-    })
+fn metadata(raw: CommitTime) -> Option<CommitTime> {
+    (!raw.is_zero()).then_some(raw)
 }
 #[inline]
 fn selected(snapshot: rows::Snapshot) -> VersionedRead {
@@ -264,7 +259,7 @@ fn selected(snapshot: rows::Snapshot) -> VersionedRead {
             .bytes()
             .is_some()
             .then_some(Value(snapshot.value)),
-        metadata: metadata(snapshot.time_term),
+        metadata: metadata(snapshot.commit_time),
     }
 }
 fn access(e: NativeError) -> AccessError {
@@ -350,7 +345,7 @@ impl OpacityToken for Observation {
 }
 struct Intent {
     value: rows::Value,
-    source: Option<DistributedTimeTerm>,
+    source: Option<CommitTime>,
 }
 struct Local {
     lock: std::cell::OnceCell<Arc<RowLock>>,
@@ -866,7 +861,7 @@ impl Table {
         worker: &Worker,
         key: &[u8],
         value: Option<Value>,
-        source: DistributedTimeTerm,
+        source: CommitTime,
     ) -> Result<bool, AccessError> {
         if !self.config.distributed_history {
             return Err(fault(AdapterPhase::Execute).into());
@@ -876,7 +871,7 @@ impl Table {
             let old = self.resource.adapter().read(&row, entry, None)?;
             if old
                 .metadata
-                .is_some_and(|m| source.term() <= m.term() && source.timestamp() <= m.timestamp())
+                .is_some_and(|m| source.timestamp() <= m.timestamp())
             {
                 return Ok(false);
             }
@@ -891,8 +886,8 @@ impl Table {
             Ok(true)
         })
     }
-    pub fn advance_history_retention_floor(&self, floor: DistributedTimestamp) {
-        self.resource.adapter().rows.advance_floor(floor.get())
+    pub fn advance_history_retention_floor(&self, floor: MakoTimestamp) {
+        self.resource.adapter().rows.advance_floor(floor)
     }
     fn scan_inner(
         &self,
@@ -1169,8 +1164,8 @@ fn direct_install(
     let time = item
         .intent()
         .source
-        .or(cx.distributed_time_term())
-        .map_or(0, DistributedTimeTerm::encode_legacy);
+        .or(cx.commit_time())
+        .unwrap_or_default();
     let (mut write, next) = item
         .local_mut()
         .direct
@@ -1417,8 +1412,8 @@ impl TObject for Adapter {
         let time = item
             .intent()
             .source
-            .or(cx.distributed_time_term())
-            .map_or(0, DistributedTimeTerm::encode_legacy);
+            .or(cx.commit_time())
+            .unwrap_or_default();
         cx.guard_mut(p.lock.as_ref().expect("row lock"))
             .expect("row guard")
             .install(

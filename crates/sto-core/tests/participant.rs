@@ -1,13 +1,13 @@
 #![cfg(feature = "distributed")]
 
-use sto_core::clock::distributed::{DistributedTerm, DistributedTimeTerm, DistributedTimestamp};
+use sto_core::clock::distributed::{DistributedTerm, CommitTime, MakoTimestamp};
 use sto_core::{
     AbortReason, CommitOutcome, Conflict, ParticipantError, ParticipantPhase, Runtime,
     RuntimeConfig, TxnCell, TxnCounter,
 };
 
-fn decision() -> DistributedTimeTerm {
-    DistributedTimeTerm::new(DistributedTimestamp::MAX, DistributedTerm::new(9).unwrap())
+fn decision() -> CommitTime {
+    CommitTime::new(MakoTimestamp::MAX, DistributedTerm::new(9).unwrap())
 }
 
 #[test]
@@ -203,4 +203,21 @@ fn operation_unwind_restores_frame_ownership_and_drop_releases_held_locks() {
     let mut read = worker.begin().unwrap();
     assert_eq!(cell.get(&mut read).unwrap(), 1);
     read.abort();
+}
+
+#[test]
+fn bootstrap_timestamps_cannot_install_a_live_transaction() {
+    let runtime = Runtime::new(RuntimeConfig::default()).unwrap();
+    let cell = TxnCell::new(&runtime, 5).unwrap();
+    let mut worker = runtime.attach().unwrap();
+    let mut participant = worker.begin().unwrap().into_participant();
+    participant.with_transaction(|txn| cell.set(txn, 9)).unwrap();
+    participant.validate().unwrap();
+    for invalid in [CommitTime::ZERO, CommitTime::new(MakoTimestamp::ZERO, DistributedTerm::new(123).unwrap())] {
+        assert!(matches!(participant.install(invalid), Err(ParticipantError::InvalidUse(_))));
+        assert_eq!(participant.phase(), ParticipantPhase::Validated);
+    }
+    participant.finish(false).unwrap();
+    let mut read = worker.begin().unwrap();
+    assert_eq!(cell.get(&mut read).unwrap(), 5);
 }

@@ -59,6 +59,10 @@ pub struct Database {
     _root_lock: std::fs::File,
 }
 impl Database {
+    pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.ensure_serving()?;
+        self.rocks().native.property_int_value(name).map_err(Into::into)
+    }
     /// Open a WAL-enabled database with a persistent durability identity.
     /// `false` skips foreground write synchronization and can lose acknowledged
     /// writes on power/machine crash; reopening or installing the opposite mode
@@ -635,9 +639,9 @@ pub(crate) fn durability(sync_writes: bool) -> Durability {
 pub(crate) fn format_bytes(group: u64, sync_writes: bool) -> Vec<u8> {
     // Async is a distinct, incompatible durability identity.
     let mut bytes = if sync_writes {
-        b"STORDB02".to_vec()
+        b"STORDB03".to_vec()
     } else {
-        b"STORDBA2".to_vec()
+        b"STORDBA3".to_vec()
     };
     put_u64(&mut bytes, group);
     bytes

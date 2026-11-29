@@ -275,7 +275,7 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
             )?;
             tx.mutate(&target(0), Mutation::Put, b"local", b"committed")?;
             tx.mutate(&target(1), Mutation::Put, b"remote", b"committed")?;
-            Ok(ahead[0].time_term)
+            Ok(ahead[0].commit_time)
         })
         .unwrap();
     client
@@ -290,9 +290,9 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
             )?;
             assert_eq!(local[0].value, b"committed");
             assert_eq!(remote[0].value, b"committed");
-            assert_eq!(local[0].time_term, remote[0].time_term);
+            assert_eq!(local[0].commit_time, remote[0].commit_time);
             assert!(
-                local[0].time_term > previous,
+                local[0].commit_time.timestamp() > previous.timestamp(),
                 "remote clock must participate in timestamp selection"
             );
             Ok(())

@@ -238,7 +238,7 @@ mod tests {
     fn install_requires_validation_and_unknown_fences_even_newer_terms() {
         let mut session = opened();
         record(&mut session, read(1));
-        let install = request(3, Action::Install { timestamp: 2 });
+        let install = request(3, Action::Install { timestamp: crate::clock::MakoTimestamp::new(2,0,1).unwrap() });
         assert!(
             matches!(session.admit(&install, 0), Admission::Reply(r) if matches!(&r.result, Err(e) if e.code == ErrorCode::Unknown))
         );
@@ -262,7 +262,7 @@ mod tests {
     fn committed_receipt_survives_retries_and_abort_cannot_relabel_it() {
         let mut session = opened();
         record(&mut session, request(1, Action::Validate));
-        let install = request(2, Action::Install { timestamp: 9 });
+        let install = request(2, Action::Install { timestamp: crate::clock::MakoTimestamp::new(9,0,1).unwrap() });
         record(&mut session, install.clone());
         assert!(matches!(session.admit(&install, 0), Admission::Reply(r) if r.result.is_ok()));
         assert!(
@@ -302,7 +302,7 @@ mod tests {
         let mut active = read(1);
         active.identity.incarnation = 10;
         record(&mut session, active);
-        let mut install = request(2, Action::Install { timestamp: 2 });
+        let mut install = request(2, Action::Install { timestamp: crate::clock::MakoTimestamp::new(2,0,1).unwrap() });
         install.identity.incarnation = 10;
         session.record(
             install.clone(),

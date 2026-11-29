@@ -260,8 +260,8 @@ impl Remotes {
         )
         .map(|_| ())
     }
-    pub fn timestamp(&mut self) -> Result<u32> {
-        let mut maximum = 0;
+    pub fn timestamp(&mut self) -> Result<MakoTimestamp> {
+        let mut maximum = MakoTimestamp::ZERO;
         for owner in self.peers.keys().copied().collect::<Vec<_>>() {
             match self.call(owner, Action::Timestamp)? {
                 Value::Timestamp(timestamp) => maximum = maximum.max(timestamp),
@@ -278,7 +278,7 @@ impl Remotes {
     pub fn validate(&mut self) -> Result<()> {
         self.all(Action::Validate)
     }
-    pub fn install(&mut self, timestamp: u32) -> Result<()> {
+    pub fn install(&mut self, timestamp: MakoTimestamp) -> Result<()> {
         self.all(Action::Install { timestamp })
     }
     pub fn abort(&mut self) -> Result<()> {
@@ -291,7 +291,11 @@ impl Remotes {
             error
         })
     }
-    pub fn log(&mut self, bytes: &[u8], time_term: u32) -> Result<()> {
-        self.log.append(bytes, time_term)
+    pub fn log(&mut self, bytes: &[u8], commit_time: CommitTime) -> Result<()> {
+        self.log.append(bytes, commit_time)
     }
 }
+
+use crate::clock::distributed::CommitTime;
+
+use crate::clock::MakoTimestamp;

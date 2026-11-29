@@ -2,6 +2,8 @@
 //! Borrowed STO transactions remain in one owner thread through prepare and
 //! decision. Message passing needs neither raw lifetime extension nor unsafe code.
 #![forbid(unsafe_code)]
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 use mako_storage_api as api;
 use std::{
     any::Any,
@@ -9,7 +11,7 @@ use std::{
     ops::Bound,
     path::Path,
     sync::{
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc, Arc,
     },
     thread,
@@ -40,23 +42,12 @@ fn unavailable() -> api::Error {
 }
 struct Shared {
     db: Arc<sto::Database>,
-    clock: AtomicU32,
     next_table: AtomicU64,
 }
 impl Shared {
-    fn timestamp(&self, dependency: u32) -> api::Result<u32> {
+    fn timestamp(&self, dependency: MakoTimestamp) -> api::Result<MakoTimestamp> {
         let floor = dependency.max(self.db.distributed_clock().map_err(error)?);
-        self.clock
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
-                old.max(floor)
-                    .checked_add(1)
-                    .filter(|next| *next < u32::MAX / 10)
-            })
-            .map(|old| old.max(floor) + 1)
-            .map_err(|_| api::Error {
-                kind: api::ErrorKind::Capacity,
-                message: "logical clock exhausted".into(),
-            })
+        sto_core::clock::distributed::global_distributed().reserve_after(floor).map_err(|e| api::Error { kind: api::ErrorKind::Capacity, message: e.to_string() })
     }
 }
 pub fn database(path: impl AsRef<Path>, owner: u64, durable: bool) -> api::Result<api::Database> {
@@ -76,10 +67,9 @@ fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| api::Error::invalid("table IDs exhausted"))?;
-    let clock = db.distributed_clock().map_err(error)?;
+    sto_core::clock::distributed::global_distributed().observe(db.distributed_clock().map_err(error)?);
     Ok(api::Database::new(Rocks(Arc::new(Shared {
         db,
-        clock: AtomicU32::new(clock),
         next_table: AtomicU64::new(next_table),
     }))))
 }
@@ -260,7 +250,7 @@ impl api::WorkerBackend for Worker {
         table: &api::Table,
         key: &[u8],
         value: Option<&[u8]>,
-        time_term: u32,
+        commit_time: CommitTime,
     ) -> api::Result<()> {
         if self.busy {
             return Err(api::Error::invalid("replay on active worker"));
@@ -274,7 +264,7 @@ impl api::WorkerBackend for Worker {
                     table,
                     key: key.to_vec(),
                     value: value.map(<[u8]>::to_vec),
-                    time_term,
+                    commit_time,
                 }],
                 &Vec::new(),
             )
@@ -301,7 +291,7 @@ impl api::WorkerBackend for Worker {
                 .map(|row| api::CheckpointRow {
                     key: row.key,
                     value: row.value,
-                    time_term: row.time_term,
+                    commit_time: row.commit_time,
                 })
                 .collect(),
             end,
@@ -310,7 +300,7 @@ impl api::WorkerBackend for Worker {
 }
 impl Worker {
     fn start(&mut self, term: u32) -> api::Result<()> {
-        if self.busy || term >= 10 {
+        if self.busy {
             return Err(api::Error::invalid("busy worker or invalid term"));
         }
         self.call(Op::Begin(term))?;
@@ -406,7 +396,7 @@ impl api::ParticipantBackend for Guard<'_> {
         self.worker.call(Op::Lock)?;
         Ok(())
     }
-    fn timestamp(&mut self) -> api::Result<u32> {
+    fn timestamp(&mut self) -> api::Result<MakoTimestamp> {
         match self.worker.call(Op::Timestamp)? {
             Response::Time(v) => Ok(v),
             _ => Err(unavailable()),
@@ -416,13 +406,13 @@ impl api::ParticipantBackend for Guard<'_> {
         self.worker.call(Op::Validate)?;
         Ok(())
     }
-    fn prepared_rows(&mut self, time_term: u32) -> api::Result<Vec<api::RedoRow>> {
-        match self.worker.call(Op::Rows(time_term))? {
+    fn prepared_rows(&mut self, commit_time: CommitTime) -> api::Result<Vec<api::RedoRow>> {
+        match self.worker.call(Op::Rows(commit_time))? {
             Response::Rows(v) => Ok(v),
             _ => Err(unavailable()),
         }
     }
-    fn install(&mut self, timestamp: u32) -> api::Result<()> {
+    fn install(&mut self, timestamp: MakoTimestamp) -> api::Result<()> {
         self.worker.call(Op::Install(timestamp))?;
         Ok(())
     }

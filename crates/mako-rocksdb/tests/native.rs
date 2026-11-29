@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path="../../mako-runtime/tests/support/manager_process.rs"]
+#[path = "../../mako-runtime/tests/support/manager_process.rs"]
 mod manager_process;
 
 struct Directory(PathBuf);
@@ -39,11 +39,15 @@ impl Directory {
 impl Drop for Directory {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            eprintln!("preserving failed RocksDB API fixture at {}", self.0.display());
+            eprintln!(
+                "preserving failed RocksDB API fixture at {}",
+                self.0.display()
+            );
             return;
         }
         let _ = std::fs::remove_dir_all(&self.0);
-        let mut control = self.0.as_os_str().to_owned(); control.push(".mako");
+        let mut control = self.0.as_os_str().to_owned();
+        control.push(".mako");
         let _ = std::fs::remove_dir_all(std::path::PathBuf::from(control));
     }
 }
@@ -186,7 +190,7 @@ fn bounded_lanes_recover_after_drop_and_invalid_requests() {
     drop(second);
     let tx = db.transaction();
     tx.put(b"a", b"never").unwrap();
-    assert!(tx.put(vec![0; 1025], b"too long").is_err());
+    assert!(tx.put(vec![0; sto_core::limits::MAX_KEY + 1], b"too long").is_err());
     assert!(tx.commit().is_err());
     assert_eq!(db.get(b"a").unwrap(), None);
 }
@@ -347,7 +351,10 @@ fn peer_child() {
         let db = open_config(cfg);
         let tx = db.transaction();
         tx.put(b"crash", b"committed").unwrap();
-        if mode == "large-facade" { tx.put(b"large", vec![0xa5; sto_core::limits::MAX_VALUE]).unwrap(); }
+        if mode == "large-facade" {
+            tx.put(b"large", vec![0xa5; sto_core::limits::MAX_VALUE])
+                .unwrap();
+        }
         tx.put_cf(db.cf_handle("other").unwrap(), b"other", b"durable")
             .unwrap();
         let id = tx.transaction_id().unwrap();
@@ -398,6 +405,7 @@ fn distributed(masstree: bool, raft: bool) {
     tx.put_cf(cf, b"remote", b"two").unwrap();
     tx.commit().unwrap();
     assert_eq!(db.get_cf(cf, b"remote").unwrap(), Some(b"two".to_vec()));
+    let historical = db.snapshot();
     let tx = db.transaction();
     tx.get_cf(cf, b"remote").unwrap();
     db.put_cf(cf, b"remote", b"changed").unwrap();
@@ -409,6 +417,11 @@ fn distributed(masstree: bool, raft: bool) {
     batch.put_cf(cf, b"remote", b"batch");
     db.write(batch).unwrap();
     assert_eq!(db.get_cf(cf, b"remote").unwrap(), Some(b"batch".to_vec()));
+    assert_eq!(
+        historical.get_cf(cf, b"remote").unwrap(),
+        Some(b"two".to_vec())
+    );
+    assert_eq!(historical.get(b"local").unwrap(), Some(b"one".to_vec()));
 }
 #[test]
 fn local_crash_and_saved_identity_resolution() {
@@ -423,7 +436,9 @@ fn replicated_crash_and_saved_identity_resolution() {
 fn masstree_crash_reopens_direct_rocks_with_same_api() {
     crash(true, false);
 }
-fn crash(masstree: bool, raft: bool) { crash_payload(masstree, raft, false); }
+fn crash(masstree: bool, raft: bool) {
+    crash_payload(masstree, raft, false);
+}
 fn crash_payload(masstree: bool, raft: bool, large: bool) {
     let root = Directory::new();
     let peers = BTreeMap::from([(0, addresses(1).remove(0))]);
@@ -444,7 +459,12 @@ fn crash_payload(masstree: bool, raft: bool, large: bool) {
     let db = open_config(cfg);
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
     assert_eq!(db.get(b"crash").unwrap(), Some(b"committed".to_vec()));
-    if large { assert_eq!(db.get(b"large").unwrap().unwrap(), vec![0xa5; sto_core::limits::MAX_VALUE]); }
+    if large {
+        assert_eq!(
+            db.get(b"large").unwrap().unwrap(),
+            vec![0xa5; sto_core::limits::MAX_VALUE]
+        );
+    }
     assert_eq!(
         db.get_cf(db.cf_handle("other").unwrap(), b"other").unwrap(),
         Some(b"durable".to_vec())
@@ -454,20 +474,39 @@ fn crash_payload(masstree: bool, raft: bool, large: bool) {
 // Migration encodings and policies are already tested independently. This case
 // proves that the API follows the runtime's routes for points and range scans.
 #[test]
-fn migration_routes_points_and_scans_through_the_same_api() { migration_contract(false); }
+fn migration_routes_points_and_scans_through_the_same_api() {
+    migration_contract(false);
+}
 #[test]
-fn adopted_native_rows_migrate_through_the_same_transaction_api() { migration_contract(true); }
-fn migration_contract(adopt: bool) { migration_values(adopt, false); }
+fn adopted_native_rows_migrate_through_the_same_transaction_api() {
+    migration_contract(true);
+}
+fn migration_contract(adopt: bool) {
+    migration_values(adopt, false);
+}
 fn migration_values(adopt: bool, large: bool) {
-    use mako_sharding::{
-        types::TxnId,
-        wire as control,
-    };
+    use mako_sharding::{types::TxnId, wire as control};
     let root = Directory::new();
-    let stays = if large { vec![3; 1024 * 1024] } else { b"stays".to_vec() };
-    let moves = if large { vec![4; sto_core::limits::MAX_VALUE] } else { b"moves".to_vec() };
-    let local_value = if large { vec![5; 1024 * 1024] } else { b"local".to_vec() };
-    let remote_value = if large { vec![6; sto_core::limits::MAX_VALUE] } else { b"remote".to_vec() };
+    let stays = if large {
+        vec![3; 1024 * 1024]
+    } else {
+        b"stays".to_vec()
+    };
+    let moves = if large {
+        vec![4; sto_core::limits::MAX_VALUE]
+    } else {
+        b"moves".to_vec()
+    };
+    let local_value = if large {
+        vec![5; 1024 * 1024]
+    } else {
+        b"local".to_vec()
+    };
+    let remote_value = if large {
+        vec![6; sto_core::limits::MAX_VALUE]
+    } else {
+        b"remote".to_vec()
+    };
     let peers: BTreeMap<_, _> = addresses(2)
         .into_iter()
         .enumerate()
@@ -475,25 +514,43 @@ fn migration_values(adopt: bool, large: bool) {
         .collect();
     let mut remote = config(&root.0, 1, &peers, false, false);
     remote.migration = true;
-    let manager=manager_process::Manager::for_node(&remote);
-    remote.manager=Some(manager.connection.clone());
+    let manager = manager_process::Manager::for_node(&remote);
+    remote.manager = Some(manager.connection.clone());
     let mut peer = Peer::spawn(&remote, &root.0, "node");
     let mut local = config(&root.0, 0, &peers, false, false);
     local.migration = true;
-    local.manager=Some(manager.connection.clone());
+    local.manager = Some(manager.connection.clone());
     if adopt {
-        let EngineConfig::RocksDb { directory, .. } = &local.engine else { unreachable!() };
+        let EngineConfig::RocksDb { directory, .. } = &local.engine else {
+            unreachable!()
+        };
         std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
-        let mut opts = rocksdb::Options::default(); opts.create_if_missing(true); opts.create_missing_column_families(true);
-        let raw = rocksdb::DB::open_cf(&opts,directory,["default","other"]).unwrap();
-        raw.put(b"a",&stays).unwrap(); raw.put(b"z",&moves).unwrap();
+        let mut opts = rocksdb::Options::default();
+        opts.create_if_missing(true);
+        opts.create_missing_column_families(true);
+        let raw = rocksdb::DB::open_cf(&opts, directory, ["default", "other"]).unwrap();
+        raw.put(b"a", &stays).unwrap();
+        raw.put(b"z", &moves).unwrap();
     }
     let db = open_config(local);
     peer.wait_ready();
-    if !adopt { db.put(b"a", &stays).unwrap(); db.put(b"z", &moves).unwrap(); }
-    assert_eq!(db.get(b"z").unwrap(),Some(moves.clone()));
+    if !adopt {
+        db.put(b"a", &stays).unwrap();
+        db.put(b"z", &moves).unwrap();
+    }
+    assert_eq!(db.get(b"z").unwrap(), Some(moves.clone()));
+    let before_migration = db.snapshot();
+    assert_eq!(before_migration.get(b"z").unwrap(), Some(moves.clone()));
     let network = Network::default();
-    let admin=|operation,payload:Vec<u8>|control::decode_outcome(&manager.connection.call(&network,operation,&payload).unwrap()).unwrap();
+    let admin = |operation, payload: Vec<u8>| {
+        control::decode_outcome(
+            &manager
+                .connection
+                .call(&network, operation, &payload)
+                .unwrap(),
+        )
+        .unwrap()
+    };
     let nonce = TxnId {
         client: 901,
         sequence: 1,
@@ -518,12 +575,27 @@ fn migration_values(adopt: bool, large: bool) {
         }
         assert_eq!(outcome, 0);
         if Instant::now() >= end {
-            let page = mako_runtime::manager::inspection::Page { after: 0, limit: 10 };
-            let status = manager.call(mako_runtime::manager::inspection::MIGRATIONS, &mako_runtime::wire::encode(&page).unwrap());
-            panic!("migration deadline: {:?}", mako_runtime::wire::decode::<mako_runtime::manager::inspection::MigrationPage>(&status));
+            let page = mako_runtime::manager::inspection::Page {
+                after: 0,
+                limit: 10,
+            };
+            let status = manager.call(
+                mako_runtime::manager::inspection::MIGRATIONS,
+                &mako_runtime::wire::encode(&page).unwrap(),
+            );
+            panic!(
+                "migration deadline: {:?}",
+                mako_runtime::wire::decode::<mako_runtime::manager::inspection::MigrationPage>(
+                    &status
+                )
+            );
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert_eq!(
+        before_migration.get(b"z").unwrap_err().kind(),
+        ErrorKind::TryAgain
+    );
     assert_eq!(db.get(b"z").unwrap(), Some(moves.clone()));
     let tx = db.transaction();
     tx.put(b"a", &local_value).unwrap();
@@ -548,13 +620,21 @@ fn migration_values(adopt: bool, large: bool) {
 }
 
 #[test]
-fn replicated_facade_keeps_followers_open_and_resolves_after_failover() { replicated_failover(false, false); }
+fn replicated_facade_keeps_followers_open_and_resolves_after_failover() {
+    replicated_failover(false, false);
+}
 #[test]
-fn adopted_native_data_survives_replicated_failover() { replicated_failover(true, false); }
+fn adopted_native_data_survives_replicated_failover() {
+    replicated_failover(true, false);
+}
 #[test]
-#[cfg(feature="masstree-engine")]
-fn adopted_native_data_survives_masstree_replicated_failover() { replicated_failover(true, true); }
-fn replicated_failover(adopt: bool, masstree: bool) { failover_value(adopt, masstree, b"saved".to_vec()); }
+#[cfg(feature = "masstree-engine")]
+fn adopted_native_data_survives_masstree_replicated_failover() {
+    replicated_failover(true, true);
+}
+fn replicated_failover(adopt: bool, masstree: bool) {
+    failover_value(adopt, masstree, b"saved".to_vec());
+}
 fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
     let root = Directory::new();
     let apps = addresses(3);
@@ -581,7 +661,10 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
             directory: directory.join("data"),
             masstree,
         };
-        if adopt { std::fs::create_dir_all(&directory).unwrap(); native_fixture(&directory.join("data")); }
+        if adopt {
+            std::fs::create_dir_all(&directory).unwrap();
+            native_fixture(&directory.join("data"));
+        }
         cfg.persistence = None;
         cfg.replication = Some(ReplicaConfig {
             group: 777,
@@ -616,7 +699,9 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
     };
     let first = leader(&replicas);
     let db = replicas[first].as_ref().unwrap();
-    if adopt { assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"original".to_vec())); }
+    if adopt {
+        assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"original".to_vec()));
+    }
     let tx = db.transaction();
     tx.put(b"failover", &value).unwrap();
     let id = tx.transaction_id().unwrap();
@@ -625,49 +710,94 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
     let next = leader(&replicas);
     assert_ne!(first, next);
     let db = replicas[next].as_ref().unwrap();
-    if adopt { assert_eq!(db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff").unwrap(), Some(b"second family".to_vec())); }
+    if adopt {
+        assert_eq!(
+            db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff")
+                .unwrap(),
+            Some(b"second family".to_vec())
+        );
+    }
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
     assert_eq!(db.get(b"failover").unwrap(), Some(value));
 }
 
 fn native_fixture(path: &Path) {
-    let mut opts = rocksdb::Options::default(); opts.create_if_missing(true); opts.create_missing_column_families(true);
+    let mut opts = rocksdb::Options::default();
+    opts.create_if_missing(true);
+    opts.create_missing_column_families(true);
     let db = rocksdb::DB::open_cf(&opts, path, ["default", "other"]).unwrap();
     db.put(b"", b"empty").unwrap();
     db.put(b"a\0\xff", b"original").unwrap();
-    db.put_cf(db.cf_handle("other").unwrap(), b"a\0\xff", b"second family").unwrap();
+    db.put_cf(db.cf_handle("other").unwrap(), b"a\0\xff", b"second family")
+        .unwrap();
     db.flush().unwrap();
 }
 fn adopted_round_trip(masstree: bool) {
-    let root = Directory::new(); native_fixture(&root.0);
+    let root = Directory::new();
+    native_fixture(&root.0);
     let db = open(&root.0.join(""), masstree);
     assert_eq!(db.get(b"").unwrap(), Some(b"empty".to_vec()));
     assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"original".to_vec()));
+    let snapshot = db.snapshot();
     let tx = db.transaction();
     tx.put(b"a\0\xff", b"changed").unwrap();
-    tx.delete_cf(db.cf_handle("other").unwrap(), b"a\0\xff").unwrap();
+    tx.delete_cf(db.cf_handle("other").unwrap(), b"a\0\xff")
+        .unwrap();
     tx.commit().unwrap();
+    assert_eq!(
+        snapshot.get(b"a\0\xff").unwrap(),
+        Some(b"original".to_vec())
+    );
+    assert_eq!(
+        snapshot
+            .get_cf(db.cf_handle("other").unwrap(), b"a\0\xff")
+            .unwrap(),
+        Some(b"second family".to_vec())
+    );
+    drop(snapshot);
     drop(db);
     // Switch engines over the same native format and recover any committed gap.
     let db = open(&root.0, false);
     assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"changed".to_vec()));
-    assert_eq!(db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff").unwrap(), None);
+    assert_eq!(
+        db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff")
+            .unwrap(),
+        None
+    );
     drop(db);
-    let native = rocksdb::DB::open_cf_for_read_only(&rocksdb::Options::default(), &root.0, ["default", "other"], false).unwrap();
+    let native = rocksdb::DB::open_cf_for_read_only(
+        &rocksdb::Options::default(),
+        &root.0,
+        ["default", "other"],
+        false,
+    )
+    .unwrap();
     assert_eq!(native.get(b"").unwrap(), Some(b"empty".to_vec()));
     assert_eq!(native.get(b"a\0\xff").unwrap(), Some(b"changed".to_vec()));
-    assert_eq!(native.get_cf(native.cf_handle("other").unwrap(), b"a\0\xff").unwrap(), None);
+    assert_eq!(
+        native
+            .get_cf(native.cf_handle("other").unwrap(), b"a\0\xff")
+            .unwrap(),
+        None
+    );
     assert_eq!(native.iterator(rocksdb::IteratorMode::Start).count(), 2);
 }
 #[test]
-fn adopt_native_rocksdb_and_read_back_with_upstream() { adopted_round_trip(false); }
+fn adopt_native_rocksdb_and_read_back_with_upstream() {
+    adopted_round_trip(false);
+}
 #[test]
-#[cfg(feature="masstree-engine")]
-fn adopt_native_rocksdb_with_masstree_then_switch_to_direct() { adopted_round_trip(true); }
+#[cfg(feature = "masstree-engine")]
+fn adopt_native_rocksdb_with_masstree_then_switch_to_direct() {
+    adopted_round_trip(true);
+}
 #[test]
 fn adopted_database_never_recreates_a_lost_transaction_log() {
-    let root = Directory::new(); native_fixture(&root.0); drop(open(&root.0, false));
-    let mut control = root.0.as_os_str().to_owned(); control.push(".mako");
+    let root = Directory::new();
+    native_fixture(&root.0);
+    drop(open(&root.0, false));
+    let mut control = root.0.as_os_str().to_owned();
+    control.push(".mako");
     let control = PathBuf::from(control);
     std::fs::rename(control.join("node/log"), control.join("saved-log")).unwrap();
     assert!(DB::open_cf(&options(false), &root.0, ["other"]).is_err());
@@ -686,7 +816,9 @@ fn adopted_reopen(raft: bool) {
     let root = Directory::new();
     let peers = BTreeMap::from([(0, "127.0.0.1:0".into())]);
     let cfg = config(&root.0, 0, &peers, false, raft);
-    let EngineConfig::RocksDb { directory, .. } = &cfg.engine else { unreachable!() };
+    let EngineConfig::RocksDb { directory, .. } = &cfg.engine else {
+        unreachable!()
+    };
     std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
     native_fixture(directory);
     let db = open_config(cfg.clone());
@@ -696,36 +828,61 @@ fn adopted_reopen(raft: bool) {
     if !raft {
         let other = root.0.join("other-seed");
         native_fixture(&other);
-        let raw = rocksdb::DB::open_cf(&rocksdb::Options::default(), &other, ["default", "other"]).unwrap();
+        let raw = rocksdb::DB::open_cf(&rocksdb::Options::default(), &other, ["default", "other"])
+            .unwrap();
         raw.put(b"a\0\xff", b"different seed").unwrap();
         drop(raw);
         let mut wrong = cfg.clone();
-        wrong.engine = EngineConfig::RocksDb { directory: other, masstree: false };
-        let error = DB::open_config(wrong).err().expect("foreign seed must fail");
+        wrong.engine = EngineConfig::RocksDb {
+            directory: other,
+            masstree: false,
+        };
+        let error = DB::open_config(wrong)
+            .err()
+            .expect("foreign seed must fail");
         assert!(error.to_string().contains("authority"), "{error}");
         let mut reopen = cfg.clone();
         reopen.persistence.as_mut().unwrap().create = false;
         let db = open_config(reopen);
-        assert_eq!(db.get(b"committed").unwrap(), Some(b"after adoption".to_vec()));
+        assert_eq!(
+            db.get(b"committed").unwrap(),
+            Some(b"after adoption".to_vec())
+        );
         drop(db);
     }
     let mut reopened = cfg;
-    if let Some(c) = &mut reopened.persistence { c.create = false; }
-    if let Some(c) = &mut reopened.replication { c.create = false; }
-    let EngineConfig::RocksDb { masstree, .. } = &mut reopened.engine else { unreachable!() };
-    *masstree = cfg!(feature="masstree-engine");
+    if let Some(c) = &mut reopened.persistence {
+        c.create = false;
+    }
+    if let Some(c) = &mut reopened.replication {
+        c.create = false;
+    }
+    let EngineConfig::RocksDb { masstree, .. } = &mut reopened.engine else {
+        unreachable!()
+    };
+    *masstree = cfg!(feature = "masstree-engine");
     let db = open_config(reopened);
     assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"original".to_vec()));
-    assert_eq!(db.get(b"committed").unwrap(), Some(b"after adoption".to_vec()));
-    assert_eq!(db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff").unwrap(), Some(b"second family".to_vec()));
+    assert_eq!(
+        db.get(b"committed").unwrap(),
+        Some(b"after adoption".to_vec())
+    );
+    assert_eq!(
+        db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff")
+            .unwrap(),
+        Some(b"second family".to_vec())
+    );
 }
 
 #[test]
 fn native_custom_comparator_is_rejected_without_adopting() {
     let root = Directory::new();
-    let mut opts = rocksdb::Options::default(); opts.create_if_missing(true);
-    opts.set_comparator("reverse-test", Box::new(|a,b| b.cmp(a)));
-    let native = rocksdb::DB::open(&opts, &root.0).unwrap(); native.put(b"key", b"value").unwrap(); drop(native);
+    let mut opts = rocksdb::Options::default();
+    opts.create_if_missing(true);
+    opts.set_comparator("reverse-test", Box::new(|a, b| b.cmp(a)));
+    let native = rocksdb::DB::open(&opts, &root.0).unwrap();
+    native.put(b"key", b"value").unwrap();
+    drop(native);
     assert!(DB::open_default(&root.0).is_err());
     assert!(!root.0.symlink_metadata().unwrap().file_type().is_symlink());
     let native = rocksdb::DB::open(&opts, &root.0).unwrap();
@@ -734,72 +891,293 @@ fn native_custom_comparator_is_rejected_without_adopting() {
 
 #[test]
 fn managed_api_adopts_native_rocksdb_and_survives_manager_restart() {
-    let root=Directory::new();native_fixture(&root.0);
-    let address=addresses(1).pop().unwrap();
-    let cfg=config(&root.0,0,&BTreeMap::from([(0,address.clone())]),false,false);
-    let mut manager=manager_process::Manager::for_node(&cfg);
-    let db=DB::open_shard(&options(false),&root.0,0,address,manager.connection.clone()).unwrap();
+    let root = Directory::new();
+    native_fixture(&root.0);
+    let address = addresses(1).pop().unwrap();
+    let cfg = config(
+        &root.0,
+        0,
+        &BTreeMap::from([(0, address.clone())]),
+        false,
+        false,
+    );
+    let mut manager = manager_process::Manager::for_node(&cfg);
+    let db = DB::open_shard(
+        &options(false),
+        &root.0,
+        0,
+        address,
+        manager.connection.clone(),
+    )
+    .unwrap();
     db.wait_ready(Duration::from_secs(20)).unwrap();
-    assert_eq!(db.get(b"a\0\xff").unwrap(),Some(b"original".to_vec()));
+    assert_eq!(db.get(b"a\0\xff").unwrap(), Some(b"original".to_vec()));
     manager.crash();
-    db.put(b"managed",b"available without manager").unwrap();
+    db.put(b"managed", b"available without manager").unwrap();
     manager.restart();
-    assert_eq!(db.get(b"managed").unwrap(),Some(b"available without manager".to_vec()));
-    drop(db);manager.stop();
-    let native=rocksdb::DB::open_cf_for_read_only(&rocksdb::Options::default(),&root.0,["default","other"],false).unwrap();
-    assert_eq!(native.get(b"managed").unwrap(),Some(b"available without manager".to_vec()));
+    assert_eq!(
+        db.get(b"managed").unwrap(),
+        Some(b"available without manager".to_vec())
+    );
+    drop(db);
+    manager.stop();
+    let native = rocksdb::DB::open_cf_for_read_only(
+        &rocksdb::Options::default(),
+        &root.0,
+        ["default", "other"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        native.get(b"managed").unwrap(),
+        Some(b"available without manager".to_vec())
+    );
 }
 
 #[test]
 fn embedded_shards_discover_new_members_and_hold_removal_until_transactions_finish() {
-    use mako_runtime::manager::registry::{Action,Change,core};
-    use mako_sharding::{types::TxnId,wire as control};
-    let root=Directory::new();
-    let addresses=addresses(2);
-    let cfg=config(&root.0,0,&BTreeMap::from([(0,addresses[0].clone())]),false,false);
-    let mut manager=manager_process::Manager::for_node(&cfg);
-    let change=|sequence,action| Change {client:992,sequence,
-        expected_version:manager.connection.registry().unwrap().version,action};
-    let source=DB::open_shard(&options(false),root.0.join("source"),0,addresses[0].clone(),manager.connection.clone()).unwrap();
+    use mako_runtime::manager::registry::{core, Action, Change};
+    use mako_sharding::{types::TxnId, wire as control};
+    let root = Directory::new();
+    let addresses = addresses(2);
+    let cfg = config(
+        &root.0,
+        0,
+        &BTreeMap::from([(0, addresses[0].clone())]),
+        false,
+        false,
+    );
+    let mut manager = manager_process::Manager::for_node(&cfg);
+    let change = |sequence, action| Change {
+        client: 992,
+        sequence,
+        expected_version: manager.connection.registry().unwrap().version,
+        action,
+    };
+    let source = DB::open_shard(
+        &options(false),
+        root.0.join("source"),
+        0,
+        addresses[0].clone(),
+        manager.connection.clone(),
+    )
+    .unwrap();
     source.wait_ready(Duration::from_secs(20)).unwrap();
-    source.put(b"key",b"seed").unwrap();
-    manager.connection.change(&change(1,Action::Add {id:1,endpoint:addresses[1].clone(),replicas:None})).unwrap();
-    let destination=DB::open_shard(&options(false),root.0.join("destination"),1,addresses[1].clone(),manager.connection.clone()).unwrap();
+    source.put(b"key", b"seed").unwrap();
+    manager
+        .connection
+        .change(&change(
+            1,
+            Action::Add {
+                id: 1,
+                endpoint: addresses[1].clone(),
+                replicas: None,
+            },
+        ))
+        .unwrap();
+    let destination = DB::open_shard(
+        &options(false),
+        root.0.join("destination"),
+        1,
+        addresses[1].clone(),
+        manager.connection.clone(),
+    )
+    .unwrap();
     destination.wait_ready(Duration::from_secs(20)).unwrap();
-    assert!(destination.transaction().get(b"key").is_err(),"joining shard cannot coordinate");
-    manager.connection.change(&change(2,Action::Activate(1))).unwrap();
-    let retained=source.transaction();
-    assert_eq!(retained.get(b"key").unwrap(),Some(b"seed".to_vec()));
-    manager.connection.change(&change(3,Action::Drain(0))).unwrap();
+    assert!(
+        destination.transaction().get(b"key").is_err(),
+        "joining shard cannot coordinate"
+    );
+    manager
+        .connection
+        .change(&change(2, Action::Activate(1)))
+        .unwrap();
+    let retained = source.transaction();
+    assert_eq!(retained.get(b"key").unwrap(), Some(b"seed".to_vec()));
+    manager
+        .connection
+        .change(&change(3, Action::Drain(0)))
+        .unwrap();
     assert!(source.transaction().get(b"key").is_err());
     // A transaction on shard 1 can still use shard 0 as a participant. Gateway
     // single-key forwarding instead asks the owner to coordinate and is closed.
-    assert_eq!(destination.get(b"key").unwrap(),Some(b"seed".to_vec()));
+    assert_eq!(destination.get(b"key").unwrap(), Some(b"seed".to_vec()));
     retained.rollback().unwrap();
     drop(retained);
-    for (i,table) in ["default","other"].iter().enumerate() {
-        let nonce=TxnId {client:993,sequence:i as u64};
-        manager.call(control::ADMIN_BEGIN,&control::encode_begin(&control::Begin {
-            nonce,table_name:table.as_bytes().to_vec(),lo:Vec::new(),hi:None,source:0,destination:1,
-        }).unwrap());
-        let deadline=Instant::now()+Duration::from_secs(30);
+    for (i, table) in ["default", "other"].iter().enumerate() {
+        let nonce = TxnId {
+            client: 993,
+            sequence: i as u64,
+        };
+        manager.call(
+            control::ADMIN_BEGIN,
+            &control::encode_begin(&control::Begin {
+                nonce,
+                table_name: table.as_bytes().to_vec(),
+                lo: Vec::new(),
+                hi: None,
+                source: 0,
+                destination: 1,
+            })
+            .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let (_,outcome)=control::decode_outcome(&manager.call(control::ADMIN_POLL,&control::encode_nonce(nonce).unwrap())).unwrap();
-            if outcome==1 {break;}
-            assert_eq!(outcome,0);assert!(Instant::now()<deadline);
+            let (_, outcome) = control::decode_outcome(
+                &manager.call(control::ADMIN_POLL, &control::encode_nonce(nonce).unwrap()),
+            )
+            .unwrap();
+            if outcome == 1 {
+                break;
+            }
+            assert_eq!(outcome, 0);
+            assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-    let remove=change(4,Action::Remove(0));
+    let remove = change(4, Action::Remove(0));
     manager.connection.change(&remove).unwrap();
-    let deadline=Instant::now()+Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !manager.connection.change(&remove).unwrap().complete {
-        assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVED);
-    assert_eq!(destination.get(b"key").unwrap(),Some(b"seed".to_vec()));
-    drop(source);drop(destination);manager.stop();
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(0),
+        core::REMOVED
+    );
+    assert_eq!(destination.get(b"key").unwrap(), Some(b"seed".to_vec()));
+    drop(source);
+    drop(destination);
+    manager.stop();
 }
 
 #[path = "native/large_values.rs"]
 mod large_values;
+
+#[test]
+fn rocks_read_only_snapshots_retain_versions() {
+    snapshot_contract(false);
+}
+#[test]
+#[cfg(feature = "masstree-engine")]
+fn masstree_read_only_snapshots_retain_versions() {
+    snapshot_contract(true);
+}
+fn snapshot_contract(masstree: bool) {
+    let root = Directory::new();
+    let db = open(&root.0, masstree);
+    let cf = db.cf_handle("other").unwrap();
+    db.put(b"a\0", b"old").unwrap();
+    db.put(b"z", b"last").unwrap();
+    db.put_cf(cf, b"k", b"cf-old").unwrap();
+    let snapshot = db.snapshot();
+    let boundary = snapshot.timestamp().unwrap();
+    let private = db.transaction();
+    private.put(b"private", b"not committed").unwrap();
+    assert_eq!(db.snapshot().get(b"private").unwrap(), None);
+    private.rollback().unwrap();
+    drop(private);
+    db.put(b"a\0", b"new").unwrap();
+    db.delete(b"z").unwrap();
+    db.put(b"b", b"inserted").unwrap();
+    db.delete_cf(cf, b"k").unwrap();
+    assert_eq!(snapshot.get(b"a\0").unwrap(), Some(b"old".to_vec()));
+    assert_eq!(snapshot.get(b"z").unwrap(), Some(b"last".to_vec()));
+    assert_eq!(snapshot.get(b"b").unwrap(), None);
+    assert_eq!(snapshot.get_cf(cf, b"k").unwrap(), Some(b"cf-old".to_vec()));
+    let mut iter = snapshot.raw_iterator();
+    iter.seek_for_prev(b"zz");
+    assert_eq!(iter.key(), Some(b"z".as_slice()));
+    iter.prev();
+    assert_eq!(iter.value(), Some(b"old".as_slice()));
+    iter.prev();
+    assert!(!iter.valid());
+    iter.status().unwrap();
+    let mut read = ReadOptions::default();
+    read.set_snapshot(&snapshot);
+    drop(snapshot);
+    assert_eq!(db.get_opt(b"z", &read).unwrap(), Some(b"last".to_vec()));
+    // The options own their boundary, but it cannot be reused on another DB.
+    drop(db);
+    let db = open(&root.0, cfg!(feature = "masstree-engine") && !masstree);
+    assert_eq!(db.get(b"a\0").unwrap(), Some(b"new".to_vec()));
+    assert_eq!(
+        db.get_opt(b"z", &read).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert!(db.snapshot().timestamp().unwrap() > boundary);
+}
+
+#[test]
+fn rocks_raw_iterator_pages_large_ranges_and_values() {
+    paged_raw(false);
+}
+#[test]
+#[cfg(feature = "masstree-engine")]
+fn masstree_raw_iterator_pages_large_ranges_and_values() {
+    paged_raw(true);
+}
+fn paged_raw(masstree: bool) {
+    let root = Directory::new();
+    let db = open(&root.0, masstree);
+    let mut batch = WriteBatch::default();
+    for n in 0u32..10_000 {
+        batch.put(n.to_be_bytes(), n.to_be_bytes());
+    }
+    db.write(batch).unwrap();
+    let mut raw = db.raw_iterator();
+    raw.seek_to_first();
+    for n in 0u32..10_000 {
+        assert_eq!(raw.key(), Some(n.to_be_bytes().as_slice()));
+        raw.next();
+    }
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    raw.seek_to_last();
+    for n in (0u32..10_000).rev() {
+        assert_eq!(raw.key(), Some(n.to_be_bytes().as_slice()));
+        raw.prev();
+    }
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    let long = vec![
+        255;
+        if masstree {
+            1024
+        } else {
+            mako_rocksdb::MAX_KEY_BYTES
+        }
+    ];
+    db.put(&long, b"last").unwrap();
+    let mut raw = db.raw_iterator();
+    raw.seek(&long);
+    assert_eq!(raw.key(), Some(long.as_slice()));
+    raw.next();
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    raw.seek_for_prev(&long);
+    assert_eq!(raw.key(), Some(long.as_slice()));
+    let cf = db.cf_handle("other").unwrap();
+    let value = vec![71; 12 * 1024 * 1024];
+    for n in 0u8..3 {
+        db.put_cf(cf, [n], &value).unwrap();
+    }
+    let mut raw = db.raw_iterator_cf(cf);
+    raw.seek_to_first();
+    for n in 0u8..3 {
+        assert_eq!(raw.key(), Some([n].as_slice()));
+        assert_eq!(raw.value().unwrap().len(), value.len());
+        raw.next();
+    }
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    assert!(db
+        .property_int_value("rocksdb.background-errors")
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        db.property_int_value("mako.nonexistent.property").unwrap(),
+        None
+    );
+}

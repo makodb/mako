@@ -2,25 +2,26 @@
 //! transactions. Enable `rocksdb-engine` for opening a production database and
 //! `masstree-engine` for the optional Masstree transaction adapter.
 //!
-//! All reads are OCC dependencies. Commit runs Mako's global prepare barrier
-//! and durable 2PC. Existing ordinary RocksDB directories can be adopted with supported options.
+//! Ordinary reads are OCC dependencies. Commit runs Mako's global prepare
+//! barrier and durable 2PC. Read-only snapshots select committed versions at a
+//! relaxed HLC boundary. Supported ordinary RocksDB directories can be adopted.
 #![forbid(unsafe_code)]
 
 pub mod backend;
 mod batch;
 mod error;
 mod options;
+mod snapshot;
+pub use snapshot::{DBRawIterator, DBRawIteratorWithThreadMode, Snapshot, SnapshotWithThreadMode};
 #[cfg(feature = "rocksdb-engine")]
 mod runtime;
 
 pub use batch::WriteBatch;
 pub use error::{Error, ErrorKind, Result};
-pub use sto_core::protocol::journal::{Outcome, TransactionId};
-use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
-#[cfg(feature = "rocksdb-engine")]
-pub use mako_runtime::node::Config as MakoConfig;
 #[cfg(feature = "rocksdb-engine")]
 pub use mako_runtime::manager::Connection as ManagerConnection;
+#[cfg(feature = "rocksdb-engine")]
+pub use mako_runtime::node::Config as MakoConfig;
 pub use options::{
     Direction, IteratorMode, OptimisticTransactionOptions, Options, ReadOptions, WriteOptions,
 };
@@ -30,12 +31,16 @@ use std::{
     marker::PhantomData,
     sync::{Arc, Mutex},
 };
+pub use sto_core::protocol::journal::{Outcome, TransactionId};
+use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
 
 pub const DEFAULT_COLUMN_FAMILY_NAME: &str = "default";
 pub const MAX_ITERATOR_ROWS: usize = 4096;
 pub const MAX_ITERATOR_BYTES: usize = sto_core::limits::MAX_TRANSACTION_BYTES;
-pub const MAX_BATCH_OPERATIONS: usize = 4096;
+pub const MAX_BATCH_OPERATIONS: usize = 10_000;
 pub const MAX_BATCH_BYTES: usize = sto_core::limits::MAX_TRANSACTION_BYTES;
+/// Maximum direct RocksDB key length. Native Masstree accepts at most 1 KiB.
+pub const MAX_KEY_BYTES: usize = MAX_KEY;
 
 #[derive(Clone, Debug)]
 pub struct ColumnFamily {
@@ -60,6 +65,10 @@ pub struct OptimisticTransactionDB {
 pub type DB = OptimisticTransactionDB;
 
 impl OptimisticTransactionDB {
+    /// Native backing-store property. Unknown properties return None.
+    pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.backend.property_int_value(name)
+    }
     /// Mako extension: this handle currently has recovered coordinator authority.
     /// Open replicated followers remain available for replication while false.
     pub fn ready(&self) -> bool {
@@ -197,6 +206,12 @@ impl OptimisticTransactionDB {
         key: K,
         options: &ReadOptions,
     ) -> Result<Option<Vec<u8>>> {
+        if let Some(snapshot) = &options.snapshot {
+            validate_key(key.as_ref())?;
+            return self.snapshot_read(snapshot, |session| {
+                session.get(self.table(None)?, key.as_ref())
+            });
+        }
         self.run(&WriteOptions::default(), |tx| tx.get_opt(key, options))
     }
     pub fn get_cf<K: AsRef<[u8]>>(&self, cf: &ColumnFamily, key: K) -> Result<Option<Vec<u8>>> {
@@ -208,6 +223,11 @@ impl OptimisticTransactionDB {
         key: K,
         options: &ReadOptions,
     ) -> Result<Option<Vec<u8>>> {
+        if let Some(snapshot) = &options.snapshot {
+            validate_key(key.as_ref())?;
+            let table = self.table(Some(cf))?;
+            return self.snapshot_read(snapshot, |session| session.get(table, key.as_ref()));
+        }
         self.run(&WriteOptions::default(), |tx| {
             tx.get_cf_opt(cf, key, options)
         })
@@ -309,6 +329,17 @@ impl OptimisticTransactionDB {
         mode: IteratorMode<'_>,
         options: ReadOptions,
     ) -> DBIterator<'_> {
+        if let Some(token) = options.snapshot.clone() {
+            return DBIterator::new((|| {
+                let table = self.table(cf)?;
+                let (lower, upper, reverse) = bounds(mode, options)?;
+                let rows = self.snapshot_read(&token, |session| {
+                    session.scan(table, lower, upper, reverse, MAX_ITERATOR_ROWS + 1)
+                })?;
+                check_iterator_rows(&rows)?;
+                Ok(rows)
+            })());
+        }
         DBIterator::new(self.run(&WriteOptions::default(), |tx| tx.collect(cf, mode, options)))
     }
 }
@@ -361,8 +392,15 @@ impl Transaction<'_> {
     pub fn get_opt<K: AsRef<[u8]>>(
         &self,
         key: K,
-        _options: &ReadOptions,
+        options: &ReadOptions,
     ) -> Result<Option<Vec<u8>>> {
+        if options.snapshot.is_some() {
+            return self.operation(|_| {
+                Err(Error::unsupported(
+                    "snapshot reads cannot join a transaction",
+                ))
+            });
+        }
         self.get(key)
     }
     pub fn get_cf<K: AsRef<[u8]>>(&self, cf: &ColumnFamily, key: K) -> Result<Option<Vec<u8>>> {
@@ -372,8 +410,15 @@ impl Transaction<'_> {
         &self,
         cf: &ColumnFamily,
         key: K,
-        _options: &ReadOptions,
+        options: &ReadOptions,
     ) -> Result<Option<Vec<u8>>> {
+        if options.snapshot.is_some() {
+            return self.operation(|_| {
+                Err(Error::unsupported(
+                    "snapshot reads cannot join a transaction",
+                ))
+            });
+        }
         self.get_cf(cf, key)
     }
     pub fn get_for_update<K: AsRef<[u8]>>(
@@ -492,21 +537,15 @@ impl Transaction<'_> {
         options: ReadOptions,
     ) -> Result<Vec<Row>> {
         self.operation(|session| {
+            if options.snapshot.is_some() {
+                return Err(Error::unsupported(
+                    "snapshot reads cannot join a transaction",
+                ));
+            }
             let table = self.db.table(cf)?;
             let (lower, upper, reverse) = bounds(mode, options)?;
             let rows = session.scan(table, lower, upper, reverse, MAX_ITERATOR_ROWS + 1)?;
-            if rows.len() > MAX_ITERATOR_ROWS
-                || rows
-                    .iter()
-                    .map(|row| row.key.len() + row.value.len())
-                    .sum::<usize>()
-                    > MAX_ITERATOR_BYTES
-            {
-                return Err(Error::new(
-                    ErrorKind::Incomplete,
-                    "iterator exceeds 4096 rows or 32 MiB; use narrower bounds",
-                ));
-            }
+            check_iterator_rows(&rows)?;
             Ok(rows)
         })
     }
@@ -553,7 +592,7 @@ impl std::iter::FusedIterator for DBIterator<'_> {}
 
 fn validate_key(key: &[u8]) -> Result<()> {
     if key.len() > MAX_KEY {
-        Err(Error::invalid("key exceeds 1024 bytes"))
+        Err(Error::invalid("key exceeds 1 MiB"))
     } else {
         Ok(())
     }
@@ -590,6 +629,22 @@ fn bounds(mode: IteratorMode<'_>, options: ReadOptions) -> Result<(Bound, Bound,
         }
     };
     Ok((lower, upper, reverse))
+}
+
+fn check_iterator_rows(rows: &[Row]) -> Result<()> {
+    if rows.len() > MAX_ITERATOR_ROWS
+        || rows
+            .iter()
+            .map(|r| r.key.len() + r.value.len())
+            .sum::<usize>()
+            > MAX_ITERATOR_BYTES
+    {
+        return Err(Error::new(
+            ErrorKind::Incomplete,
+            "iterator exceeds 4096 rows or 32 MiB; use narrower bounds",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

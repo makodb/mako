@@ -23,6 +23,7 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
+use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
 mod materialization;
@@ -115,7 +116,7 @@ impl Replay {
                                                 table: table.log_id,
                                                 key: row.key,
                                                 value: row.value,
-                                                time_term: row.time_term,
+                                                commit_time: row.commit_time,
                                             });
                                         }
                                         application.bootstrap(&rows).map_err(engine)?;
@@ -137,7 +138,7 @@ impl Replay {
                         for row in rows {
                             let key = schema.key_for_log(row.table)?;
                             let table = store.open(&mut worker, key, row.table)?;
-                            if row.time_term == 0 {
+                            if row.commit_time.is_zero() {
                                 if let Some(value) = row.value {
                                     let mut transaction = worker.begin().map_err(engine)?;
                                     match transaction.get(&table.tree, &row.key).map_err(engine)? {
@@ -159,7 +160,7 @@ impl Replay {
                                         &table.tree,
                                         &row.key,
                                         row.value.as_deref(),
-                                        row.time_term,
+                                        row.commit_time,
                                     )
                                     .map_err(engine)?;
                             }
@@ -277,7 +278,7 @@ impl State {
                             table,
                             key: row.key,
                             value: row.value,
-                            time_term: row.time_term,
+                            commit_time: row.commit_time,
                         });
                     }
                     self.replay.apply(rows)?;
@@ -286,6 +287,12 @@ impl State {
                     }
                 }
             }
+        }
+        // Include empty/read-only transactions and retained prepares, whose
+        // timestamps may exceed every materialized user row.
+        for entry in index.transactions.values() {
+            sto_core::clock::distributed::global_distributed()
+                .observe(entry.transaction.commit_time.timestamp());
         }
         *self.index.lock() = index;
 
@@ -654,7 +661,10 @@ impl<C: Into<Mode>> Log<C> {
             }
         };
         if let Driver::Raft(host) = &host {
-            store.raft.set(host.clone()).map_err(|_| storage("Raft control already attached"))?;
+            store
+                .raft
+                .set(host.clone())
+                .map_err(|_| storage("Raft control already attached"))?;
         }
         let application = &state.persistent;
         if let Err(error) = application.complete_bootstrap() {
@@ -785,6 +795,54 @@ impl Drop for Permit {
     }
 }
 impl<C: Into<Mode>> CommitLog for Log<C> {
+    fn storage_property(&self, name: &str) -> Result<Option<u64>> {
+        self.health()?;
+        self.binding.get().ok_or_else(|| storage("log not started"))?
+            .state.persistent.property_int_value(name).map_err(engine)
+    }
+    fn snapshot_get(
+        &self,
+        table: u16,
+        key: &[u8],
+        at: sto_core::clock::MakoTimestamp,
+    ) -> Result<Option<Vec<u8>>> {
+        self.flush()?;
+        self.binding
+            .get()
+            .ok_or_else(|| storage("log not started"))?
+            .state
+            .persistent
+            .snapshot_get(table, key, at)
+            .map(|row| row.value)
+            .map_err(engine)
+    }
+    fn snapshot_scan(
+        &self,
+        table: u16,
+        lower: wire::Bound,
+        upper: wire::Bound,
+        reverse: bool,
+        limit: usize,
+        at: sto_core::clock::MakoTimestamp,
+    ) -> Result<Vec<wire::Row>> {
+        self.flush()?;
+        Ok(self
+            .binding
+            .get()
+            .ok_or_else(|| storage("log not started"))?
+            .state
+            .persistent
+            .snapshot_scan(table, lower.as_ref(), upper.as_ref(), reverse, limit, at)
+            .map_err(engine)?
+            .into_iter()
+            .map(|row| wire::Row {
+                key: row.key,
+                value: row.value,
+                commit_time: row.commit_time,
+            })
+            .collect())
+    }
+
     fn apply_at(&self, record: &Record, term: u64) -> Result<Entry> {
         self.apply_record(record, Some(term))
     }
@@ -867,7 +925,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     fn append_gateway(
         &self,
         _bytes: &[u8],
-        _time_term: u32,
+        _commit_time: CommitTime,
         _receipt: &wire::GatewayReceipt,
     ) -> Result<()> {
         Err(Error::new(
@@ -908,7 +966,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             term: status.term,
         }))
     }
-    fn append(&self, _bytes: &[u8], _time_term: u32) -> Result<()> {
+    fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
         Err(Error::new(
             ErrorCode::Invalid,
             "transaction logs require Prepare/Complete records",

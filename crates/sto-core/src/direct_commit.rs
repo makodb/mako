@@ -131,7 +131,7 @@ pub struct DirectInstallContext {
     owner: OwnerId,
     occ_commit_id: Option<OccCommitId>,
     #[cfg(feature = "distributed")]
-    distributed_time_term: Option<crate::clock::distributed::DistributedTimeTerm>,
+    commit_time: Option<crate::clock::distributed::CommitTime>,
     not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -149,8 +149,8 @@ impl DirectInstallContext {
 
     #[cfg(feature = "distributed")]
     /// The external distributed decision, independent of the local OCC ID.
-    pub fn distributed_time_term(&self) -> Option<crate::clock::distributed::DistributedTimeTerm> {
-        self.distributed_time_term
+    pub fn commit_time(&self) -> Option<crate::clock::distributed::CommitTime> {
+        self.commit_time
     }
 }
 
@@ -1165,7 +1165,7 @@ impl<A: TObject, L: TransactionLock> ErasedDirectCommitPlan<A> for UniqueLockCom
             owner,
             occ_commit_id,
             #[cfg(feature = "distributed")]
-            distributed_time_term: None,
+            commit_time: None,
             not_send_sync: PhantomData,
         };
         for frame_slot in 0..self.active_frames {
@@ -1685,7 +1685,7 @@ impl<A: DirectBorrowedLockTarget<L>, L: TransactionLock> ErasedDirectCommitPlan<
             owner,
             occ_commit_id,
             #[cfg(feature = "distributed")]
-            distributed_time_term: None,
+            commit_time: None,
             not_send_sync: PhantomData,
         };
         for frame_slot in 0..self.active_frames {
@@ -2289,7 +2289,7 @@ impl<
             owner,
             occ_commit_id,
             #[cfg(feature = "distributed")]
-            distributed_time_term: None,
+            commit_time: None,
             not_send_sync: PhantomData,
         };
         for frame_slot in 0..self.active_frames {

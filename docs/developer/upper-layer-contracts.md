@@ -324,3 +324,33 @@ Transaction decisions use cached discovery during ordinary operation. Historical
 recovery adds current same-owner replica endpoints without modifying the frozen
 2PC descriptor. A failed discovery or RPC preserves Unknown and retained prepare
 protection; it never chooses Abort or discards a saved Commit.
+
+## Read-only historical access
+
+`Backend::snapshot` captures an HLC and the routing generation without keeping a
+worker lane. `Session::set_read_snapshot` restricts a fresh attempt to historical
+reads and rollback. The facade refuses snapshot options inside read/write
+transactions. Runtime participants reject writes, locking and preparation once
+historical access starts, and reject historical access after writes or locking.
+A snapshot never votes Yes based on uncertified historical observations.
+
+`CommitLog::snapshot_get/snapshot_scan` delegate to
+`PersistentApplication::snapshot_get/snapshot_scan`. They must return the newest
+available committed version at or below the HLC, excluding private writes and
+uncompleted prepares. There is no closed timestamp, repeatability or atomic
+cross-shard visibility assumption. A late older completion may change a later
+read. LocalLog and ReplicatedLog flush committed materialization before reading
+RocksDB history. Current rows, historical versions, tombstones and the applied
+prefix share one atomic batch. Replaying a version must preserve its payload.
+
+Historical reads keep normal per-operation admission/range protection. Because
+migration transfers latest rows, the runtime refuses handles after a routing
+generation change. The API does not claim to transfer historical retention with
+a range. This version never prunes history; a future GC policy must account for
+snapshot options as well as handles and coordinate retention across shards.
+
+The facade tests use model history without native engines. Isolated RocksDB
+history tests check late commits, tombstones, replay and checkpoints. Native
+API/runtime tests check the adapters, both engine modes, remote/Raft reads,
+crash recovery and refusal to mix historical reads with writes. These are tests,
+not new Verus proofs of historical storage or timestamp closure.

@@ -22,22 +22,53 @@ impl DB {
     /// Open an embedded data shard using the separate manager's catalog and
     /// topology. Returns after listener startup; call wait_ready after starting
     /// the other configured data shards. The manager never owns these rows.
-    pub fn open_shard<P:AsRef<Path>>(options:&Options,path:P,owner:u32,listen:String,
-        manager:mako_runtime::manager::Connection)->Result<Self> {
-        let path=path.as_ref();
-        let control=mako_runtime::node::native_data_control_path(path);
-        let managed=control.join("CURRENT").is_file();
-        let pending=control.join("ADOPTING").is_file();
-        let exists=managed || path.join("CURRENT").is_file();
-        if options.error_if_exists && exists {return Err(Error::invalid("database already exists"));}
-        if !exists && !pending && !options.create {return Err(Error::invalid("database missing; enable create_if_missing"));}
-        if managed && !pending && !control.join("node/log/FORMAT").is_file() {return Err(Error::invalid("Mako transaction log missing"));}
-        Self::open_config(Config {manager:Some(manager),owner,nodes:1,listen,
-            engine:EngineConfig::RocksDb{directory:path.to_path_buf(),masstree:options.masstree},
-            tables:Vec::new(),workers:options.max_transactions,gateway_workers:1,queue_capacity:64,
-            warehouses_per_shard:0,peers:BTreeMap::new(),migration:true,initial:Vec::new(),
-            replication:None,persistence:Some(PersistenceConfig{directory:control.join("node"),create:!managed||pending,sync_writes:true}),
-            volatile:false,replica_groups:BTreeMap::new()})
+    pub fn open_shard<P: AsRef<Path>>(
+        options: &Options,
+        path: P,
+        owner: u32,
+        listen: String,
+        manager: mako_runtime::manager::Connection,
+    ) -> Result<Self> {
+        let path = path.as_ref();
+        let control = mako_runtime::node::native_data_control_path(path);
+        let managed = control.join("CURRENT").is_file();
+        let pending = control.join("ADOPTING").is_file();
+        let exists = managed || path.join("CURRENT").is_file();
+        if options.error_if_exists && exists {
+            return Err(Error::invalid("database already exists"));
+        }
+        if !exists && !pending && !options.create {
+            return Err(Error::invalid("database missing; enable create_if_missing"));
+        }
+        if managed && !pending && !control.join("node/log/FORMAT").is_file() {
+            return Err(Error::invalid("Mako transaction log missing"));
+        }
+        Self::open_config(Config {
+            manager: Some(manager),
+            owner,
+            nodes: 1,
+            listen,
+            engine: EngineConfig::RocksDb {
+                directory: path.to_path_buf(),
+                masstree: options.masstree,
+            },
+            tables: Vec::new(),
+            workers: options.max_transactions,
+            gateway_workers: 1,
+            queue_capacity: 64,
+            warehouses_per_shard: 0,
+            peers: BTreeMap::new(),
+            migration: true,
+            initial: Vec::new(),
+            replication: None,
+            persistence: Some(PersistenceConfig {
+                directory: control.join("node"),
+                create: !managed || pending,
+                sync_writes: true,
+            }),
+            volatile: false,
+            replica_groups: BTreeMap::new(),
+        })
     }
 
     pub fn open_default<P: AsRef<Path>>(path: P) -> Result<Self> {
@@ -61,7 +92,9 @@ impl DB {
         let pending = sidecar.join("ADOPTING").is_file();
         let node_directory = sidecar.join("node");
         if managed && !pending && !node_directory.join("log/FORMAT").is_file() {
-            return Err(Error::invalid("Mako transaction log missing; restore data and log together"));
+            return Err(Error::invalid(
+                "Mako transaction log missing; restore data and log together",
+            ));
         }
         if exists && options.error_if_exists {
             return Err(Error::invalid("database already exists"));
@@ -71,7 +104,11 @@ impl DB {
                 "database is missing; enable create_if_missing",
             ));
         }
-        if !exists && !pending && path.exists() && std::fs::read_dir(path).map_err(io_error)?.next().is_some() {
+        if !exists
+            && !pending
+            && path.exists()
+            && std::fs::read_dir(path).map_err(io_error)?.next().is_some()
+        {
             return Err(Error::invalid(
                 "nonempty directory is not a Mako RocksDB database",
             ));
@@ -292,6 +329,18 @@ impl Drop for NodeOwner {
 }
 struct Native(Arc<Shared>);
 impl Backend for Native {
+    fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.0
+            .node
+            .store
+            .log
+            .storage_property(name)
+            .map_err(convert)
+    }
+    fn snapshot(&self) -> Result<w::ReadSnapshot> {
+        self.0.node.store.read_snapshot().map_err(convert)
+    }
+
     fn ready(&self) -> bool {
         self.0
             ._owner
@@ -401,10 +450,12 @@ impl Backend for Native {
 }
 
 enum Command {
+    Snapshot(w::ReadSnapshot),
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
     Delete(u64, Vec<u8>),
     Scan(u64, Bound, Bound, bool, usize),
+    ScanPage(u64, Bound, Bound, bool),
     Commit,
     Abort,
 }
@@ -457,6 +508,22 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn set_read_snapshot(&mut self, snapshot: w::ReadSnapshot) -> Result<()> {
+        self.call(Command::Snapshot(snapshot)).map(|_| ())
+    }
+
+    fn scan_page(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        match self.call(Command::ScanPage(table, lower, upper, reverse))? {
+            Response::Rows(rows) => Ok(rows),
+            _ => unreachable!(),
+        }
+    }
     fn id(&self) -> TransactionId {
         self.id
     }
@@ -581,12 +648,13 @@ fn serve(
         return (tx.abort(), None);
     }
     while let Ok((command, reply)) = receive.recv() {
-        let scanning = matches!(&command, Command::Scan(..));
+        let scanning = matches!(&command, Command::Scan(..) | Command::ScanPage(..));
         let table = |table| w::TableKey {
             table,
             warehouse: 0,
         };
         let result = match command {
+            Command::Snapshot(snapshot) => tx.set_read_snapshot(snapshot).map(|()| Response::Unit),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)
                 .map(Response::Value),
@@ -610,6 +678,9 @@ fn serve(
                         Ok(Response::Unit)
                     })
             }
+            Command::ScanPage(t, l, u, r) => tx
+                .scan_routed_page(&shared.node.schema, table(t), l, u, r)
+                .map(Response::Rows),
             Command::Scan(t, l, u, r, n) => tx
                 .scan_routed(&shared.node.schema, table(t), l, u, r, n)
                 .map(Response::Rows),
@@ -628,7 +699,9 @@ fn serve(
         .map_err(|error| {
             let error = if scanning && error.code == w::ErrorCode::Capacity {
                 Error::new(ErrorKind::Incomplete, error.to_string())
-            } else { convert(error) };
+            } else {
+                convert(error)
+            };
             error.with_transaction(tx.id())
         });
         let _ = reply.send(result);

@@ -8,13 +8,16 @@ fn table(db: &Database) -> Table {
         .create_table(TableConfig::default())
         .unwrap()
 }
-fn commit(mut p: SessionParticipant<'_>) -> u32 {
+fn commit(mut p: SessionParticipant<'_>) -> CommitTime {
     p.lock().unwrap();
     let timestamp = p.timestamp().unwrap();
     p.validate().unwrap();
     p.install(timestamp).unwrap();
     p.finish(true).unwrap();
-    timestamp * 10
+    CommitTime::new(
+        timestamp,
+        sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+    )
 }
 fn read(db: &Database, t: &Table, key: &[u8]) -> VersionedValue {
     let mut w = Session::new(db);
@@ -115,7 +118,12 @@ pub fn prepare_is_private_frozen_and_retained(db: &Database) {
     p.lock().unwrap();
     let timestamp = p.timestamp().unwrap();
     p.validate().unwrap();
-    let rows = p.prepared_rows(timestamp * 10).unwrap();
+    let rows = p
+        .prepared_rows(CommitTime::new(
+            timestamp,
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ))
+        .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].value.as_deref(), Some(b"value".as_slice()));
     p.retain();
@@ -126,7 +134,14 @@ pub fn prepare_is_private_frozen_and_retained(db: &Database) {
     }
     other.finish(false).unwrap();
     let mut p = a.resume_participant().unwrap();
-    assert_eq!(p.prepared_rows(timestamp * 10).unwrap(), rows);
+    assert_eq!(
+        p.prepared_rows(CommitTime::new(
+            timestamp,
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap()
+        ))
+        .unwrap(),
+        rows
+    );
     p.install(timestamp).unwrap();
     p.finish(true).unwrap();
     assert_eq!(
@@ -138,16 +153,16 @@ pub fn prepare_is_private_frozen_and_retained(db: &Database) {
 pub fn replay_preserves_tombstones_and_versions(db: &Database) {
     let t = table(db);
     let mut w = Session::new(db);
-    w.replay(&t, b"key", Some(b"old"), 100).unwrap();
-    w.replay(&t, b"key", None, 200).unwrap();
+    w.replay(&t, b"key", Some(b"old"), time(10)).unwrap();
+    w.replay(&t, b"key", None, time(20)).unwrap();
     for _ in 0..3 {
-        w.replay(&t, b"key", Some(b"old"), 100).unwrap();
-        w.replay(&t, b"key", None, 200).unwrap();
+        w.replay(&t, b"key", Some(b"old"), time(10)).unwrap();
+        w.replay(&t, b"key", None, time(20)).unwrap();
     }
     let absent = read(db, &t, b"key");
     assert_eq!(absent.value, None);
-    assert_eq!(absent.time_term, 200);
-    w.replay(&t, b"key", Some(b"new"), 300).unwrap();
+    assert_eq!(absent.commit_time, time(20));
+    w.replay(&t, b"key", Some(b"new"), time(30)).unwrap();
     assert_eq!(
         read(db, &t, b"key").value.as_deref(),
         Some(b"new".as_slice())
@@ -161,15 +176,16 @@ pub fn run(db: &Database) {
     prepare_is_private_frozen_and_retained(db);
     replay_preserves_tombstones_and_versions(db);
     checkpoint_keeps_committed_state_behind_prepare(db);
+    replay_orders_all_hlc_fields_independently_of_epoch(db);
 }
 
 pub fn checkpoint_keeps_committed_state_behind_prepare(db: &Database) {
     let t = table(db);
     let mut exporter = Session::new(db);
     exporter
-        .replay(&t, b"key", Some(b"committed"), 100)
+        .replay(&t, b"key", Some(b"committed"), time(10))
         .unwrap();
-    exporter.replay(&t, b"deleted", None, 200).unwrap();
+    exporter.replay(&t, b"deleted", None, time(20)).unwrap();
     let mut owner = Session::new(db);
     let mut prepared = owner.begin_participant(0).unwrap();
     prepared
@@ -181,7 +197,12 @@ pub fn checkpoint_keeps_committed_state_behind_prepare(db: &Database) {
     prepared.lock().unwrap();
     let timestamp = prepared.timestamp().unwrap();
     prepared.validate().unwrap();
-    prepared.prepared_rows(timestamp * 10).unwrap();
+    prepared
+        .prepared_rows(CommitTime::new(
+            timestamp,
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ))
+        .unwrap();
     prepared.retain();
     // No installation occurs while this cut is exported. Prepared protection
     // stays live; snapshot traversal must neither wait for it nor expose intent.
@@ -204,11 +225,14 @@ pub fn checkpoint_keeps_committed_state_behind_prepare(db: &Database) {
         }
     }
     let deleted = rows.iter().find(|r| r.key == b"deleted").unwrap();
-    assert_eq!((deleted.value.as_ref(), deleted.time_term), (None, 200));
+    assert_eq!(
+        (deleted.value.as_ref(), deleted.commit_time),
+        (None, time(20))
+    );
     let key = rows.iter().find(|r| r.key == b"key").unwrap();
     assert_eq!(
-        (key.value.as_deref(), key.time_term),
-        (Some(b"committed".as_slice()), 100)
+        (key.value.as_deref(), key.commit_time),
+        (Some(b"committed".as_slice()), time(10))
     );
     assert!(rows
         .iter()
@@ -270,7 +294,7 @@ impl Session {
             done: false,
         })
     }
-    fn replay(&mut self, t: &Table, k: &[u8], v: Option<&[u8]>, tt: u32) -> Result<()> {
+    fn replay(&mut self, t: &Table, k: &[u8], v: Option<&[u8]>, tt: CommitTime) -> Result<()> {
         let (t, k, v) = (t.clone(), k.to_vec(), v.map(Vec::from));
         self.call(move |w| w.replay(&t, &k, v.as_deref(), tt))
     }
@@ -339,16 +363,16 @@ impl SessionParticipant<'_> {
     fn lock(&mut self) -> Result<()> {
         self.step(|p| p.lock())
     }
-    fn timestamp(&mut self) -> Result<u32> {
+    fn timestamp(&mut self) -> Result<MakoTimestamp> {
         self.step(|p| p.timestamp())
     }
     fn validate(&mut self) -> Result<()> {
         self.step(|p| p.validate())
     }
-    fn prepared_rows(&mut self, tt: u32) -> Result<Vec<RedoRow>> {
+    fn prepared_rows(&mut self, tt: CommitTime) -> Result<Vec<RedoRow>> {
         self.step(move |p| p.prepared_rows(tt))
     }
-    fn install(&mut self, ts: u32) -> Result<()> {
+    fn install(&mut self, ts: MakoTimestamp) -> Result<()> {
         self.step(move |p| p.install(ts))
     }
     fn finish(mut self, committed: bool) -> Result<ParticipantReport> {
@@ -366,6 +390,55 @@ impl Drop for SessionParticipant<'_> {
             self.session.call(|w| w.abort()).unwrap();
         }
     }
+}
+
+
+fn time(p: u64) -> CommitTime {
+    CommitTime::new(
+        MakoTimestamp::new((1 << 52) + p, 711, 23).unwrap(),
+        sto_core::clock::distributed::DistributedTerm::new(100).unwrap(),
+    )
+}
+
+pub fn replay_orders_all_hlc_fields_independently_of_epoch(db: &Database) {
+    use sto_core::clock::distributed::DistributedTerm;
+    let table = table(db);
+    let mut worker = Session::new(db);
+    let timestamp = MakoTimestamp::new((1 << 54) + 91, 700, 20).unwrap();
+    let older = CommitTime::new(timestamp, DistributedTerm::new(u32::MAX).unwrap());
+    let by_origin = CommitTime::new(
+        timestamp.with_origin(21).unwrap(),
+        DistributedTerm::new(100).unwrap(),
+    );
+    let by_logical = CommitTime::new(
+        timestamp.checked_successor(1).unwrap(),
+        DistributedTerm::new(0).unwrap(),
+    );
+    for (time, value) in [
+        (older, Some(b"one".as_slice())),
+        (by_origin, Some(b"two".as_slice())),
+        (by_logical, None),
+    ] {
+        worker.replay(&table, b"key", value, time).unwrap();
+        let row = read(db, &table, b"key");
+        assert_eq!(row.commit_time, time);
+        assert_eq!(row.value.as_deref(), value);
+    }
+    worker
+        .replay(&table, b"key", Some(b"stale"), older)
+        .unwrap();
+    assert_eq!(read(db, &table, b"key").commit_time, by_logical);
+    assert_eq!(read(db, &table, b"key").value, None);
+    let mut p = worker.begin_participant(500).unwrap();
+    assert_eq!(p.get(&table, b"key").unwrap().commit_time, by_logical);
+    p.lock().unwrap();
+    let next = p.timestamp().unwrap();
+    assert!(next > by_logical.timestamp());
+    p.validate().unwrap();
+    let time = CommitTime::new(next, DistributedTerm::new(500).unwrap());
+    p.prepared_rows(time).unwrap();
+    p.install(next).unwrap();
+    p.finish(true).unwrap();
 }
 
 #[cfg(test)]

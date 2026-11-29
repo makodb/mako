@@ -1,7 +1,4 @@
 #![cfg(all(feature = "replication", feature = "rocksdb-engine"))]
-use sto_core::protocol::journal::{
-    Journal, Member, Outcome, Record, Transaction, TransactionId, VERSION,
-};
 use mako_runtime::{
     client::Client,
     log::{Log, MaterializationOptions, Mode},
@@ -15,6 +12,12 @@ use std::{
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
+};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::journal::{
+    Journal, Member, Outcome, Record, Transaction, TransactionId, VERSION,
 };
 fn target() -> Target {
     Target {
@@ -154,7 +157,10 @@ fn prepared() -> Transaction {
             incarnation: 321,
             attempt: 1,
         },
-        time_term: 20,
+        commit_time: CommitTime::new(
+            MakoTimestamp::new(2, 0, 1).unwrap(),
+            DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: vec![Member {
             owner: 0,
@@ -172,6 +178,11 @@ fn materialization_crash_fixture() {
     let (log, store) = start(Path::new(&root), true, true, raft, deferred());
     put(&store, b"key", b"base");
     put(&store, b"gone", b"old");
+    std::fs::write(
+        Path::new(&root).join("history-boundary"),
+        store.read_snapshot().unwrap().timestamp.to_be_bytes(),
+    )
+    .unwrap();
     let cut = log.checkpoint().unwrap();
     assert_eq!(log.materialized_position().unwrap(), cut);
     put(&store, b"key", b"suffix");
@@ -190,7 +201,10 @@ fn materialization_crash_fixture() {
             table: 1,
             key: b"prepared".to_vec(),
             value: Some(b"invisible".to_vec()),
-            time_term: 20,
+            commit_time: CommitTime::new(
+                MakoTimestamp::new(2, 0, 1).unwrap(),
+                DistributedTerm::new(0).unwrap(),
+            ),
         }],
         receipt: None,
     })
@@ -248,6 +262,17 @@ fn crash_switch(raft: bool, masstree: bool) {
             .iter()
             .any(|row| row.key == b"prepared" && row.value.is_some()));
     }
+    let bytes = std::fs::read(root.path().join("history-boundary")).unwrap();
+    let at = MakoTimestamp::from_be_bytes(bytes.try_into().unwrap()).unwrap();
+    assert_eq!(
+        store.log.snapshot_get(1, b"key", at).unwrap(),
+        Some(b"base".to_vec())
+    );
+    assert_eq!(
+        store.log.snapshot_get(1, b"gone", at).unwrap(),
+        Some(b"old".to_vec())
+    );
+    assert_eq!(store.log.snapshot_get(1, b"prepared", at).unwrap(), None);
     assert_eq!(get(&store, b"key").as_deref(), Some(b"suffix".as_slice()));
     assert_eq!(get(&store, b"gone"), None);
     assert_eq!(

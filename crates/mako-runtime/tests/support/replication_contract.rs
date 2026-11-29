@@ -1,3 +1,5 @@
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
 use mako_runtime::{
     client::Client,
     log::{LocalLog, ReplicatedLog},
@@ -720,7 +722,7 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
         let transaction = Transaction {
             version: journal::VERSION,
             id,
-            time_term: timestamp * 10,
+            commit_time: CommitTime::new(timestamp, DistributedTerm::new(0).unwrap()),
             durable: true,
             members: vec![Member {
                 owner: 0,

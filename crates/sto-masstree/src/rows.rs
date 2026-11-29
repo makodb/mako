@@ -18,6 +18,8 @@
 //! Native cursors never escape; an optional worker-owned RCU region may cover
 //! several synchronous accesses but must close before a wait or commit phase.
 #![allow(unsafe_code)]
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 use masstree::ffi as mtree_sys;
 use masstree::{
     ffi::{self, status_result},
@@ -39,7 +41,7 @@ struct View {
     data: *const u8,
     size: usize,
     version: u64,
-    time_term: u32,
+    commit_time: CommitTime,
     present: u32,
 }
 #[repr(C)]
@@ -69,8 +71,8 @@ impl Default for Insertion {
 #[derive(Clone, Copy, Debug)]
 pub struct Visibility {
     pub term: u32,
-    pub stable: [u32; 10],
-    pub failed: u32,
+    pub stable: [MakoTimestamp; 10],
+    pub failed: MakoTimestamp,
 }
 unsafe extern "C" {
     fn mako_rows_abi() -> u64;
@@ -139,7 +141,7 @@ unsafe extern "C" {
     ) -> i32;
     fn mako_rows_generation(table: *mut c_void) -> u64;
     fn mako_rows_count(table: *mut c_void) -> u64;
-    fn mako_rows_floor(table: *mut c_void, floor: u32);
+    fn mako_rows_floor(table: *mut c_void, floor: MakoTimestamp);
     fn mako_row_key(row: *mut c_void, data: *mut *const u8, size: *mut usize);
     fn mako_row_read(
         table: *mut c_void,
@@ -182,7 +184,7 @@ unsafe extern "C" {
         owner: u32,
         write: *mut c_void,
         version: u64,
-        time: u32,
+        time: CommitTime,
     ) -> i32;
     fn mako_row_unlock(table: *mut c_void, row: *mut c_void, owner: u32, disposition: u32) -> i32;
 }
@@ -200,7 +202,7 @@ fn verify_abi() -> Result<(), Error> {
     // The linked private ABI cannot change during this process. Cache both a
     // match and a mismatch before allowing any allocation through that ABI.
     static MATCHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let expected = (5u64 << 48)
+    let expected = (6u64 << 48)
         | ((std::mem::size_of::<View>() as u64) << 32)
         | ((std::mem::align_of::<View>() as u64) << 24)
         | ((std::mem::size_of::<Visibility>() as u64) << 8)
@@ -362,7 +364,7 @@ impl Rows {
         let read = status_result(read_status).map(|()| {
             (!row.is_null()).then(|| Snapshot {
                 version: view.version,
-                time_term: view.time_term,
+                commit_time: view.commit_time,
                 value: Value::from_view(value, view),
             })
         });
@@ -528,7 +530,7 @@ impl Rows {
         ticket: &mut LockTicket,
         write: &mut Write,
         version: u64,
-        time: u32,
+        time: CommitTime,
     ) -> Result<(), Error> {
         if ticket.owner == 0 || ticket.row != write.row {
             return Err(Error::Native(NativeStatus::Invalid));
@@ -565,7 +567,7 @@ impl Rows {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn advance_floor(&self, floor: u32) {
+    pub fn advance_floor(&self, floor: MakoTimestamp) {
         unsafe { mako_rows_floor(self.0.ptr(), floor) }
     }
     pub fn seal(&self) -> Result<(), Error> {
@@ -856,11 +858,11 @@ impl RowRef<'_> {
             )
         })?;
         let version = view.version;
-        let time_term = view.time_term;
+        let commit_time = view.commit_time;
         Ok(Snapshot {
             value: Value::from_view(raw, view),
             version,
-            time_term,
+            commit_time,
         })
     }
     /// Copies the latest value into a reusable caller buffer. Native validates
@@ -1021,7 +1023,7 @@ impl Drop for Value {
 pub struct Snapshot {
     pub value: Value,
     pub version: u64,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 /// A move-only lock capability for an explicitly retained protocol owner.
 /// Every use validates its unforgeable token against the live table. It stores
@@ -1041,7 +1043,7 @@ impl Guard {
     pub fn prepare(&self, value: &Value) -> Result<Write, Error> {
         self.row.prepare_owned(self.owner, value)
     }
-    pub fn install(&mut self, write: &mut Write, version: u64, time: u32) -> Result<(), Error> {
+    pub fn install(&mut self, write: &mut Write, version: u64, time: CommitTime) -> Result<(), Error> {
         if !self.held || self.row.token() != write.row {
             return Err(Error::Native(NativeStatus::Invalid));
         }

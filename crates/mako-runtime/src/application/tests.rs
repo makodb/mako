@@ -1,5 +1,8 @@
 //! Recovery regressions over the current protocol index and native RocksDB
 //! application contract. No historical row encoding participates in these tests.
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
+use sto_core::clock::distributed::DistributedTerm;
 use super::{Change, Index};
 use crate::{redo::Row, storage::engine, wire::Result};
 use mako_storage_api::{LogPosition, PersistentApplication};
@@ -116,7 +119,7 @@ impl Fixture {
                         table,
                         key: r.key,
                         value: r.value,
-                        time_term: r.time_term,
+                        commit_time: r.commit_time,
                     })?;
                 }
                 if page.end {
@@ -157,7 +160,7 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
             incarnation: 19,
             attempt: 1,
         },
-        time_term: 400,
+        commit_time: CommitTime::new(MakoTimestamp::new(40, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
         durable: true,
         members: vec![Member {
             owner: 0,
@@ -165,7 +168,7 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
             lease: 20,
         }],
     };
-    let write = row(1, b"key", Some(b"value"), 400);
+    let write = row(1, b"key", Some(b"value"), commit(40));
     let begin = Record::Begin(transaction.clone());
     let prepare = Record::Prepare {
         receipt: None,
@@ -265,12 +268,12 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
 fn position(index: u64) -> Position {
     Position { index, term: 1 }
 }
-fn row(table: u16, key: &[u8], value: Option<&[u8]>, time_term: u32) -> Row {
+fn row(table: u16, key: &[u8], value: Option<&[u8]>, commit_time: CommitTime) -> Row {
     Row {
         table,
         key: key.to_vec(),
         value: value.map(<[u8]>::to_vec),
-        time_term,
+        commit_time,
     }
 }
 fn all(db: &Fixture) -> Vec<Row> {
@@ -291,22 +294,22 @@ fn committed_rows_reopen_with_tombstones_and_checkpoint_generations() {
     db.advance(position(1)).unwrap();
     db.advance(position(1)).unwrap();
     let initial = vec![
-        row(1, b"a", Some(b"value"), 200),
-        row(2, b"b", Some(b"other"), 200),
+        row(1, b"a", Some(b"value"), commit(20)),
+        row(2, b"b", Some(b"other"), commit(20)),
     ];
     assert_eq!(
         db.apply(position(2), b"transaction one", &initial).unwrap(),
         initial
     );
-    db.apply(position(3), b"transaction two", &[row(1, b"a", None, 300)])
+    db.apply(position(3), b"transaction two", &[row(1, b"a", None, commit(30))])
         .unwrap();
     db.apply(
         position(4),
         b"old source",
-        &[row(1, b"a", Some(b"stale"), 250)],
+        &[row(1, b"a", Some(b"stale"), commit(25))],
     )
     .unwrap();
-    let expected = vec![row(1, b"a", None, 300), initial[1].clone()];
+    let expected = vec![row(1, b"a", None, commit(30)), initial[1].clone()];
     assert_eq!(all(&db), expected);
     let checkpoint = snapshots.path().join("snapshot");
     db.create_checkpoint(&checkpoint, position(4)).unwrap();
@@ -328,16 +331,21 @@ fn committed_rows_reopen_with_tombstones_and_checkpoint_generations() {
     assert_eq!(recovered.position().unwrap(), position(4));
     assert_eq!(all(&recovered), expected);
     recovered
-        .apply(position(3), b"transaction two", &[row(1, b"a", None, 300)])
+        .apply(position(3), b"transaction two", &[row(1, b"a", None, commit(30))])
         .unwrap();
     assert!(recovered
-        .apply(position(3), b"changed identity", &[row(1, b"a", None, 300)])
+        .apply(position(3), b"changed identity", &[row(1, b"a", None, commit(30))])
         .is_err());
     assert!(recovered
         .apply(
             position(3),
             b"transaction two",
-            &[row(1, b"a", Some(b"changed effect"), 300)]
+            &[row(1, b"a", Some(b"changed effect"), commit(30))]
         )
         .is_err());
 }
+
+
+
+
+fn commit(p: u64) -> CommitTime { CommitTime::new(MakoTimestamp::new(p, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()) }

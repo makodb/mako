@@ -152,6 +152,7 @@ impl Index {
             return;
         }
         if let Some(entry) = change.entry {
+            sto_core::clock::distributed::global_distributed().observe(entry.transaction.commit_time.timestamp());
             self.transactions.insert(entry.transaction.id, entry);
         }
         if let Some(receipt) = change.receipt {
@@ -198,7 +199,7 @@ impl Index {
                 if let Some(rows) = &participant.rows {
                     for row in rows {
                         row.validate()?;
-                        if row.time_term != entry.transaction.time_term {
+                        if row.commit_time != entry.transaction.commit_time {
                             return Err(invalid("checkpoint intent timestamp mismatch"));
                         }
                     }

@@ -1,3 +1,4 @@
+use sto_core::clock::distributed::CommitTime;
 use super::*;
 pub(super) struct Envelope {
     pub op: Op,
@@ -11,8 +12,8 @@ pub(super) enum Op {
     Lock,
     Timestamp,
     Validate,
-    Rows(u32),
-    Install(u32),
+    Rows(CommitTime),
+    Install(MakoTimestamp),
     Finish(bool),
     Stop,
 }
@@ -21,7 +22,7 @@ pub(super) enum Response {
     Value(api::VersionedValue),
     Bool(bool),
     Scan(api::VersionedScan),
-    Time(u32),
+    Time(MakoTimestamp),
     Rows(Vec<api::RedoRow>),
     Report(api::ParticipantReport),
 }
@@ -33,9 +34,9 @@ enum Phase<'a> {
 struct Attempt<'a> {
     phase: Phase<'a>,
     term: u32,
-    dependency: u32,
+    dependency: MakoTimestamp,
     validated: bool,
-    installed: Option<u32>,
+    installed: Option<CommitTime>,
     tables: BTreeMap<u64, u16>,
 }
 pub(super) fn run(
@@ -58,7 +59,7 @@ pub(super) fn run(
                     let attempt = Attempt {
                         phase: Phase::Active(transaction),
                         term,
-                        dependency: 0,
+                        dependency: MakoTimestamp::ZERO,
                         validated: false,
                         installed: None,
                         tables: BTreeMap::new(),
@@ -121,11 +122,11 @@ impl<'a> Attempt<'a> {
             _ => Err(api::Error::invalid("failed participant")),
         }
     }
-    fn rows(&self, time_term: u32) -> api::Result<(Vec<sto::distributed::Row>, Vec<api::RedoRow>)> {
+    fn rows(&self, commit_time: CommitTime) -> api::Result<(Vec<sto::distributed::Row>, Vec<api::RedoRow>)> {
         if !self.validated
             || self.installed.is_some()
-            || time_term % 10 != self.term
-            || time_term / 10 <= self.dependency
+            || commit_time.term().get() != self.term
+            || commit_time.timestamp() <= self.dependency
         {
             return Err(api::Error::invalid("invalid prepared logical time/state"));
         }
@@ -150,7 +151,7 @@ impl<'a> Attempt<'a> {
                 table,
                 key: m.key.clone(),
                 value: m.value.clone(),
-                time_term,
+                commit_time,
             };
             row.validate()
                 .map_err(|e| api::Error::invalid(e.to_string()))?;
@@ -159,7 +160,7 @@ impl<'a> Attempt<'a> {
                 table: m.table,
                 key: m.key,
                 value: m.value,
-                time_term,
+                commit_time,
             });
         }
         Ok((physical, logical))
@@ -169,9 +170,9 @@ impl<'a> Attempt<'a> {
             Op::Get(table, key) => {
                 let tx = self.active()?;
                 let value = tx.get(table, &key).map_err(error)?;
-                let time_term = tx.distributed_time(table, &key).map_err(error)?;
-                self.dependency = self.dependency.max(time_term / 10);
-                Ok(Response::Value(api::VersionedValue { value, time_term }))
+                let commit_time = tx.distributed_time(table, &key).map_err(error)?;
+                self.dependency = self.dependency.max(commit_time.timestamp());
+                Ok(Response::Value(api::VersionedValue { value, commit_time }))
             }
             Op::Mutate(table, logical, mutation, key, value) => {
                 if self.tables.get(&table).is_some_and(|old| *old != logical)
@@ -184,7 +185,7 @@ impl<'a> Attempt<'a> {
                 }
                 let tx = self.active()?;
                 let old = tx.get(table, &key).map_err(error)?;
-                let time_term = tx.distributed_time(table, &key).map_err(error)?;
+                let commit_time = tx.distributed_time(table, &key).map_err(error)?;
                 let changed = match mutation {
                     api::Mutation::Insert if old.is_some() => false,
                     api::Mutation::Remove if old.is_none() => false,
@@ -197,7 +198,7 @@ impl<'a> Attempt<'a> {
                         true
                     }
                 };
-                self.dependency = self.dependency.max(time_term / 10);
+                self.dependency = self.dependency.max(commit_time.timestamp());
                 if changed {
                     self.tables.insert(table, logical);
                 }
@@ -216,11 +217,11 @@ impl<'a> Attempt<'a> {
                     .map_err(error)?;
                 let mut result = Vec::new();
                 for (key, value) in rows {
-                    let time_term = tx.distributed_time(table, &key).map_err(error)?;
+                    let commit_time = tx.distributed_time(table, &key).map_err(error)?;
                     result.push(api::VersionedRow {
                         key,
                         value,
-                        time_term,
+                        commit_time,
                     });
                 }
                 self.dependency = self.dependency.max(dependency);
@@ -258,11 +259,8 @@ impl<'a> Attempt<'a> {
             }
             Op::Rows(time) => Ok(Response::Rows(self.rows(time)?.1)),
             Op::Install(timestamp) => {
-                let time_term = timestamp
-                    .checked_mul(10)
-                    .and_then(|v| v.checked_add(self.term))
-                    .ok_or_else(|| api::Error::invalid("logical time overflow"))?;
-                let (physical, _) = self.rows(time_term)?;
+                let commit_time = CommitTime::new(timestamp, sto_core::clock::distributed::DistributedTerm::new(self.term).map_err(|e| api::Error::invalid(e.to_string()))?);
+                let (physical, _) = self.rows(commit_time)?;
                 let Phase::Prepared(prepared) = &mut self.phase else {
                     unreachable!()
                 };
@@ -275,10 +273,10 @@ impl<'a> Attempt<'a> {
                         .db
                         .apply_distributed(None, &physical, &Vec::new())
                         .map_err(error)?;
-                    prepared.complete_distributed(time_term).map_err(error)?;
+                    prepared.complete_distributed(commit_time).map_err(error)?;
                 }
-                shared.clock.fetch_max(timestamp, Ordering::AcqRel);
-                self.installed = Some(time_term);
+                sto_core::clock::distributed::global_distributed().observe(timestamp);
+                self.installed = Some(commit_time);
                 Ok(Response::Unit)
             }
             _ => Err(api::Error::invalid("invalid active operation")),
@@ -299,7 +297,7 @@ impl<'a> Attempt<'a> {
             } else {
                 2
             },
-            time_term: self.installed.unwrap_or(0),
+            commit_time: self.installed.unwrap_or_default(),
             read_dependency: self.dependency,
             empty: true,
             phase: 0,

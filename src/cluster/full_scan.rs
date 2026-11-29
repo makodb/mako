@@ -235,7 +235,7 @@ mod tests {
         let mut page = Page::new(request(false)).ok().unwrap();
         for i in 0..PAGE_ROWS { assert!(page.add(&[i as u8],b"v").ok().unwrap()); }
         assert!(!page.add(&[PAGE_ROWS as u8],b"v").ok().unwrap());
-        let mut bytes = [0; REQUEST_CAPACITY];
+        let mut bytes = vec![0; REQUEST_CAPACITY];
         let r = BoundRequest {identity:identity(),bounds:Request {
             lo: b"a\0".to_vec(), hi: Some(b"z".to_vec()), cursor: Some(b"b\0".to_vec()), reverse: true }};
         let n = r.encode(&mut bytes).ok().unwrap();
@@ -270,7 +270,7 @@ mod tests {
         let mut bytes = vec![0; PAGE_CAPACITY];
         let n = first.finish(&mut bytes).ok().unwrap();
         assert!(!scan.consume(&bytes[..n],|_,_| true).ok().unwrap());
-        let mut encoded = [0; REQUEST_CAPACITY];
+        let mut encoded = vec![0; REQUEST_CAPACITY];
         let n = scan.request.encode(&mut encoded).ok().unwrap();
         let next = BoundRequest::decode(&encoded[..n]).ok().unwrap();
         assert_eq!(next.bounds.cursor.as_deref(),Some(b"a\0".as_slice()));
@@ -286,7 +286,7 @@ mod tests {
     fn unbounded_reverse_discovers_real_maximum_and_preserves_empty_key() {
         let unbounded = || BoundRequest {identity:identity(),bounds:Request { lo: vec![],hi: None,cursor: None,reverse: true }};
         let mut scan = FullScan::new(unbounded());
-        let mut encoded = [0; REQUEST_CAPACITY];
+        let mut encoded = vec![0; REQUEST_CAPACITY];
         let n = scan.request.encode(&mut encoded).ok().unwrap();
         let mut page = Page::new(BoundRequest::decode(&encoded[..n]).ok().unwrap()).ok().unwrap();
         assert!(page.maximum.key.is_none());
@@ -330,7 +330,7 @@ mod tests {
         let mut r = request(false);
         r.identity.fixed_coordinate = true;
         r.identity.coordinate = vec![0,255,0];
-        let mut bytes = [0; REQUEST_CAPACITY];
+        let mut bytes = vec![0; REQUEST_CAPACITY];
         let n = r.encode(&mut bytes).ok().unwrap();
         let decoded = BoundRequest::decode(&bytes[..n]).ok().unwrap();
         assert!(decoded.identity.matches(r.identity.transaction,r.identity.grant,r.identity.snapshot_version,r.identity.table,
@@ -353,7 +353,7 @@ mod tests {
         let mut r = request(false);
         r.bounds.lo = vec![0;128];
         r.bounds.hi = None;
-        let mut bytes = [0; REQUEST_CAPACITY];
+        let mut bytes = vec![0; REQUEST_CAPACITY];
         let n = r.encode(&mut bytes).ok().unwrap();
         let decoded = BoundRequest::decode(&bytes[..n]).ok().unwrap();
         assert_eq!(decoded.bounds.lo,r.bounds.lo);

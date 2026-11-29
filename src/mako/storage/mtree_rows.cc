@@ -90,11 +90,18 @@ struct value_ref {
 // separate shared_ptr control block or wrapper allocation. Only its row and the
 // prepared Rust handle own it; snapshots retain the independent immutable byte
 // buffer.
+static bool operator<(const mt_timestamp &a, const mt_timestamp &b) noexcept {
+  if (a.physical_us != b.physical_us) return a.physical_us < b.physical_us;
+  if (a.logical != b.logical) return a.logical < b.logical;
+  return a.origin < b.origin;
+}
+static bool operator>(const mt_timestamp &a, const mt_timestamp &b) noexcept { return b < a; }
+static_assert(sizeof(mt_timestamp) == 16);
 struct mt_write {
   std::atomic<size_t> references{1};
   mt_row *const row;
   value_ref value;
-  uint32_t time_term = 0;
+  mt_commit_time commit_time{};
   mt_write *previous = nullptr;
   bool installed = false;
   mt_write(mt_row *r, mt_value *v) : row(r), value(v) {}
@@ -133,7 +140,8 @@ struct mt_rows {
   std::atomic<uint64_t> rows{0}, keys{0};
   uint64_t max_rows, max_keys;
   std::atomic<uint64_t> generation{0}, live{0};
-  std::atomic<uint32_t> floor{0};
+  spinlock floor_mutex;
+  mt_timestamp floor{};
   std::atomic<bool> poisoned{false};
   mt_rows(std::shared_ptr<budget_state> b, uint64_t r, uint64_t k)
       : budget(std::move(b)), charged(sizeof(mt_rows)), max_rows(r),
@@ -146,16 +154,17 @@ struct mt_row {
   // values use the same immutable heap buffer representation as before.
   std::atomic<uint64_t> state{UINT64_C(1) << 16};
   spinlock mutex;
-  uint32_t time_term = 0;
   std::atomic<mt_value *> current;
   mt_value embedded{0, false, true};
   std::atomic<unsigned char> inline_bytes[16]{};
-  uint32_t pruned_through = 0;
   bool installed = false;
   // Protected by the row latch. Avoid touching the cold history pointer for
   // ordinary single-version updates. Every history mutation updates this bit.
   bool has_history = false;
+  unsigned char hot_padding[6]{};
   mt_write *history = nullptr;
+  mt_commit_time commit_time{};
+  mt_timestamp pruned_through{};
   mt_row *next = nullptr;
   // One table owner plus one lease while embedded.references is nonzero.
   // Snapshots may keep only this allocation alive after the table is gone.
@@ -193,7 +202,7 @@ static_assert(offsetof(mt_row, embedded) == 24);
 static_assert(offsetof(mt_row, inline_bytes) == 40);
 static_assert(offsetof(mt_row, has_history) < 64);
 static_assert(offsetof(mt_row, history) == 64);
-static_assert(sizeof(mt_row) == 96);
+static_assert(sizeof(mt_row) == 136);
 static_assert(sizeof(std::atomic<unsigned char>) == 1 &&
               std::atomic<unsigned char>::is_always_lock_free);
 
@@ -208,7 +217,7 @@ template <class F> mt_status boundary(F &&f) noexcept {
   }
 }
 void view(const mt_value &v, uint64_t version, mt_row_view &out) noexcept {
-  out = {v.data(), v.size(), version, 0, static_cast<uint32_t>(v.present())};
+  out = {v.data(), v.size(), version, {}, static_cast<uint32_t>(v.present())};
 }
 // Iterative unlink avoids recursive destruction of a long version history.
 // The row latch protects linked history; detached suffixes have one owner.
@@ -380,11 +389,11 @@ extern "C" uint64_t mako_rows_generation(const mt_rows *t) noexcept {
 extern "C" uint64_t mako_rows_count(const mt_rows *t) noexcept {
   return t->live.load();
 }
-extern "C" void mako_rows_floor(mt_rows *t, uint32_t floor) noexcept {
-  auto old = t->floor.load();
-  while (old < floor && !t->floor.compare_exchange_weak(old, floor)) {
-  }
+extern "C" void mako_rows_floor(mt_rows *t, mt_timestamp floor) noexcept {
+  std::lock_guard guard(t->floor_mutex);
+  t->floor = std::max(t->floor, floor);
 }
+
 extern "C" mt_status mako_row_read(mt_rows *t, mt_row *r, uint32_t owner,
                                    const mt_visibility *v, uint32_t checkpoint,
                                    mt_value **out,
@@ -400,24 +409,23 @@ extern "C" mt_status mako_row_read(mt_rows *t, mt_row *r, uint32_t owner,
     if (!checkpoint && held_by && held_by != owner)
       return MT_ERR_BUSY;
     auto value = r->current.load(std::memory_order_relaxed);
-    auto time = r->time_term;
+    auto time = r->commit_time;
     if (v) {
       auto previous = r->history;
-      while (time && time % 10 != v->term &&
-             v->stable[time % 10] != UINT32_MAX &&
-             time / 10 > v->stable[time % 10]) {
+      while (time.timestamp.origin && time.epoch != v->term && time.epoch < 10 &&
+             time.timestamp > v->stable[time.epoch]) {
         if (!previous)
           return MT_ERR_BUSY;
         value = previous->value.ptr;
-        time = previous->time_term;
+        time = previous->commit_time;
         previous = previous->previous;
       }
-      if (v->failed != UINT32_MAX && time / 10 > v->failed)
+      if (time.timestamp > v->failed)
         return MT_ERR_BUSY;
     }
     *out = mako_value_clone(value);
     view(**out, state >> 16, *result);
-    result->time_term = time;
+    result->commit_time = time;
     return MT_OK;
   });
 }
@@ -578,7 +586,7 @@ extern "C" mt_status mako_write_prepare(mt_rows *t, mt_row *r, uint32_t owner,
 extern "C" void mako_write_drop(mt_write *w) noexcept { discard(w); }
 extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_write *w,
                                       uint64_t version,
-                                      uint32_t time) noexcept {
+                                      mt_commit_time time) noexcept {
   std::lock_guard guard(r->mutex);
   const auto state = r->state.load(std::memory_order_acquire);
   if (t->poisoned.load() || (state & UINT16_MAX) != owner || !owner ||
@@ -598,7 +606,7 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
   const bool reuse_current =
       current == &r->embedded && embedded_refs == (mt_value::flag | 1);
   const bool revive_unused = embedded_refs == mt_value::flag;
-  if (!time && !r->time_term && prepared_size <= sizeof(r->inline_bytes) &&
+  if (!time.timestamp.origin && !r->commit_time.timestamp.origin && prepared_size <= sizeof(r->inline_bytes) &&
       (reuse_current || revive_unused)) {
     if (revive_unused) {
       r->allocation_refs.fetch_add(1, std::memory_order_relaxed);
@@ -623,8 +631,8 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
     }
   } else {
     w->value.ptr = r->current.exchange(w->value.ptr, std::memory_order_release);
-    w->time_term = r->time_term;
-    if (time || r->time_term) {
+    w->commit_time = r->commit_time;
+    if (time.timestamp.origin || r->commit_time.timestamp.origin) {
       w->previous = r->history;
       w->references.fetch_add(1, std::memory_order_relaxed);
       r->history = w;
@@ -634,7 +642,7 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
       r->has_history = false;
     }
   }
-  r->time_term = time;
+  r->commit_time = time;
   r->state.store((version << 16) | owner, std::memory_order_release);
   r->installed = true;
   w->installed = true;
@@ -644,15 +652,16 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
     else
       t->live.fetch_add(1);
   }
-  const auto floor = t->floor.load();
+  mt_timestamp floor;
+  { std::lock_guard guard(t->floor_mutex); floor = t->floor; }
   // Retain exactly the history prefix authorized by the visibility floor.
   if (r->has_history) {
-    if (floor && r->history->time_term / 10 < floor) {
+    if (floor.origin && r->history->commit_time.timestamp < floor) {
       discard(std::exchange(r->history, nullptr));
     } else if (floor > r->pruned_through) {
       auto *link = &r->history;
       while (*link) {
-        if ((*link)->time_term / 10 < floor) {
+        if ((*link)->commit_time.timestamp < floor) {
           discard(std::exchange(*link, nullptr));
           break;
         }
@@ -691,7 +700,7 @@ extern "C" void mako_row_key(const mt_row *r, const unsigned char **p,
 }
 
 extern "C" uint64_t mako_rows_abi(void) noexcept {
-  return (UINT64_C(5) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
+  return (UINT64_C(6) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
          (uint64_t(alignof(mt_row_view)) << 24) |
          (uint64_t(sizeof(mt_visibility)) << 8) |
          uint64_t(alignof(mt_visibility));

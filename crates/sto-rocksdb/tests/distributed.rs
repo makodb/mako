@@ -1,13 +1,16 @@
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 use sto_rocksdb::{
     distributed::{Prefix, Row},
     Database, Position, RequestId,
 };
-fn row(value: Option<&[u8]>, time: u32) -> Row {
+fn row(value: Option<&[u8]>, time: CommitTime) -> Row {
     Row {
         table: 1,
         key: b"k".to_vec(),
         value: value.map(<[u8]>::to_vec),
-        time_term: time,
+        commit_time: time,
     }
 }
 #[test]
@@ -35,27 +38,28 @@ fn external_batch_recovery_checkpoint_and_profile() {
     assert!(db.distributed_page(1, None, 8).unwrap().0.is_empty());
     db.apply_distributed(
         Some(&prefix),
-        &[row(Some(b"v"), 100)],
+        &[row(Some(b"v"), commit(10))],
         &vec![(b"decision".to_vec(), b"commit".to_vec())],
     )
     .unwrap();
-    prepared.complete_distributed(100).unwrap();
+    prepared.complete_distributed(commit(10)).unwrap();
     drop(prepared);
     drop(worker);
-    db.apply_distributed(Some(&prefix), &[row(Some(b"v"), 100)], &Vec::new())
+    db.apply_distributed(Some(&prefix), &[row(Some(b"v"), commit(10))], &Vec::new())
         .unwrap();
     let checkpoint = dir.path().join("checkpoint");
     db.create_checkpoint(&checkpoint, position).unwrap();
     drop(db);
     assert!(Database::open(&root, 7, true).is_err());
     let db = Database::open_distributed(&root, 7, true).unwrap();
+    assert_eq!(db.distributed_clock().unwrap(), commit(10).timestamp());
     assert_eq!(
         db.distributed_metadata().unwrap(),
         vec![(b"decision".to_vec(), b"commit".to_vec())]
     );
     assert_eq!(
         db.distributed_page(1, None, 8).unwrap().0,
-        vec![row(Some(b"v"), 100)]
+        vec![row(Some(b"v"), commit(10))]
     );
     let target = Database::open_distributed(dir.path().join("target"), 7, true).unwrap();
     target.validate_checkpoint(&checkpoint, position).unwrap();
@@ -73,15 +77,16 @@ fn external_batch_recovery_checkpoint_and_profile() {
         fingerprint: [4; 32],
     };
     target
-        .apply_distributed(Some(&delete), &[row(None, 110)], &Vec::new())
+        .apply_distributed(Some(&delete), &[row(None, commit(11))], &Vec::new())
         .unwrap();
     target
-        .apply_distributed(None, &[row(Some(b"v"), 100)], &Vec::new())
+        .apply_distributed(None, &[row(Some(b"v"), commit(10))], &Vec::new())
         .unwrap();
+    assert_eq!(target.distributed_clock().unwrap(), commit(11).timestamp());
     assert_eq!(target.count(1).unwrap(), 0);
     assert_eq!(
         target.distributed_page(1, None, 8).unwrap().0,
-        vec![row(None, 110)]
+        vec![row(None, commit(11))]
     );
 }
 #[cfg(feature = "test-hooks")]
@@ -102,7 +107,7 @@ fn ambiguous_external_batch_keeps_rows_and_metadata_together() {
         assert!(db
             .apply_distributed(
                 Some(&prefix),
-                &[row(Some(b"v"), 100)],
+                &[row(Some(b"v"), commit(10))],
                 &vec![(b"prepared".to_vec(), b"yes".to_vec())]
             )
             .is_err());
@@ -117,7 +122,7 @@ fn ambiguous_external_batch_keeps_rows_and_metadata_together() {
         assert_eq!(!db.distributed_metadata().unwrap().is_empty(), applied);
         db.apply_distributed(
             Some(&prefix),
-            &[row(Some(b"v"), 100)],
+            &[row(Some(b"v"), commit(10))],
             &vec![(b"prepared".to_vec(), b"yes".to_vec())],
         )
         .unwrap();
@@ -147,9 +152,9 @@ fn multiple_log_positions_materialize_as_one_atomic_prefix() {
         db.distributed_table(1).unwrap();
         let prefixes = [prefix(1), prefix(2), prefix(3)];
         let rows = [
-            vec![row(Some(b"first"), 20)],
-            vec![row(None, 30)],
-            vec![row(Some(b"last"), 40)],
+            vec![row(Some(b"first"), commit(2))],
+            vec![row(None, commit(3))],
+            vec![row(Some(b"last"), commit(4))],
         ];
         let metadata = [
             vec![(b"state".to_vec(), b"begin".to_vec())],
@@ -189,7 +194,7 @@ fn multiple_log_positions_materialize_as_one_atomic_prefix() {
         db.apply_distributed_batch(&batches).unwrap();
         assert_eq!(
             db.distributed_page(1, None, 16).unwrap().0,
-            vec![row(Some(b"last"), 40)]
+            vec![row(Some(b"last"), commit(4))]
         );
         assert_eq!(db.count(1).unwrap(), 1);
         db.apply_distributed_batch(&batches).unwrap();
@@ -226,9 +231,9 @@ fn materialization_rejects_gaps_overlap_and_hidden_intermediate_conflicts() {
         db.distributed_table(1).unwrap();
         let prefixes = [prefix(1), prefix(2), prefix(3)];
         let rows = [
-            vec![row(Some(b"first"), 20)],
-            vec![row(Some(b"changed"), 20)],
-            vec![row(Some(b"later"), 30)],
+            vec![row(Some(b"first"), commit(2))],
+            vec![row(Some(b"changed"), commit(2))],
+            vec![row(Some(b"later"), commit(3))],
         ];
         let meta = Vec::new();
         let ids: &[usize] = match mode {
@@ -256,3 +261,6 @@ fn materialization_rejects_gaps_overlap_and_hidden_intermediate_conflicts() {
         assert_eq!(db.count(1).unwrap(), expected);
     }
 }
+
+
+fn commit(physical: u64) -> CommitTime { CommitTime::new(MakoTimestamp::new((1 << 48) + physical, 123, 29).unwrap(), DistributedTerm::new(12345).unwrap()) }

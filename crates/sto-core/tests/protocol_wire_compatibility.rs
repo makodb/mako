@@ -1,16 +1,16 @@
-//! Captured v2 control envelopes remain readable after appending 2PC variants.
+//! HLC protocol envelopes reject the retired scalar format.
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
-fn existing_v2_control_envelopes_keep_their_wire_tags() {
-    let status = [2, 0, 0, 0, 1, 0, 0, 0];
+fn v3_envelopes_preserve_tags_and_reject_old_scalar_versions() {
+    let status = [3, 0, 0, 0, 1, 0, 0, 0];
     assert!(matches!(
         wire::decode::<Message>(&status).unwrap(),
         Message::ReplicaStatus
     ));
     assert_eq!(wire::encode(&Message::ReplicaStatus).unwrap(), status);
     let open = [
-        2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
+        3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert!(matches!(
         wire::decode::<Message>(&open).unwrap(),
@@ -28,7 +28,78 @@ fn existing_v2_control_envelopes_keep_their_wire_tags() {
         open
     );
     let mut future = status;
-    future[0] = 3;
+    future[0] = 4;
+    let mut old = status;
+    old[0] = 2;
+    assert!(wire::decode::<Message>(&old).is_err());
     assert!(wire::decode::<Message>(&future).is_err());
     assert!(wire::decode::<Message>(&[status.as_slice(), &[0]].concat()).is_err());
+}
+
+#[test]
+fn hlc_and_epoch_survive_wire_and_journal_without_truncation() {
+    use sto_core::clock::{
+        distributed::{CommitTime, DistributedTerm},
+        MakoTimestamp,
+    };
+    use sto_core::protocol::{
+        journal::{self, Member, Record, Transaction, TransactionId},
+        redo::Row,
+    };
+    let timestamp = MakoTimestamp::new((1u64 << 60) + 7, u32::MAX - 11, 129).unwrap();
+    let time = CommitTime::new(timestamp, DistributedTerm::new(u32::MAX).unwrap());
+    let bytes = wire::encode(&time).unwrap();
+    assert_eq!(bytes.len(), 4 + CommitTime::ENCODED_LEN);
+    assert_eq!(&bytes[4..20], &timestamp.to_be_bytes());
+    assert_eq!(wire::decode::<CommitTime>(&bytes).unwrap(), time);
+    let mut malformed = bytes.clone();
+    malformed[16..20].fill(0);
+    assert!(wire::decode::<CommitTime>(&malformed).is_err());
+    assert!(wire::decode::<CommitTime>(&bytes[..8]).is_err());
+    let transaction = Transaction {
+        version: journal::VERSION,
+        id: TransactionId {
+            coordinator: 0,
+            worker: 1,
+            incarnation: 2,
+            attempt: 3,
+        },
+        commit_time: time,
+        durable: true,
+        members: vec![Member {
+            owner: 0,
+            endpoints: vec!["local".into()],
+            lease: 1,
+        }],
+    };
+    let row = Row {
+        table: 1,
+        key: b"key".to_vec(),
+        value: Some(b"value".to_vec()),
+        commit_time: time,
+    };
+    let record = Record::Prepare {
+        transaction: transaction.clone(),
+        rows: vec![row.clone()],
+        receipt: None,
+    };
+    let decoded: Record = wire::decode(&wire::encode(&record).unwrap()).unwrap();
+    assert_eq!(decoded, record);
+    assert!(journal::transition(0, true, None, &decoded).is_ok());
+    let mut old = transaction.clone();
+    old.version -= 1;
+    assert!(journal::transition(0, true, None, &Record::Begin(old)).is_err());
+    let mut mismatch = row;
+    mismatch.commit_time = CommitTime::new(timestamp.with_origin(130).unwrap(), time.term());
+    assert!(journal::transition(
+        0,
+        true,
+        None,
+        &Record::Prepare {
+            transaction,
+            rows: vec![mismatch],
+            receipt: None
+        }
+    )
+    .is_err());
 }

@@ -691,6 +691,7 @@ name = "mako-storage-rocksdb"
 version = "0.1.0"
 dependencies = [
  "mako-storage-api",
+ "sto-core",
  "sto-rocksdb",
  "tempfile",
 ]

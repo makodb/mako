@@ -1,4 +1,7 @@
 #![cfg(mtree_native_integration)]
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 use masstree::{Error, NativeStatus, Runtime, RuntimeConfig, ScanDirection, ScanRequest};
 use sto_masstree::rows::{Rows, Value, Visibility};
 fn setup() -> (Runtime, masstree::Worker, Rows) {
@@ -7,7 +10,7 @@ fn setup() -> (Runtime, masstree::Worker, Rows) {
     let rows = Rows::new(&runtime, &worker, 16, 4096).unwrap();
     (runtime, worker, rows)
 }
-fn publish(row: &sto_masstree::rows::Row, bytes: Option<&[u8]>, version: u64, time: u32) {
+fn publish(row: &sto_masstree::rows::Row, bytes: Option<&[u8]>, version: u64, time: CommitTime) {
     let value = Value::new(bytes).unwrap();
     let mut guard = row.lock(0).unwrap();
     let mut write = guard.prepare(&value).unwrap();
@@ -20,14 +23,14 @@ fn native_buffers_are_retained_without_copy_and_outlive_rows() {
     let (row, fresh) = rows.resolve(&worker, b"binary\0key").unwrap();
     assert!(fresh);
     let bytes: Vec<u8> = (0..65537).map(|n| (n % 251) as u8).collect();
-    publish(&row, Some(&bytes), 2, 100);
+    publish(&row, Some(&bytes), 2, commit(10));
     let old = row.read(None, None, false).unwrap();
     let again = row.read(None, None, false).unwrap();
     assert_eq!(
         old.value.bytes().unwrap().as_ptr(),
         again.value.bytes().unwrap().as_ptr()
     );
-    publish(&row, Some(b"new"), 3, 200);
+    publish(&row, Some(b"new"), 3, commit(20));
     assert!(row.check(2, None).is_err());
     drop(again);
     drop(row);
@@ -39,7 +42,7 @@ fn native_buffers_are_retained_without_copy_and_outlive_rows() {
 fn locks_abort_and_checkpoint_obey_native_ownership() {
     let (_, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"key").unwrap();
-    publish(&row, Some(b"old"), 2, 100);
+    publish(&row, Some(b"old"), 2, commit(10));
     let mut guard = row.lock(4).unwrap();
     assert!(row.lock(5).is_err());
     assert!(row.read(None, None, false).is_err());
@@ -62,28 +65,28 @@ fn locks_abort_and_checkpoint_obey_native_ownership() {
 fn historical_tombstones_pruning_and_failed_watermarks_are_native() {
     let (_, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"history").unwrap();
-    publish(&row, Some(b"old"), 2, 100);
-    publish(&row, None, 3, 200);
-    publish(&row, Some(b"new"), 4, 300);
+    publish(&row, Some(b"old"), 2, commit(10));
+    publish(&row, None, 3, commit(20));
+    publish(&row, Some(b"new"), 4, commit(30));
     let mut visibility = Visibility {
         term: 1,
-        stable: [u32::MAX; 10],
-        failed: u32::MAX,
+        stable: [MakoTimestamp::MAX; 10],
+        failed: MakoTimestamp::MAX,
     };
-    visibility.stable[0] = 10;
+    visibility.stable[0] = stamp(10);
     let old = row.read(None, Some(visibility), false).unwrap();
     assert_eq!(old.value.bytes(), Some(b"old".as_slice()));
-    visibility.stable[0] = 20;
+    visibility.stable[0] = stamp(20);
     let dead = row.read(None, Some(visibility), false).unwrap();
-    assert_eq!(dead.time_term, 200);
+    assert_eq!(dead.commit_time, commit(20));
     assert_eq!(dead.value.bytes(), None);
-    rows.advance_floor(20);
-    publish(&row, Some(b"last"), 5, 400);
-    visibility.stable[0] = 10;
+    rows.advance_floor(stamp(20));
+    publish(&row, Some(b"last"), 5, commit(40));
+    visibility.stable[0] = stamp(10);
     assert!(row.read(None, Some(visibility), false).is_err());
     assert_eq!(old.value.bytes(), Some(b"old".as_slice()));
-    visibility.stable[0] = u32::MAX;
-    visibility.failed = 39;
+    visibility.stable[0] = MakoTimestamp::MAX;
+    visibility.failed = stamp(39);
     assert!(row.read(None, Some(visibility), false).is_err());
 }
 #[test]
@@ -137,7 +140,7 @@ fn exhausted_budget_rejects_before_directory_allocation_and_reclaims_row_owners(
     let budget = sto_masstree::rows::Budget::new(8192).unwrap();
     let rows = Rows::with_budget(&runtime, &worker, 10, 100, &budget).unwrap();
     let (row, _) = rows.resolve(&worker, b"key").unwrap();
-    publish(&row, Some(b"snapshot"), 2, 100);
+    publish(&row, Some(b"snapshot"), 2, commit(10));
     let snapshot = row.read(None, None, false).unwrap();
     assert!(budget.used() > 0);
     drop(rows);
@@ -151,7 +154,7 @@ fn exhausted_budget_rejects_before_directory_allocation_and_reclaims_row_owners(
 fn borrowed_row_tokens_require_the_original_live_table() {
     let (runtime, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"kept").unwrap();
-    publish(&row, Some(b"bytes"), 2, 0);
+    publish(&row, Some(b"bytes"), 2, CommitTime::ZERO);
     let token = row.token();
     drop(row);
     let borrowed = rows.borrow(token).unwrap();
@@ -180,7 +183,7 @@ fn atomic_owner_version_word_preserves_the_full_core_domain() {
     let value = Value::new(Some(b"last")).unwrap();
     let mut write = guard.prepare(&value).unwrap();
     let maximum = u64::MAX >> 16;
-    guard.install(&mut write, maximum, 0).unwrap();
+    guard.install(&mut write, maximum, CommitTime::ZERO).unwrap();
     row.check(maximum, Some(65534)).unwrap();
     assert!(row.check(1, Some(65534)).is_err());
     guard.release(1).unwrap();
@@ -222,10 +225,10 @@ fn private_write_preparation_cannot_publish_without_the_matching_guard() {
     let mut write = one.prepare(&value).unwrap();
     assert_eq!(one.read(None, None, false).unwrap().value.bytes(), None);
     let mut wrong = two.lock(0).unwrap();
-    assert!(wrong.install(&mut write, 2, 0).is_err());
+    assert!(wrong.install(&mut write, 2, CommitTime::ZERO).is_err());
     wrong.release(0).unwrap();
     let mut right = one.lock(0).unwrap();
-    right.install(&mut write, 2, 0).unwrap();
+    right.install(&mut write, 2, CommitTime::ZERO).unwrap();
     right.release(1).unwrap();
     assert_eq!(
         one.read(None, None, false).unwrap().value.bytes(),
@@ -238,7 +241,7 @@ fn private_write_preparation_cannot_publish_without_the_matching_guard() {
 fn embedded_values_copy_on_shared_snapshot_and_outlive_the_table() {
     let (_, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"inline").unwrap();
-    publish(&row, Some(b"original"), 2, 0);
+    publish(&row, Some(b"original"), 2, CommitTime::ZERO);
     let old = row.read(None, None, false).unwrap().value;
     let original_address = old.bytes().unwrap().as_ptr();
     assert_eq!(
@@ -250,7 +253,7 @@ fn embedded_values_copy_on_shared_snapshot_and_outlive_the_table() {
             .as_ptr(),
         original_address
     );
-    publish(&row, Some(b"new"), 3, 0);
+    publish(&row, Some(b"new"), 3, CommitTime::ZERO);
     assert_eq!(old.bytes(), Some(b"original".as_slice()));
     let mut buffer = Vec::new();
     assert_eq!(row.read_into(&mut buffer).unwrap(), (true, 3));
@@ -259,7 +262,7 @@ fn embedded_values_copy_on_shared_snapshot_and_outlive_the_table() {
     // The old embedded allocation is now free for reuse, but a held heap
     // snapshot must still survive the transition back to embedded storage.
     let heap = row.read(None, None, false).unwrap().value;
-    publish(&row, Some(b"reused"), 4, 0);
+    publish(&row, Some(b"reused"), 4, CommitTime::ZERO);
     let last = row.read(None, None, false).unwrap().value;
     assert_eq!(last.bytes().unwrap().as_ptr(), original_address);
     assert_eq!(heap.bytes(), Some(b"new".as_slice()));
@@ -278,11 +281,11 @@ fn copy_reads_resize_and_distinguish_empty_values_from_tombstones() {
     for (index, size) in [0, 8, 16, 17, 1024, 65537, 1].into_iter().enumerate() {
         let bytes: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
         let version = index as u64 + 2;
-        publish(&row, Some(&bytes), version, 0);
+        publish(&row, Some(&bytes), version, CommitTime::ZERO);
         assert_eq!(row.read_into(&mut buffer).unwrap(), (true, version));
         assert_eq!(buffer, bytes);
     }
-    publish(&row, None, 20, 0);
+    publish(&row, None, 20, CommitTime::ZERO);
     assert_eq!(row.read_into(&mut buffer).unwrap(), (false, 20));
     assert!(buffer.is_empty());
     let mut guard = row.lock(7).unwrap();
@@ -307,7 +310,7 @@ fn fused_point_reads_preserve_absence_buffers_history_and_deferred_errors() {
     assert!(matches!(missing.location, Located::Missing(..)));
     assert!(buffer.is_empty());
     let (row, _) = rows.resolve(&worker, b"binary\0key").unwrap();
-    publish(&row, Some(b"old"), 2, 100);
+    publish(&row, Some(b"old"), 2, commit(10));
     let pinned = rows
         .locate_read(&worker, b"binary\0key", None)
         .unwrap()
@@ -318,7 +321,7 @@ fn fused_point_reads_preserve_absence_buffers_history_and_deferred_errors() {
         .into_iter()
         .enumerate()
     {
-        publish(&row, bytes, n as u64 + 3, (n as u32 + 2) * 100);
+        publish(&row, bytes, n as u64 + 3, commit((n as u64 + 2) * 10));
         let copied = rows
             .locate_copy(&worker, b"binary\0key", &mut buffer)
             .unwrap();
@@ -336,10 +339,10 @@ fn fused_point_reads_preserve_absence_buffers_history_and_deferred_errors() {
     }
     let mut visibility = Visibility {
         term: 1,
-        stable: [u32::MAX; 10],
-        failed: u32::MAX,
+        stable: [MakoTimestamp::MAX; 10],
+        failed: MakoTimestamp::MAX,
     };
-    visibility.stable[0] = 10;
+    visibility.stable[0] = stamp(10);
     let historical = rows
         .locate_read(&worker, b"binary\0key", Some(visibility))
         .unwrap()
@@ -349,7 +352,7 @@ fn fused_point_reads_preserve_absence_buffers_history_and_deferred_errors() {
     assert_eq!(historical.value.bytes(), Some(b"old".as_slice()));
     assert_eq!(historical.version, 5); // Current OCC version covers old history.
     let large = vec![0x91; 65537];
-    publish(&row, Some(&large), 6, 500);
+    publish(&row, Some(&large), 6, commit(50));
     let short = rows
         .locate_copy(&worker, b"binary\0key", &mut buffer)
         .unwrap();
@@ -403,14 +406,14 @@ fn protocol_tickets_validate_table_lifetime_and_write_identity() {
     let mut write = row.prepare(&value).unwrap();
     let mut ticket = rows.lock_ticket(token, 0).unwrap();
     assert_eq!(
-        other.install_ticket(&mut ticket, &mut write, 2, 0),
+        other.install_ticket(&mut ticket, &mut write, 2, CommitTime::ZERO),
         Err(Error::WrongRuntime)
     );
     assert_eq!(
         other.release_ticket(&mut ticket, 0),
         Err(Error::WrongRuntime)
     );
-    rows.install_ticket(&mut ticket, &mut write, 2, 0).unwrap();
+    rows.install_ticket(&mut ticket, &mut write, 2, CommitTime::ZERO).unwrap();
     rows.release_ticket(&mut ticket, 1).unwrap();
     assert!(rows.release_ticket(&mut ticket, 1).is_err());
     let pending = row.prepare(&value).unwrap();
@@ -458,7 +461,7 @@ fn optimistic_copies_never_mix_versions_across_inline_and_heap_updates() {
     }
     let (runtime, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"seqlock").unwrap();
-    publish(&row, Some(&payload(0)), 2, 0);
+    publish(&row, Some(&payload(0)), 2, CommitTime::ZERO);
     let row = Arc::new(row);
     let rows = Arc::new(rows);
     let start = Arc::new(Barrier::new(4));
@@ -510,7 +513,7 @@ fn optimistic_copies_never_mix_versions_across_inline_and_heap_updates() {
         .collect();
     start.wait();
     for n in 1..5000 {
-        publish(&row, Some(&payload(n)), n + 2, 0);
+        publish(&row, Some(&payload(n)), n + 2, CommitTime::ZERO);
     }
     finished.store(true, Ordering::Release);
     for reader in readers {
@@ -522,15 +525,15 @@ fn optimistic_copies_never_mix_versions_across_inline_and_heap_updates() {
 fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
     let (_, worker, rows) = setup();
     let (row, _) = rows.resolve(&worker, b"mixed-history").unwrap();
-    publish(&row, Some(b"local"), 2, 0);
+    publish(&row, Some(b"local"), 2, CommitTime::ZERO);
     let local = row.read(None, None, false).unwrap();
-    publish(&row, Some(b"remote-one"), 3, 100);
+    publish(&row, Some(b"remote-one"), 3, commit(10));
     let mut visibility = Visibility {
         term: 1,
-        stable: [u32::MAX; 10],
-        failed: u32::MAX,
+        stable: [MakoTimestamp::MAX; 10],
+        failed: MakoTimestamp::MAX,
     };
-    visibility.stable[0] = 0;
+    visibility.stable[0] = stamp(0);
     assert_eq!(
         row.read(None, Some(visibility), false)
             .unwrap()
@@ -538,23 +541,23 @@ fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
             .bytes(),
         Some(b"local".as_slice())
     );
-    rows.advance_floor(10);
-    publish(&row, Some(b"remote-two"), 4, 200);
-    visibility.stable[0] = 10;
+    rows.advance_floor(stamp(10));
+    publish(&row, Some(b"remote-two"), 4, commit(20));
+    visibility.stable[0] = stamp(10);
     let historical = row.read(None, Some(visibility), false).unwrap();
     assert_eq!(historical.value.bytes(), Some(b"remote-one".as_slice()));
 
     // Two consecutive local publications discard timestamped history. Retained
     // snapshots must survive, including the original embedded allocation.
-    publish(&row, Some(b"local-again"), 5, 0);
+    publish(&row, Some(b"local-again"), 5, CommitTime::ZERO);
     let large = vec![0x91; 4096];
-    publish(&row, Some(&large), 6, 0);
-    publish(&row, Some(b"remote-three"), 7, 300);
-    visibility.stable[0] = 20;
+    publish(&row, Some(&large), 6, CommitTime::ZERO);
+    publish(&row, Some(b"remote-three"), 7, commit(30));
+    visibility.stable[0] = stamp(20);
     // The earlier floor already excludes the timestamp-zero local version.
     assert!(row.read(None, Some(visibility), false).is_err());
-    publish(&row, Some(b"remote-four"), 8, 400);
-    visibility.stable[0] = 30;
+    publish(&row, Some(b"remote-four"), 8, commit(40));
+    visibility.stable[0] = stamp(30);
     assert_eq!(
         row.read(None, Some(visibility), false)
             .unwrap()
@@ -562,9 +565,9 @@ fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
             .bytes(),
         Some(b"remote-three".as_slice())
     );
-    rows.advance_floor(50);
-    publish(&row, Some(b"remote-five"), 9, 500);
-    visibility.stable[0] = 40;
+    rows.advance_floor(stamp(50));
+    publish(&row, Some(b"remote-five"), 9, commit(50));
+    visibility.stable[0] = stamp(40);
     assert!(row.read(None, Some(visibility), false).is_err());
     drop(row);
     drop(rows);
@@ -572,3 +575,7 @@ fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
     assert_eq!(local.value.bytes(), Some(b"local".as_slice()));
     assert_eq!(historical.value.bytes(), Some(b"remote-one".as_slice()));
 }
+
+
+fn stamp(physical: u64) -> MakoTimestamp { if physical == 0 { MakoTimestamp::ZERO } else { MakoTimestamp::new((1 << 48) + physical, 17, 3).unwrap() } }
+fn commit(physical: u64) -> CommitTime { CommitTime::new(stamp(physical), DistributedTerm::new(0).unwrap()) }

@@ -1,3 +1,6 @@
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
+use sto_core::clock::distributed::DistributedTerm;
 use sto_core::protocol::{
     commit::{self, Effects},
     journal::{self, Entry, Member, Outcome, Record, Transaction, TransactionId},
@@ -16,7 +19,7 @@ fn transaction() -> Transaction {
             incarnation: 10,
             attempt: 1,
         },
-        time_term: 500,
+        commit_time: CommitTime::new(MakoTimestamp::new(50, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
         durable: true,
         members: (0..3)
             .map(|owner| Member {
@@ -32,7 +35,7 @@ fn row(owner: usize) -> Row {
         table: 1,
         key: vec![owner as u8],
         value: Some(vec![42]),
-        time_term: 500,
+        commit_time: CommitTime::new(MakoTimestamp::new(50, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
     }
 }
 fn failed() -> Error {
@@ -478,7 +481,7 @@ fn volatile_aggregate_intents_do_not_expand_rpc_or_durable_frame_limits() {
             table: 1,
             key: key.to_be_bytes().to_vec(),
             value: Some(vec![7; 256 * 1024]),
-            time_term: transaction.time_term,
+            commit_time: transaction.commit_time,
         })
         .collect();
     let record = Record::Prepare {

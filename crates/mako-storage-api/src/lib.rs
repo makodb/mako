@@ -7,6 +7,8 @@
 //! participant stay on their creating thread.
 #![forbid(unsafe_code)]
 
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 #[cfg(any(test, feature = "test-support"))]
@@ -20,9 +22,9 @@ use std::{
     sync::Arc,
 };
 
-pub use sto_core::protocol::redo::Row as RedoRow;
 /// Shared migration exclusion above either physical transaction backend.
 pub use sto_core::protocol::range_lock;
+pub use sto_core::protocol::redo::Row as RedoRow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
@@ -70,18 +72,18 @@ pub enum Mutation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedValue {
     pub value: Option<Vec<u8>>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedRow {
     pub key: Vec<u8>,
     pub value: Vec<u8>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedScan {
     pub rows: Vec<VersionedRow>,
-    pub read_dependency: u32,
+    pub read_dependency: MakoTimestamp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -89,7 +91,7 @@ pub struct CheckpointRow {
     pub key: Vec<u8>,
     pub value: Option<Vec<u8>>,
     /// Zero is bootstrap data; nonzero values are distributed application time.
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointPage {
@@ -100,8 +102,8 @@ pub struct CheckpointPage {
 pub struct ParticipantReport {
     pub disposition: u32,
     pub phase: u32,
-    pub time_term: u32,
-    pub read_dependency: u32,
+    pub commit_time: CommitTime,
+    pub read_dependency: MakoTimestamp,
     pub empty: bool,
 }
 #[derive(Clone, Copy, Default)]
@@ -155,11 +157,34 @@ impl ApplicationBatch {
 }
 
 pub trait PersistentApplication: Send + Sync {
+    fn property_int_value(&self, _name: &str) -> Result<Option<u64>> {
+        Err(Error::invalid("storage properties unavailable"))
+    }
+    /// Relaxed historical reads. Versions are committed, but the HLC is not closed.
+    fn snapshot_get(&self, _table: u16, _key: &[u8], _at: MakoTimestamp) -> Result<VersionedValue> {
+        Err(Error::invalid("historical reads unavailable"))
+    }
+    fn snapshot_scan(
+        &self,
+        _table: u16,
+        _lower: Bound<&[u8]>,
+        _upper: Bound<&[u8]>,
+        _reverse: bool,
+        _limit: usize,
+        _at: MakoTimestamp,
+    ) -> Result<Vec<VersionedRow>> {
+        Err(Error::invalid("historical scans unavailable"))
+    }
+
     /// Stable identity of pre-log data. Replicas must agree before voting or
     /// exchanging log entries. New empty databases return zero.
-    fn initial_state_id(&self) -> Result<[u8; 32]> { Ok([0;32]) }
+    fn initial_state_id(&self) -> Result<[u8; 32]> {
+        Ok([0; 32])
+    }
     /// Called only after the runtime establishes durable log ownership.
-    fn complete_bootstrap(&self) -> Result<()> { Ok(()) }
+    fn complete_bootstrap(&self) -> Result<()> {
+        Ok(())
+    }
     fn durable(&self) -> bool;
     fn bind_identity(&self, identity: &[u8]) -> Result<()>;
     fn position(&self) -> Result<LogPosition>;
@@ -222,7 +247,7 @@ pub trait WorkerBackend {
         table: &Table,
         key: &[u8],
         value: Option<&[u8]>,
-        time_term: u32,
+        commit_time: CommitTime,
     ) -> Result<()>;
     fn abort(&mut self) -> Result<()>;
 }
@@ -269,10 +294,10 @@ pub trait ParticipantBackend {
         limit: usize,
     ) -> Result<VersionedScan>;
     fn lock(&mut self) -> Result<()>;
-    fn timestamp(&mut self) -> Result<u32>;
+    fn timestamp(&mut self) -> Result<MakoTimestamp>;
     fn validate(&mut self) -> Result<()>;
-    fn prepared_rows(&mut self, time_term: u32) -> Result<Vec<RedoRow>>;
-    fn install(&mut self, timestamp: u32) -> Result<()>;
+    fn prepared_rows(&mut self, commit_time: CommitTime) -> Result<Vec<RedoRow>>;
+    fn install(&mut self, timestamp: MakoTimestamp) -> Result<()>;
     fn finish(self: Box<Self>, committed: bool) -> Result<ParticipantReport>;
     fn retain(self: Box<Self>);
 }
@@ -364,12 +389,12 @@ impl Worker {
         table: &Table,
         key: &[u8],
         value: Option<&[u8]>,
-        time_term: u32,
+        commit_time: CommitTime,
     ) -> Result<()> {
         if !table.belongs_to(&self.database) {
             return Err(Error::invalid("table belongs to another engine"));
         }
-        self.inner.replay(table, key, value, time_term)
+        self.inner.replay(table, key, value, commit_time)
     }
     pub fn abort(&mut self) -> Result<()> {
         self.inner.abort()

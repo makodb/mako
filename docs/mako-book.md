@@ -247,27 +247,27 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,060 owned source files:
-**300,266 nonblank lines**
-and 321,576 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,063 owned source files:
+**302,528 nonblank lines**
+and 323,867 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-rocksdb` | 2,860 | 1,518 | 1,313 | 0 | 29 | 0 | 3 / 0 | 101 |
-| `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
-| `mako-runtime` | 24,862 | 15,044 | 9,377 | 0 | 441 | 0 | 9 / 2 | 297 |
+| `mako-rocksdb` | 3,905 | 1,978 | 1,898 | 0 | 29 | 0 | 3 / 0 | 143 |
+| `mako-rocksdb-store` | 1,174 | 612 | 562 | 0 | 0 | 0 | 0 / 1 | 28 |
+| `mako-runtime` | 25,500 | 15,407 | 9,652 | 0 | 441 | 0 | 9 / 2 | 300 |
 | `mako-sharding` | 32,330 | 17,149 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,085 |
-| `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
-| `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
+| `mako-storage-api` | 1,406 | 410 | 996 | 0 | 0 | 0 | 1 / 5 | 51 |
+| `mako-storage-masstree` | 253 | 253 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
+| `mako-storage-rocksdb` | 989 | 989 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
 | `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,935 | 24,931 | 7,983 | 0 | 1,021 | 0 | 0 / 0 | 0 |
-| `native-masstree-rows` | 772 | 772 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,907 | 0 | 0 | 18,242 | 665 | 0 | 0 / 0 | 0 |
 | `raft-core` | 14,372 | 9,112 | 1,061 | 4,199 | 0 | 0 | 0 / 2 | 441 |
@@ -281,13 +281,13 @@ and 321,576 physical lines including blanks. Excluded
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 35,088 | 22,063 | 11,919 | 201 | 905 | 0 | 0 / 8 | 712 |
-| `sto-masstree` | 5,786 | 2,526 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
-| `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 4,650 | 3,426 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
+| `sto-core` | 35,136 | 22,013 | 12,017 | 201 | 905 | 0 | 0 / 9 | 716 |
+| `sto-masstree` | 5,788 | 2,523 | 2,948 | 0 | 317 | 0 | 2 / 1 | 114 |
+| `sto-masstree-api` | 2,002 | 1,135 | 856 | 0 | 11 | 0 | 3 / 1 | 57 |
+| `sto-rocksdb` | 5,023 | 3,661 | 1,362 | 0 | 0 | 0 | 2 / 2 | 114 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **300,266** | **152,159** | **73,846** | **46,778** | **27,367** | **116** | | |
+| **Total** | **302,528** | **153,240** | **75,027** | **46,778** | **27,367** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -303,7 +303,7 @@ The JSON also lists external, build and development dependencies, with optional 
 | `mako-sharding` | None |
 | `mako-storage-api` | `sto-core` |
 | `mako-storage-masstree` | `mako-storage-api`, `sto-core`, `sto-masstree-api` |
-| `mako-storage-rocksdb` | `mako-storage-api`, `sto-rocksdb` |
+| `mako-storage-rocksdb` | `mako-storage-api`, `sto-core`, `sto-rocksdb` |
 | `mako-workloads` | `mako-runtime`, `mako-storage-api`, `srpc` |
 | `masstree` | `mtree-sys` |
 | `mtree-sys` | None |
@@ -333,16 +333,16 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 5 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 7 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 7 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 9 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 13 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 16 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 2 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 4 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 15 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 18 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
@@ -384,7 +384,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
 | [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,475 |
 | [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | 1,437 |
-| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,436 |
+| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,431 |
 
 <!-- component-inventory:end -->
 
@@ -397,19 +397,19 @@ The same protocol handles one participant and many participants.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,063 | 35,088 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,638 | 27,382 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,426 | 4,650 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,435 | 8,552 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,518 | 2,860 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,013 | 35,136 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,059 | 28,148 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,661 | 5,023 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,441 | 8,573 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, iterators and read-only HLC snapshots | 1,978 | 3,905 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,043 | 33,224 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
-| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
+| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 609 | 1,171 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,653 |
-| **Total** | | 152,159 | 300,266 |
+| **Total** | | 153,237 | 302,525 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -497,8 +497,9 @@ Small staged-value and publication-node allocations use bounded native scratch
 pools of 64 blocks per kind per thread. Pools contain only unreferenced raw
 allocations and drain at thread exit. Row lookup prefetches the native row,
 adapting original STO's value-prefetch pattern. Ordinary small-value updates
-modify one row cache line; history links and allocation ownership occupy the
-next line. The safe Rust handle supplies the checked table owner through the
+modify one row cache line; history links, HLC metadata and allocation ownership
+occupy the cold portion. The native row header is 136 bytes after widening
+commit metadata and the history floor, formerly 96 bytes. The safe Rust handle supplies the checked table owner through the
 private ABI, so each row needs no table backpointer. Generic integer
 index values keep their separate no-prefetch contract.
 
@@ -1186,7 +1187,7 @@ logical timestamps, deletion history, protocol records and applied-log position.
 One native `WriteBatch` atomically updates rows and metadata across families.
 Snapshots and checkpoints cover every family. Runtime features such as migration
 may also create internal table families; the public API exposes its configured
-application families. The row format is `STORDB02`, or `STORDBA2` for weak async
+application families. The row format is `STORDB03`, or `STORDBA3` for weak async
 component configurations. The distributed facade requires synchronous logging.
 
 First opening a plain database validates its family set and visible rows. A
@@ -1194,7 +1195,7 @@ second bounded scan initializes metadata and an initial-state digest. User
 records are not re-encoded. Startup takes time proportional to the data size;
 Masstree also loads the working image into memory. The previous writer must be
 stopped throughout adoption. An active native writer, incompatible comparator,
-reserved metadata family, malformed database, key above 1,024 bytes, or value
+reserved metadata family, malformed database, key above 1 MiB, or value
 above 16 MiB causes an explicit error. Custom merge operators,
 user-defined timestamp comparators and TTL semantics are unsupported.
 
@@ -1262,7 +1263,7 @@ conversion work.
 
 | API | Behavior |
 | --- | --- |
-| DB `get`, `put`, `delete`, and their `_cf` / `_opt` variants | Each call is one certified distributed transaction. Deleting an absent key succeeds. |
+| DB `get`, `put`, `delete`, and their `_cf` / `_opt` variants | Ordinary calls are certified distributed transactions. Snapshot read options select read-only historical access. Deleting an absent key succeeds. |
 | `transaction`, `transaction_opt` | Shared-reference transaction methods with consuming `commit`. A transaction starts on its first operation. |
 | Transaction `get`, `get_cf`, read-option variants, `get_for_update`, `get_for_update_cf` | Reads include staged writes. Both exclusive settings record OCC dependencies; write locks are acquired at prepare. |
 | Transaction `put`, `put_cf`, `delete`, `delete_cf` | Stage work until commit. An operation error poisons the attempt even if the application ignores it. |
@@ -1270,31 +1271,115 @@ conversion work.
 | `multi_get` on DB or transaction | Preserve key order, duplicates and missing values. DB multi-get returns errors for all keys if final certification fails. |
 | `WriteBatch`, `write`, `write_opt` | Ordered puts and deletes commit atomically across families and shards. A foreign handle or invalid batch rejects the batch. |
 | `iterator`, `iterator_opt`, `iterator_cf`, `iterator_cf_opt` | Bytewise Start, End and From seek modes, forward or reverse. ReadOptions provide inclusive lower and exclusive upper bounds. |
+| `snapshot`, `SnapshotWithThreadMode`, `Snapshot` | Read-only HLC snapshots with gets, CF reads, multi-gets and iterators. The boundary is relaxed, not globally closed. |
+| `ReadOptions::set_snapshot` | Applies a DB-bound snapshot to DB gets and iterators. Using it inside a transaction returns NotSupported. |
+| `raw_iterator`, `_opt`, `_cf`, `_cf_opt` on DB or snapshot | Paged traversal with seek, seek-for-prev, next/prev, valid, item/key/value and status. Each page is bounded; a range can exceed the collected iterator limits. |
 | `WriteOptions::set_sync` | Both values use synchronous durability. The facade does not weaken the configured durable log. |
 | `WriteOptions::disable_wal` | `false` is accepted; `true` returns NotSupported before work starts. |
 | `OptimisticTransactionOptions::set_snapshot` | `false` is accepted; `true` returns NotSupported. |
 | `Options::set_max_transactions` | Mako extension for the single-node coordinator stream limit. Distributed configuration uses `workers`. |
 
 Only listed methods and options are supported. There is no pessimistic
-`TransactionDB` alias, MVCC snapshot, savepoint, merge operator, raw/pinned
-iterator, dynamic column-family creation/deletion, SST import/export, custom
+`TransactionDB` alias, strongly consistent snapshot, savepoint, merge operator,
+zero-copy pinned reads, dynamic column-family creation/deletion, SST import/export, custom
 comparator or RocksDB tuning facade. Unsupported methods are absent, and
 unsupported values of implemented options return an error. For `transaction_opt`,
 that error is reported by the first operation or commit. No C/C++ public
 compatibility layer is included.
 
-Iterators eagerly collect at most 4,096 rows and 32 MiB. Exceeding either limit
+Collected `iterator*` methods eagerly collect at most 4,096 rows and 32 MiB. Exceeding either limit
 returns an Incomplete item, never a successful truncated range. Use narrower
-bounds for larger scans. A DB iterator certifies its read transaction before
+bounds for larger scans. An ordinary DB iterator certifies its read transaction before
 returning rows. A transaction iterator leaves final certification to commit;
 its buffered rows do not change after later writes in that transaction. Iterators
 can themselves yield errors, so collect or handle their `Result` items.
-Keys are limited to 1,024 bytes and values to 16 MiB. Batches are limited
-to 4,096 operations and 32 MiB of key/value bytes. A durable participant's
+Direct RocksDB keys are limited to 1 MiB and values to 16 MiB. The optional
+Masstree engine retains its native 1 KiB key limit and cannot open images with
+larger keys. Cloud uses the direct RocksDB engine. Batches are limited
+to 10,000 operations and 32 MiB of key/value bytes. A durable participant's
 encoded prepare record must fit in 32 MiB, including metadata, so a batch can
 fail below the logical byte limit. An explicit transaction also limits cumulative
 staged key/value bytes per participant to 32 MiB; rewriting a key consumes that
 budget again. Over-budget work fails without committing a partial transaction.
+
+### Mako Cloud integration
+
+Cloud uses this Rust facade for its RocksDB-owned services and keeps SQLite for control state. Conditional writes use ordinary OCC+2PC without `set_snapshot(true)`. Cloud retries definite aborts and resolves unknown commits by saved identity; an unresolved result prevents further writes. Its read views advertise retained HLC versions without a globally closed or atomic cross-key snapshot.
+
+`DB::property_int_value` forwards native RocksDB health properties through the storage contract. Unknown names return `None`; unsupported backends return an error. Native opening enables fsync, paranoid checks and WAL tracking. Cloud owns both the native image and adjacent Mako recovery directory on one persistent volume.
+
+Physical database backup/restore is retired in Cloud for both RocksDB and SQLite. The facade intentionally has no public RocksDB `Checkpoint` API. Internal Raft snapshots, Masstree materialization checkpoints and SQLite WAL checkpointing remain recovery mechanisms. Development qualification exercises Cloud storage and domain behavior; performance and soak campaigns are separate.
+
+The [compatibility qualification](testing/mako-cloud-compatibility/README.md)
+records the paired Cloud/engine tests and proof results. This development gate
+runs separately from production performance and soak qualification.
+
+### Read-only snapshots
+
+`db.snapshot()` returns `SnapshotWithThreadMode<'_, OptimisticTransactionDB>`.
+Its `get`, `get_cf`, `multi_get`, `multi_get_cf`, iterator and raw-iterator
+methods have the corresponding `_opt` variants. `Snapshot` is an alias.
+The Mako extension `snapshot.timestamp()` returns the full HLC boundary.
+Snapshot construction has the upstream infallible shape; an admission or clock
+error is retained and returned by reads and `timestamp()`.
+
+```rust
+let snapshot = db.snapshot();
+db.put(b"account:alice", b"150")?;
+let before = snapshot.get(b"account:alice")?;
+
+let mut read = mako_rocksdb::ReadOptions::default();
+read.set_snapshot(&snapshot);
+let through_options = db.get_opt(b"account:alice", &read)?;
+
+let mut rows = snapshot.raw_iterator_opt(read);
+rows.seek(b"account:");
+while let Some((key, value)) = rows.item() {
+    println!("{key:?}: {value:?}");
+    rows.next();
+}
+rows.status()?;
+```
+
+Each read selects the newest available committed version whose HLC is at or
+below the captured boundary. Updates add versions and deletes add tombstones.
+Uncommitted private writes are invisible. An HLC is not a globally closed
+commit boundary: a delayed commit with an earlier HLC may become visible on a
+later read. Multi-gets and scans can therefore reflect publication at different
+moments, and no atomic cross-shard view or repeatable read is promised. Iterator
+rows are buffered once and remain unchanged while that iterator is traversed.
+
+Both engine modes persist full historical values in RocksDB's internal metadata
+family, atomically with current rows, tombstones and the applied log prefix.
+Raw user keys and values keep their native layout. Masstree snapshot reads flush
+pending committed materialization, then read this same RocksDB history. Durable
+history survives local/Raft recovery, checkpoints and engine switches. Adopted
+native rows become the initial version; adoption cannot reconstruct older
+RocksDB values that were already discarded.
+
+Snapshot handles do not reserve transaction lanes or migration pins between
+reads. Each read obtains normal authority/range protection and releases its
+read-only attempt with rollback. Historical requests cannot acquire a 2PC vote
+or join writes. `OptimisticTransactionOptions::set_snapshot(true)` remains
+unsupported. `ReadOptions` owns its snapshot boundary, so it remains usable
+after the snapshot object is dropped, but a different or reopened DB handle
+rejects it. Migration currently transfers latest rows only. A routing generation
+change invalidates existing handles with TryAgain; create a new snapshot.
+
+This first version retains history indefinitely. Every committed value consumes
+additional metadata space; there is no history garbage collection or retention
+setting. Raw iterators retain one checked protocol page at a time, using the same HLC and routing generation throughout. Short pages are not EOF; forward and reverse continuation exclude the last binary key. They start invalid
+until a seek, and `status()` retains errors instead of reporting success at EOF.
+This is Rust API compatibility for the listed methods, with the relaxed semantics
+above. It is not RocksDB's strongly consistent local snapshot guarantee.
+
+The [snapshot plan](plans/rocksdb-snapshots.md) and
+[qualification record](testing/rocksdb-snapshots/README.md) describe the checks.
+The facade has engine-free contract tests. Historical selection and persistence
+have isolated RocksDB tests, with native runtime tests for routing, recovery,
+engine switching and refusal to mix snapshots with writes. These historical
+read implementations are ordinary Rust; the existing Verus proofs still cover
+OCC+2PC and migration decisions under their contracts.
 
 ### Larger native values
 
@@ -1305,11 +1390,11 @@ Opening an existing native RocksDB database applies the same value limit.
 
 | Boundary | Limit |
 | --- | ---: |
-| User key / value | 1,024 bytes / 16 MiB |
+| User key / value | 1 MiB direct RocksDB, 1 KiB Masstree / 16 MiB |
 | Encoded durable prepare, per participant | 32 MiB including metadata |
 | Application RPC / local or replicated log payload | 32 MiB + 64 KiB |
 | Raft transport frame | 64 MiB - 64 KiB, below SRPC's frame ceiling |
-| Routed scan page | 64 rows, at most 16 MiB + 2 KiB |
+| Routed scan page | 64 rows, at most 17 MiB + 2 KiB |
 | Collected Rust API iterator | 4,096 rows / 32 MiB of keys and values |
 | Migration copy page | 1 MiB target, at most 17 MiB + 64 KiB |
 
@@ -1901,11 +1986,44 @@ Keep these domains separate:
 | Raft term and index | Identify consensus authority and committed log position |
 | Routing version and admission epoch | Fence ownership and determine migration drain |
 
-The distributed runtime uses bounded typed timestamps from `sto_core::clock`. It
-selects the maximum proposal after the lock barrier; each proposal exceeds that
-participant's read dependency. Exhaustion is an error, never wraparound. The
-existing row/redo encoding is `timestamp * 10 + application_term`. It is not a
-Raft term or physical wall-clock timestamp.
+Every transaction timestamp uses `sto_core::clock::MakoTimestamp`, the existing
+16-byte HLC format. Its canonical bytes are big-endian `physical_us: u64`,
+`logical: u32`, `origin: u32`; ordering compares those fields in that order.
+`CommitTime` pairs that HLC with a separate `u32` application epoch. Its row and
+scan encoding is 20 bytes, without native struct padding. Epochs do not change
+replay order. The former four-byte timestamp and decimal epoch packing are gone
+from the production path.
+
+After the write-lock barrier, the coordinator selects the maximum participant
+proposal and binds its origin to the permanent coordinator shard ID plus one.
+The process-wide HLC allocator uses Unix microseconds and advances beyond every
+observed read dependency. Clock rollback increments the logical counter; logical
+overflow carries into physical time. Exhaustion fails without wrapping. Recovery
+observes persisted row timestamps and journal descriptors, including prepares
+and transactions with no user rows, before admitting new transactions. A shard
+ID of `u32::MAX` cannot mint an origin and fails explicitly.
+
+The all-zero HLC is reserved for adopted/bootstrap rows and absent dependencies.
+Live transactions require a nonzero origin. RPC envelope version 3, journal
+version 2, native row ABI 6 and RocksDB format `STORDB03` use the HLC metadata.
+Old Mako timestamp formats are rejected; no conversion reader is retained.
+Ordinary RocksDB user keys, values and column families remain unchanged and can
+still be adopted.
+
+An HLC is an ordering boundary, not a closed timestamp. It does not prove that
+all earlier transactions have committed or become visible. The implemented
+[read-only snapshot API](#read-only-snapshots) selects available committed
+versions at or below its HLC; late publication may change a repeated read.
+Historical versions are retained indefinitely in this first version.
+
+Clock tests cover physical rollback, logical carry, concurrent allocation,
+recovery floors and exhaustion. Wire and storage-contract tests exercise all
+HLC fields, epochs above nine, tombstones and replay with decreasing epochs.
+Native adapter tests cover history retention and checkpoint metadata; a fresh
+process recovery test checks the journal-only timestamp floor. OCC+2PC Verus
+proofs check protocol decisions under their storage/clock contracts; they do not
+prove the wall-clock source or the native timestamp codecs. See the
+[HLC qualification](testing/unified-hlc/README.md) for runs and source hashes.
 
 Historical cache timestamp and ABI formats are documented in
 [cache timestamp design](reference/cache-timestamp-design.md) and the

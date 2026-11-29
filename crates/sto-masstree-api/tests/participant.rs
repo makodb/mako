@@ -1,4 +1,7 @@
 #![cfg(mtree_native_integration)]
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
+use sto_core::clock::distributed::DistributedTerm;
 use sto_masstree_api::native::*;
 fn finish(mut participant: Participant<'_>) -> ParticipantReport {
     participant.lock().unwrap();
@@ -35,17 +38,17 @@ fn retained_participant_repeated_locking_installs_copied_final_payload_and_metad
     assert_eq!(redo.len(), 1);
     assert_eq!(redo[0].value, Some(b"final".to_vec()));
     assert_eq!(redo, p.prepared_rows(base).unwrap());
-    assert!(p.prepared_rows(base + 1).is_err());
+    assert!(p.prepared_rows(base.checked_successor(base.origin()).unwrap()).is_err());
     p.install(base).unwrap();
     let report = p.finish(false).unwrap();
     assert_eq!(report.disposition, 2);
-    assert_eq!(report.time_term, base * 10 + 3);
+    assert_eq!(report.commit_time, CommitTime::new(base, DistributedTerm::new(3).unwrap()));
     let mut p = worker.begin_participant(3).unwrap();
     assert_eq!(
         p.get(&table, b"row").unwrap(),
         VersionedValue {
             value: Some(b"final".to_vec()),
-            time_term: base * 10 + 3
+            commit_time: CommitTime::new(base, DistributedTerm::new(3).unwrap())
         }
     );
     p.finish(false).unwrap();
@@ -55,11 +58,11 @@ fn historical_mutations_publish_tombstones_without_corrupting_physical_cardinali
     let db = Database::new(DatabaseConfig::default()).unwrap();
     let mut worker = db.worker().unwrap();
     let table = worker.create_table(TableConfig::default()).unwrap();
-    worker.replay(&table, b"row", Some(b"stable"), 100).unwrap();
-    worker.replay(&table, b"row", None, 200).unwrap();
+    worker.replay(&table, b"row", Some(b"stable"), commit(10)).unwrap();
+    worker.replay(&table, b"row", None, commit(20)).unwrap();
     let mut p = worker.begin_participant(1).unwrap();
     let mut stable = [None; 10];
-    stable[0] = Some(10);
+    stable[0] = Some(stamp(10));
     p.visibility(stable, None).unwrap();
     assert_eq!(
         p.get(&table, b"row").unwrap().value,
@@ -72,12 +75,12 @@ fn historical_mutations_publish_tombstones_without_corrupting_physical_cardinali
     finish(p);
     assert_eq!(table.len(), 0);
     let other = worker.create_table(TableConfig::default()).unwrap();
-    worker.replay(&other, b"row", None, 110).unwrap();
+    worker.replay(&other, b"row", None, commit(11)).unwrap();
     worker
-        .replay(&other, b"row", Some(b"speculative"), 210)
+        .replay(&other, b"row", Some(b"speculative"), commit(21))
         .unwrap();
     let mut p = worker.begin_participant(1).unwrap();
-    stable[0] = Some(11);
+    stable[0] = Some(stamp(11));
     p.visibility(stable, None).unwrap();
     assert!(p
         .mutate(&other, 202, Mutation::Insert, b"row", b"replacement", false)
@@ -90,8 +93,8 @@ fn checkpoint_exports_committed_tombstones_behind_retained_prepare_locks() {
     let db = Database::new(DatabaseConfig::default()).unwrap();
     let mut worker = db.worker().unwrap();
     let table = worker.create_table(TableConfig::default()).unwrap();
-    worker.replay(&table, b"gone", None, 100).unwrap();
-    worker.replay(&table, b"live", Some(b"old"), 110).unwrap();
+    worker.replay(&table, b"gone", None, commit(10)).unwrap();
+    worker.replay(&table, b"live", Some(b"old"), commit(11)).unwrap();
     let mut p = worker.begin_participant(0).unwrap();
     p.mutate(&table, 1, Mutation::Put, b"live", b"prepared", true)
         .unwrap();
@@ -109,12 +112,12 @@ fn checkpoint_exports_committed_tombstones_behind_retained_prepare_locks() {
                 CheckpointRow {
                     key: b"gone".to_vec(),
                     value: None,
-                    time_term: 100
+                    commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap())
                 },
                 CheckpointRow {
                     key: b"live".to_vec(),
                     value: Some(b"old".to_vec()),
-                    time_term: 110
+                    commit_time: CommitTime::new(MakoTimestamp::new(11, 0, 1).unwrap(), DistributedTerm::new(0).unwrap())
                 }
             ]
         );
@@ -152,3 +155,11 @@ fn abandoned_installed_participant_fences_worker_and_preserves_publication() {
     .join()
     .unwrap();
 }
+
+
+
+
+
+
+fn stamp(physical: u64) -> MakoTimestamp { MakoTimestamp::new(physical, 0, 1).unwrap() }
+fn commit(physical: u64) -> CommitTime { CommitTime::new(stamp(physical), DistributedTerm::new(0).unwrap()) }

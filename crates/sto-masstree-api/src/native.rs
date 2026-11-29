@@ -1,9 +1,7 @@
 //! Owned Rust API. Storage callbacks and bytes cross only the native row ABI.
 use crate::owner::StoWorkerOwner;
 use std::{fmt, marker::PhantomData, ops::Bound, rc::Rc, sync::Arc};
-use sto_core::clock::distributed::{
-    global_distributed, DistributedTerm, DistributedTimeTerm, DistributedTimestamp,
-};
+use sto_core::clock::distributed::{global_distributed, DistributedTerm, CommitTime, MakoTimestamp};
 use sto_core::{
     AccessError, Active, CommitFailure, CommitOutcome, DefiniteOutcome, ParticipantError,
     ParticipantPhase,
@@ -176,9 +174,9 @@ impl Table {
     pub fn seal_directory_structure(&self) -> Result<()> {
         self.inner.seal_directory_structure().map_err(access)
     }
-    pub fn advance_history_retention_floor(&self, base: u32) -> Result<()> {
+    pub fn advance_history_retention_floor(&self, base: MakoTimestamp) -> Result<()> {
         self.inner
-            .advance_history_retention_floor(DistributedTimestamp::new(base).map_err(invalid)?);
+            .advance_history_retention_floor(base);
         Ok(())
     }
 }
@@ -201,7 +199,7 @@ pub struct Worker {
 pub struct CheckpointRow {
     pub key: Vec<u8>,
     pub value: Option<Vec<u8>>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointPage {
@@ -331,11 +329,12 @@ impl Worker {
         t: &Table,
         key: &[u8],
         value: Option<&[u8]>,
-        time_term: u32,
+        commit_time: CommitTime,
     ) -> Result<()> {
         self.idle()?;
         self.table(t)?;
-        let time = DistributedTimeTerm::decode_legacy(time_term).map_err(invalid)?;
+        let time = commit_time;
+        if !time.is_valid() { return Err(invalid("invalid replay HLC")); }
         global_distributed().observe(time.timestamp());
         let value = value
             .map(Value::try_from_slice)
@@ -377,7 +376,7 @@ impl Worker {
                 .map(|r| CheckpointRow {
                     key: r.key,
                     value: r.value.map(|v| v.as_ref().to_vec()),
-                    time_term: r.metadata.map_or(0, DistributedTimeTerm::encode_legacy),
+                    commit_time: r.metadata.unwrap_or_default(),
                 })
                 .collect(),
             end: page.end,
@@ -424,9 +423,9 @@ impl Worker {
             Err(invalid("invalid participant phase"))
         }
     }
-    fn choose(&mut self, base: u32) -> Result<DistributedTimeTerm> {
-        let time = DistributedTimeTerm::new(
-            DistributedTimestamp::new(base).map_err(invalid)?,
+    fn choose(&mut self, base: MakoTimestamp) -> Result<CommitTime> {
+        let time = CommitTime::new(
+            base,
             self.protocol.term,
         );
         if base <= self.protocol.dependency {
@@ -467,10 +466,10 @@ impl Worker {
                 disposition
             },
             phase: 0,
-            time_term: self
+            commit_time: self
                 .protocol
                 .decision
-                .map_or(0, DistributedTimeTerm::encode_legacy),
+                .unwrap_or_default(),
             read_dependency: self.protocol.dependency,
             empty: true,
         };
@@ -642,32 +641,32 @@ pub enum Mutation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedValue {
     pub value: Option<Vec<u8>>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedRow {
     pub key: Vec<u8>,
     pub value: Vec<u8>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedScan {
     pub rows: Vec<VersionedRow>,
-    pub read_dependency: u32,
+    pub read_dependency: MakoTimestamp,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreparedRow {
     pub table: u16,
     pub key: Vec<u8>,
     pub value: Option<Vec<u8>>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ParticipantReport {
     pub disposition: u32,
     pub phase: u32,
-    pub time_term: u32,
-    pub read_dependency: u32,
+    pub commit_time: CommitTime,
+    pub read_dependency: MakoTimestamp,
     pub empty: bool,
 }
 struct FrozenRow {
@@ -678,8 +677,8 @@ struct FrozenRow {
 struct Protocol {
     term: DistributedTerm,
     visibility: ReadVisibility,
-    dependency: u32,
-    decision: Option<DistributedTimeTerm>,
+    dependency: MakoTimestamp,
+    decision: Option<CommitTime>,
     uncertain: bool,
     tables: Vec<(u16, Table)>,
     prepared: Vec<FrozenRow>,
@@ -689,16 +688,16 @@ impl Protocol {
         Self {
             term,
             visibility: ReadVisibility::latest(term),
-            dependency: 0,
+            dependency: MakoTimestamp::ZERO,
             decision: None,
             uncertain: false,
             tables: Vec::new(),
             prepared: Vec::new(),
         }
     }
-    fn observe(&mut self, time: Option<DistributedTimeTerm>) {
+    fn observe(&mut self, time: Option<CommitTime>) {
         if let Some(time) = time {
-            self.dependency = self.dependency.max(time.timestamp().get());
+            self.dependency = self.dependency.max(time.timestamp());
         }
     }
 }
@@ -730,16 +729,16 @@ impl Participant<'_> {
                 ParticipantPhase::Installed => 3,
                 ParticipantPhase::Finished => 0,
             },
-            time_term: self
+            commit_time: self
                 .worker
                 .protocol
                 .decision
-                .map_or(0, DistributedTimeTerm::encode_legacy),
+                .unwrap_or_default(),
             read_dependency: self.worker.protocol.dependency,
             empty,
         })
     }
-    pub fn visibility(&mut self, stable: [Option<u32>; 10], failed: Option<u32>) -> Result<()> {
+    pub fn visibility(&mut self, stable: [Option<MakoTimestamp>; 10], failed: Option<MakoTimestamp>) -> Result<()> {
         self.worker.phase(ParticipantPhase::Collecting)?;
         self.worker.protocol.visibility = ReadVisibility {
             current_term: self.worker.protocol.term,
@@ -757,7 +756,7 @@ impl Participant<'_> {
         self.worker.protocol.observe(r.metadata);
         Ok(VersionedValue {
             value: r.value.map(|v| v.as_ref().to_vec()),
-            time_term: r.metadata.map_or(0, DistributedTimeTerm::encode_legacy),
+            commit_time: r.metadata.unwrap_or_default(),
         })
     }
     pub fn mutate(
@@ -834,7 +833,7 @@ impl Participant<'_> {
                 .scan_versioned(txn, w, request(lo, hi, reverse, limit), visibility)
         })?;
         if let Some(dependency) = scan.dependency {
-            self.worker.protocol.dependency = self.worker.protocol.dependency.max(dependency.get());
+            self.worker.protocol.dependency = self.worker.protocol.dependency.max(dependency);
         }
         Ok(VersionedScan {
             read_dependency: self.worker.protocol.dependency,
@@ -844,7 +843,7 @@ impl Participant<'_> {
                 .map(|r| VersionedRow {
                     key: r.key,
                     value: r.value.as_ref().to_vec(),
-                    time_term: r.metadata.map_or(0, DistributedTimeTerm::encode_legacy),
+                    commit_time: r.metadata.unwrap_or_default(),
                 })
                 .collect(),
         })
@@ -856,15 +855,14 @@ impl Participant<'_> {
             .ok_or_else(|| invalid("no participant"))?
             .map_err(phase_error)
     }
-    pub fn timestamp(&mut self) -> Result<u32> {
-        if self.worker.protocol.dependency != 0 {
+    pub fn timestamp(&mut self) -> Result<MakoTimestamp> {
+        if !self.worker.protocol.dependency.is_zero() {
             global_distributed().observe(
-                DistributedTimestamp::new(self.worker.protocol.dependency).map_err(invalid)?,
+                self.worker.protocol.dependency,
             );
         }
         global_distributed()
             .reserve()
-            .map(|t| t.get())
             .map_err(invalid)
     }
     pub fn validate(&mut self) -> Result<()> {
@@ -891,7 +889,7 @@ impl Participant<'_> {
         self.worker.protocol.prepared = frozen;
         Ok(())
     }
-    pub fn prepared_rows(&mut self, base: u32) -> Result<Vec<PreparedRow>> {
+    pub fn prepared_rows(&mut self, base: MakoTimestamp) -> Result<Vec<PreparedRow>> {
         self.worker.phase(ParticipantPhase::Validated)?;
         let time = self.worker.choose(base)?;
         Ok(self
@@ -903,11 +901,11 @@ impl Participant<'_> {
                 table: r.table,
                 key: r.key.clone(),
                 value: r.value.as_ref().map(|v| v.as_ref().to_vec()),
-                time_term: time.encode_legacy(),
+                commit_time: time,
             })
             .collect())
     }
-    pub fn install(&mut self, base: u32) -> Result<()> {
+    pub fn install(&mut self, base: MakoTimestamp) -> Result<()> {
         self.worker.phase(ParticipantPhase::Validated)?;
         let time = self.worker.choose(base)?;
         self.worker.protocol.uncertain = true;

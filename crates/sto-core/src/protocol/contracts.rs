@@ -57,6 +57,37 @@ pub trait ParticipantEngine {
 /// Shared transaction-log contract for MemoryLog, LocalLog and ReplicatedLog.
 /// Every backend owns its journal; callers never synthesize a memory fallback.
 pub trait CommitLog: crate::protocol::journal::Journal {
+    fn storage_property(&self, _name: &str) -> Result<Option<u64>> {
+        Err(Error::new(ErrorCode::Invalid, "storage properties unavailable"))
+    }
+    /// Read-only HLC access to committed application history. No global closed
+    /// timestamp is implied. Callers retain authority and routing protection.
+    fn snapshot_get(
+        &self,
+        _table: u16,
+        _key: &[u8],
+        _at: crate::clock::MakoTimestamp,
+    ) -> Result<Option<Vec<u8>>> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "historical reads unavailable",
+        ))
+    }
+    fn snapshot_scan(
+        &self,
+        _table: u16,
+        _lower: Bound,
+        _upper: Bound,
+        _reverse: bool,
+        _limit: usize,
+        _at: crate::clock::MakoTimestamp,
+    ) -> Result<Vec<Row>> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "historical scans unavailable",
+        ))
+    }
+
     /// Has restart recovery, independently of whether acknowledgements are
     /// synchronously durable. MemoryLog must never advertise this capability.
     fn persistent(&self) -> bool {
@@ -65,7 +96,11 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     /// Submit only under the authority that admitted an internal operation.
     /// The implementation must bind the proposal itself to this term, not just
     /// inspect leadership before calling an unqualified append.
-    fn apply_at(&self, _: &crate::protocol::journal::Record, _: u64) -> Result<crate::protocol::journal::Entry> {
+    fn apply_at(
+        &self,
+        _: &crate::protocol::journal::Record,
+        _: u64,
+    ) -> Result<crate::protocol::journal::Entry> {
         Err(crate::protocol::wire::Error::new(
             crate::protocol::wire::ErrorCode::Invalid,
             "log cannot bind proposal authority",
@@ -111,15 +146,20 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn gateway_receipt(&self, _: &GatewayRequest) -> Result<Option<GatewayResponse>> {
         Ok(None)
     }
-    fn append_gateway(&self, bytes: &[u8], time_term: u32, _: &GatewayReceipt) -> Result<()> {
-        self.append(bytes, time_term)
+    fn append_gateway(
+        &self,
+        bytes: &[u8],
+        commit_time: CommitTime,
+        _: &GatewayReceipt,
+    ) -> Result<()> {
+        self.append(bytes, commit_time)
     }
     fn admit(&self) -> Result<Box<dyn CommitPermit>> {
         Ok(Box::new(()))
     }
     /// Return success only after the configured durability contract is met.
     /// A failure occurs after local installation and therefore fences the lane.
-    fn append(&self, bytes: &[u8], time_term: u32) -> Result<()>;
+    fn append(&self, bytes: &[u8], commit_time: CommitTime) -> Result<()>;
 }
 pub trait CommitPermit: Send + Sync {
     fn authority(&self) -> Option<u64> {
@@ -132,3 +172,5 @@ impl CommitPermit for () {
         Ok(())
     }
 }
+
+use crate::clock::distributed::CommitTime;

@@ -1,4 +1,5 @@
 #![cfg(feature = "native-storage")]
+use sto_core::clock::distributed::CommitTime;
 use mako_runtime::gateway_client::GatewayClient;
 use mako_runtime::{
     gateway,
@@ -27,7 +28,7 @@ struct Log {
     fail: bool,
 }
 impl CommitLog for Log {
-    fn append(&self, _: &[u8], _: u32) -> Result<()> {
+    fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         panic!("obsolete post-install logging")
     }
 }

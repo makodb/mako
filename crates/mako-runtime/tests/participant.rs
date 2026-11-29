@@ -1,7 +1,4 @@
 #![cfg(feature = "native-storage")]
-use sto_core::protocol::journal::{
-    self, Entry, Journal, Member, MemoryLog, Outcome, Record, Transaction, TransactionId,
-};
 use mako_runtime::{
     receiver::RunningShard,
     rpc::Network,
@@ -14,6 +11,11 @@ use std::{
         Arc,
     },
     time::Duration,
+};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::protocol::journal::{
+    self, Entry, Journal, Member, MemoryLog, Outcome, Record, Transaction, TransactionId,
 };
 
 fn access() -> Access {
@@ -117,7 +119,7 @@ impl Peer {
                 incarnation: 42,
                 attempt,
             },
-            time_term: timestamp * 10,
+            commit_time: CommitTime::new(timestamp, DistributedTerm::new(0).unwrap()),
             durable,
             members: vec![Member {
                 owner: 0,
@@ -232,7 +234,15 @@ struct FaultJournal {
     completions: AtomicUsize,
 }
 impl CommitLog for FaultJournal {
-    fn append(&self, _: &[u8], _: u32) -> Result<()> {
+    fn snapshot_get(
+        &self,
+        _: u16,
+        _: &[u8],
+        _: sto_core::clock::MakoTimestamp,
+    ) -> Result<Option<Vec<u8>>> {
+        Ok(Some(b"historical".to_vec()))
+    }
+    fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         panic!("old row log path");
     }
 }
@@ -336,7 +346,14 @@ fn frozen_prepare_rejects_new_writes_terms_and_changed_intent_and_retains_migrat
         })
         .is_err());
     let mut changed = transaction.clone();
-    changed.time_term += 10;
+    changed.commit_time = CommitTime::new(
+        changed
+            .commit_time
+            .timestamp()
+            .checked_successor(1)
+            .unwrap(),
+        changed.commit_time.term(),
+    );
     assert!(peer
         .control(1, TransactionAction::Prepare(changed))
         .is_err());
@@ -600,61 +617,218 @@ fn prepared_worker_panic_fences_admission_and_preserves_decision_and_migration_p
     store.shutdown();
 }
 
-#[cfg(feature="logging")]
-#[path="support/manager_process.rs"]
+#[cfg(feature = "logging")]
+#[path = "support/manager_process.rs"]
 mod manager_process;
 
-#[cfg(feature="logging")]
+#[cfg(feature = "logging")]
 #[test]
 fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
-    use mako_runtime::{manager::{Manifest,registry::{Action as RegistryAction,Change,core}},migration::{Kind,Schema,TableSpec,RunningMigration}};
+    use mako_runtime::{
+        manager::{
+            registry::{core, Action as RegistryAction, Change},
+            Manifest,
+        },
+        migration::{Kind, RunningMigration, Schema, TableSpec},
+    };
     use std::collections::BTreeMap;
-    let schema=Schema::new(vec![TableSpec {id:1,name:"reference".into(),kind:Kind::Replicated,warehouse:false,initial_owner:0}],2,0).unwrap();
+    let schema = Schema::new(
+        vec![TableSpec {
+            id: 1,
+            name: "reference".into(),
+            kind: Kind::Replicated,
+            warehouse: false,
+            initial_owner: 0,
+        }],
+        2,
+        0,
+    )
+    .unwrap();
     schema.install().unwrap();
-    let store=Store::new(0,true,Arc::new(MemoryLog::new(0))).unwrap();
+    let store = Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap();
     provision(&store);
-    let network=Arc::new(Network::default());
-    let server=RunningShard::start(store.clone(),network.clone(),"127.0.0.1:0",2,1,8).unwrap();
-    let other=Store::new(1,true,Arc::new(MemoryLog::new(1))).unwrap();provision(&other);
-    let other_server=RunningShard::start(other.clone(),network.clone(),"127.0.0.1:0",2,1,8).unwrap();
-    let endpoints=BTreeMap::from([(0,server.address().to_owned()),(1,other_server.address().to_owned())]);
-    let manager=manager_process::Manager::start(Manifest {workers:1,nodes:2,tables:schema.table_specs(),warehouses_per_shard:0,peers:endpoints.clone(),replica_groups:BTreeMap::new(),durable_shards:false});
-    let host=RunningMigration::start(store.clone(),schema.clone(),network.clone(),endpoints.clone(),manager.connection.clone()).unwrap();
-    let other_host=RunningMigration::start(other,schema,network.clone(),endpoints,manager.connection.clone()).unwrap();
-    let deadline=std::time::Instant::now()+Duration::from_secs(20);
-    while !host.ready() || !other_host.ready() {assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
-    let peer=Peer::new(network,server.address());
-    peer.ordinary(1,1,write(b"prepared before drain")).unwrap();
-    let transaction=peer.prepare(&store,1);
-    manager.connection.change(&Change {client:99,sequence:1,expected_version:0,action:RegistryAction::Drain(0)}).unwrap();
-    let remove=Change {client:99,sequence:2,expected_version:1,action:RegistryAction::Remove(0)};
+    let network = Arc::new(Network::default());
+    let server =
+        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 2, 1, 8).unwrap();
+    let other = Store::new(1, true, Arc::new(MemoryLog::new(1))).unwrap();
+    provision(&other);
+    let other_server =
+        RunningShard::start(other.clone(), network.clone(), "127.0.0.1:0", 2, 1, 8).unwrap();
+    let endpoints = BTreeMap::from([
+        (0, server.address().to_owned()),
+        (1, other_server.address().to_owned()),
+    ]);
+    let manager = manager_process::Manager::start(Manifest {
+        workers: 1,
+        nodes: 2,
+        tables: schema.table_specs(),
+        warehouses_per_shard: 0,
+        peers: endpoints.clone(),
+        replica_groups: BTreeMap::new(),
+        durable_shards: false,
+    });
+    let host = RunningMigration::start(
+        store.clone(),
+        schema.clone(),
+        network.clone(),
+        endpoints.clone(),
+        manager.connection.clone(),
+    )
+    .unwrap();
+    let other_host = RunningMigration::start(
+        other,
+        schema,
+        network.clone(),
+        endpoints,
+        manager.connection.clone(),
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !host.ready() || !other_host.ready() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let peer = Peer::new(network, server.address());
+    peer.ordinary(1, 1, write(b"prepared before drain"))
+        .unwrap();
+    let transaction = peer.prepare(&store, 1);
+    manager
+        .connection
+        .change(&Change {
+            client: 99,
+            sequence: 1,
+            expected_version: 0,
+            action: RegistryAction::Drain(0),
+        })
+        .unwrap();
+    let remove = Change {
+        client: 99,
+        sequence: 2,
+        expected_version: 1,
+        action: RegistryAction::Remove(0),
+    };
     assert!(!manager.connection.change(&remove).unwrap().complete);
     // Force several reconciliation attempts without waiting for idle timeout.
     for _ in 0..3 {
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVING);
-        let entry=store.journal.lookup(transaction.id).unwrap().unwrap();
-        assert!(entry.unresolved());assert_eq!(entry.decision,None);
+        assert_eq!(
+            manager.connection.registry().unwrap().phase(0),
+            core::REMOVING
+        );
+        let entry = store.journal.lookup(transaction.id).unwrap().unwrap();
+        assert!(entry.unresolved());
+        assert_eq!(entry.decision, None);
     }
-    manager.connection.change(&Change {client:99,sequence:3,expected_version:2,action:RegistryAction::Drain(1)}).unwrap();
-    let other_remove=Change {client:99,sequence:4,expected_version:3,action:RegistryAction::Remove(1)};
+    manager
+        .connection
+        .change(&Change {
+            client: 99,
+            sequence: 3,
+            expected_version: 2,
+            action: RegistryAction::Drain(1),
+        })
+        .unwrap();
+    let other_remove = Change {
+        client: 99,
+        sequence: 4,
+        expected_version: 3,
+        action: RegistryAction::Remove(1),
+    };
     manager.connection.change(&other_remove).unwrap();
-    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !manager.connection.change(&other_remove).unwrap().complete {
-        assert!(std::time::Instant::now()<deadline,"a prepared shard cannot block an unrelated retirement");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a prepared shard cannot block an unrelated retirement"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVING);
-    assert_eq!(peer.decide(&store,&transaction,Outcome::Commit).unwrap(),TransactionValue::Completed(Outcome::Commit));
-    let deadline=std::time::Instant::now()+Duration::from_secs(20);
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(0),
+        core::REMOVING
+    );
+    assert_eq!(
+        peer.decide(&store, &transaction, Outcome::Commit).unwrap(),
+        TransactionValue::Completed(Outcome::Commit)
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !manager.connection.change(&remove).unwrap().complete {
-        assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(manager.connection.registry().unwrap().phase(0),core::REMOVED);
-    assert!(peer.ordinary(2,1,read()).is_err(),"removed cannot admit a new body");
+    assert_eq!(
+        manager.connection.registry().unwrap().phase(0),
+        core::REMOVED
+    );
+    assert!(
+        peer.ordinary(2, 1, read()).is_err(),
+        "removed cannot admit a new body"
+    );
     // Historical completion is still idempotently available at the endpoint.
-    assert_eq!(peer.decide(&store,&transaction,Outcome::Commit).unwrap(),TransactionValue::Completed(Outcome::Commit));
-    let entry=store.journal.lookup(transaction.id).unwrap().unwrap();
-    assert_eq!(entry.decision,Some(Outcome::Commit));assert!(!entry.unresolved());
-    drop(server);drop(other_server);drop(host);drop(other_host);
+    assert_eq!(
+        peer.decide(&store, &transaction, Outcome::Commit).unwrap(),
+        TransactionValue::Completed(Outcome::Commit)
+    );
+    let entry = store.journal.lookup(transaction.id).unwrap().unwrap();
+    assert_eq!(entry.decision, Some(Outcome::Commit));
+    assert!(!entry.unresolved());
+    drop(server);
+    drop(other_server);
+    drop(host);
+    drop(other_host);
+}
+
+#[test]
+fn historical_participant_rejects_writes_and_two_phase_prepare() {
+    let log = Arc::new(FaultJournal {
+        inner: MemoryLog::new(0),
+        fail_completion: AtomicBool::new(false),
+        panic_completion: false,
+        completions: AtomicUsize::new(0),
+    });
+    let store = Store::new(0, false, log.clone()).unwrap();
+    provision(&store);
+    let network = Arc::new(Network::default());
+    let server =
+        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+    let peer = Peer::new(network, server.address());
+    let historical = Action::SnapshotGet {
+        access: access(),
+        key: b"key".to_vec(),
+        timestamp: sto_core::clock::MakoTimestamp::new(100, 2, 1).unwrap(),
+    };
+    assert!(
+        matches!(peer.ordinary(1, 1, historical.clone()).unwrap(), Value::Point { value: Some(v), .. } if v == b"historical")
+    );
+    assert_eq!(
+        peer.control(1, TransactionAction::Lock).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    assert_eq!(
+        peer.ordinary(1, 2, write(b"forbidden")).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    peer.ordinary(1, 3, Action::Abort).unwrap();
+    peer.ordinary(2, 1, write(b"private")).unwrap();
+    assert_eq!(
+        peer.ordinary(2, 2, historical.clone()).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    peer.ordinary(2, 3, Action::Abort).unwrap();
+    assert!(matches!(
+        peer.ordinary(3, 1, read()).unwrap(),
+        Value::Point { value: None, .. }
+    ));
+    peer.ordinary(3, 2, Action::Abort).unwrap();
+    peer.ordinary(4, 1, read()).unwrap();
+    peer.control(4, TransactionAction::Lock).unwrap();
+    assert_eq!(
+        peer.ordinary(4, 2, historical).unwrap_err().code,
+        ErrorCode::Busy
+    );
+    // The frozen-lane refusal happens before consuming sequence 2.
+    peer.ordinary(4, 2, Action::Abort).unwrap();
+    assert!(log.entries().unwrap().is_empty());
+    let cut = store.epochs.cut().unwrap();
+    assert!(store.epochs.drained(cut).unwrap());
 }

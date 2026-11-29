@@ -62,3 +62,5 @@ pub(crate) fn core(error: impl std::fmt::Display) -> Error {
 pub(crate) fn mutex<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+mod history;

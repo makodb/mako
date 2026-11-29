@@ -295,6 +295,7 @@ impl sto_core::protocol::contracts::Transport for Network {
 
 #[cfg(test)]
 mod tests {
+    use sto_core::clock::{distributed::{CommitTime, DistributedTerm}, MakoTimestamp};
     use super::*;
     use crate::wire::{Identity, Request, Response, Stream, TransactionRequest, Value};
     #[test]
@@ -328,7 +329,7 @@ mod tests {
             };
             reply(Reply::Participant(Response {
                 identity: request.identity,
-                result: Ok(Value::Timestamp(42)),
+                result: Ok(Value::Timestamp(MakoTimestamp::new(1 << 48, 42, 7).unwrap())),
             }));
         });
         let identity = Identity {
@@ -350,7 +351,7 @@ mod tests {
             )
             .unwrap();
         assert!(
-            matches!(reply, Reply::Participant(r) if r.identity == identity && r.result == Ok(Value::Timestamp(42)))
+            matches!(reply, Reply::Participant(r) if r.identity == identity && r.result == Ok(Value::Timestamp(MakoTimestamp::new(1 << 48, 42, 7).unwrap())))
         );
         worker.join().unwrap();
         server.shutdown();
@@ -426,7 +427,7 @@ mod tests {
                 incarnation: 7,
                 attempt: 1,
             },
-            time_term: 100,
+            commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
             durable: false,
             members: vec![sto_core::protocol::journal::Member {
                 owner: 0,
