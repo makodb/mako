@@ -357,7 +357,11 @@ Phase 2 checkpoints:
   two-shard histories and a known-commit/read-failure case.
   [Staged/queued retention](../testing/turso-sql/staged-retention.md) passed 28
   model cases, 12 relevant durable two-shard histories, three shared Rocks/KV
-  cases and all 89 upper stages in 213.217 seconds. Later write upgrades remain open.
+  cases and all 89 upper stages in 213.217 seconds.
+  [Private write admission](../testing/turso-sql/staged-admission.md) preserves
+  concurrent disjoint staged writers through flush, while OCC still rejects
+  point and range conflicts. All 46 KV histories, three shared Rocks/KV cases
+  and 89 upper stages passed. Later write upgrades remain open.
   Distributed retained-view completion, transaction
   modes, cursor invalidation, full outcome mapping and verification with the
   real Mako adapter remain open.

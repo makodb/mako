@@ -188,7 +188,7 @@ impl StagedSession {
         {
             return Err(Error::invalid("staged effects exceed private state budget"));
         }
-        if !self.writing && !self.call(|inner| inner.read_view_is_current())? {
+        if !self.writing && !self.call(|inner| inner.admit_write())? {
             // A refused upgrade must leave the old reader and savepoints usable.
             return Err(
                 Error::new(ErrorKind::Busy, "retained view is stale").with_transaction(self.id)

@@ -11,6 +11,84 @@ fn child_node() {
 }
 
 #[test]
+fn independently_admitted_staged_writers_commit_distinct_keys_on_both_shards() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut left = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    let mut right = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    left.put(1, b"left", b"left-1").unwrap();
+    left.put(2, b"left", b"left-2").unwrap();
+    right.put(1, b"right", b"right-1").unwrap();
+    right.put(2, b"right", b"right-2").unwrap();
+    left.commit().unwrap();
+    // The generation changed on both owners, but no dependency of right did.
+    right.commit().unwrap();
+    let mut check = cluster.backend.begin().unwrap();
+    assert_eq!(check.get(1, b"left").unwrap().unwrap(), b"left-1");
+    assert_eq!(check.get(2, b"left").unwrap().unwrap(), b"left-2");
+    assert_eq!(check.get(1, b"right").unwrap().unwrap(), b"right-1");
+    assert_eq!(check.get(2, b"right").unwrap().unwrap(), b"right-2");
+    check.commit().unwrap();
+}
+
+#[test]
+fn write_admission_does_not_publish_or_reserve_and_conflicts_still_abort() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut writer = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    writer.put(1, b"same", b"private").unwrap();
+    let mut other = cluster.backend.begin().unwrap();
+    assert_eq!(other.get(1, b"same").unwrap(), None);
+    other.put(1, b"same", b"other").unwrap();
+    other.commit().unwrap();
+    let completion = writer.commit_retaining();
+    assert_eq!(completion.result.unwrap_err().kind(), ErrorKind::Busy);
+    assert_eq!(completion.outcome, Some(mako_kv::Outcome::Abort));
+    assert_eq!(completion.reader.unwrap().get(1, b"same").unwrap(), None);
+    let mut check = cluster.backend.begin().unwrap();
+    assert_eq!(check.get(1, b"same").unwrap().unwrap(), b"other");
+    check.commit().unwrap();
+}
+
+#[test]
+fn admitted_staged_writer_still_validates_empty_range_dependencies() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut writer = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    assert!(writer
+        .scan(1, Bound::Unbounded, Bound::Unbounded, false, 1)
+        .unwrap()
+        .is_empty());
+    writer.put(2, b"dependent", b"must abort").unwrap();
+    let mut other = cluster.backend.begin().unwrap();
+    other.put(1, b"phantom", b"other").unwrap();
+    other.commit().unwrap();
+    assert_eq!(writer.commit().unwrap_err().kind(), ErrorKind::Busy);
+    let mut check = cluster.backend.begin().unwrap();
+    assert_eq!(check.get(2, b"dependent").unwrap(), None);
+    check.commit().unwrap();
+}
+
+#[test]
+fn rolled_back_admission_finishes_as_a_retained_reader_without_recapturing() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut writer = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    let mark = writer.savepoint().unwrap();
+    writer.put(1, b"a", b"discard").unwrap();
+    writer.rollback_to(mark).unwrap();
+    let mut other = cluster.backend.begin().unwrap();
+    other.put(1, b"a", b"later").unwrap();
+    other.put(2, b"b", b"later").unwrap();
+    other.commit().unwrap();
+    let completion = writer.commit_retaining();
+    completion.result.unwrap();
+    let mut reader = completion.reader.unwrap();
+    assert_eq!(reader.get(1, b"a").unwrap(), None);
+    assert_eq!(reader.get(2, b"b").unwrap(), None);
+}
+
+#[test]
 fn staged_retained_commit_overlays_own_rows_and_continues_the_original_cursor() {
     use mako_kv::staged::{Limits, PageLimits, StagedSession};
     let cluster = Cluster::new();

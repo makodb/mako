@@ -68,6 +68,13 @@ pub trait Session: Send {
     fn read_view_is_current(&mut self) -> Result<bool> {
         Err(Error::unsupported("retained read views are unsupported"))
     }
+    /// Admit the first private write against the current retained view without
+    /// staging a native mutation. False keeps the stale reader usable. Native
+    /// providers retain admission through later flush and validate actual read
+    /// dependencies at commit; this is not an exclusive writer reservation.
+    fn admit_write(&mut self) -> Result<bool> {
+        self.read_view_is_current()
+    }
     /// Export before native writes. Repeated calls share one owner. The source
     /// session activates it after every completion acknowledgement; losing a
     /// terminal reply invalidates it even if later resolution finds Commit.

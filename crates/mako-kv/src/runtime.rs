@@ -421,6 +421,7 @@ impl Backend for RuntimeBackend {
 enum Command {
     CaptureReadView,
     CheckReadView,
+    AdmitWrite,
     ExportReadView,
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
@@ -492,6 +493,12 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn admit_write(&mut self) -> Result<bool> {
+        match self.call(Command::AdmitWrite)? {
+            Response::Bool(admitted) => Ok(admitted),
+            _ => unreachable!(),
+        }
+    }
     fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
         if let Some(view) = &self.exported { return Ok(view.clone()); }
         let Response::ReadView(inner) = self.call(Command::ExportReadView)? else { unreachable!() };
@@ -734,6 +741,7 @@ fn serve(
                 Response::Unit
             }),
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
+            Command::AdmitWrite => tx.admit_write().map(Response::Bool),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)

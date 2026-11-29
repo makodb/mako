@@ -171,6 +171,7 @@ impl Client {
             retain_snapshot: false,
             accessed: false,
             writes: false,
+            writer_admitted: false,
             read_view: None,
             read_view_requested: false,
             exported_read_view: None,
@@ -296,6 +297,7 @@ pub struct Transaction<'client, 'worker> {
     retain_snapshot: bool,
     accessed: bool,
     writes: bool,
+    writer_admitted: bool,
     read_view: Option<Vec<u32>>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
@@ -349,6 +351,19 @@ impl Transaction<'_, '_> {
                 Error::new(ErrorCode::Invalid, "transaction has no captured read view")
             })?;
             this.remotes.read_view_is_current(owners)
+        })
+    }
+    /// Admit private writer work while the original view is current. Admission
+    /// persists through staging and savepoints, but creates no physical write
+    /// or reservation. Later flush still uses normal per-key/range OCC checks.
+    pub fn admit_write(&mut self) -> Result<bool> {
+        self.attempt(|this| {
+            if this.writer_admitted { return Ok(true); }
+            let owners = this.read_view.as_ref().ok_or_else(|| Error::new(
+                ErrorCode::Invalid, "write admission requires a captured view"))?;
+            if !this.remotes.read_view_is_current(owners)? { return Ok(false); }
+            this.writer_admitted = true;
+            Ok(true)
         })
     }
     /// Keep the original participants alive. Failure poisons this attempt; it
@@ -589,7 +604,7 @@ impl Transaction<'_, '_> {
     ) -> Result<()> {
         // Refusing a stale upgrade leaves the read-only view usable, matching
         // SQLite's BUSY_SNAPSHOT lifecycle. Do this before staging any effect.
-        if self.read_view.is_some() && !self.writes && !self.read_view_is_current()? {
+        if self.read_view.is_some() && !self.writes && !self.admit_write()? {
             return Err(Error::new(
                 ErrorCode::Busy,
                 "retained snapshot cannot upgrade to a writer",
