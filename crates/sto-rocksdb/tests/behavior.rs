@@ -395,6 +395,7 @@ fn checkpoint_staging_is_not_publication_and_old_snapshots_are_fenced() {
     let mut old_worker = follower.attach_worker().unwrap();
     let mut old = old_worker.begin().unwrap();
     assert_eq!(old.get(table, b"x").unwrap(), None);
+    let owned = old.export_read_view().unwrap();
     let mut writer = leader.attach_worker().unwrap();
     let mut txn = writer.begin().unwrap();
     txn.put(table, b"x", b"checkpoint").unwrap();
@@ -420,6 +421,10 @@ fn checkpoint_staging_is_not_publication_and_old_snapshots_are_fenced() {
     assert_eq!(old.get(table, b"x").unwrap(), None);
     assert!(matches!(old.prepare(request(8)), Err(Error::Conflict)));
     drop(old_worker);
+    assert!(matches!(owned.check_lifetime(), Err(Error::Conflict)));
+    assert!(matches!(owned.get(table, b"x"), Err(Error::Conflict)));
+    assert_eq!(follower.reclaim_generations().unwrap(), 0);
+    drop(owned);
     assert_eq!(
         follower.reclaim_generations().unwrap(),
         1,

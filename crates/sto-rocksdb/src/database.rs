@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex, RwLock, Weak,
 };
 use sto_core::{
@@ -53,6 +53,7 @@ pub struct Database {
     pub(crate) metadata: Mutex<BTreeMap<Key, Weak<KeyMeta>>>,
     pub(crate) next_lock: AtomicU64,
     pub(crate) range: Arc<RangeState>,
+    pub(crate) owned_read_views: AtomicUsize,
     #[cfg(feature = "test-hooks")]
     pub(crate) apply_fault: std::sync::atomic::AtomicU8,
     // The logical DB root, not a replaceable native generation, owns the lease.
@@ -181,6 +182,7 @@ impl Database {
             metadata: Mutex::new(BTreeMap::new()),
             next_lock: AtomicU64::new(3),
             range,
+            owned_read_views: AtomicUsize::new(0),
             #[cfg(feature = "test-hooks")]
             apply_fault: std::sync::atomic::AtomicU8::new(0),
             _root_lock: root_lock,

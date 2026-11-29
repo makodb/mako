@@ -86,6 +86,25 @@ pub struct VersionedScan {
 
 pub use sto_core::protocol::wire::ReadViewCheck;
 
+/// An immutable exported base, independent of the affine participant and worker.
+/// Callers retain certification, routing protection and outcome authority. This
+/// handle registers no OCC dependencies and cannot itself be upgraded to write.
+/// It excludes private writes and all later commits, including the exporter's;
+/// a SQL session must overlay its own known committed effects separately.
+pub trait OwnedReadViewBackend: Send + Sync {
+    fn check_lifetime(&self) -> Result<()>;
+    fn get(&self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
+    /// Bounded output. Row times are not a validation dependency for the range.
+    fn scan(
+        &self,
+        table: &Table,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<VersionedRow>>;
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointRow {
     pub key: Vec<u8>,
@@ -250,6 +269,14 @@ pub trait LocalTransaction {
 /// Drop before installation aborts. An uncertain/installed outcome must fence
 /// instead of rolling back. After validate, writes and returned intent are frozen.
 pub trait ParticipantBackend {
+    /// Export an already captured, unmodified base before prepare. Unsupported
+    /// backends fail without changing the attempt. Clones share its bounded
+    /// reservation; the last handle releases the physical snapshot ownership.
+    fn export_read_view(&mut self) -> Result<Arc<dyn OwnedReadViewBackend>> {
+        Err(Error::invalid(
+            "owned read views are unsupported by this backend",
+        ))
+    }
     /// Retain a fixed view before staging any mutations. The coordinator must
     /// capture every relevant participant before checking any of them, bind
     /// replies to the same attempt and routing context, and withhold data until

@@ -341,9 +341,13 @@ Phase 2 checkpoints:
   through schema preparation. The [reprepare follow-up](../testing/turso-sql/reprepare.md)
   keeps an older statement within its sibling's active snapshot. The
   [cleanup error follow-up](../testing/turso-sql/cleanup-errors.md) preserves both
-  the operation error and a failed cleanup. Native retained-view completion,
-  transaction modes, cursor invalidation, full outcome mapping and verification
-  with the real Mako adapter remain open.
+  the operation error and a failed cleanup. The
+  [native ownership checkpoint](../testing/turso-sql/owned-read-view.md) adds
+  bounded Rocks snapshot exports independent of transaction/worker lifetimes.
+  It passed 32 storage tests, four adapter histories, 28 KV histories, 30 Rocks
+  API cases and all 79 upper stages in 206.895 seconds. Distributed retained-view leases, transaction
+  modes, cursor invalidation, full outcome mapping and verification with the
+  real Mako adapter remain open.
 
 ### Phase 3 SQL catalog records and indexes
 

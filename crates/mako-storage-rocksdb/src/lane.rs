@@ -6,6 +6,7 @@ pub(super) struct Envelope {
 pub(super) enum Op {
     Begin(u32),
     CaptureReadView,
+    ExportReadView,
     CheckReadView,
     SealReadView,
     Get(u64, Vec<u8>),
@@ -28,6 +29,7 @@ pub(super) enum Response {
     Rows(Vec<api::RedoRow>),
     Report(api::ParticipantReport),
     ReadView(api::ReadViewCheck),
+    OwnedReadView(Arc<sto::OwnedReadView>),
 }
 enum Phase<'a> {
     Active(sto::Transaction<'a>),
@@ -176,6 +178,14 @@ impl<'a> Attempt<'a> {
     }
     fn apply(&mut self, op: Op, shared: &Shared) -> api::Result<Response> {
         match op {
+            Op::ExportReadView => {
+                if !self.read_view_captured {
+                    return Err(api::Error::invalid("read view was not captured"));
+                }
+                Ok(Response::OwnedReadView(
+                    self.active()?.export_read_view().map_err(error)?,
+                ))
+            }
             Op::CaptureReadView => {
                 self.active()?.read_view_facts().map_err(error)?;
                 self.read_view_captured = true;

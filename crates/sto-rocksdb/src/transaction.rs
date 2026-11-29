@@ -380,6 +380,7 @@ impl Worker {
             data_generation,
             writes: false,
             failed: false,
+            owned_read_view: None,
         })
     }
 }
@@ -404,10 +405,29 @@ pub struct Transaction<'worker> {
     data_generation: u64,
     writes: bool,
     failed: bool,
+    owned_read_view: Option<Arc<crate::OwnedReadView>>,
 }
 impl<'worker> Transaction<'worker> {
     pub fn position(&self) -> Position {
         self.position
+    }
+    /// Export the original immutable base before staging writes. This retains
+    /// neither STO items nor the worker. It supplies no distributed authority
+    /// and does not include this transaction's later private/committed effects.
+    pub fn export_read_view(&mut self) -> Result<Arc<crate::OwnedReadView>> {
+        self.check_read_view_lifetime()?;
+        if let Some(view) = &self.owned_read_view {
+            return Ok(Arc::clone(view));
+        }
+        let view = crate::OwnedReadView::new(
+            Arc::clone(&self.db),
+            Arc::clone(&self.snapshot),
+            self.position,
+            self.epoch,
+            self.data_generation,
+        )?;
+        self.owned_read_view = Some(Arc::clone(&view));
+        Ok(view)
     }
     /// Observe pending writers before the current generation, then check the
     /// epoch. Reversing the first two loads could accept an old generation

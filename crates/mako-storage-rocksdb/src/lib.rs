@@ -17,6 +17,7 @@ use std::{
 use sto_rocksdb as sto;
 mod lane;
 mod persistent;
+mod read_view;
 use lane::{Envelope, Op, Response};
 
 pub(crate) fn error(e: sto::Error) -> api::Error {
@@ -348,6 +349,15 @@ fn bounds(lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> (Vec<u8>, Option<Vec<u8>>
     (lower, upper)
 }
 impl api::ParticipantBackend for Guard<'_> {
+    fn export_read_view(&mut self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
+        match self.worker.call(Op::ExportReadView)? {
+            Response::OwnedReadView(view) => Ok(Arc::new(read_view::View {
+                shared: Arc::clone(&self.worker.shared),
+                view,
+            })),
+            _ => Err(unavailable()),
+        }
+    }
     fn seal_read_view(&mut self) -> api::Result<()> {
         self.worker.call(Op::SealReadView).map(|_| ())
     }
