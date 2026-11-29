@@ -488,6 +488,8 @@ fn migration_values(adopt: bool, large: bool) {
         let raw = rocksdb::DB::open_cf(&opts,directory,["default","other"]).unwrap();
         raw.put(b"a",&stays).unwrap(); raw.put(b"z",&moves).unwrap();
     }
+    let EngineConfig::RocksDb { directory: source_directory, .. } = &local.engine else { unreachable!() };
+    let source_directory = source_directory.clone();
     let db = open_config(local);
     peer.wait_ready();
     if !adopt { db.put(b"a", &stays).unwrap(); db.put(b"z", &moves).unwrap(); }
@@ -545,6 +547,13 @@ fn migration_values(adopt: bool, large: bool) {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(reverse, rows.into_iter().rev().collect::<Vec<_>>());
+    drop(db);
+    // A retained closed migration node must not retain the metadata worker's
+    // database. Reopening also proves shutdown released the native file lock.
+    let native = rocksdb::DB::open_cf(&rocksdb::Options::default(), &source_directory,
+        rocksdb::DB::list_cf(&rocksdb::Options::default(), &source_directory).unwrap()).unwrap();
+    assert_eq!(native.get(b"a").unwrap(), Some(local_value));
+    assert_eq!(native.get(b"z").unwrap(), None);
 }
 
 #[test]

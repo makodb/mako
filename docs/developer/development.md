@@ -176,6 +176,11 @@ the distributed RocksDB runtime suite, including one-shard transactions, leader
 loss, uncertain outcomes, snapshots and restart.
 For sanitizer qualification, use `scripts/ci/run_rust_sto_sanitizer.sh` and
 its checked-in workflow. Sanitizer builds require fresh output directories.
+Rust sanitizer targets use optimization level 1 with debug assertions and
+overflow checks enabled. This keeps maximum-size serialization within the
+unchanged protocol deadlines under instrumentation. The manifest records these
+settings. Migration shutdown tests reopen the native database after dropping
+the service, so a retained closed node cannot keep its metadata worker alive.
 
 CI selects component jobs from their source paths. Shared contract changes also
 select the real adapters and affected components. The full integration and
