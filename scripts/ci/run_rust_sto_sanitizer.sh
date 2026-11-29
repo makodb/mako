@@ -799,7 +799,7 @@ run_logged tree "${runner[@]}" --package masstree --package sto-masstree --all-f
     --report "${build_dir}/sanitizer-logs/tree.json"
 run_logged adapter "${runner[@]}" --package sto-masstree-api --all-features \
     --report "${build_dir}/sanitizer-logs/adapter.json"
-run_logged runtime "${runner[@]}" --package mako-runtime --package mako-rocksdb \
+run_logged runtime "${runner[@]}" --package mako-runtime --package mako-rocksdb --package mako-rocksdb-store \
     --features mako-runtime/replication,mako-runtime/rocksdb-engine,mako-rocksdb/masstree-engine,mako-rocksdb/native-fixtures \
     --report "${build_dir}/sanitizer-logs/runtime.json"
 

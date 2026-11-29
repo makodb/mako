@@ -36,6 +36,32 @@ fn open(s: &Scratch) -> RocksBlobs {
 }
 
 #[test]
+fn invalid_column_family_listing_releases_error_allocations() {
+    let s = Scratch::new("invalid-listing");
+    for _ in 0..16 {
+        assert!(RocksBlobs::list_families(&s.0).is_err());
+    }
+    assert!(!s.0.exists(), "listing must not create a database");
+    std::fs::create_dir(&s.0).unwrap();
+    let current = s.0.join("CURRENT");
+    std::fs::write(&current, b"invalid native manifest").unwrap();
+    for _ in 0..16 {
+        assert!(RocksBlobs::list_families(&s.0).is_err());
+    }
+    assert_eq!(std::fs::read(&current).unwrap(), b"invalid native manifest");
+    std::fs::remove_file(current).unwrap();
+    let db = open(&s);
+    db.ensure_family("other").unwrap();
+    assert_eq!(
+        RocksBlobs::list_families(&s.0)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["default".to_owned(), "other".to_owned()])
+    );
+}
+
+#[test]
 fn values_round_trip() {
     let s = Scratch::new("round-trip");
     let db = open(&s);

@@ -61,7 +61,7 @@ jobs:
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24@sha256:3bf4d101ad119672560a28c0c7eb5fbf5e36c1695437382f8393aa5e26644628
       # TSan may re-exec with ADDR_NO_RANDOMIZE on high-entropy ASLR hosts.
-      options: --security-opt seccomp=unconfined
+      options: --security-opt seccomp=unconfined --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

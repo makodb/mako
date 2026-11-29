@@ -17,6 +17,9 @@ storage support files and builds the Rust applications with Cargo. The native
 archive is linked explicitly; first-party Rust archives must not bundle C++ objects.
 The maintained `rocksdb` crate builds its pinned native engine and compression
 codecs. Upstream dependency archives are audited separately from Mako code.
+The Rust wrapper is pinned to 0.25.0 with a documented
+[column-family listing error-path fix](../../third-party/rocksdb-rust/MAKO-PATCH.md).
+The native engine and codecs remain registry dependencies at the same versions.
 Do not point it at the container's older system RocksDB. A sanitizer override must
 provide matching 11.8.1 library and headers via `ROCKSDB_LIB_DIR` and
 `ROCKSDB_INCLUDE_DIR`.
@@ -181,6 +184,10 @@ overflow checks enabled. This keeps maximum-size serialization within the
 unchanged protocol deadlines under instrumentation. The manifest records these
 settings. Migration shutdown tests reopen the native database after dropping
 the service, so a retained closed node cannot keep its metadata worker alive.
+CI containers reserve the same fixed listener bands as `docker_build.sh` from
+automatic ephemeral-port allocation. Otherwise, a probe of an offline Raft
+learner can consume its future listening port and make startup fail with
+`EADDRINUSE`. The ports remain available for explicit listener binds.
 
 CI selects component jobs from their source paths. Shared contract changes also
 select the real adapters and affected components. The full integration and

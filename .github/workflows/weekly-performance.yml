@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 120
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

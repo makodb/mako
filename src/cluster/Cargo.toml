@@ -30,3 +30,7 @@ panic = "abort"
 [[example]]
 name = "durable_recovery"
 required-features = ["engine-host"]
+
+# Upstream 0.25.0 plus the list_cf error-path allocation fix.
+[patch.crates-io]
+rocksdb = { path = "../../third-party/rocksdb-rust" }
