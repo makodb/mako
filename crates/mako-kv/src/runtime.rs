@@ -1,14 +1,16 @@
 //! Affine coordinator lanes. Only owned commands and results cross threads.
-use crate::{Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, TransactionId};
+use crate::{
+    Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, TransactionId,
+};
 mod readers;
-use readers::{NativeReadView, ReadMaintenance};
 pub use mako_runtime::node::Config;
 use mako_runtime::{
     client::{self, Client},
-    migration::Kind,
+    migration::{Kind, TableAccess},
     node::RunningNode,
     storage, wire as w,
 };
+use readers::{NativeReadView, ReadMaintenance};
 use std::{
     sync::{
         mpsc::{self, Receiver, SyncSender},
@@ -83,6 +85,7 @@ impl RuntimeBackend {
             .config
             .tables
             .iter()
+            .filter(|t| t.access == TableAccess::Raw)
             .map(|t| (t.name.as_str(), t.id))
     }
 
@@ -334,6 +337,62 @@ impl Backend for RuntimeBackend {
             .load(std::sync::atomic::Ordering::Acquire)
     }
     fn begin(&self) -> Result<Box<dyn Session>> {
+        self.begin_access(TableScope::Raw)
+    }
+    fn begin_sql(&self, table: u64) -> Result<Box<dyn Session>> {
+        let spec = self.shared.node.schema.spec(table).map_err(convert)?;
+        if spec.access != TableAccess::Sql {
+            return Err(Error::invalid("SQL requires a configured SQL-owned table"));
+        }
+        self.begin_access(TableScope::Sql(table))
+    }
+    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
+        if id.coordinator != self.shared.config.owner
+            || id.worker >= self.shared.config.workers
+            || id.incarnation == 0
+            || id.attempt == 0
+        {
+            return Err(Error::invalid(
+                "identity belongs to another coordinator or invalid stream",
+            ));
+        }
+        {
+            let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
+            match lanes[id.worker as usize] {
+                Lane::Free => (),
+                Lane::Pending(saved) if saved == id => (),
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::Busy,
+                        "stream has a live or different pending transaction",
+                    ))
+                }
+            }
+            lanes[id.worker as usize] = Lane::Resolving;
+        }
+        self.shared.resolve_claimed(id)
+    }
+}
+
+/// Checked on both live sessions and exported readers. The SQL entry point
+/// cannot read or mutate any other physical table.
+#[derive(Clone, Copy)]
+enum TableScope {
+    Raw,
+    Sql(u64),
+}
+impl TableScope {
+    fn check(self, shared: &Shared, table: u64, id: TransactionId) -> Result<()> {
+        let result = match self {
+            Self::Raw => shared.node.schema.require_raw(table).map_err(convert),
+            Self::Sql(owned) if owned == table => Ok(()),
+            Self::Sql(_) => Err(Error::invalid("table is outside this SQL storage session")),
+        };
+        result.map_err(|e| e.with_transaction(id))
+    }
+}
+impl RuntimeBackend {
+    fn begin_access(&self, access: TableScope) -> Result<Box<dyn Session>> {
         self.shared.reserve_recovered_streams()?;
         let index = {
             let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
@@ -371,6 +430,7 @@ impl Backend for RuntimeBackend {
                 thread: Some(thread),
                 readers: self.readers.clone(),
                 exported: None,
+                access,
             })),
             failure => {
                 drop(send);
@@ -389,32 +449,6 @@ impl Backend for RuntimeBackend {
                     .unwrap_err())
             }
         }
-    }
-    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
-        if id.coordinator != self.shared.config.owner
-            || id.worker >= self.shared.config.workers
-            || id.incarnation == 0
-            || id.attempt == 0
-        {
-            return Err(Error::invalid(
-                "identity belongs to another coordinator or invalid stream",
-            ));
-        }
-        {
-            let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
-            match lanes[id.worker as usize] {
-                Lane::Free => (),
-                Lane::Pending(saved) if saved == id => (),
-                _ => {
-                    return Err(Error::new(
-                        ErrorKind::Busy,
-                        "stream has a live or different pending transaction",
-                    ))
-                }
-            }
-            lanes[id.worker as usize] = Lane::Resolving;
-        }
-        self.shared.resolve_claimed(id)
     }
 }
 
@@ -446,6 +480,7 @@ struct NativeSession {
     thread: Option<JoinHandle<()>>,
     readers: Arc<ReadMaintenance>,
     exported: Option<Arc<NativeReadView>>,
+    access: TableScope,
 }
 impl NativeSession {
     fn call(&self, command: Command) -> Result<Response> {
@@ -487,8 +522,10 @@ impl NativeSession {
     }
     fn invalidate_reader(&self) {
         if let Some(view) = &self.exported {
-            view.inner.invalidate(w::Error::new(w::ErrorCode::Unknown,
-                "owned completion reply was lost; retained reader cannot be restored"));
+            view.inner.invalidate(w::Error::new(
+                w::ErrorCode::Unknown,
+                "owned completion reply was lost; retained reader cannot be restored",
+            ));
         }
     }
 }
@@ -500,11 +537,19 @@ impl Session for NativeSession {
         }
     }
     fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
-        if let Some(view) = &self.exported { return Ok(view.clone()); }
-        let Response::ReadView(inner) = self.call(Command::ExportReadView)? else { unreachable!() };
+        if let Some(view) = &self.exported {
+            return Ok(view.clone());
+        }
+        let Response::ReadView(inner) = self.call(Command::ExportReadView)? else {
+            unreachable!()
+        };
         self.readers.register(&inner)?;
         let view = Arc::new(NativeReadView {
-            inner, shared: self.shared.clone(), _maintenance: self.readers.clone(), id: self.id,
+            inner,
+            shared: self.shared.clone(),
+            _maintenance: self.readers.clone(),
+            id: self.id,
+            access: self.access,
         });
         self.exported = Some(view.clone());
         Ok(view)
@@ -522,16 +567,19 @@ impl Session for NativeSession {
         self.id
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.access.check(&self.shared, table, self.id)?;
         match self.call(Command::Get(table, key.to_vec()))? {
             Response::Value(v) => Ok(v),
             _ => unreachable!(),
         }
     }
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.access.check(&self.shared, table, self.id)?;
         self.call(Command::Put(table, key.to_vec(), value.to_vec()))
             .map(|_| ())
     }
     fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        self.access.check(&self.shared, table, self.id)?;
         self.call(Command::Delete(table, key.to_vec())).map(|_| ())
     }
     fn scan(
@@ -542,6 +590,7 @@ impl Session for NativeSession {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        self.access.check(&self.shared, table, self.id)?;
         match self.call(Command::Scan(table, lower, upper, reverse, limit))? {
             Response::Rows(v) => Ok(v),
             _ => unreachable!(),

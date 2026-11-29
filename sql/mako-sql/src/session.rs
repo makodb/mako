@@ -31,9 +31,8 @@ impl OpenError {
     }
 }
 
-/// Experimental SQL binding. The supplied table must be dedicated to this SQL
-/// store. Raw-writer namespace enforcement and remaining compatibility modes
-/// must be qualified before this constructor becomes a supported public API.
+/// Experimental SQL binding. The supplied physical table must be configured
+/// with SQL ownership. All accesses use the shared KV SQL admission path.
 #[derive(Clone)]
 pub struct Database {
     pub(crate) backend: Arc<dyn KvBackend>,
@@ -43,7 +42,7 @@ pub struct Database {
 impl Database {
     pub fn new(backend: Arc<dyn KvBackend>, table: u64, namespace: [u8; 16]) -> Self {
         Self {
-            backend,
+            backend: Arc::new(SqlTransactions { backend, table }),
             catalog: Catalog::new(namespace),
             table,
         }
@@ -111,6 +110,25 @@ impl Database {
         Ok(Connection { frontend, session })
     }
     pub fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
+        self.backend.resolve(id)
+    }
+}
+
+// Preserve the supplied backend's lifetime, cleanup and outcome resolution.
+// SQL receives the same affine coordinator sessions as other APIs, with a
+// narrower table scope. Generic providers must explicitly support SQL ownership.
+struct SqlTransactions {
+    backend: Arc<dyn KvBackend>,
+    table: u64,
+}
+impl KvBackend for SqlTransactions {
+    fn ready(&self) -> bool {
+        self.backend.ready()
+    }
+    fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql(self.table)
+    }
+    fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }
 }

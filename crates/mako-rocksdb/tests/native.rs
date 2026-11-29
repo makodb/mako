@@ -250,6 +250,7 @@ fn config(
         listen: peers[&owner].clone(),
         tables: vec![
             TableSpec {
+                access: Default::default(),
                 id: 1,
                 name: "default".into(),
                 kind: Kind::Governed,
@@ -257,6 +258,7 @@ fn config(
                 initial_owner: 0,
             },
             TableSpec {
+                access: Default::default(),
                 id: 2,
                 name: "other".into(),
                 kind: Kind::Governed,

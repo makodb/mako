@@ -22,6 +22,7 @@ impl Replica {
     fn start(root: &Path, config: Config) -> Self {
         let schema = Schema::new(
             vec![TableSpec {
+                access: Default::default(),
                 id: 1,
                 name: "rows".into(),
                 kind: Kind::Governed,
@@ -395,6 +396,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     let network = Arc::new(Network::default());
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -482,6 +484,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     };
     let proxy_schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

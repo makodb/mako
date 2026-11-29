@@ -52,6 +52,7 @@ pub fn tables() -> Vec<TableSpec> {
     .into_iter()
     .enumerate()
     .map(|(i, name)| TableSpec {
+        access: Default::default(),
         id: i as u64 + 1,
         name: name.into(),
         kind: if i < 11 {

@@ -5,6 +5,63 @@ use mako_rocksdb::{ErrorKind, DB};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 #[test]
+fn rocks_omits_sql_tables_and_preserves_arbitrary_binary_keys() {
+    let root = Directory::new();
+    let peers = BTreeMap::from([(0, addresses(1).remove(0))]);
+    let mut cfg = config(&root.0, 0, &peers, false, false);
+    cfg.tables[1].access = mako_runtime::migration::TableAccess::Sql;
+    let backend = Arc::new(RuntimeBackend::open_config(cfg.clone()).unwrap());
+    backend.wait_ready(Duration::from_secs(20)).unwrap();
+    let rocks = DB::from_runtime_backend(backend.clone()).unwrap();
+    assert!(rocks.cf_handle("default").is_some());
+    assert!(rocks.cf_handle("other").is_none());
+    rocks.put(b"MKSQL\x01\0\xff", b"raw value").unwrap();
+    let mut sql = backend.begin_sql(2).unwrap();
+    sql.put(2, b"MKSQL\x01\0\xff", b"SQL value").unwrap();
+    sql.commit().unwrap();
+    assert_eq!(
+        rocks.get(b"MKSQL\x01\0\xff").unwrap().unwrap(),
+        b"raw value"
+    );
+    assert_eq!(
+        backend
+            .begin()
+            .unwrap()
+            .delete(2, b"MKSQL\x01\0\xff")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    drop(rocks);
+    drop(backend);
+    cfg.persistence.as_mut().unwrap().create = false;
+    let backend = Arc::new(RuntimeBackend::open_config(cfg).unwrap());
+    backend.wait_ready(Duration::from_secs(20)).unwrap();
+    let rocks = DB::from_runtime_backend(backend.clone()).unwrap();
+    assert!(rocks.cf_handle("other").is_none());
+    assert_eq!(
+        rocks.get(b"MKSQL\x01\0\xff").unwrap().unwrap(),
+        b"raw value"
+    );
+    let mut sql = backend.begin_sql(2).unwrap();
+    assert_eq!(
+        sql.get(2, b"MKSQL\x01\0\xff").unwrap().unwrap(),
+        b"SQL value"
+    );
+    sql.commit().unwrap();
+}
+
+#[test]
+fn rocks_requires_a_raw_default_before_starting_storage() {
+    let root = Directory::new();
+    let peers = BTreeMap::from([(0, addresses(1).remove(0))]);
+    let mut cfg = config(&root.0, 0, &peers, false, false);
+    cfg.tables[0].access = mako_runtime::migration::TableAccess::Sql;
+    assert!(matches!(DB::open_config(cfg), Err(e) if e.kind() == ErrorKind::InvalidArgument));
+    assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);
+}
+
+#[test]
 fn kv_and_rocks_share_conflicts_and_session_owned_runtime_lifetime() {
     let root = Directory::new();
     let peers = BTreeMap::from([(0, addresses(1).remove(0))]);

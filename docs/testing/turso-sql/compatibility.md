@@ -10,10 +10,12 @@ dependency bundles SQLite 3.50.2 through `libsqlite3-sys` 0.35.0. Upstream
 Rust tests remain useful regression checks, but they do not replace our
 versioned 3.50.4 oracle.
 
-No SQL feature has yet been qualified on Mako. Upstream's support claims are
-inputs to the inventory, not evidence that the same feature works after
-storage replacement. Every inventory row needs a reproducer or corpus,
-an outcome, and a source identity before closure.
+Initial native histories now exercise ordinary tables, indexes, SQL mutations,
+savepoints, retained readers, schema rollback and engine reopen over Mako. See
+[the adapter checkpoint](native-sql.md) and [ownership/reopen evidence](sql-ownership.md).
+These establish partial coverage, not full qualification of any SQL feature.
+Upstream support claims remain inputs to the inventory. Every row needs its
+complete reproducer or corpus, outcome and source identity before closure.
 
 | Area | Initial upstream finding | Mako qualification required |
 | --- | --- | --- |
@@ -35,7 +37,11 @@ an outcome, and a source identity before closure.
 
 The complete upstream table inventory is in [compatibility.tsv](compatibility.tsv).
 It records every feature row from the pinned `COMPAT.md`, including entries
-claimed as supported. All Mako statuses start as `unqualified`.
+claimed as supported. Mako statuses are `unqualified` where native coverage has
+not started and `partial` where the linked histories cover some behavior. No
+row is marked fully qualified. In particular, the transaction rows still need
+strong begin modes and completed-reader write upgrades, and the DDL/index rows
+still need concurrent schema and uniqueness histories.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 

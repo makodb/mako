@@ -37,6 +37,7 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
         .collect();
     let tables = vec![
         TableSpec {
+            access: Default::default(),
             id: 1,
             name: "raw".into(),
             kind: Kind::Governed,
@@ -44,6 +45,7 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
             initial_owner: 0,
         },
         TableSpec {
+            access: Default::default(),
             id: 2,
             name: "warehouse".into(),
             kind: Kind::Governed,
@@ -230,6 +232,7 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
         nodes: 2,
         listen: "127.0.0.1:0".into(),
         tables: vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -364,6 +367,7 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
         nodes: 1,
         listen: "127.0.0.1:0".into(),
         tables: vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -491,6 +495,7 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
         nodes: 1,
         listen: "127.0.0.1:0".into(),
         tables: vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

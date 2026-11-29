@@ -1,39 +1,39 @@
 area	feature	upstream_status	upstream_notes	mako_status	evidence
-Statements	ALTER TABLE	✅ Yes		unqualified	
+Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	ANALYZE	✅ Yes		unqualified	
 Statements	ATTACH DATABASE	✅ Yes		unqualified	
-Statements	BEGIN TRANSACTION	✅ Yes		unqualified	
-Statements	COMMIT TRANSACTION	✅ Yes		unqualified	
+Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	CHECK	✅ Yes		unqualified	
-Statements	CREATE INDEX	✅ Yes		unqualified	
-Statements	CREATE TABLE	✅ Yes		unqualified	
+Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	CREATE TABLE ... STRICT	✅ Yes		unqualified	
 Statements	CREATE TRIGGER	✅ Yes		unqualified	
 Statements	CREATE VIEW	✅ Yes		unqualified	
 Statements	CREATE VIRTUAL TABLE	✅ Yes		unqualified	
-Statements	DELETE	✅ Yes		unqualified	
+Statements	DELETE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	DETACH DATABASE	✅ Yes		unqualified	
-Statements	DROP INDEX	✅ Yes		unqualified	
-Statements	DROP TABLE	✅ Yes		unqualified	
+Statements	DROP INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	DROP TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	DROP TRIGGER	✅ Yes		unqualified	
 Statements	DROP VIEW	✅ Yes		unqualified	
 Statements	END TRANSACTION	✅ Yes		unqualified	
 Statements	EXPLAIN	✅ Yes		unqualified	
-Statements	INDEXED BY	✅ Yes		unqualified	
-Statements	INSERT	✅ Yes		unqualified	
+Statements	INDEXED BY	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	INSERT	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	INSERT ... ON CONFLICT (UPSERT)	✅ Yes		unqualified	
 Statements	ON CONFLICT clause	✅ Yes		unqualified	
 Statements	REINDEX	✅ Yes		unqualified	
-Statements	RELEASE SAVEPOINT	✅ Yes		unqualified	
+Statements	RELEASE SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	REPLACE	✅ Yes		unqualified	
 Statements	RETURNING clause	✅ Yes		unqualified	
-Statements	ROLLBACK TRANSACTION	✅ Yes		unqualified	
-Statements	SAVEPOINT	✅ Yes		unqualified	
-Statements	SELECT	✅ Yes		unqualified	
-Statements	SELECT ... WHERE	✅ Yes		unqualified	
+Statements	ROLLBACK TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	SELECT	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	SELECT ... WHERE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	SELECT ... WHERE ... LIKE	✅ Yes		unqualified	
 Statements	SELECT ... LIMIT	✅ Yes		unqualified	
-Statements	SELECT ... ORDER BY	✅ Yes		unqualified	
+Statements	SELECT ... ORDER BY	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	SELECT ... GROUP BY	✅ Yes		unqualified	
 Statements	SELECT ... HAVING	✅ Yes		unqualified	
 Statements	SELECT ... JOIN	✅ Yes		unqualified	
@@ -42,7 +42,7 @@ Statements	SELECT ... INNER JOIN	✅ Yes		unqualified
 Statements	SELECT ... OUTER JOIN	✅ Yes		unqualified	
 Statements	SELECT ... JOIN USING	✅ Yes		unqualified	
 Statements	SELECT ... NATURAL JOIN	✅ Yes		unqualified	
-Statements	UPDATE	✅ Yes		unqualified	
+Statements	UPDATE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	VACUUM	🚧 Partial	VACUUM INTO supported; plain in-place VACUUM is experimental	unqualified	
 Statements	WITH clause	✅ Yes	Includes WITH RECURSIVE.	unqualified	
 Statements	WINDOW functions	🚧 Partial	Aggregate functions, `row_number`, `rank`, `dense_rank`, `first_value`, `last_value`, and `nth_value` work with the default frame. Missing: `percent_rank`, `cume_dist`, `ntile`, `lag`, and `lead`. Custom frame specs (`ROWS`/`RANGE`/`GROUPS BETWEEN`, `EXCLUDE`) are not yet supported.	unqualified	

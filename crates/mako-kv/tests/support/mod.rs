@@ -18,6 +18,35 @@ pub struct Cluster {
     _directory: Directory,
 }
 impl Cluster {
+    #[allow(dead_code)]
+    pub fn reopen_config(&self) -> Config {
+        let mut config = config(&self._directory.0, 0, &self.peer.config.peers);
+        config.tables = self.peer.config.tables.clone();
+        config.persistence.as_mut().unwrap().create = false;
+        config
+    }
+    #[allow(dead_code)]
+    pub fn endpoint(&self) -> String {
+        self.peer.config.peers[&0].clone()
+    }
+    #[allow(dead_code)]
+    pub fn reopen(self) -> Self {
+        let config = self.reopen_config();
+        let Self {
+            backend,
+            mut peer,
+            _directory,
+        } = self;
+        drop(backend);
+        peer.restart();
+        let backend = RuntimeBackend::open_config(config).unwrap();
+        backend.wait_ready(Duration::from_secs(30)).unwrap();
+        Self {
+            backend,
+            peer,
+            _directory,
+        }
+    }
     pub fn release_backend(self) -> impl Sized {
         let Self {
             backend,
@@ -35,10 +64,25 @@ impl Cluster {
         self.peer.restart();
     }
     pub fn new() -> Self {
+        Self::configured(false)
+    }
+    #[allow(dead_code)] // Used by the SQL leaf workspace, which shares this fixture.
+    pub fn new_sql() -> Self {
+        Self::configured(true)
+    }
+    fn configured(sql: bool) -> Self {
         let directory = Directory::new();
         let peers = addresses();
-        let mut peer = Peer::spawn(config(&directory.0, 1, &peers), &directory.0);
-        let backend = RuntimeBackend::open_config(config(&directory.0, 0, &peers)).unwrap();
+        let configure = |owner| {
+            let mut config = config(&directory.0, owner, &peers);
+            if sql {
+                config.tables[0].access = mako_runtime::migration::TableAccess::Sql;
+                config.tables[1].name = "default".into();
+            }
+            config
+        };
+        let mut peer = Peer::spawn(configure(1), &directory.0);
+        let backend = RuntimeBackend::open_config(configure(0)).unwrap();
         backend.wait_ready(Duration::from_secs(30)).unwrap();
         peer.wait_ready();
         Self {
@@ -102,6 +146,7 @@ fn config(root: &Path, owner: u32, peers: &BTreeMap<u32, String>) -> Config {
         },
         tables: (0..2)
             .map(|owner| TableSpec {
+                access: Default::default(),
                 id: owner as u64 + 1,
                 name: format!("records-{owner}"),
                 kind: Kind::Governed,

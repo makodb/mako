@@ -55,6 +55,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
     let schema = Schema::new(
         vec![
             TableSpec {
+                access: Default::default(),
                 id: 101,
                 name: "raw".into(),
                 kind: Kind::Governed,
@@ -62,6 +63,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
                 initial_owner: 0,
             },
             TableSpec {
+                access: Default::default(),
                 id: 102,
                 name: "warehouse".into(),
                 kind: Kind::Governed,
@@ -69,6 +71,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
                 initial_owner: 0,
             },
             TableSpec {
+                access: Default::default(),
                 id: 103,
                 name: "items".into(),
                 kind: Kind::Replicated,
@@ -339,6 +342,7 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
 fn failed_cold_start_leaves_only_owned_weak_callback_anchors() {
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 200,
             name: "cold".into(),
             kind: Kind::Governed,
@@ -383,6 +387,7 @@ fn failed_cold_start_leaves_only_owned_weak_callback_anchors() {
 fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges() {
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 250,
             name: "pages".into(),
             kind: Kind::Governed,

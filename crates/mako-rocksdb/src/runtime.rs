@@ -123,6 +123,7 @@ impl DB {
         let tables = names
             .enumerate()
             .map(|(i, name)| TableSpec {
+                access: Default::default(),
                 id: i as u64 + 1,
                 name,
                 kind: Kind::Governed,
@@ -184,7 +185,10 @@ impl DB {
             if !config
                 .tables
                 .iter()
-                .any(|t| t.name == DEFAULT_COLUMN_FAMILY_NAME)
+                .any(|t| {
+                    t.name == DEFAULT_COLUMN_FAMILY_NAME
+                        && t.access == mako_runtime::migration::TableAccess::Raw
+                })
             {
                 return Err(Error::invalid(
                     "RocksDB API requires a default column family",

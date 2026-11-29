@@ -46,6 +46,12 @@ pub trait Backend: Send + Sync {
     }
     /// Return one exclusively owned attempt, or fail without starting work.
     fn begin(&self) -> Result<Box<dyn Session>>;
+    /// Explicit SQL storage admission, restricted to one configured SQL-owned
+    /// physical table. Ordinary begin must not expose those internal objects.
+    /// This is API ownership, not authentication of privileged in-process code.
+    fn begin_sql(&self, _table: u64) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported("SQL table ownership is unsupported"))
+    }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }

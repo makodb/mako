@@ -246,6 +246,7 @@ impl Config {
         }
         let schema = Schema::new(self.tables.clone(), self.nodes, self.warehouses_per_shard)?;
         for row in &self.initial {
+            schema.require_raw(row.table)?;
             if row.key.len() > MAX_KEY || row.value.len() > MAX_VALUE {
                 return Err(Error::new(
                     ErrorCode::Capacity,

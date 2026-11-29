@@ -8,6 +8,7 @@ pub(super) struct NativeReadView {
     pub shared: Arc<Shared>,
     pub _maintenance: Arc<ReadMaintenance>,
     pub id: TransactionId,
+    pub access: TableScope,
 }
 impl ReadView for NativeReadView {
     fn outcome(&self) -> Result<Outcome> {
@@ -21,6 +22,7 @@ impl ReadView for NativeReadView {
             .map_err(|e| convert(e).with_transaction(self.id))
     }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.access.check(&self.shared, table, self.id)?;
         self.inner
             .get_routed(
                 &self.shared.node.schema,
@@ -40,6 +42,7 @@ impl ReadView for NativeReadView {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        self.access.check(&self.shared, table, self.id)?;
         self.inner
             .scan_routed(
                 &self.shared.node.schema,

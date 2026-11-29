@@ -385,8 +385,10 @@ separate `sql` workspace. Ten SQL histories plus the child entry point pass over
 durable Rocks participants, including concurrent disjoint writers, retained
 readers, lost replies and SQLite ordering comparisons. Native integration also
 found and fixed explicit read-only rollback releasing a surviving cursor.
-Namespace ownership, further schema/index races, full lifecycle mapping and
-recovery remain open before these phases can close.
+The [ownership and restart checkpoint](../testing/turso-sql/sql-ownership.md)
+adds explicit SQL table admission, raw API isolation, distinct logical namespaces
+and native engine reopen. Further schema/index races, full lifecycle mapping,
+crash recovery and failover remain open before these phases can close.
 
 - Implement logical databases/trees, record storage, catalog metadata, schema
   versions, rowid allocation, and index cursor semantics.
@@ -512,8 +514,8 @@ and phase 5's recovery exit checks.
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
-| 3 SQL storage | In progress | Logical tree/catalog implementation, then Turso comparison and native SQL integration |
-| 4 Single shard | In progress | Initial Rocks SQL histories pass; namespace isolation, restart/recovery and Masstree remain |
+| 3 SQL storage | In progress | Logical trees, native SQL and ownership implemented; schema/index races, large records and reclamation remain |
+| 4 Single shard | In progress | Rocks SQL ownership and engine reopen pass; shell, broader lifecycle, crash recovery and Masstree remain |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
@@ -559,8 +561,8 @@ resolve after authority returns. One owned worker retries pending outcomes and
 reclaims their slots and pins after confirmation. Phase 2c has passed on Rocks.
 Phase 2d's first frontend change preserves writer completion timing and surviving
 read cursors in the logical model, including I/O during commit and read-view
-release. The native adapter, transaction modes, schema refresh, cancellation and
-remaining error-state histories still need qualification.
+release. The native adapter now passes initial Rocks histories. Transaction modes, broader
+schema refresh, cancellation and remaining error-state histories still need qualification.
 Masstree snapshots remain
 required for the phase 4 two-engine integration exit.
 Shared transaction

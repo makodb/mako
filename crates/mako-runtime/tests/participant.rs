@@ -384,6 +384,7 @@ fn persistent_store(directory: &std::path::Path) -> Arc<Store> {
     };
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -609,7 +610,7 @@ mod manager_process;
 fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
     use mako_runtime::{manager::{Manifest,registry::{Action as RegistryAction,Change,core}},migration::{Kind,Schema,TableSpec,RunningMigration}};
     use std::collections::BTreeMap;
-    let schema=Schema::new(vec![TableSpec {id:1,name:"reference".into(),kind:Kind::Replicated,warehouse:false,initial_owner:0}],2,0).unwrap();
+    let schema=Schema::new(vec![TableSpec { access: Default::default(),id:1,name:"reference".into(),kind:Kind::Replicated,warehouse:false,initial_owner:0}],2,0).unwrap();
     schema.install().unwrap();
     let store=Store::new(0,true,Arc::new(MemoryLog::new(0))).unwrap();
     provision(&store);

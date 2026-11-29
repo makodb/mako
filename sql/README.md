@@ -23,7 +23,13 @@ checks remain separate `ci/sql.sh` commands.
 
 An embedded caller supplies an `Arc<dyn mako_kv::Backend>`, a physical table ID,
 and a stable 16-byte database namespace to `mako_sql::Database::new`. The table
-must currently be dedicated to SQL. `initialize` creates metadata transactionally;
+must have `"access": "sql"` in its `TableSpec` configuration. Existing configs
+without `access` keep ordinary raw ownership. SQL sessions use `Backend::begin_sql`
+and can access only that physical table. Ordinary KV sessions, exported readers
+and the gateway reject SQL-owned tables; Rocks omits them from its column families.
+The ownership setting is part of the durable schema identity and cannot change
+on reopen. SQL namespaces separate logical catalogs within the owned table.
+`initialize` creates metadata transactionally;
 `connect` opens a SQL connection without starting another Mako runtime. The
 connection exposes Turso's preparation, binding, execution and row APIs.
 
@@ -37,10 +43,9 @@ wait synchronously for the shared KV command lane.
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Enforcement of SQL namespace ownership against ordinary raw writers.
 - Write upgrade after an earlier transaction completes while readers remain open.
 - IMMEDIATE/EXCLUSIVE reservations and remaining rollback/cancellation cases.
-- Masstree retained snapshots and full native SQL recovery/failover histories.
+- Masstree retained snapshots and SQL crash/failover histories beyond clean engine restart.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and a command-line SQL program.
 

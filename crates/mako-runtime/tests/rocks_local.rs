@@ -26,6 +26,7 @@ fn target() -> Target {
 fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

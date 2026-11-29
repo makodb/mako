@@ -24,6 +24,7 @@ fn target() -> Target {
 fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -199,6 +200,7 @@ fn checkpoint_covers_saved_complete_before_affine_install() {
     let root = tempfile::tempdir().unwrap();
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -280,6 +282,7 @@ fn corrupt_engine_checkpoint_is_rejected_before_admission() {
     std::fs::write(rows, bytes).unwrap();
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

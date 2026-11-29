@@ -20,6 +20,7 @@ use std::{
 
 pub fn tables() -> Vec<TableSpec> {
     vec![TableSpec {
+        access: Default::default(),
         id: 1,
         name: "records".into(),
         kind: Kind::Governed,

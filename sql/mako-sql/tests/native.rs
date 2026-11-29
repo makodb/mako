@@ -15,6 +15,9 @@ impl Backend for support::Cluster {
     fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.backend.begin()
     }
+    fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql(table)
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }
@@ -24,9 +27,253 @@ fn child_node() {
     support::child_node();
 }
 fn database() -> Database {
-    let db = Database::new(Arc::new(support::Cluster::new()), 1, [7; 16]);
+    let db = Database::new(Arc::new(support::Cluster::new_sql()), 1, [7; 16]);
     db.initialize().unwrap();
     db
+}
+
+#[test]
+fn sql_objects_are_scoped_and_inaccessible_to_ordinary_kv_and_gateway_calls() {
+    use mako_kv::{Bound, ErrorKind};
+    use mako_runtime::{gateway_client::GatewayClient, wire::*};
+    use std::time::Duration;
+    let cluster = Arc::new(support::Cluster::new_sql());
+    let db = Database::new(cluster.clone(), 1, [7; 16]);
+    db.initialize().unwrap();
+    let conn = db.connect().unwrap();
+    conn.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO t VALUES(1,'safe')",
+    )
+    .unwrap();
+    assert_eq!(
+        cluster.backend.tables().collect::<Vec<_>>(),
+        vec![("default", 2)]
+    );
+
+    let mut raw = cluster.backend.begin().unwrap();
+    raw.capture_read_view().unwrap();
+    let reader = raw.export_read_view().unwrap();
+    assert_eq!(
+        raw.get(1, b"object").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        raw.put(1, b"object", b"corruption").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        raw.delete(1, b"object").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        raw.scan(1, Bound::Unbounded, Bound::Unbounded, false, 1)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    raw.commit().unwrap();
+    assert_eq!(
+        reader.get(1, b"object").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        reader
+            .scan(1, Bound::Unbounded, Bound::Unbounded, false, 1)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    drop(reader);
+
+    // There is no global reserved byte prefix in ordinary application tables.
+    let mut raw = cluster.backend.begin().unwrap();
+    raw.put(2, b"MKSQL\x01\0\xff", b"ordinary binary key")
+        .unwrap();
+    raw.commit().unwrap();
+    let mut sql = cluster.backend.begin_sql(1).unwrap();
+    sql.capture_read_view().unwrap();
+    let reader = sql.export_read_view().unwrap();
+    assert_eq!(
+        sql.get(2, b"MKSQL\x01\0\xff").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        sql.put(2, b"escaped", b"no").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    sql.commit().unwrap();
+    assert_eq!(
+        reader.get(2, b"escaped").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    drop(reader);
+    assert!(cluster.backend.begin_sql(2).is_err());
+
+    let mut gateway = GatewayClient::connect(cluster.endpoint(), Duration::from_secs(10)).unwrap();
+    assert!(gateway
+        .resolve(RouteRequest {
+            table: Some(1),
+            name: None,
+            warehouse: 0,
+            key: b"object".to_vec()
+        })
+        .is_err());
+    assert!(gateway
+        .resolve(RouteRequest {
+            table: None,
+            name: Some("records-0".into()),
+            warehouse: 0,
+            key: b"object".to_vec()
+        })
+        .is_err());
+    // A supplied target must receive the same rejection as route discovery.
+    let forged = Target {
+        owner: 0,
+        log_id: 1,
+        access: Access {
+            table: TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            route: None,
+        },
+    };
+    assert!(gateway.put(forged, b"object", b"corruption").is_err());
+    assert_eq!(
+        query(&conn, "SELECT * FROM t"),
+        vec![vec![json!(1), json!("safe")]]
+    );
+    let mut raw = cluster.backend.begin().unwrap();
+    assert_eq!(
+        raw.get(2, b"MKSQL\x01\0\xff").unwrap().unwrap(),
+        b"ordinary binary key"
+    );
+    assert!(raw.get(2, b"escaped").unwrap().is_none());
+    raw.commit().unwrap();
+}
+
+#[test]
+fn sql_initialization_refuses_a_raw_table_before_any_effect() {
+    let cluster = Arc::new(support::Cluster::new());
+    let db = Database::new(cluster.clone(), 1, [7; 16]);
+    let error = db.initialize().unwrap_err().storage.unwrap();
+    assert_eq!(error.kind(), mako_kv::ErrorKind::InvalidArgument);
+    assert!(error.transaction_id().is_none());
+    let mut raw = cluster.backend.begin().unwrap();
+    assert!(raw
+        .scan(
+            1,
+            mako_kv::Bound::Unbounded,
+            mako_kv::Bound::Unbounded,
+            false,
+            1
+        )
+        .unwrap()
+        .is_empty());
+    raw.commit().unwrap();
+}
+
+#[test]
+fn separate_sql_namespaces_keep_catalogs_and_records_independent() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    let first = Database::new(cluster.clone(), 1, [7; 16]);
+    let second = Database::new(cluster, 1, [8; 16]);
+    first.initialize().unwrap();
+    second.initialize().unwrap();
+    let left = first.connect().unwrap();
+    let right = second.connect().unwrap();
+    left.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT UNIQUE); INSERT INTO t VALUES(1,'left')",
+    )
+    .unwrap();
+    assert!(right.prepare("SELECT * FROM t").is_err());
+    right.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT UNIQUE); INSERT INTO t VALUES(1,'right')").unwrap();
+    assert_eq!(
+        query(&left, "SELECT value FROM t"),
+        vec![vec![json!("left")]]
+    );
+    assert_eq!(
+        query(&right, "SELECT value FROM t"),
+        vec![vec![json!("right")]]
+    );
+    left.execute("DROP TABLE t").unwrap();
+    assert_eq!(
+        query(&right, "SELECT value FROM t"),
+        vec![vec![json!("right")]]
+    );
+    left.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, quantity INTEGER); INSERT INTO t VALUES(1,5)",
+    )
+    .unwrap();
+    assert_eq!(
+        query(&right, "SELECT value FROM t"),
+        vec![vec![json!("right")]]
+    );
+}
+
+#[test]
+fn sql_catalog_indexes_and_rollback_survive_restarting_both_mako_engines() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    let db = Database::new(cluster.clone(), 1, [7; 16]);
+    db.initialize().unwrap();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT UNIQUE); CREATE INDEX reverse_values ON t(value DESC); INSERT INTO t VALUES(1,'alpha'),(2,'beta'),(3,'gamma')").unwrap();
+    conn.execute("BEGIN; ALTER TABLE t ADD COLUMN quantity INTEGER DEFAULT 5; UPDATE t SET value='BETA',quantity=9 WHERE id=2; COMMIT").unwrap();
+    conn.execute(
+        "BEGIN; DELETE FROM t; DROP INDEX reverse_values; CREATE TABLE discarded(value); ROLLBACK",
+    )
+    .unwrap();
+    drop(conn);
+    drop(db);
+    let cluster = match Arc::try_unwrap(cluster) {
+        Ok(cluster) => cluster,
+        Err(_) => panic!("SQL session retained the cluster after close"),
+    };
+    let cluster = Arc::new(cluster.reopen());
+    let db = Database::new(cluster.clone(), 1, [7; 16]);
+    db.initialize().unwrap();
+    let conn = db.connect().unwrap();
+    assert_eq!(
+        query(
+            &conn,
+            "SELECT id,value,quantity FROM t INDEXED BY reverse_values ORDER BY value DESC"
+        ),
+        vec![
+            vec![json!(3), json!("gamma"), json!(5)],
+            vec![json!(1), json!("alpha"), json!(5)],
+            vec![json!(2), json!("BETA"), json!(9)]
+        ]
+    );
+    assert!(conn.prepare("SELECT * FROM discarded").is_err());
+    assert!(conn
+        .execute("INSERT INTO t(id,value) VALUES(4,'alpha')")
+        .is_err());
+    conn.execute("INSERT INTO t(id,value) VALUES(4,'delta')")
+        .unwrap();
+    assert_eq!(query(&conn, "SELECT count(*) FROM t"), vec![vec![json!(4)]]);
+    assert!(cluster.backend.begin().unwrap().get(1, b"object").is_err());
+}
+
+#[test]
+fn durable_sql_ownership_cannot_be_removed_on_reopen() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    let db = Database::new(cluster.clone(), 1, [7; 16]);
+    db.initialize().unwrap();
+    drop(db);
+    let cluster = match Arc::try_unwrap(cluster) {
+        Ok(cluster) => cluster,
+        Err(_) => panic!("SQL initialization retained the cluster"),
+    };
+    let mut config = cluster.reopen_config();
+    config.tables[0].access = mako_runtime::migration::TableAccess::Raw;
+    let _owned_peer_and_directory = cluster.release_backend();
+    let result = mako_kv::runtime::RuntimeBackend::open_config(config);
+    assert!(
+        result.is_err(),
+        "reopening SQL objects as raw data must fail"
+    );
+    let error = result.err().unwrap();
+    assert!(error.to_string().contains("identity"), "{error}");
 }
 fn query(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
     let mut stmt = conn.prepare(sql).unwrap();
@@ -314,7 +561,7 @@ fn lost_sql_commit_reply_retains_identity_and_never_replays_the_update() {
 #[cfg(feature = "test-hooks")]
 #[test]
 fn uncertain_initialization_exposes_the_original_transaction_for_resolution() {
-    let db = Database::new(Arc::new(support::Cluster::new()), 1, [7; 16]);
+    let db = Database::new(Arc::new(support::Cluster::new_sql()), 1, [7; 16]);
     mako_kv::runtime::drop_next_commit_reply();
     let error = db
         .initialize()
