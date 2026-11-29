@@ -17,6 +17,7 @@ def main():
         raise SystemExit("Build the SQLite oracle inside the Mako build container")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build_sql/sqlite-oracle")
+    parser.add_argument("--check-lifecycle", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -51,6 +52,15 @@ def main():
         raise SystemExit(f"Unexpected SQLite oracle identity: {identity}")
     print(identity)
     print(f"SQLite oracle: {binary}")
+    if args.check_lifecycle:
+        lifecycle = output / "returning-finalize"
+        subprocess.run([
+            "cc", "-O2", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/returning_finalize.c"),
+            str(output / "sqlite3.c"), "-lm", "-ldl", "-lpthread",
+            "-o", str(lifecycle),
+        ], check=True)
+        subprocess.run([str(lifecycle)], check=True)
 
 
 if __name__ == "__main__":

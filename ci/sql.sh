@@ -52,7 +52,7 @@ case "${1:-core}" in
             --snapshot-mode no --snapshot-filter __never__
         ;;
     oracle)
-        run oracle python3 scripts/sql/build_sqlite_oracle.py --output "$sql_build_dir/sqlite-oracle"
+        run oracle python3 scripts/sql/build_sqlite_oracle.py --output "$sql_build_dir/sqlite-oracle" --check-lifecycle
         ;;
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py

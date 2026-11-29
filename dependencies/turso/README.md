@@ -26,7 +26,8 @@ notices remain in the checkout as `LICENSE.md`, `NOTICE.md`, and `licenses/`.
 The unmodified pin passed its core and SQL regression baselines with Mako's
 toolchain. The first patch permits logical cursors without a pager. The second routes
 ordinary SQL, catalog metadata and transaction effects through backend sessions
-with an instrumented model for integration tests. This does not establish full
+with an instrumented model for integration tests. The third adds named
+savepoints, shared reader lifetime and cancellation checks. This does not establish full
 SQLite compatibility or a usable Mako SQL backend. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).

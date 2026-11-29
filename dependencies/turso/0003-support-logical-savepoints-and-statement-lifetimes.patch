@@ -1,0 +1,440 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 9fbda61be..8d370fa4f 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -149,6 +149,7 @@ impl TempDbContext {
+ #[derive(Debug, Clone)]
+ pub(crate) struct NamedSavepointFrame {
+     pub(crate) name: String,
++    pub(crate) logical_mark: Option<u64>,
+     pub(crate) starts_transaction: bool,
+     pub(crate) deferred_fk_violations: isize,
+     /// Snapshot of `conn.schema` taken at SAVEPOINT begin. Used by
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 477ba5d3b..1d9c6f5cd 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -4649,6 +4649,10 @@ fn open_connection_named_savepoints_for_db(
+     db: usize,
+     pager: &Arc<Pager>,
+ ) -> IOResultOr<()> {
++    if db == crate::MAIN_DB_ID && conn.logical_session.is_some() {
++        // Logical marks are already owned by the shared backend session.
++        return Ok(IOResult::Done(()));
++    }
+     conn.with_named_savepoints(|frames| {
+         if frames.is_empty() {
+             return Ok(IOResult::Done(()));
+@@ -5743,6 +5747,9 @@ pub fn op_savepoint(
+ 
+     match *op {
+         SavepointOp::Begin => {
++            if conn.logical_session.is_some() {
++                return_if_io!(state, conn.begin_logical(false));
++            }
+             // Mirroring mutates several pager savepoint stacks and therefore
+             // cannot yield halfway through. Load every active WAL header
+             // before opening the first savepoint so an I/O yield is restartable.
+@@ -5768,8 +5775,13 @@ pub fn op_savepoint(
+                 |main_schema_snapshot, temp_schema_snapshot, staged_schema_snapshot| {
+                     let starts_transaction = conn.auto_commit.load(Ordering::SeqCst);
+                     let deferred_fk_violations = conn.get_deferred_foreign_key_violations();
+-
+-                    if let Some(mv_store) = mv_store.as_ref() {
++                    let mut logical_mark = None;
++                    if let Some(session) = &conn.logical_session {
++                        logical_mark = Some(session.savepoint()?);
++                        if conn.get_tx_state().no_btree_tx_open() {
++                            conn.set_tx_state(TransactionState::Read);
++                        }
++                    } else if let Some(mv_store) = mv_store.as_ref() {
+                         let tx_id = if let Some(tx_id) = conn.get_mv_tx_id() {
+                             tx_id
+                         } else {
+@@ -5825,6 +5837,7 @@ pub fn op_savepoint(
+                     }
+                     let frame = crate::connection::NamedSavepointFrame {
+                         name: name.clone(),
++                        logical_mark,
+                         starts_transaction,
+                         deferred_fk_violations,
+                         main_schema_snapshot,
+@@ -5853,7 +5866,9 @@ pub fn op_savepoint(
+                         // does not linger without a connection-level frame
+                         // recording it (which would leak past commit /
+                         // rollback).
+-                        if let Some(mv_store) = mv_store.as_ref() {
++                        if let Some(mark) = logical_mark {
++                            let _ = conn.logical_session.as_ref().unwrap().release(mark);
++                        } else if let Some(mv_store) = mv_store.as_ref() {
+                             if let Some(tx_id) = conn.get_mv_tx_id() {
+                                 let _ = mv_store.release_named_savepoint(tx_id, name);
+                             }
+@@ -5884,7 +5899,21 @@ pub fn op_savepoint(
+             if !matches!(state.commit_state, CommitState::Ready) {
+                 return op_auto_commit(program, state, &release_commit_insn(), connection, pager);
+             }
+-            let release_result = if let Some(mv_store) = mv_store.as_ref() {
++            let release_result = if let Some(session) = &conn.logical_session {
++                conn.with_named_savepoints(|frames| -> Result<SavepointResult> {
++                    let Some(frame) = frames.iter().rev().find(|frame| frame.name == *name) else {
++                        return Ok(SavepointResult::NotFound);
++                    };
++                    if frame.starts_transaction {
++                        // Keep the outer mark until commit succeeds. Deferred
++                        // constraints may reject RELEASE and allow ROLLBACK TO.
++                        Ok(SavepointResult::Commit)
++                    } else {
++                        session.release(frame.logical_mark.expect("logical savepoint"))?;
++                        Ok(SavepointResult::Release)
++                    }
++                })?
++            } else if let Some(mv_store) = mv_store.as_ref() {
+                 match conn.get_mv_tx_id() {
+                     Some(tx_id) => mv_store.release_named_savepoint(tx_id, name)?,
+                     None => SavepointResult::NotFound,
+@@ -5925,7 +5954,15 @@ pub fn op_savepoint(
+             Ok(InsnFunctionStepResult::Step)
+         }
+         SavepointOp::RollbackTo => {
+-            let deferred_fk_snapshot = if let Some(mv_store) = mv_store.as_ref() {
++            let deferred_fk_snapshot = if let Some(session) = &conn.logical_session {
++                conn.with_named_savepoints(|frames| -> Result<Option<isize>> {
++                    let Some(frame) = frames.iter().rev().find(|frame| frame.name == *name) else {
++                        return Ok(None);
++                    };
++                    session.rollback_to(frame.logical_mark.expect("logical savepoint"))?;
++                    Ok(Some(frame.deferred_fk_violations))
++                })?
++            } else if let Some(mv_store) = mv_store.as_ref() {
+                 match conn.get_mv_tx_id() {
+                     Some(tx_id) => mv_store.rollback_to_named_savepoint(tx_id, name)?,
+                     None => None,
+@@ -16500,12 +16537,18 @@ pub fn op_open_ephemeral(
+             }
+             // Ephemeral tables always use the main DB's page size (db index 0)
+             // regardless of which database triggered the ephemeral allocation.
+-            let page_size = return_if_io!(
+-                state,
+-                with_header(pager, mv_store.as_ref(), connection, 0, |header| {
+-                    header.page_size
+-                })
+-            );
++            let page_size = if connection.logical_session.is_some() {
++                // Execution buffers have a local page layout independent of
++                // the logical backend's persistent records.
++                PageSize::default()
++            } else {
++                return_if_io!(
++                    state,
++                    with_header(pager, mv_store.as_ref(), connection, 0, |header| {
++                        header.page_size
++                    })
++                )
++            };
+             let conn = connection.clone();
+             let io = conn.pager.load().io.clone();
+             let temp_store = conn.get_temp_store();
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 53b3551cc..3dd268a0c 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1651,8 +1651,8 @@ impl ProgramState {
+                 "active writer state without an active writer count"
+             );
+         }
+-        if self.mv_store(connection).is_some() {
+-            // MVCC keeps one tx id on the connection. A writer waits for
++        if connection.logical_session.is_some() || self.mv_store(connection).is_some() {
++            // These backends share one transaction per connection. A writer waits for
+             // sibling readers, and a reader waits for sibling readers/writers.
+             return self.auto_txn_cleanup == TxnCleanup::RollbackTxn
+                 && connection.n_active_root_statements.load(Ordering::SeqCst)
+@@ -3964,14 +3964,15 @@ impl Program {
+             }
+ 
+             let can_autocommit_now = state.can_autocommit_now(connection, self_counted);
+-            let is_mvcc = state.mv_store(connection).is_some();
++            let is_shared_transaction =
++                connection.logical_session.is_some() || state.mv_store(connection).is_some();
+             let changed_shared_mvcc_auto_txn = !can_autocommit_now
+                 && state.auto_txn_cleanup == TxnCleanup::RollbackTxn
+                 && state.n_change.load(Ordering::SeqCst) > 0;
+             if changed_shared_mvcc_auto_txn {
+                 turso_assert!(
+-                    is_mvcc,
+-                    "shared autocommit transaction needed full rollback outside MVCC"
++                    is_shared_transaction,
++                    "shared autocommit transaction needed full rollback without a shared backend"
+                 );
+                 // A writer changed rows in an MVCC autocommit transaction, but
+                 // a sibling reader is still holding that transaction open. The
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 3cb9ef4b4..115ed89e4 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -36,6 +36,7 @@ struct Model {
+     fail_cookie: Arc<AtomicBool>,
+     yield_create: Arc<AtomicBool>,
+     yield_commit: Arc<AtomicBool>,
++    pause_insert: Arc<Mutex<Option<Completion>>>,
+ }
+ impl Model {
+     fn new() -> Self {
+@@ -54,6 +55,7 @@ impl Model {
+             fail_cookie: Arc::new(AtomicBool::new(false)),
+             yield_create: Arc::new(AtomicBool::new(false)),
+             yield_commit: Arc::new(AtomicBool::new(false)),
++            pause_insert: Arc::new(Mutex::new(None)),
+         }
+     }
+     fn open(&self) -> Arc<Connection> {
+@@ -145,6 +147,7 @@ impl Session for ModelSession {
+             record: None,
+             valid: false,
+             null: false,
++            pending_insert: false,
+         })))
+     }
+     fn create_tree(&self, _index: bool) -> IOResultOr<i64> {
+@@ -275,6 +278,7 @@ struct ModelCursor {
+     record: Option<ImmutableRecord>,
+     valid: bool,
+     null: bool,
++    pending_insert: bool,
+ }
+ impl ModelCursor {
+     fn rows(&self) -> Result<Vec<Entry>> {
+@@ -419,6 +423,10 @@ impl CursorTrait for ModelCursor {
+         })
+     }
+     fn insert(&mut self, key: &BTreeKey) -> IOResultOr<()> {
++        if self.pending_insert {
++            self.pending_insert = false;
++            return Ok(IOResult::Done(()));
++        }
+         let entry = Entry {
+             rowid: key.maybe_rowid(),
+             payload: key.get_record().unwrap().get_payload().to_vec(),
+@@ -431,6 +439,10 @@ impl CursorTrait for ModelCursor {
+         })?;
+         self.position(Some(entry));
+         self.session.event("insert");
++        if let Some(completion) = self.session.model.pause_insert.lock().unwrap().take() {
++            self.pending_insert = true;
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
+         Ok(IOResult::Done(()))
+     }
+     fn delete(&mut self) -> IOResultOr<()> {
+@@ -673,3 +685,210 @@ fn logical_main_pager_rejects_native_storage() {
+         .unwrap();
+     conn.execute("INSERT INTO items VALUES(1)").unwrap();
+ }
++
++#[test]
++fn logical_named_savepoints_restore_rows_and_schema() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    conn.execute("SAVEPOINT outer_mark").unwrap();
++    conn.execute("INSERT INTO items VALUES(1)").unwrap();
++    conn.execute("SAVEPOINT inner_mark").unwrap();
++    conn.execute("INSERT INTO items VALUES(2)").unwrap();
++    conn.execute("CREATE TABLE discarded(id INTEGER)").unwrap();
++    conn.execute("ROLLBACK TO inner_mark").unwrap();
++    assert!(conn.execute("SELECT * FROM discarded").is_err());
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT id FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    conn.execute("INSERT INTO items VALUES(3)").unwrap();
++    conn.execute("RELEASE inner_mark").unwrap();
++    conn.execute("ROLLBACK TO outer_mark").unwrap();
++    conn.execute("INSERT INTO items VALUES(4)").unwrap();
++    model.yield_commit.store(true, AtomicOrdering::SeqCst);
++    conn.execute("RELEASE outer_mark").unwrap();
++    assert!(conn.get_auto_commit());
++    drop(conn);
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT id FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(4)]]
++    );
++    assert!(reopened.execute("SELECT * FROM discarded").is_err());
++}
++
++#[test]
++fn logical_failed_outer_release_preserves_savepoint_and_foreign_keys() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("PRAGMA foreign_keys=ON").unwrap();
++    conn.execute("CREATE TABLE parent(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    conn.execute(
++        "CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)",
++    )
++    .unwrap();
++    conn.execute("SAVEPOINT tx").unwrap();
++    conn.execute("INSERT INTO child VALUES(7)").unwrap();
++    assert!(conn
++        .execute("RELEASE tx")
++        .unwrap_err()
++        .to_string()
++        .contains("FOREIGN KEY"));
++    assert!(!conn.get_auto_commit());
++    conn.execute("ROLLBACK TO tx").unwrap();
++    conn.execute("RELEASE tx").unwrap();
++    assert!(conn.get_auto_commit());
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM child"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}
++
++#[test]
++fn logical_finished_reader_keeps_sibling_cursor_alive() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1),(2),(3)").unwrap();
++    let mut long = conn.prepare("SELECT id FROM items ORDER BY id").unwrap();
++    let mut short = conn.prepare("SELECT id FROM items WHERE id=1").unwrap();
++    assert!(matches!(long.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(short.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(
++        short.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    drop(short);
++    assert!(matches!(long.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(long.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(long.step().unwrap(), turso_core::StepResult::Done));
++}
++
++#[test]
++fn logical_dropping_completed_returning_keeps_writes() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    conn.execute("BEGIN").unwrap();
++    conn.execute("INSERT INTO items VALUES(1)").unwrap();
++    let mut abandoned = conn
++        .prepare("INSERT INTO items VALUES(2),(3) RETURNING id")
++        .unwrap();
++    assert!(matches!(
++        abandoned.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    drop(abandoned);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT id FROM items"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)],
++            vec![rusqlite::types::Value::Integer(3)],
++        ]
++    );
++    conn.execute("COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT id FROM items"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)],
++            vec![rusqlite::types::Value::Integer(3)],
++        ]
++    );
++}
++
++#[test]
++fn logical_abandoned_allocation_is_rolled_back() {
++    let model = Model::new();
++    let conn = model.open();
++    let mut abandoned = conn.prepare("CREATE TABLE discarded(id INTEGER)").unwrap();
++    model.yield_create.store(true, AtomicOrdering::SeqCst);
++    assert!(matches!(
++        abandoned.step().unwrap(),
++        turso_core::StepResult::IO | turso_core::StepResult::Yield
++    ));
++    drop(abandoned);
++    conn.execute("CREATE TABLE kept(id INTEGER)").unwrap();
++    assert!(conn.execute("SELECT * FROM discarded").is_err());
++    let store = model.store.lock().unwrap();
++    assert_eq!(
++        store.image.next_tree, 3,
++        "the abandoned allocation was undone"
++    );
++    assert_eq!(
++        store.image.trees.len(),
++        2,
++        "only catalog and kept table remain"
++    );
++}
++
++#[test]
++fn logical_abandoned_pending_insert_restores_statement_mark() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
++        .unwrap();
++    conn.execute("BEGIN").unwrap();
++    conn.execute("INSERT INTO items VALUES(1,'one')").unwrap();
++    let mut abandoned = conn
++        .prepare("INSERT INTO items VALUES(2,'two'),(3,'three')")
++        .unwrap();
++    let completion = Completion::new_wait();
++    *model.pause_insert.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(
++        abandoned.step().unwrap(),
++        turso_core::StepResult::IO
++    ));
++    completion.complete(0);
++    drop(abandoned);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT id FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    conn.execute("COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT id FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++}
++
++#[test]
++fn logical_pending_insert_resumes_without_duplicate_effects() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    let mut insert = conn.prepare("INSERT INTO items VALUES(1)").unwrap();
++    let before = model
++        .store
++        .lock()
++        .unwrap()
++        .events
++        .iter()
++        .filter(|event| **event == "insert")
++        .count();
++    let completion = Completion::new_wait();
++    *model.pause_insert.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(insert.step().unwrap(), turso_core::StepResult::IO));
++    assert!(matches!(insert.step().unwrap(), turso_core::StepResult::IO));
++    completion.complete(0);
++    assert!(matches!(
++        insert.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    let store = model.store.lock().unwrap();
++    assert_eq!(
++        store
++            .events
++            .iter()
++            .filter(|event| **event == "insert")
++            .count(),
++        before + 1
++    );
++}
