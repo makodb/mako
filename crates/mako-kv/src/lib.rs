@@ -17,6 +17,17 @@ pub use error::{Error, ErrorKind, Result};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::wire::{Bound, Row};
 
+/// Immutable certified base retained after a known transaction outcome. A
+/// pending handle refuses reads; an uncertain completion permanently fails it.
+/// It excludes the exporting transaction's own writes. Drop the last Arc to
+/// release ownership. Runtime implementations maintain finite leases while idle.
+pub trait ReadView: Send + Sync {
+    fn check(&self) -> Result<()>;
+    fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
+    /// Bounded to 1..=4096 rows and the native collection byte budget.
+    fn scan(&self, table: u64, lower: Bound, upper: Bound, reverse: bool, limit: usize) -> Result<Vec<Row>>;
+}
+
 /// Shared coordinator resources. Connecting a client must not bypass the
 /// distributed transaction path or open a second engine transaction.
 pub trait Backend: Send + Sync {
@@ -47,6 +58,12 @@ pub trait Session: Send {
     /// upgrade; errors retain their ordinary cleanup/fencing requirements.
     fn read_view_is_current(&mut self) -> Result<bool> {
         Err(Error::unsupported("retained read views are unsupported"))
+    }
+    /// Export before native writes. Repeated calls share one owner. The source
+    /// session activates it after every completion acknowledgement; losing a
+    /// terminal reply invalidates it even if later resolution finds Commit.
+    fn export_read_view(&mut self) -> Result<std::sync::Arc<dyn ReadView>> {
+        Err(Error::unsupported("owned read views are unsupported"))
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()>;

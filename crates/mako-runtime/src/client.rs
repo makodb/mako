@@ -173,6 +173,7 @@ impl Client {
             writes: false,
             read_view: None,
             read_view_requested: false,
+            exported_read_view: None,
             last_read_view_heartbeat: Instant::now(),
             network: self.network.clone(),
             timeout: self.timeout,
@@ -298,10 +299,29 @@ pub struct Transaction<'client, 'worker> {
     read_view: Option<Vec<u32>>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
+    exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
     network: Arc<Network>,
     timeout: Duration,
 }
 impl Transaction<'_, '_> {
+    /// Preserve this certified base beyond transaction completion. Export before
+    /// staging native writes; staged SQL effects remain private until commit.
+    /// Repeated exports share one owner and never open replacement snapshots.
+    pub fn export_read_view(&mut self) -> Result<Arc<crate::retained_client::RetainedReadView>> {
+        self.attempt(|this| {
+            if let Some(view) = &this.exported_read_view { return Ok(view.clone()); }
+            if this.writes { return Err(Error::new(ErrorCode::Invalid, "export must precede native writes")); }
+            let owners = this.read_view.as_ref().ok_or_else(|| Error::new(
+                ErrorCode::Invalid, "export requires a certified read view"))?;
+            let remotes = this.remotes.export_read_views(owners)?;
+            let view = Arc::new(crate::retained_client::RetainedReadView::new(
+                remotes, this.protection.as_ref().expect("transaction epoch").clone(),
+                this.store.owner, this.store.migration, this.timeout,
+            ));
+            this.exported_read_view = Some(view.clone());
+            Ok(view)
+        })
+    }
     /// Capture every owner in this transaction's fixed endpoint/replica map,
     /// then certify the complete view before any data access. Repeating this
     /// operation retains the original view. Start deferred SQL transactions
@@ -644,7 +664,9 @@ impl Transaction<'_, '_> {
             registration: None,
             read_only_view: self.read_view.is_some() && !self.writes,
         };
-        let mut result = match commit::coordinate(&mut effects) {
+        let completion = commit::coordinate(&mut effects);
+        let acknowledged = completion.as_ref().ok().filter(|c| c.acknowledged).map(|c| c.outcome);
+        let mut result = match completion {
             Ok(completion) if completion.outcome == Outcome::Commit && completion.acknowledged => {
                 Ok(())
             }
@@ -690,6 +712,20 @@ impl Transaction<'_, '_> {
                 result = result.map_err(|error| Error::new(ErrorCode::Unknown, error.to_string()));
             }
         }
+        if let Some(view) = &self.exported_read_view {
+            if let Some(outcome) = acknowledged {
+                if let Err(error) = view.activate(outcome) {
+                    if result.is_ok() {
+                        // The write is known committed. Losing the reader must
+                        // not fence the transaction as Unknown or invite retry.
+                        return Err(Error::new(ErrorCode::CommittedFailure,
+                            format!("transaction committed but its read view failed: {error}")));
+                    }
+                }
+            } else {
+                view.abandon_pending();
+            }
+        }
         result
     }
     pub fn abort(mut self) -> Result<()> {
@@ -706,14 +742,26 @@ impl Transaction<'_, '_> {
         } else {
             result
         };
-        result.map_err(|error| {
+        let result = result.map_err(|error| {
             *self.client_fenced = true;
             self.retain_snapshot = true;
             Error::new(
                 ErrorCode::Unknown,
                 format!("transaction cleanup was not confirmed: {error}"),
             )
-        })
+        });
+        if let Some(view) = &self.exported_read_view {
+            if result.is_ok() {
+                // Cleanup is known; a failed reader cannot make it uncertain.
+                if let Err(error) = view.activate(Outcome::Abort) {
+                    return Err(Error::new(ErrorCode::Closed,
+                        format!("transaction aborted but its read view failed: {error}")));
+                }
+            } else {
+                view.abandon_pending();
+            }
+        }
+        result
     }
 
     /// This path is reachable only before any Prepare was sent. Ordinary Abort
@@ -749,6 +797,7 @@ impl Transaction<'_, '_> {
 }
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
+        if let Some(view) = &self.exported_read_view { view.abandon_pending(); }
         let _ = self.abort_inner();
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {

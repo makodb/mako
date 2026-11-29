@@ -11,6 +11,9 @@ pub enum ErrorKind {
     Aborted,
     Incomplete,
     UnknownCommit,
+    /// Every participant confirmed Commit, but the retained reader was lost.
+    /// Never retry the write or resolve this as an uncertain transaction.
+    CommittedFailure,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

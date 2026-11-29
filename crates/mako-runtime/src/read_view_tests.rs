@@ -204,6 +204,45 @@ fn stage() -> Action {
 }
 
 #[test]
+fn known_commit_with_failed_export_is_distinct_from_an_unknown_outcome() {
+    use crate::client::Client;
+    use std::collections::BTreeMap;
+    let fixture = Fixture::new();
+    let mut client = Client::new(
+        fixture.transport.network.clone(),
+        BTreeMap::new(),
+        stream(),
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut worker = fixture.store.database.worker().unwrap();
+    let mut tx = client.begin(fixture.store.clone(), &mut worker).unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    let target = Target {
+        owner: 0,
+        access: access(),
+        log_id: 1,
+    };
+    tx.mutate(&target, Mutation::Put, b"a", b"committed")
+        .unwrap();
+    // Close the leased snapshot before activation. The durable transaction
+    // still completes, and its known result must survive the reader failure.
+    view.invalidate(Error::new(ErrorCode::Closed, "test lost read lease"));
+    assert_eq!(tx.commit().unwrap_err().code, ErrorCode::CommittedFailure);
+    assert!(!client.is_fenced());
+    assert!(view.check().is_err());
+    let mut next = client.begin(fixture.store.clone(), &mut worker).unwrap();
+    assert_eq!(next.get(&target, b"a").unwrap().unwrap(), b"committed");
+    next.commit().unwrap();
+    drop(worker);
+    drop(view);
+    drop(client);
+    fixture.cleanup();
+}
+
+#[test]
 fn confirmed_commit_keeps_old_rows_and_pins_after_the_transaction_lane_is_reused() {
     let fixture = Fixture::new();
     let lease = fixture.open(71);

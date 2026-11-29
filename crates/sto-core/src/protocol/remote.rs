@@ -3,7 +3,7 @@ use crate::protocol::{
     contracts::{CommitLog, Transport},
     wire::*,
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
 
 struct Peer {
     incarnation: u64,
@@ -117,6 +117,29 @@ impl Remotes {
             }
         }
         Ok(())
+    }
+    /// Export the already certified participants at their original endpoints.
+    /// The caller must cache one owner for this set and activate it only after
+    /// every participant acknowledges physical transaction completion.
+    pub fn export_read_views(&mut self, owners: &[u32]) -> Result<RemoteReadViews> {
+        if owners.is_empty() || owners != self.owners() {
+            return Err(Error::new(ErrorCode::Invalid, "read-view membership changed"));
+        }
+        let mut views = RemoteReadViews {
+            network: self.network.clone(),
+            peers: BTreeMap::new(),
+            timeout: self.timeout,
+        };
+        for &owner in owners {
+            let Value::OwnedReadView(id) = self.call(owner, Action::ExportReadView { owner })? else {
+                return Err(Error::new(ErrorCode::Transport, "missing exported read view"));
+            };
+            if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
+                return Err(Error::new(ErrorCode::Transport, "invalid exported read identity"));
+            }
+            views.peers.insert(owner, (self.peers[&owner].endpoint.clone(), id));
+        }
+        Ok(views)
     }
     pub fn members(&self) -> Vec<crate::protocol::journal::Member> {
         self.peers
@@ -256,6 +279,59 @@ impl Remotes {
             }
         }
         failure.map_or(Ok(()), Err)
+    }
+}
+
+/// Transport ownership only. The runtime wraps this set with the source
+/// transaction's completion state and original routing protection. No operation
+/// discovers a replacement leader or opens a new participant.
+pub struct RemoteReadViews {
+    network: Arc<dyn Transport>,
+    peers: BTreeMap<u32, (String, crate::protocol::read_lease::Id)>,
+    timeout: Duration,
+}
+impl RemoteReadViews {
+    pub fn call(&self, owner: u32, action: ReadViewAction, timeout: Duration) -> Result<ReadViewValue> {
+        if timeout.is_zero() || !action.valid() {
+            return Err(Error::new(ErrorCode::Invalid, "invalid retained read request"));
+        }
+        let (endpoint, id) = self.peers.get(&owner).ok_or_else(|| {
+            Error::new(ErrorCode::RouteChanged, "owner is outside the exported read view")
+        })?;
+        match self.network.call(endpoint, Message::ReadView(ReadViewRequest {
+            id: *id, action,
+        }), timeout.min(self.timeout))? {
+            Reply::ReadView(reply) if reply.id == *id => reply.result,
+            Reply::Error(error) => Err(error),
+            _ => Err(Error::new(ErrorCode::Transport, "read-view reply identity mismatch")),
+        }
+    }
+    /// Share one deadline across the complete set, including close after failure.
+    pub fn all(&self, action: ReadViewAction, deadline: Instant) -> Result<()> {
+        let mut failure = None;
+        for (index, &owner) in self.peers.keys().enumerate() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(failure.unwrap_or_else(|| Error::new(ErrorCode::Transport,
+                    "retained read maintenance deadline")));
+            }
+            // Give every owner a cleanup opportunity within the total budget.
+            let timeout = remaining / (self.peers.len() - index) as u32;
+            let result = self.call(owner, action.clone(), timeout).and_then(|value| {
+                if value == ReadViewValue::Done { Ok(()) } else {
+                    Err(Error::new(ErrorCode::Transport, "missing read-view acknowledgement"))
+                }
+            });
+            if let Err(error) = result { failure.get_or_insert(error); }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+}
+impl Drop for RemoteReadViews {
+    fn drop(&mut self) {
+        // A lost close may have executed. The server's finite lease owns any
+        // remainder; releasing it never clears transaction quarantine.
+        let _ = self.all(ReadViewAction::Close, Instant::now() + Duration::from_secs(1));
     }
 }
 impl Remotes {

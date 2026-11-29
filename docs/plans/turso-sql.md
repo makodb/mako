@@ -351,7 +351,11 @@ Phase 2 checkpoints:
   obligations. The [shard read-handle integration](../testing/turso-sql/read-view-rpc.md)
   passed four native cases, 28 KV histories, 30 Rocks API cases, six optional
   Masstree regressions and all 88 upper stages in 225.449 seconds, including
-  199 protocol scenarios. Client activation and session ownership remain open.
+  199 protocol scenarios. The [client ownership checkpoint](../testing/turso-sql/read-client.md)
+  passed 36 KV histories, 30 Rocks API cases, six optional Masstree regressions
+  and all 89 upper stages in 222.163 seconds. It includes eight new durable
+  two-shard histories and a known-commit/read-failure case. Staged/queued retention
+  and later write upgrades remain open.
   Distributed retained-view completion, transaction
   modes, cursor invalidation, full outcome mapping and verification with the
   real Mako adapter remain open.
@@ -467,6 +471,14 @@ Resume from the recorded checkpoint without repeating qualified work unless
 dependencies or source changes invalidate it. Routine implementation choices
 do not need repeated approval; surface changes to the agreed compatibility or
 architecture target rather than making them silently.
+
+After staged/queued retained completion passes, begin phase 3's catalog and
+cursor implementation while the remaining phase 2d transaction-mode and error
+histories stay open. This lets the first real SQL integration exercise the
+qualified read contract before every compatibility item is finished. Unsupported
+operations must still fail explicitly before effects. This ordering does not
+close phase 2, lower the full compatibility target, or waive phase 4's two-engine
+and phase 5's recovery exit checks.
 
 | Phase | Status | Next evidence needed |
 | --- | --- | --- |

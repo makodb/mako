@@ -11,6 +11,193 @@ fn child_node() {
 }
 
 #[test]
+fn exported_reader_survives_commit_and_lane_reuse_without_including_own_writes() {
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"old-a").unwrap();
+    seed.put(2, b"b", b"old-b").unwrap();
+    seed.commit().unwrap();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    let same = tx.export_read_view().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&view, &same));
+    assert_eq!(view.get(1, b"a").unwrap_err().kind(), ErrorKind::Busy);
+    tx.put(1, b"a", b"own-a").unwrap();
+    tx.put(2, b"new", b"own-new").unwrap();
+    #[cfg(feature = "test-hooks")]
+    let (epochs, cut) = {
+        let epochs = cluster.backend.test_epoch_domain();
+        let cut = epochs.cut().unwrap();
+        (epochs, cut)
+    };
+    tx.commit().unwrap();
+    for _ in 0..8 {
+        let mut next = cluster.backend.begin().unwrap();
+        next.put(2, b"b", b"later-b").unwrap();
+        next.commit().unwrap();
+    }
+    assert_eq!(view.get(1, b"a").unwrap().unwrap(), b"old-a");
+    assert_eq!(view.get(2, b"b").unwrap().unwrap(), b"old-b");
+    assert_eq!(view.get(2, b"new").unwrap(), None);
+    let rows = view
+        .scan(2, Bound::Unbounded, Bound::Unbounded, true, 4096)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key, b"b");
+    #[cfg(feature = "test-hooks")]
+    assert!(!epochs.drained(cut).unwrap());
+    drop(view);
+    assert_eq!(same.get(1, b"a").unwrap().unwrap(), b"old-a");
+    drop(same);
+    #[cfg(feature = "test-hooks")]
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while !epochs.drained(cut).unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "last reader did not release its pin"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn exported_reader_keeps_base_after_explicit_and_conflicting_abort() {
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"old").unwrap();
+    seed.commit().unwrap();
+    for explicit in [true, false] {
+        let mut tx = cluster.backend.begin().unwrap();
+        tx.capture_read_view().unwrap();
+        let before = tx.get(1, b"a").unwrap();
+        let view = tx.export_read_view().unwrap();
+        tx.put(1, b"a", b"aborted").unwrap();
+        tx.put(2, b"absent", b"aborted").unwrap();
+        let mut other = cluster.backend.begin().unwrap();
+        other.put(1, b"a", b"other").unwrap();
+        other.commit().unwrap();
+        if explicit {
+            tx.rollback().unwrap();
+        } else {
+            assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::Busy);
+        }
+        assert_eq!(view.get(1, b"a").unwrap(), before);
+        assert_eq!(view.get(2, b"absent").unwrap(), None);
+    }
+}
+
+#[test]
+fn abandoned_export_fails_permanently_and_does_not_hold_a_lane() {
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    drop(tx);
+    assert!(view.get(1, b"a").is_err());
+    for _ in 0..8 {
+        cluster.backend.begin().unwrap().rollback().unwrap();
+    }
+    assert!(view.get(1, b"a").is_err());
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn exported_reader_cannot_reactivate_after_a_lost_commit_reply_is_resolved() {
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    let id = tx.id();
+    tx.put(1, b"a", b"committed").unwrap();
+    tx.put(2, b"b", b"committed").unwrap();
+    mako_kv::runtime::drop_next_commit_reply();
+    let error = tx.commit().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert!(view.get(1, b"a").is_err());
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Commit
+    );
+    assert!(view.get(2, b"b").is_err());
+    let mut next = cluster.backend.begin().unwrap();
+    assert_eq!(next.get(1, b"a").unwrap().unwrap(), b"committed");
+    assert_eq!(next.get(2, b"b").unwrap().unwrap(), b"committed");
+    next.commit().unwrap();
+}
+
+#[test]
+fn completed_reader_renews_while_idle_and_refuses_a_restarted_participant() {
+    let mut cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    tx.commit().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(35));
+    assert_eq!(view.get(2, b"absent").unwrap(), None);
+    cluster.restart_peer();
+    assert!(view.get(2, b"absent").is_err());
+    let mut next = cluster.backend.begin().unwrap();
+    next.put(2, b"absent", b"later").unwrap();
+    next.commit().unwrap();
+    assert!(view.get(2, b"absent").is_err());
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn exported_reader_waits_for_every_physical_completion_acknowledgement() {
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    tx.put(1, b"a", b"new").unwrap();
+    tx.put(2, b"b", b"new").unwrap();
+    std::thread::scope(|scope| {
+        let pause = mako_runtime::client::completion_pause::arm(tx.id(), 0).unwrap();
+        let commit = scope.spawn(move || tx.commit());
+        pause.wait(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(view.get(1, b"a").unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(view.get(2, b"b").unwrap_err().kind(), ErrorKind::Busy);
+        pause.resume();
+        commit.join().unwrap().unwrap();
+    });
+    assert_eq!(view.get(1, b"a").unwrap(), None);
+    assert_eq!(view.get(2, b"b").unwrap(), None);
+}
+
+#[test]
+fn exported_reader_owns_runtime_and_maintenance_after_backend_is_dropped() {
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    tx.rollback().unwrap();
+    let remaining = cluster.release_backend();
+    std::thread::sleep(std::time::Duration::from_secs(35));
+    assert_eq!(view.get(1, b"absent").unwrap(), None);
+    assert_eq!(view.get(2, b"absent").unwrap(), None);
+    drop(view);
+    drop(remaining);
+}
+
+#[test]
+fn busy_exported_reader_keeps_every_captured_owner_alive() {
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    tx.commit().unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(35);
+    while std::time::Instant::now() < until {
+        assert_eq!(view.get(1, b"absent").unwrap(), None);
+    }
+    assert_eq!(view.get(2, b"unread").unwrap(), None);
+}
+
+#[test]
 fn legacy_points_can_expose_a_mixed_prefix_before_commit_rejects_it() {
     let cluster = Cluster::new();
     let mut seed = cluster.backend.begin().unwrap();

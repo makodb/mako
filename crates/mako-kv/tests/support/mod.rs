@@ -18,6 +18,15 @@ pub struct Cluster {
     _directory: Directory,
 }
 impl Cluster {
+    pub fn release_backend(self) -> impl Sized {
+        let Self {
+            backend,
+            peer,
+            _directory,
+        } = self;
+        drop(backend);
+        (peer, _directory)
+    }
     #[cfg(feature = "test-hooks")]
     pub fn stop_peer(&mut self) {
         self.peer.stop();

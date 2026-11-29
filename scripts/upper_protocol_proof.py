@@ -19,6 +19,8 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/mako-runtime/src/retained_client.rs': ['Phase::Pending', 'Phase::Ready(outcome)', 'Phase::Failed(error.clone())', 'state.resources.take()', 'remotes.all(ReadViewAction::Check', 'remotes.all(ReadViewAction::Renew', 'protection.check()', 'protection.captured_route(', 'protection.segments('],
+    'crates/mako-kv/src/runtime/readers.rs': ['Weak<RetainedReadView>', 'ReadView for NativeReadView', 'views[index].maintain(deadline)', 'thread.join()'],
     'crates/mako-runtime/src/read_view.rs': ['Registry::new(', 'registry.reserve(', 'registry.complete(', 'registry.get(', 'registry.renew_with(', 'registry.close(', 'registry.sweep(', 'view.protection.check()', 'view.native.check_lifetime()', 'view.protection.point(', 'view.protection.range('],
     'crates/mako-runtime/src/storage.rs': ['shared: Arc<ProtectionState>', 'self.shared.permit.check()', 'self.shared._pin', 'self.read_views.clear()'],
     'crates/sto-core/src/protocol/read_lease.rs': ['core::allocate(', 'core::live(', 'core::may_read(', 'core::complete(', 'core::renew(', 'core::may_close(', 'entry.origin != origin', 'now < self.now', 'id.owner != self.owner', 'self.entries.insert('],

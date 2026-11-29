@@ -1,5 +1,7 @@
 //! Affine coordinator lanes. Only owned commands and results cross threads.
-use crate::{Backend, Bound, Error, ErrorKind, Outcome, Result, Row, Session, TransactionId};
+use crate::{Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, TransactionId};
+mod readers;
+use readers::{NativeReadView, ReadMaintenance};
 pub use mako_runtime::node::Config;
 use mako_runtime::{
     client::{self, Client},
@@ -67,9 +69,11 @@ impl RuntimeBackend {
             recovered_term: Mutex::new(None),
         });
         let cleanup = Cleanup::start(Arc::downgrade(&shared))?;
+        let readers = ReadMaintenance::start()?;
         Ok(Self {
             shared,
             _cleanup: cleanup,
+            readers,
         })
     }
 
@@ -320,6 +324,7 @@ impl Drop for NodeOwner {
 pub struct RuntimeBackend {
     shared: Arc<Shared>,
     _cleanup: Cleanup,
+    readers: Arc<ReadMaintenance>,
 }
 impl Backend for RuntimeBackend {
     fn ready(&self) -> bool {
@@ -364,6 +369,8 @@ impl Backend for RuntimeBackend {
                 id,
                 send,
                 thread: Some(thread),
+                readers: self.readers.clone(),
+                exported: None,
             })),
             failure => {
                 drop(send);
@@ -414,6 +421,7 @@ impl Backend for RuntimeBackend {
 enum Command {
     CaptureReadView,
     CheckReadView,
+    ExportReadView,
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
     Delete(u64, Vec<u8>),
@@ -426,6 +434,7 @@ enum Response {
     Bool(bool),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
+    ReadView(Arc<mako_runtime::retained_client::RetainedReadView>),
 }
 type Work = (Command, SyncSender<Result<Response>>);
 struct NativeSession {
@@ -434,6 +443,8 @@ struct NativeSession {
     id: TransactionId,
     send: SyncSender<Work>,
     thread: Option<JoinHandle<()>>,
+    readers: Arc<ReadMaintenance>,
+    exported: Option<Arc<NativeReadView>>,
 }
 impl NativeSession {
     fn call(&self, command: Command) -> Result<Response> {
@@ -456,6 +467,7 @@ impl NativeSession {
             if thread.join().is_err() {
                 self.shared.lanes.lock().expect("coordinator lanes")[self.index] =
                     Lane::Pending(self.id);
+                self.invalidate_reader();
                 return Err(self.disconnected());
             }
         }
@@ -467,10 +479,29 @@ impl NativeSession {
         } else {
             Lane::Free
         };
+        if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit) {
+            self.invalidate_reader();
+        }
         result
+    }
+    fn invalidate_reader(&self) {
+        if let Some(view) = &self.exported {
+            view.inner.invalidate(w::Error::new(w::ErrorCode::Unknown,
+                "owned completion reply was lost; retained reader cannot be restored"));
+        }
     }
 }
 impl Session for NativeSession {
+    fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
+        if let Some(view) = &self.exported { return Ok(view.clone()); }
+        let Response::ReadView(inner) = self.call(Command::ExportReadView)? else { unreachable!() };
+        self.readers.register(&inner)?;
+        let view = Arc::new(NativeReadView {
+            inner, shared: self.shared.clone(), _maintenance: self.readers.clone(), id: self.id,
+        });
+        self.exported = Some(view.clone());
+        Ok(view)
+    }
     fn capture_read_view(&mut self) -> Result<()> {
         self.call(Command::CaptureReadView).map(|_| ())
     }
@@ -519,6 +550,7 @@ impl Session for NativeSession {
 impl Drop for NativeSession {
     fn drop(&mut self) {
         if self.thread.is_some() {
+            self.invalidate_reader();
             let _ = self.finish(Command::Abort);
         }
     }
@@ -702,6 +734,7 @@ fn serve(
                 Response::Unit
             }),
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
+            Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)
                 .map(Response::Value),
@@ -758,7 +791,8 @@ fn convert(error: w::Error) -> Error {
         w::ErrorCode::Conflict | w::ErrorCode::Busy => ErrorKind::Busy,
         w::ErrorCode::RouteChanged => ErrorKind::TryAgain,
         w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
-        w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure => ErrorKind::UnknownCommit,
+        w::ErrorCode::Unknown => ErrorKind::UnknownCommit,
+        w::ErrorCode::CommittedFailure => ErrorKind::CommittedFailure,
         _ => ErrorKind::IOError,
     };
     Error::new(kind, error.to_string())
