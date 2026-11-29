@@ -1,0 +1,321 @@
+use crate::codec::{Input, Node, ROOT};
+use crate::{atomic, Error, Id, Read, Result, Write};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Table,
+    Index,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Database {
+    namespace: [u8; 16],
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tree {
+    pub(crate) database: Database,
+    pub(crate) id: i64,
+}
+pub(crate) struct Root {
+    pub tree: Tree,
+    pub kind: Kind,
+    pub generation: Id,
+}
+
+impl Database {
+    pub fn new(namespace: [u8; 16]) -> Self {
+        Self { namespace }
+    }
+    pub fn namespace(&self) -> [u8; 16] {
+        self.namespace
+    }
+    pub fn tree(&self, id: i64) -> Tree {
+        Tree {
+            database: *self,
+            id,
+        }
+    }
+    pub fn catalog(&self) -> Tree {
+        self.tree(1)
+    }
+    pub(crate) fn prefix(&self, kind: u8) -> Vec<u8> {
+        let mut out = b"MKSQL\x01".to_vec();
+        out.extend(self.namespace);
+        out.push(kind);
+        out
+    }
+    fn control(&self, tag: u8) -> Vec<u8> {
+        let mut key = self.prefix(0);
+        key.push(tag);
+        key
+    }
+    fn cookie(&self, id: u32) -> Vec<u8> {
+        let mut key = self.control(2);
+        key.extend(id.to_be_bytes());
+        key
+    }
+    fn check<S: Read>(&self, s: &mut S) -> Result<(), S::Error> {
+        match s.get(&self.control(0)).map_err(Error::Backend)? {
+            Some(v) if v == [1] => Ok(()),
+            Some(_) => Err(Error::Corrupt("database format")),
+            None => Err(Error::Corrupt("uninitialized SQL database")),
+        }
+    }
+    /// Transactional and idempotent. Concurrent first creators are certified by
+    /// the provider's absent-key/range dependencies at transaction completion.
+    pub fn initialize<S: Write>(&self, s: &mut S) -> Result<(), S::Error> {
+        atomic(s, |s| {
+            if s.get(&self.control(0)).map_err(Error::Backend)?.is_some() {
+                self.check(s)?;
+                if self.catalog().load(s)?.kind != Kind::Table {
+                    return Err(Error::Corrupt("catalog kind"));
+                }
+                self.next_id(s)?;
+                return Ok(());
+            }
+            let mut prefix = self.prefix(0);
+            prefix.pop();
+            if !scan(s, &prefix, 1)?.is_empty() {
+                return Err(Error::Corrupt("rows without database header"));
+            }
+            self.catalog().create(s, Kind::Table)?;
+            s.put(&self.control(1), &2i64.to_be_bytes())
+                .map_err(Error::Backend)?;
+            s.put(&self.control(0), &[1]).map_err(Error::Backend)
+        })
+    }
+    fn next_id<S: Read>(&self, s: &mut S) -> Result<i64, S::Error> {
+        let bytes = s
+            .get(&self.control(1))
+            .map_err(Error::Backend)?
+            .ok_or(Error::Corrupt("missing tree allocator"))?;
+        let next = integer(&bytes)?;
+        if next < 2 {
+            return Err(Error::Corrupt("tree allocator"));
+        }
+        Ok(next)
+    }
+    pub fn create_tree<S: Write>(&self, s: &mut S, kind: Kind) -> Result<Tree, S::Error> {
+        atomic(s, |s| {
+            self.check(s)?;
+            let id = self.next_id(s)?;
+            let next = id
+                .checked_add(1)
+                .ok_or(Error::Limit("tree identities exhausted"))?;
+            let tree = self.tree(id);
+            tree.create(s, kind)?;
+            s.put(&self.control(1), &next.to_be_bytes())
+                .map_err(Error::Backend)?;
+            Ok(tree)
+        })
+    }
+    pub fn read_cookie<S: Read>(&self, s: &mut S, cookie: u32) -> Result<i64, S::Error> {
+        self.check(s)?;
+        s.get(&self.cookie(cookie))
+            .map_err(Error::Backend)?
+            .map_or(Ok(0), |v| integer(&v))
+    }
+    pub fn write_cookie<S: Write>(
+        &self,
+        s: &mut S,
+        cookie: u32,
+        value: i64,
+    ) -> Result<(), S::Error> {
+        atomic(s, |s| {
+            self.check(s)?;
+            s.put(&self.cookie(cookie), &value.to_be_bytes())
+                .map_err(Error::Backend)
+        })
+    }
+    /// Reclaim at most `limit` objects from one retired generation. The caller
+    /// commits each batch as an ordinary transaction. Retained engine snapshots
+    /// still own old values; this never edits the current generation's objects.
+    /// Returns true when no queued generation remains in this transaction view.
+    pub fn collect<S: Write>(&self, s: &mut S, limit: usize) -> Result<bool, S::Error> {
+        if limit == 0 || limit > 4096 {
+            return Err(Error::Invalid("GC batch size"));
+        }
+        atomic(s, |s| {
+            self.check(s)?;
+            let prefix = self.prefix(3);
+            let jobs = scan(s, &prefix, 1)?;
+            let Some((key, value)) = jobs.first() else {
+                return Ok(true);
+            };
+            if !value.is_empty() || key.len() != prefix.len() + 40 {
+                return Err(Error::Corrupt("GC job"));
+            }
+            let id = integer(&key[prefix.len()..prefix.len() + 8])?;
+            if id < 1 {
+                return Err(Error::Corrupt("GC tree identity"));
+            }
+            let generation: Id = key[prefix.len() + 8..].try_into().expect("checked length");
+            if generation == ROOT {
+                return Err(Error::Corrupt("GC generation"));
+            }
+            let tree = self.tree(id);
+            match tree.load(s) {
+                Ok(root) if root.generation == generation => {
+                    return Err(Error::Corrupt("GC targets live generation"))
+                }
+                Ok(_) | Err(Error::MissingTree) => (),
+                Err(e) => return Err(e),
+            }
+            let old = Root {
+                tree,
+                kind: Kind::Table,
+                generation,
+            };
+            let rows = scan(s, &old.prefix(), limit)?;
+            for (key, _) in &rows {
+                s.delete(key).map_err(Error::Backend)?;
+            }
+            if rows.len() < limit {
+                s.delete(key).map_err(Error::Backend)?;
+            }
+            Ok(scan(s, &prefix, 1)?.is_empty())
+        })
+    }
+}
+
+impl Tree {
+    pub fn id(&self) -> i64 {
+        self.id
+    }
+    fn metadata(&self) -> Vec<u8> {
+        let mut key = self.database.prefix(1);
+        key.extend(self.id.to_be_bytes());
+        key
+    }
+    pub fn kind<S: Read>(&self, s: &mut S) -> Result<Kind, S::Error> {
+        Ok(self.load(s)?.kind)
+    }
+    pub(crate) fn load<S: Read>(&self, s: &mut S) -> Result<Root, S::Error> {
+        if self.id < 1 {
+            return Err(Error::Invalid("tree identity"));
+        }
+        let value = s
+            .get(&self.metadata())
+            .map_err(Error::Backend)?
+            .ok_or(Error::MissingTree)?;
+        let mut input = Input(&value);
+        if input.byte()? != 1 {
+            return Err(Error::Corrupt("tree format"));
+        }
+        let kind = match input.byte()? {
+            0 => Kind::Table,
+            1 => Kind::Index,
+            _ => return Err(Error::Corrupt("tree kind")),
+        };
+        let generation = input.id()?;
+        if generation == ROOT {
+            return Err(Error::Corrupt("tree generation"));
+        }
+        input.end()?;
+        Ok(Root {
+            tree: *self,
+            kind,
+            generation,
+        })
+    }
+    fn create<S: Write>(&self, s: &mut S, kind: Kind) -> Result<(), S::Error> {
+        if s.get(&self.metadata()).map_err(Error::Backend)?.is_some() {
+            return Err(Error::Corrupt("tree identity already allocated"));
+        }
+        self.replace(s, kind)
+    }
+    fn replace<S: Write>(&self, s: &mut S, kind: Kind) -> Result<(), S::Error> {
+        let generation = fresh(s)?;
+        let root = Root {
+            tree: *self,
+            kind,
+            generation,
+        };
+        root.put_node(s, ROOT, &Node::default())?;
+        let mut metadata = vec![1, if kind == Kind::Table { 0 } else { 1 }];
+        metadata.extend(generation);
+        s.put(&self.metadata(), &metadata).map_err(Error::Backend)
+    }
+    fn retire<S: Write>(&self, s: &mut S, root: &Root) -> Result<(), S::Error> {
+        let mut key = self.database.prefix(3);
+        key.extend(self.id.to_be_bytes());
+        key.extend(root.generation);
+        s.put(&key, &[]).map_err(Error::Backend)
+    }
+    pub fn clear<S: Write>(&self, s: &mut S) -> Result<u64, S::Error> {
+        atomic(s, |s| {
+            let root = self.load(s)?;
+            let count = root.count(s)?;
+            self.replace(s, root.kind)?;
+            self.retire(s, &root)?;
+            Ok(count)
+        })
+    }
+    pub fn destroy<S: Write>(&self, s: &mut S) -> Result<(), S::Error> {
+        if self.id == 1 {
+            return Err(Error::Invalid("cannot destroy SQL catalog"));
+        }
+        atomic(s, |s| {
+            let root = self.load(s)?;
+            self.retire(s, &root)?;
+            s.delete(&self.metadata()).map_err(Error::Backend)
+        })
+    }
+}
+
+impl Root {
+    pub fn prefix(&self) -> Vec<u8> {
+        let mut key = self.tree.database.prefix(2);
+        key.extend(self.tree.id.to_be_bytes());
+        key.extend(self.generation);
+        key
+    }
+    pub fn object(&self, kind: u8, id: Id) -> Vec<u8> {
+        let mut key = self.prefix();
+        key.push(kind);
+        key.extend(id);
+        key
+    }
+    pub fn node<S: Read>(&self, s: &mut S, id: Id) -> Result<Node, S::Error> {
+        let value = s
+            .get(&self.object(0, id))
+            .map_err(Error::Backend)?
+            .ok_or(Error::Corrupt("missing node"))?;
+        let node = Node::decode(&value)?;
+        if id != ROOT && node.entries.len() < crate::codec::DEGREE - 1 {
+            return Err(Error::Corrupt("underfull node"));
+        }
+        if id == ROOT && !node.leaf() && node.entries.is_empty() {
+            return Err(Error::Corrupt("empty internal root"));
+        }
+        Ok(node)
+    }
+    pub fn put_node<S: Write>(&self, s: &mut S, id: Id, node: &Node) -> Result<(), S::Error> {
+        s.put(&self.object(0, id), &node.encode()?)
+            .map_err(Error::Backend)
+    }
+}
+
+pub(crate) fn fresh<S: Write>(s: &mut S) -> Result<Id, S::Error> {
+    let id = s.allocate_id().map_err(Error::Backend)?;
+    if id == ROOT {
+        return Err(Error::Corrupt("allocator returned reserved identity"));
+    }
+    Ok(id)
+}
+fn integer<E>(bytes: &[u8]) -> Result<i64, E> {
+    Ok(i64::from_be_bytes(
+        bytes
+            .try_into()
+            .map_err(|_| Error::Corrupt("integer length"))?,
+    ))
+}
+fn scan<S: Read>(s: &mut S, prefix: &[u8], limit: usize) -> Result<crate::Rows, S::Error> {
+    let rows = s.scan_prefix(prefix, limit).map_err(Error::Backend)?;
+    if rows.len() > limit
+        || rows.iter().any(|(k, _)| !k.starts_with(prefix))
+        || rows.windows(2).any(|w| w[0].0 >= w[1].0)
+    {
+        return Err(Error::Corrupt("invalid prefix scan"));
+    }
+    Ok(rows)
+}

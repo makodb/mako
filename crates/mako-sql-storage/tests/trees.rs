@@ -1,0 +1,732 @@
+use mako_sql_storage::{
+    decode_rowid, rowid_key, Database, Error, Id, Kind, Read, Record, Result, Rows, Seek, Tree,
+    Write, MAX_RECORD_BYTES,
+};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Image = BTreeMap<Vec<u8>, Vec<u8>>;
+#[derive(Clone, Default)]
+struct Memory {
+    rows: Image,
+    marks: Vec<(u64, Image)>,
+    mark_id: u64,
+    object_id: u64,
+    writes: Vec<Vec<u8>>,
+    reads: BTreeSet<Vec<u8>>,
+    failure: Option<usize>,
+    rollback_failure: bool,
+}
+impl Memory {
+    fn write(&mut self, key: &[u8]) -> std::result::Result<(), &'static str> {
+        if let Some(remaining) = &mut self.failure {
+            *remaining -= 1;
+            if *remaining == 0 {
+                self.failure = None;
+                return Err("injected write failure");
+            }
+        }
+        self.writes.push(key.to_vec());
+        Ok(())
+    }
+    fn clear_trace(&mut self) {
+        self.writes.clear();
+        self.reads.clear();
+    }
+}
+impl Read for Memory {
+    type Error = &'static str;
+    fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Self::Error> {
+        self.reads.insert(key.to_vec());
+        Ok(self.rows.get(key).cloned())
+    }
+    fn scan_prefix(
+        &mut self,
+        prefix: &[u8],
+        limit: usize,
+    ) -> std::result::Result<Rows, Self::Error> {
+        Ok(self
+            .rows
+            .range(prefix.to_vec()..)
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .take(limit)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
+    }
+}
+impl Write for Memory {
+    type Mark = u64;
+    fn put(&mut self, key: &[u8], value: &[u8]) -> std::result::Result<(), Self::Error> {
+        self.write(key)?;
+        self.rows.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+    fn delete(&mut self, key: &[u8]) -> std::result::Result<(), Self::Error> {
+        self.write(key)?;
+        self.rows.remove(key);
+        Ok(())
+    }
+    fn allocate_id(&mut self) -> std::result::Result<Id, Self::Error> {
+        self.object_id += 1;
+        let mut id = [0; 32];
+        id[24..].copy_from_slice(&self.object_id.to_be_bytes());
+        Ok(id)
+    }
+    fn savepoint(&mut self) -> std::result::Result<Self::Mark, Self::Error> {
+        self.mark_id += 1;
+        self.marks.push((self.mark_id, self.rows.clone()));
+        Ok(self.mark_id)
+    }
+    fn rollback_to(&mut self, mark: Self::Mark) -> std::result::Result<(), Self::Error> {
+        if self.rollback_failure {
+            return Err("injected rollback failure");
+        }
+        let i = self
+            .marks
+            .iter()
+            .position(|(id, _)| *id == mark)
+            .ok_or("missing mark")?;
+        self.rows = self.marks[i].1.clone();
+        self.marks.truncate(i + 1);
+        Ok(())
+    }
+    fn release(&mut self, mark: Self::Mark) -> std::result::Result<(), Self::Error> {
+        let i = self
+            .marks
+            .iter()
+            .position(|(id, _)| *id == mark)
+            .ok_or("missing mark")?;
+        self.marks.truncate(i);
+        Ok(())
+    }
+}
+fn compare(a: &[u8], b: &[u8]) -> Result<Ordering, &'static str> {
+    Ok(a.cmp(b))
+}
+fn setup() -> (Memory, Database, Tree) {
+    let mut s = Memory::default();
+    let db = Database::new([1; 16]);
+    db.initialize(&mut s).unwrap();
+    let tree = db.create_tree(&mut s, Kind::Index).unwrap();
+    (s, db, tree)
+}
+fn insert(s: &mut Memory, tree: Tree, n: i64) {
+    tree.put(s, &rowid_key(n), &n.to_le_bytes(), compare)
+        .unwrap();
+}
+fn random(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+// Independent parser/invariant checker. It deliberately does not use production
+// Node::decode: checks occupancy, global references, depth, complete ordering,
+// reachability and separate-record ownership against the logical map oracle.
+fn validate(s: &Memory, tree: Tree, expected: &Image) -> usize {
+    let mut prefix = b"MKSQL\x01".to_vec();
+    prefix.extend([1; 16]);
+    prefix.push(1);
+    prefix.extend(tree.id().to_be_bytes());
+    let metadata = &s.rows[&prefix];
+    assert_eq!(metadata.len(), 34);
+    prefix[22] = 2;
+    prefix.extend_from_slice(&metadata[2..]);
+    let mut visited = BTreeSet::new();
+    let mut object_keys = BTreeSet::new();
+    let mut records = Image::new();
+    let mut leaf_depth = None;
+    struct Check<'a> {
+        s: &'a Memory,
+        prefix: &'a [u8],
+        visited: &'a mut BTreeSet<Id>,
+        objects: &'a mut BTreeSet<Vec<u8>>,
+        records: &'a mut Image,
+        leaf_depth: &'a mut Option<usize>,
+    }
+    fn walk(
+        c: &mut Check<'_>,
+        id: Id,
+        depth: usize,
+        lower: Option<Vec<u8>>,
+        upper: Option<Vec<u8>>,
+    ) {
+        assert!(c.visited.insert(id), "duplicate node");
+        assert!(depth < 64);
+        let object = |tag: u8, id: Id| {
+            let mut k = c.prefix.to_vec();
+            k.push(tag);
+            k.extend(id);
+            k
+        };
+        let node_key = object(0, id);
+        assert!(c.objects.insert(node_key.clone()));
+        let raw = &c.s.rows[&node_key];
+        assert_eq!(raw[0], 1);
+        assert!(raw[1] < 2);
+        let count = usize::from(raw[2]);
+        assert!(count <= 15);
+        assert!(if depth == 0 {
+            count > 0 || raw[1] == 1
+        } else {
+            count >= 7
+        });
+        let mut at = 3;
+        let mut keys = Vec::new();
+        for _ in 0..count {
+            let id: Id = raw[at..at + 32].try_into().unwrap();
+            at += 32;
+            assert_ne!(id, [0; 32]);
+            let len = raw[at];
+            at += 1;
+            let key = if len == 255 {
+                let k = object(1, id);
+                assert!(c.objects.insert(k.clone()));
+                c.s.rows[&k].clone()
+            } else {
+                assert!(len <= 64);
+                let k = raw[at..at + usize::from(len)].to_vec();
+                at += usize::from(len);
+                k
+            };
+            assert!(lower.as_ref().is_none_or(|lo| lo < &key));
+            assert!(upper.as_ref().is_none_or(|hi| &key < hi));
+            if let Some(previous) = keys.last() {
+                assert!(previous < &key);
+            }
+            let value_key = object(2, id);
+            assert!(c.objects.insert(value_key.clone()));
+            assert!(c
+                .records
+                .insert(key.clone(), c.s.rows[&value_key].clone())
+                .is_none());
+            keys.push(key);
+        }
+        if raw[1] == 1 {
+            assert_eq!(at, raw.len());
+            if let Some(expected) = c.leaf_depth {
+                assert_eq!(*expected, depth);
+            } else {
+                *c.leaf_depth = Some(depth);
+            }
+        } else {
+            let ids: Vec<Id> = raw[at..]
+                .chunks_exact(32)
+                .map(|v| v.try_into().unwrap())
+                .collect();
+            assert_eq!(ids.len(), count + 1);
+            assert_eq!(at + ids.len() * 32, raw.len());
+            for (i, child) in ids.into_iter().enumerate() {
+                walk(
+                    c,
+                    child,
+                    depth + 1,
+                    if i == 0 {
+                        lower.clone()
+                    } else {
+                        Some(keys[i - 1].clone())
+                    },
+                    if i == count {
+                        upper.clone()
+                    } else {
+                        Some(keys[i].clone())
+                    },
+                );
+            }
+        }
+    }
+    walk(
+        &mut Check {
+            s,
+            prefix: &prefix,
+            visited: &mut visited,
+            objects: &mut object_keys,
+            records: &mut records,
+            leaf_depth: &mut leaf_depth,
+        },
+        [0; 32],
+        0,
+        None,
+        None,
+    );
+    assert_eq!(&records, expected);
+    assert_eq!(
+        s.rows
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        object_keys,
+        "unreachable object"
+    );
+    leaf_depth.unwrap()
+}
+
+#[test]
+fn randomized_mutations_match_map_and_preserve_tree_structure() {
+    for seed in [1, 491, 99277] {
+        let (mut s, _, tree) = setup();
+        let mut expected = Image::new();
+        let mut rng = seed;
+        for step in 0u32..2500 {
+            let key = rowid_key((random(&mut rng) % 700) as i64 - 350).to_vec();
+            if random(&mut rng).is_multiple_of(3) {
+                assert_eq!(
+                    tree.delete(&mut s, &key, compare).unwrap(),
+                    expected.remove(&key).is_some()
+                );
+            } else {
+                let value = step.to_le_bytes().to_vec();
+                assert_eq!(
+                    tree.put(&mut s, &key, &value, compare).unwrap(),
+                    expected.insert(key.clone(), value).is_none()
+                );
+            }
+            validate(&s, tree, &expected);
+            assert_eq!(tree.count(&mut s).unwrap(), expected.len() as u64);
+            for op in [Seek::Ge, Seek::Gt, Seek::Le, Seek::Lt] {
+                let pred = |k: &&Vec<u8>| match op {
+                    Seek::Ge => **k >= key,
+                    Seek::Gt => **k > key,
+                    Seek::Le => **k <= key,
+                    Seek::Lt => **k < key,
+                };
+                let item = if matches!(op, Seek::Le | Seek::Lt) {
+                    expected.iter().rev().find(|(k, _)| pred(k))
+                } else {
+                    expected.iter().find(|(k, _)| pred(k))
+                };
+                assert_eq!(
+                    tree.seek(&mut s, &key, op, compare).unwrap(),
+                    item.map(|(k, v)| Record {
+                        key: k.clone(),
+                        value: v.clone()
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn split_borrow_merge_and_root_shrink_in_both_directions() {
+    for reverse in [false, true] {
+        let (mut s, _, tree) = setup();
+        let mut expected = Image::new();
+        for n in 0i64..1100 {
+            insert(&mut s, tree, n);
+            expected.insert(rowid_key(n).to_vec(), n.to_le_bytes().to_vec());
+        }
+        assert!(validate(&s, tree, &expected) >= 2);
+        for i in 0i64..1100 {
+            let n = if reverse { 1099 - i } else { i };
+            let key = rowid_key(n);
+            assert!(tree.delete(&mut s, &key, compare).unwrap());
+            expected.remove(key.as_slice());
+            validate(&s, tree, &expected);
+        }
+        assert!(tree.first(&mut s).unwrap().is_none());
+        assert!(tree.last(&mut s).unwrap().is_none());
+        assert_eq!(validate(&s, tree, &expected), 0);
+    }
+}
+
+#[test]
+fn signed_rowids_binary_keys_and_long_index_values_keep_physical_keys_short() {
+    let values = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+    let encoded = values.map(rowid_key);
+    assert!(encoded.windows(2).all(|w| w[0] < w[1]));
+    for (value, key) in values.into_iter().zip(encoded) {
+        assert_eq!(decode_rowid::<&str>(&key).unwrap(), value);
+    }
+    assert!(decode_rowid::<&str>(&[0; 7]).is_err());
+    let (mut s, _, tree) = setup();
+    let mut expected = Image::new();
+    for key in [
+        vec![],
+        vec![0],
+        vec![0, 255],
+        vec![255; 64],
+        vec![255; 65],
+        vec![255; 4096],
+    ] {
+        tree.put(&mut s, &key, &key, compare).unwrap();
+        expected.insert(key.clone(), key);
+    }
+    validate(&s, tree, &expected);
+    assert!(s.rows.keys().all(|key| key.len() <= 96));
+    let before = s.rows.clone();
+    assert!(matches!(
+        tree.put(&mut s, &vec![0; MAX_RECORD_BYTES + 1], &[], compare),
+        Err(Error::Limit(_))
+    ));
+    assert_eq!(s.rows, before);
+}
+
+#[test]
+fn custom_comparison_replacement_and_prefix_seeks_cross_internal_nodes() {
+    let (mut s, _, tree) = setup();
+    let fold = |a: &[u8], b: &[u8]| Ok(a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    for n in 0..120 {
+        let key = format!("Group{:02}/item{n:03}", n / 10);
+        tree.put(&mut s, key.as_bytes(), &[n as u8], fold).unwrap();
+    }
+    assert!(!tree
+        .put(&mut s, b"GROUP00/ITEM000", b"replaced", fold)
+        .unwrap());
+    assert_eq!(tree.count(&mut s).unwrap(), 120);
+    assert_eq!(tree.first(&mut s).unwrap().unwrap().key, b"GROUP00/ITEM000");
+    let prefix = |a: &[u8], b: &[u8]| {
+        Ok(a[..a.len().min(b.len())]
+            .to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase()))
+    };
+    assert_eq!(
+        tree.seek(&mut s, b"GROUP06/", Seek::Ge, prefix)
+            .unwrap()
+            .unwrap()
+            .key,
+        b"Group06/item060"
+    );
+    assert_eq!(
+        tree.seek(&mut s, b"GROUP06/", Seek::Le, prefix)
+            .unwrap()
+            .unwrap()
+            .key,
+        b"Group06/item069"
+    );
+    assert_eq!(
+        tree.seek(&mut s, b"GROUP06/", Seek::Gt, prefix)
+            .unwrap()
+            .unwrap()
+            .key,
+        b"Group07/item070"
+    );
+    assert_eq!(
+        tree.seek(&mut s, b"GROUP06/", Seek::Lt, prefix)
+            .unwrap()
+            .unwrap()
+            .key,
+        b"Group05/item059"
+    );
+}
+
+#[test]
+fn comparator_equal_replacement_moves_between_inline_and_external_key_storage() {
+    let (mut s, _, tree) = setup();
+    let first = |a: &[u8], b: &[u8]| Ok(a.first().cmp(&b.first()));
+    for key in [vec![7], vec![7; 90], vec![7; 120], vec![7, 8]] {
+        tree.put(&mut s, &key, b"value", first).unwrap();
+        assert_eq!(tree.first(&mut s).unwrap().unwrap().key, key);
+    }
+    assert_eq!(tree.count(&mut s).unwrap(), 1);
+    assert!(tree.delete(&mut s, &[7], first).unwrap());
+    validate(&s, tree, &Image::new());
+}
+
+#[test]
+fn value_only_updates_do_not_write_nodes_or_read_sibling_values() {
+    let (mut s, _, tree) = setup();
+    for n in 0..300 {
+        insert(&mut s, tree, n);
+    }
+    s.clear_trace();
+    tree.put(&mut s, &rowid_key(91), b"changed", compare)
+        .unwrap();
+    assert_eq!(s.writes.len(), 1);
+    let target = s.writes[0].clone();
+    assert_eq!(target[63], 2);
+    assert!(!s
+        .reads
+        .iter()
+        .any(|k| k.len() == 96 && k[63] == 2 && *k != target));
+    s.clear_trace();
+    tree.put(&mut s, &rowid_key(92), b"another", compare)
+        .unwrap();
+    assert_eq!(s.writes.len(), 1);
+    assert_ne!(s.writes[0], target);
+}
+
+#[test]
+fn every_split_write_failure_restores_prior_transaction_effects() {
+    let (mut base, db, tree) = setup();
+    for n in 0..15 {
+        insert(&mut base, tree, n);
+    }
+    db.write_cookie(&mut base, 9, 42).unwrap();
+    let before = base.rows.clone();
+    let mut success = base.clone();
+    success.clear_trace();
+    insert(&mut success, tree, 16);
+    assert!(success.writes.len() >= 6);
+    for nth in 1..=success.writes.len() {
+        let mut s = base.clone();
+        s.failure = Some(nth);
+        assert!(tree.put(&mut s, &rowid_key(16), b"new", compare).is_err());
+        assert_eq!(s.rows, before);
+        assert!(s.marks.is_empty());
+        assert_eq!(db.read_cookie(&mut s, 9).unwrap(), 42);
+        let allocated = s.object_id;
+        insert(&mut s, tree, 16);
+        assert!(s.object_id > allocated);
+    }
+}
+
+#[test]
+fn every_delete_merge_write_failure_restores_the_complete_tree() {
+    let (mut base, _, tree) = setup();
+    for n in 0..16 {
+        insert(&mut base, tree, n);
+    }
+    tree.delete(&mut base, &rowid_key(15), compare).unwrap();
+    let before = base.rows.clone();
+    let mut success = base.clone();
+    success.clear_trace();
+    tree.delete(&mut success, &rowid_key(0), compare).unwrap();
+    assert!(success.writes.len() >= 6);
+    for nth in 1..=success.writes.len() {
+        let mut s = base.clone();
+        s.failure = Some(nth);
+        assert!(tree.delete(&mut s, &rowid_key(0), compare).is_err());
+        assert_eq!(s.rows, before);
+        assert!(s.marks.is_empty());
+    }
+}
+
+#[test]
+fn cleanup_errors_preserve_the_original_failure() {
+    let (mut s, _, tree) = setup();
+    s.failure = Some(1);
+    s.rollback_failure = true;
+    assert!(
+        matches!(tree.put(&mut s, b"key", b"value", compare), Err(Error::Cleanup { operation, cleanup }) if *operation == Error::Backend("injected write failure") && *cleanup == Error::Backend("injected rollback failure"))
+    );
+}
+
+#[test]
+fn schema_savepoints_restore_trees_cookies_and_allocator() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 1);
+    let before = s.rows.clone();
+    let mark = s.savepoint().unwrap();
+    let created = db.create_tree(&mut s, Kind::Table).unwrap();
+    db.write_cookie(&mut s, 7, 99).unwrap();
+    tree.destroy(&mut s).unwrap();
+    s.rollback_to(mark).unwrap();
+    s.release(mark).unwrap();
+    assert_eq!(s.rows, before);
+    assert!(matches!(created.kind(&mut s), Err(Error::MissingTree)));
+    assert_eq!(db.read_cookie(&mut s, 7).unwrap(), 0);
+    let again = db.create_tree(&mut s, Kind::Table).unwrap();
+    assert_eq!(created.id(), again.id());
+}
+
+#[test]
+fn clear_and_drop_publish_new_generations_with_bounded_reclamation() {
+    let (mut s, db, tree) = setup();
+    for n in 0..100 {
+        insert(&mut s, tree, n);
+    }
+    let mut old = s.clone();
+    s.clear_trace();
+    assert_eq!(tree.clear(&mut s).unwrap(), 100);
+    assert_eq!(s.writes.len(), 3);
+    assert_eq!(tree.count(&mut s).unwrap(), 0);
+    insert(&mut s, tree, 999);
+    let mut batches = 0;
+    loop {
+        s.clear_trace();
+        let done = db.collect(&mut s, 7).unwrap();
+        assert!(s.writes.len() <= 8);
+        batches += 1;
+        if done {
+            break;
+        }
+        assert!(batches < 100);
+    }
+    assert!(batches > 10);
+    assert_eq!(tree.count(&mut old).unwrap(), 100);
+    assert_eq!(
+        decode_rowid::<&str>(&tree.first(&mut s).unwrap().unwrap().key).unwrap(),
+        999
+    );
+    tree.destroy(&mut s).unwrap();
+    assert!(matches!(tree.count(&mut s), Err(Error::MissingTree)));
+    while !db.collect(&mut s, 7).unwrap() {}
+    assert_eq!(db.catalog().count(&mut s).unwrap(), 0);
+    assert!(db.catalog().destroy(&mut s).is_err());
+    assert!(db.collect(&mut s, 0).is_err());
+}
+
+#[test]
+fn namespace_isolation_and_initialization_refuse_partial_headers() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 1);
+    let second = Database::new([2; 16]);
+    second.initialize(&mut s).unwrap();
+    assert_eq!(second.catalog().count(&mut s).unwrap(), 0);
+    second.write_cookie(&mut s, 1, 42).unwrap();
+    assert_eq!(db.read_cookie(&mut s, 1).unwrap(), 0);
+    let before = s.rows.clone();
+    db.initialize(&mut s).unwrap();
+    assert_eq!(s.rows, before);
+    let header = s
+        .rows
+        .keys()
+        .find(|k| k.len() == 24 && k[6..22] == [1; 16] && k[22..] == [0, 0])
+        .unwrap()
+        .clone();
+    s.rows.remove(&header);
+    let corrupt = s.rows.clone();
+    assert!(matches!(db.initialize(&mut s), Err(Error::Corrupt(_))));
+    assert_eq!(s.rows, corrupt);
+}
+
+#[test]
+fn malformed_nodes_missing_records_cycles_and_live_gc_are_rejected() {
+    let (mut base, db, tree) = setup();
+    for n in 0..40 {
+        insert(&mut base, tree, n);
+    }
+    let root_key = base
+        .rows
+        .keys()
+        .find(|k| {
+            k.len() == 96
+                && k[23..31] == tree.id().to_be_bytes()
+                && k[63] == 0
+                && k[64..] == [0; 32]
+        })
+        .unwrap()
+        .clone();
+    for raw in [
+        vec![],
+        vec![2, 1, 0],
+        vec![1, 2, 0],
+        vec![1, 1, 16],
+        vec![1, 1, 0, 0],
+    ] {
+        let mut s = base.clone();
+        s.rows.insert(root_key.clone(), raw);
+        assert!(matches!(tree.count(&mut s), Err(Error::Corrupt(_))));
+    }
+    let mut s = base.clone();
+    s.rows.remove(&root_key);
+    assert!(matches!(tree.first(&mut s), Err(Error::Corrupt(_))));
+    let mut s = base.clone();
+    for key in s
+        .rows
+        .clone()
+        .keys()
+        .filter(|k| k.len() == 96 && k[63] == 2)
+    {
+        s.rows.remove(key);
+    }
+    assert!(matches!(tree.first(&mut s), Err(Error::Corrupt(_))));
+    let mut s = base.clone();
+    let raw = s.rows.get_mut(&root_key).unwrap();
+    let len = raw.len();
+    raw[len - 32..].fill(0);
+    assert!(matches!(tree.count(&mut s), Err(Error::Corrupt(_))));
+    let mut s = base;
+    let mut job = root_key[..63].to_vec();
+    job[22] = 3;
+    s.rows.insert(job, vec![]);
+    let before = s.rows.clone();
+    assert!(matches!(db.collect(&mut s, 7), Err(Error::Corrupt(_))));
+    assert_eq!(s.rows, before);
+}
+
+#[test]
+fn catalog_and_reclamation_failures_restore_the_operation_savepoint() {
+    let db = Database::new([1; 16]);
+    for nth in 1..=4 {
+        let mut s = Memory {
+            failure: Some(nth),
+            ..Memory::default()
+        };
+        assert!(db.initialize(&mut s).is_err());
+        assert!(s.rows.is_empty());
+        assert!(s.marks.is_empty());
+        db.initialize(&mut s).unwrap();
+    }
+    type Operation = fn(&mut Memory, Database, Tree) -> Result<(), &'static str>;
+    let operations: [Operation; 4] = [
+        |s, db, _| db.create_tree(s, Kind::Index).map(|_| ()),
+        |s, _, tree| tree.clear(s).map(|_| ()),
+        |s, _, tree| tree.destroy(s),
+        |s, db, _| db.collect(s, 7).map(|_| ()),
+    ];
+    let (mut base, db, tree) = setup();
+    for n in 0..20 {
+        insert(&mut base, tree, n);
+    }
+    tree.clear(&mut base).unwrap();
+    insert(&mut base, tree, 25);
+    let before = base.rows.clone();
+    for operation in operations {
+        let mut success = base.clone();
+        success.clear_trace();
+        operation(&mut success, db, tree).unwrap();
+        assert!(!success.writes.is_empty());
+        for nth in 1..=success.writes.len() {
+            let mut s = base.clone();
+            s.failure = Some(nth);
+            assert!(operation(&mut s, db, tree).is_err());
+            assert_eq!(s.rows, before);
+            assert!(s.marks.is_empty());
+        }
+    }
+}
+
+#[test]
+fn comparison_failure_after_private_split_restores_all_records() {
+    let (mut base, _, tree) = setup();
+    for n in 0..15 {
+        insert(&mut base, tree, n);
+    }
+    let before = base.rows.clone();
+    // Initial lookup compares 15 keys. The next comparison follows private
+    // value allocation and a root split, so this is a partially executed write.
+    let mut comparisons = 0;
+    let error = tree.put(&mut base, &rowid_key(16), b"new", |a, b| {
+        comparisons += 1;
+        if comparisons == 16 {
+            Err(Error::Backend("collation callback failed"))
+        } else {
+            compare(a, b)
+        }
+    });
+    assert_eq!(error, Err(Error::Backend("collation callback failed")));
+    assert_eq!(base.rows, before);
+    assert!(base.marks.is_empty());
+}
+
+#[test]
+fn malformed_node_bytes_never_panic_or_publish_changes() {
+    let (mut base, _, tree) = setup();
+    let root_key = base
+        .rows
+        .keys()
+        .find(|k| k.len() == 96 && k[23..31] == tree.id().to_be_bytes() && k[63] == 0)
+        .unwrap()
+        .clone();
+    let mut seed = 91245;
+    for _ in 0..2000 {
+        let len = (random(&mut seed) % 200) as usize;
+        let bytes = (0..len).map(|_| random(&mut seed) as u8).collect();
+        let mut s = base.clone();
+        s.rows.insert(root_key.clone(), bytes);
+        let before = s.rows.clone();
+        let _ = tree.first(&mut s);
+        let _ = tree.last(&mut s);
+        let _ = tree.count(&mut s);
+        if tree.put(&mut s, b"key", b"value", compare).is_err() {
+            assert_eq!(s.rows, before);
+        }
+        assert!(s.marks.is_empty());
+    }
+    // Keep the original empty tree usable after the independent corrupt images.
+    assert!(tree.first(&mut base).unwrap().is_none());
+}

@@ -680,6 +680,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mako-sql-storage"
+version = "0.1.0"
+
+[[package]]
 name = "mako-storage-api"
 version = "0.1.0"
 dependencies = [

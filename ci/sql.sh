@@ -38,6 +38,11 @@ fi
 run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
 
 case "${1:-core}" in
+    storage)
+        run storage cargo test --locked --manifest-path "$root/crates/Cargo.toml" -p mako-sql-storage
+        run storage-clippy cargo clippy --locked --manifest-path "$root/crates/Cargo.toml" \
+            -p mako-sql-storage --all-targets -- -D warnings
+        ;;
     core)
         run core turso cargo test --locked -p turso_core --lib
         ;;
@@ -57,6 +62,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {storage|core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

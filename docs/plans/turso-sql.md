@@ -368,6 +368,19 @@ Phase 2 checkpoints:
 
 ### Phase 3 SQL catalog records and indexes
 
+Implementation uses comparison-aware logical B-trees over transactional KV
+objects. A node stores short inline ordering keys or references to long keys;
+record values live separately. SQL comparison remains in Turso, so physical
+byte-key order does not substitute for SQLite collations. Tree generations make
+clear/drop publication atomic and permit bounded later reclamation. No SQLite
+page format, VFS or Turso WAL participates in durable SQL storage.
+
+The [first storage checkpoint](../testing/turso-sql/logical-trees.md) implements
+the generic tree/catalog algorithms and failure rollback. All 16 storage tests,
+strict Clippy and 89 upper stages passed. Next connect them to Mako sessions and
+Turso records, then qualify actual SQL ordering and concurrent schema/index
+behavior.
+
 - Implement logical databases/trees, record storage, catalog metadata, schema
   versions, rowid allocation, and index cursor semantics.
 - Select the comparison strategy with differential tests against SQLite and
@@ -492,7 +505,7 @@ and phase 5's recovery exit checks.
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
-| 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
+| 3 SQL storage | In progress | Logical tree/catalog implementation, then Turso comparison and native SQL integration |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |

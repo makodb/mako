@@ -7,6 +7,7 @@ members = [
     "mako-runtime",
     "mako-workloads",
     "mako-rocksdb",
+    "mako-sql-storage",
     "mako-storage-api",
     "mako-storage-masstree",
     "mako-storage-rocksdb",

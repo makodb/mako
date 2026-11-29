@@ -1,0 +1,108 @@
+//! Logical SQL trees over a transactional key-value session.
+//!
+//! The caller supplies a stable read view, read-your-writes, dependency tracking,
+//! atomic transaction completion, and private savepoints. This crate owns no
+//! engine, threads, transaction manager, SQLite pages or WAL. Comparisons belong
+//! to the SQL frontend, including its collations and numeric ordering.
+#![forbid(unsafe_code)]
+
+mod codec;
+mod database;
+mod tree;
+
+pub use codec::MAX_RECORD_BYTES;
+pub use database::{Database, Kind, Tree};
+pub use tree::{Record, Seek};
+
+/// Globally unique within the database, even across failed or rolled-back work.
+/// The Mako provider uses the transaction identity followed by a monotone local
+/// allocation counter. All-zero is reserved for a tree's root node.
+pub type Id = [u8; 32];
+pub type Rows = Vec<(Vec<u8>, Vec<u8>)>;
+pub type Result<T, E> = std::result::Result<T, Error<E>>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error<E> {
+    Backend(E),
+    Corrupt(&'static str),
+    Invalid(&'static str),
+    Limit(&'static str),
+    MissingTree,
+    Cleanup {
+        operation: Box<Self>,
+        cleanup: Box<Self>,
+    },
+}
+impl<E: std::fmt::Display> std::fmt::Display for Error<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Backend(e) => write!(f, "SQL storage backend: {e}"),
+            Self::Corrupt(e) => write!(f, "corrupt SQL storage: {e}"),
+            Self::Invalid(e) => write!(f, "invalid SQL storage operation: {e}"),
+            Self::Limit(e) => write!(f, "SQL storage limit: {e}"),
+            Self::MissingTree => f.write_str("SQL tree does not exist"),
+            Self::Cleanup { operation, cleanup } => {
+                write!(f, "{operation}; cleanup failed: {cleanup}")
+            }
+        }
+    }
+}
+impl<E: std::error::Error + 'static> std::error::Error for Error<E> {}
+
+pub trait Read {
+    type Error;
+    fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Self::Error>;
+    /// At most `limit` rows in ascending byte-key order, strictly within prefix.
+    /// Must retain range/absence dependencies, including an empty result.
+    fn scan_prefix(
+        &mut self,
+        prefix: &[u8],
+        limit: usize,
+    ) -> std::result::Result<Rows, Self::Error>;
+}
+
+pub trait Write: Read {
+    type Mark: Copy;
+    fn put(&mut self, key: &[u8], value: &[u8]) -> std::result::Result<(), Self::Error>;
+    fn delete(&mut self, key: &[u8]) -> std::result::Result<(), Self::Error>;
+    /// Never reuse an ID after rollback, including rollback of an outer mark.
+    fn allocate_id(&mut self) -> std::result::Result<Id, Self::Error>;
+    fn savepoint(&mut self) -> std::result::Result<Self::Mark, Self::Error>;
+    fn rollback_to(&mut self, mark: Self::Mark) -> std::result::Result<(), Self::Error>;
+    fn release(&mut self, mark: Self::Mark) -> std::result::Result<(), Self::Error>;
+}
+
+/// Mutating tree operations never leave a half-split tree after an ordinary
+/// storage or budget error. If cleanup fails, the provider must refuse further
+/// use; both errors remain available to the SQL outcome mapper.
+fn atomic<S: Write, T>(
+    store: &mut S,
+    f: impl FnOnce(&mut S) -> Result<T, S::Error>,
+) -> Result<T, S::Error> {
+    let mark = store.savepoint().map_err(Error::Backend)?;
+    let result = f(store).and_then(|v| store.release(mark).map(|()| v).map_err(Error::Backend));
+    match result {
+        Ok(v) => Ok(v),
+        Err(mut operation) => {
+            for cleanup in [store.rollback_to(mark), store.release(mark)] {
+                if let Err(e) = cleanup {
+                    operation = Error::Cleanup {
+                        operation: Box::new(operation),
+                        cleanup: Box::new(Error::Backend(e)),
+                    };
+                }
+            }
+            Err(operation)
+        }
+    }
+}
+
+/// Byte ordering of table keys matches SQLite's signed 64-bit rowids.
+pub fn rowid_key(value: i64) -> [u8; 8] {
+    ((value as u64) ^ (1 << 63)).to_be_bytes()
+}
+
+pub fn decode_rowid<E>(key: &[u8]) -> Result<i64, E> {
+    let bytes: [u8; 8] = key.try_into().map_err(|_| Error::Corrupt("rowid length"))?;
+    Ok((u64::from_be_bytes(bytes) ^ (1 << 63)) as i64)
+}
