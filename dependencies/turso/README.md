@@ -23,7 +23,9 @@ Rust 1.88 upstream; the shared build uses the newer Mako compiler. Use its
 checked-in `Cargo.lock` with `--locked`. Upstream source and dependency license
 notices remain in the checkout as `LICENSE.md`, `NOTICE.md`, and `licenses/`.
 
-The current pin is under baseline qualification. It is not a claim of full
+The unmodified pin passed its core and SQL regression baselines with Mako's
+toolchain. The first patch permits logical cursors without a pager; session
+and catalog integration are still in progress. This does not establish full
 SQLite compatibility or a usable Mako SQL backend. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).

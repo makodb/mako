@@ -1,1 +1,2 @@
 # One patch filename per line, relative to this directory.
+0001-allow-logical-cursors-without-pagers.patch

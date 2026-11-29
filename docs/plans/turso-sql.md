@@ -11,7 +11,7 @@ one supported transaction interface and the existing Mako runtime. New logic
 is Rust. The target is full SQLite SQL and application API compatibility;
 intermediate demonstrations do not establish that compatibility.
 
-Status: implementation active; phase 0 passed, phase 1 is next.
+Status: implementation active; phase 0 passed, phase 1 is in progress.
 Branch: `feature/turso-sql`.
 Mako baseline: `f5726dcfb5720d55e41345dfd86d84a00fbc9709`.
 Turso source baseline: `a574b02af3fd637a620b62525c6b62250c887654`.
@@ -249,6 +249,13 @@ still pass, and no persistent user-data operation bypasses backend selection.
 If the change spreads through the executor, revise this boundary before adding
 Mako integration. A virtual table or VFS demonstration does not pass this phase.
 
+Checkpoints:
+
+- 1a complete: optional pager capability for logical cursors, with native core
+  and SQL regressions passing. See [evidence](../testing/turso-sql/cursor-capability.md).
+- 1b next: backend-owned sessions, catalog metadata and transaction lifecycle;
+  route ordinary table/index SQL to an instrumented model backend.
+
 ### Phase 2 Shared Mako client contract and SQL transaction semantics
 
 - Extract the reusable Rocks session adapter with unchanged existing behavior.
@@ -383,7 +390,7 @@ architecture target rather than making them silently.
 | --- | --- | --- |
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
-| 1 Turso separation | Not started | Existing and model backend SQL tests |
+| 1 Turso separation | In progress | 1a passed; session/catalog backend and model SQL still required |
 | 2 Shared transaction contract | Not started | Read, cursor, savepoint, outcome histories |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
@@ -423,10 +430,10 @@ reproducers, failure schedules, compatibility results, and benchmark settings.
 Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
-The next development checkpoint is phase 1: remove the mandatory pager
-dependency from logical cursors, preserve native backend behavior, then add
-backend selection for transactions, catalog access and ordinary table/index
-operations. Source preparation and SQL checks are available through
+The next development checkpoint is phase 1b: add backend selection for
+transactions, catalog access and ordinary table/index operations. Logical
+cursors can now operate without a pager, and native regressions pass.
+Source preparation and SQL checks are available through
 `scripts/sql/prepare_turso.py` and `ci/sql.sh`.
 
 [yesquel-paper]: https://cs.nyu.edu/~mwalfish/papers/yesquel-sosp15.pdf

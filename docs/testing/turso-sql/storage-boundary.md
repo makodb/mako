@@ -40,6 +40,12 @@ opcode must not issue an insert, allocation, commit, or rollback twice. A
 cancelled SQL statement must preserve an in-flight transaction's resolution
 requirements. The backend extraction needs tests for both rules.
 
+`op_open_read` currently acquires the pager before choosing a cursor. Logical
+backend dispatch must precede that access. `op_read_cookie` currently converts
+header read errors into zero. Backend metadata failures must propagate rather
+than enter that native empty-header fallback. These are required model-backend
+failure cases, alongside ordinary table/index and schema transaction tests.
+
 ## Mako dependency inventory
 
 At Mako `f5726dcfb5720d55e41345dfd86d84a00fbc9709`, the reusable client contract
