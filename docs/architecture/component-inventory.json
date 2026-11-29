@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "82061d0fe4155603447df2f66819e877a04ad43c178d89cacb173f13ca7c9e29",
+  "source_sha256": "89d0abc35f359f6a3da83039ad3e2ae54b3682b183e69ad2f88b81875ecba842",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -37,13 +37,13 @@
       "path": "crates/mako-kv",
       "kind": "cargo",
       "source": 648,
-      "tests": 0,
+      "tests": 272,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 3,
-      "lines": 665,
-      "nloc": 648,
+      "files": 5,
+      "lines": 952,
+      "nloc": 920,
       "pub_hits": 22,
       "out": [
         "mako-runtime",
@@ -647,6 +647,14 @@
       "target": "all",
       "optional": false,
       "owned": true
+    },
+    {
+      "from": "mako-kv",
+      "to": "serde_json",
+      "kind": "dev-dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": false
     },
     {
       "from": "mako-rocksdb",
@@ -2437,6 +2445,8 @@
     {"path": "crates/mako-kv/src/error.rs", "component": "mako-kv", "category": "source", "lines": 58, "nloc": 56, "pub_hits": 9},
     {"path": "crates/mako-kv/src/lib.rs", "component": "mako-kv", "category": "source", "lines": 50, "nloc": 46, "pub_hits": 6},
     {"path": "crates/mako-kv/src/runtime.rs", "component": "mako-kv", "category": "source", "lines": 557, "nloc": 546, "pub_hits": 7},
+    {"path": "crates/mako-kv/tests/read_histories.rs", "component": "mako-kv", "category": "tests", "lines": 106, "nloc": 96, "pub_hits": 0},
+    {"path": "crates/mako-kv/tests/support/mod.rs", "component": "mako-kv", "category": "tests", "lines": 181, "nloc": 176, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/examples/rocksdb_transactions.rs", "component": "mako-rocksdb", "category": "auxiliary", "lines": 31, "nloc": 29, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/src/backend.rs", "component": "mako-rocksdb", "category": "source", "lines": 18, "nloc": 17, "pub_hits": 2},
     {"path": "crates/mako-rocksdb/src/batch.rs", "component": "mako-rocksdb", "category": "source", "lines": 65, "nloc": 64, "pub_hits": 8},

@@ -17,3 +17,10 @@ test-hooks = []
 sto-core = { path = "../sto-core", features = ["protocol"] }
 mako-runtime = { path = "../mako-runtime", optional = true }
 mako-storage-api = { path = "../mako-storage-api", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[[test]]
+name = "read_histories"
+required-features = ["rocksdb-engine"]

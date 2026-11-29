@@ -618,6 +618,7 @@ version = "0.1.0"
 dependencies = [
  "mako-runtime",
  "mako-storage-api",
+ "serde_json",
  "sto-core",
 ]
 

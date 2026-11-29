@@ -1,0 +1,181 @@
+use mako_kv::runtime::RuntimeBackend;
+use mako_runtime::{
+    migration::{Kind, TableSpec},
+    node::{Config, EngineConfig, PersistenceConfig},
+};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+pub struct Cluster {
+    // Drop the embedded runtime and child before their data directory.
+    pub backend: RuntimeBackend,
+    _peer: Peer,
+    _directory: Directory,
+}
+impl Cluster {
+    pub fn new() -> Self {
+        let directory = Directory::new();
+        let peers = addresses();
+        let mut peer = Peer::spawn(config(&directory.0, 1, &peers), &directory.0);
+        let backend = RuntimeBackend::open_config(config(&directory.0, 0, &peers)).unwrap();
+        backend.wait_ready(Duration::from_secs(30)).unwrap();
+        peer.wait_ready();
+        Self {
+            backend,
+            _peer: peer,
+            _directory: directory,
+        }
+    }
+}
+
+struct Directory(PathBuf);
+impl Directory {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("mako-kv-history-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Directory {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("preserving failed KV history at {}", self.0.display());
+        } else {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+}
+
+fn addresses() -> BTreeMap<u32, String> {
+    let mut sockets = Vec::new();
+    for port in 41000..64000 {
+        if let Ok(socket) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+            sockets.push(socket);
+            if sockets.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(sockets.len(), 2, "two available listener ports");
+    sockets
+        .iter()
+        .enumerate()
+        .map(|(owner, socket)| (owner as u32, socket.local_addr().unwrap().to_string()))
+        .collect()
+}
+fn config(root: &Path, owner: u32, peers: &BTreeMap<u32, String>) -> Config {
+    let directory = root.join(format!("node-{owner}"));
+    Config {
+        manager: None,
+        owner,
+        nodes: 2,
+        listen: peers[&owner].clone(),
+        engine: EngineConfig::RocksDb {
+            directory: directory.join("data"),
+            masstree: false,
+        },
+        tables: (0..2)
+            .map(|owner| TableSpec {
+                id: owner as u64 + 1,
+                name: format!("records-{owner}"),
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: owner,
+            })
+            .collect(),
+        workers: 4,
+        gateway_workers: 1,
+        queue_capacity: 64,
+        warehouses_per_shard: 0,
+        peers: peers.clone(),
+        migration: false,
+        initial: vec![],
+        replication: None,
+        persistence: Some(PersistenceConfig {
+            directory,
+            create: true,
+            sync_writes: true,
+        }),
+        volatile: false,
+        replica_groups: BTreeMap::new(),
+    }
+}
+
+struct Peer {
+    child: Child,
+    ready: PathBuf,
+}
+impl Peer {
+    fn spawn(config: Config, root: &Path) -> Self {
+        let file = root.join("peer.json");
+        let ready = root.join("peer.ready");
+        std::fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+        let log = std::fs::File::create(root.join("peer.log")).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["child_node", "--exact", "--nocapture"])
+            .env("MAKO_KV_HISTORY_CONFIG", file)
+            .env("MAKO_KV_HISTORY_READY", &ready)
+            .stdin(Stdio::piped())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        Self { child, ready }
+    }
+    fn wait_ready(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !self.ready.exists() {
+            assert!(
+                self.child.try_wait().unwrap().is_none(),
+                "peer exited before readiness"
+            );
+            assert!(Instant::now() < deadline, "peer readiness deadline");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+impl Drop for Peer {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            return;
+        }
+        self.child.stdin.take();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "peer exit: {status}");
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                panic!("peer shutdown deadline");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+pub fn child_node() {
+    let Ok(file) = std::env::var("MAKO_KV_HISTORY_CONFIG") else {
+        return;
+    };
+    let config: Config = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let backend = RuntimeBackend::open_config(config).unwrap();
+    backend.wait_ready(Duration::from_secs(30)).unwrap();
+    std::fs::write(std::env::var("MAKO_KV_HISTORY_READY").unwrap(), b"ready").unwrap();
+    std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+    drop(backend);
+}

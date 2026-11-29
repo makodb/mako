@@ -294,9 +294,13 @@ Phase 2 checkpoints:
   entry point preserved. The [type/session checkpoint](../testing/turso-sql/mako-kv-types.md)
   and [runtime checkpoint](../testing/turso-sql/mako-kv-runtime.md) passed model,
   concrete Rocks/Masstree, production dependency/symbol and bounded upper gates.
-- 2b: characterize current reads with history tests before changing semantics.
-  Choose and prove an opaque read model across participants and scan pages.
-  Do not expose SQL rows on commit-time certification alone.
+- 2b in progress: the [concrete read histories](../testing/turso-sql/read-histories.md)
+  reproduce mixed point, absence and empty-range observations across participants
+  before commit rejects the attempt. Local Rocks scan pages retain their local
+  snapshot. Choose and prove the SQL read model across participants and scan
+  pages; compare it with the SQLite oracle. Opacity alone does not establish
+  SQLite's fixed-snapshot timing. Do not expose SQL rows on commit-time
+  certification alone.
 - 2c: add savepoint-aware staged effects, bounded cursors and resumable command
   completion, then qualify cancellation, uncertain outcomes and dropped sessions.
 - 2d: map SQL transaction modes and errors, including overlapping statement
