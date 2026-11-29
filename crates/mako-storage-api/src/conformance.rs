@@ -225,6 +225,7 @@ pub fn retained_read_view_survives_later_writes(db: &Database) {
     let mut other = Session::new(db);
     let mut reader = owner.begin_participant(0).unwrap();
     assert!(reader.check_read_view().is_err());
+    assert!(reader.seal_read_view().is_err());
     reader.capture_read_view().unwrap();
     assert!(reader.check_read_view().unwrap().is_current());
     assert!(reader.get(&first, b"absent").unwrap().value.is_none());
@@ -255,7 +256,17 @@ pub fn retained_read_view_survives_later_writes(db: &Database) {
         .unwrap()
         .rows
         .is_empty());
-    reader.finish(false).unwrap();
+    reader.seal_read_view().unwrap();
+    assert!(
+        reader.get(&first, b"absent").is_err(),
+        "sealed views cannot execute"
+    );
+    reader.lock().unwrap();
+    let timestamp = reader.timestamp().unwrap();
+    reader.validate().unwrap();
+    assert!(reader.prepared_rows(timestamp * 10).unwrap().is_empty());
+    reader.install(timestamp).unwrap();
+    assert_eq!(reader.finish(true).unwrap().disposition, 1);
 
     let mut fresh = owner.begin_participant(0).unwrap();
     fresh.capture_read_view().unwrap();
@@ -268,6 +279,10 @@ pub fn retained_read_view_survives_later_writes(db: &Database) {
         .mutate(&first, 1, Mutation::Put, b"private", b"value", false)
         .unwrap();
     assert!(fresh.check_read_view().is_err());
+    assert!(
+        fresh.seal_read_view().is_err(),
+        "private writes cannot finish read-only"
+    );
     fresh.finish(false).unwrap();
     assert!(read(db, &first, b"private").value.is_none());
 }
@@ -344,6 +359,9 @@ struct SessionParticipant<'a> {
     done: bool,
 }
 impl SessionParticipant<'_> {
+    fn seal_read_view(&mut self) -> Result<()> {
+        self.step(|p| p.seal_read_view())
+    }
     fn capture_read_view(&mut self) -> Result<()> {
         self.step(|p| p.capture_read_view())
     }

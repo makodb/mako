@@ -294,6 +294,8 @@ impl Backend for RuntimeBackend {
 }
 
 enum Command {
+    CaptureReadView,
+    CheckReadView,
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
     Delete(u64, Vec<u8>),
@@ -303,6 +305,7 @@ enum Command {
 }
 enum Response {
     Unit,
+    Bool(bool),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
 }
@@ -350,6 +353,15 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn capture_read_view(&mut self) -> Result<()> {
+        self.call(Command::CaptureReadView).map(|_| ())
+    }
+    fn read_view_is_current(&mut self) -> Result<bool> {
+        match self.call(Command::CheckReadView)? {
+            Response::Bool(current) => Ok(current),
+            _ => unreachable!(),
+        }
+    }
     fn id(&self) -> TransactionId {
         self.id
     }
@@ -473,13 +485,31 @@ fn serve(
     if ready.send(Ok(tx.id())).is_err() {
         return (tx.abort(), None);
     }
-    while let Ok((command, reply)) = receive.recv() {
+    let mut retained_view = false;
+    loop {
+        let (command, reply) = match receive.recv_timeout(Duration::from_secs(5)) {
+            Ok(work) => work,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if retained_view {
+                    // heartbeat records any failure on the transaction. Keep
+                    // the command lane so its next caller receives that error.
+                    let _ = tx.heartbeat();
+                }
+                continue;
+            }
+        };
         let scanning = matches!(&command, Command::Scan(..));
         let table = |table| w::TableKey {
             table,
             warehouse: 0,
         };
         let result = match command {
+            Command::CaptureReadView => tx.capture_read_view().map(|()| {
+                retained_view = true;
+                Response::Unit
+            }),
+            Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)
                 .map(Response::Value),

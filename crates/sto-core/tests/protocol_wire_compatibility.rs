@@ -32,3 +32,31 @@ fn existing_v2_control_envelopes_keep_their_wire_tags() {
     assert!(wire::decode::<Message>(&future).is_err());
     assert!(wire::decode::<Message>(&[status.as_slice(), &[0]].concat()).is_err());
 }
+
+#[test]
+fn retained_view_variants_append_without_retagging_existing_transaction_operations() {
+    use wire::{Action, TransactionAction, Value};
+    for (action, tag) in [(Action::Abort, 7), (Action::Begin, 8)] {
+        let bytes = [2, 0, 0, 0, tag, 0, 0, 0];
+        assert_eq!(wire::encode(&action).unwrap(), bytes);
+        assert_eq!(wire::decode::<Action>(&bytes).unwrap(), action);
+    }
+    assert_eq!(
+        wire::encode(&TransactionAction::Lock).unwrap(),
+        [2, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        wire::encode(&Value::Timestamp(10)).unwrap(),
+        [2, 0, 0, 0, 4, 0, 0, 0, 10, 0, 0, 0]
+    );
+    for action in [
+        Action::CaptureReadView { owner: 3 },
+        Action::CheckReadView { owner: 4 },
+        Action::Heartbeat { owner: 5 },
+    ] {
+        assert_eq!(
+            wire::decode::<Action>(&wire::encode(&action).unwrap()).unwrap(),
+            action
+        );
+    }
+}

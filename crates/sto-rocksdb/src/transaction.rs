@@ -754,6 +754,38 @@ impl<'worker> Transaction<'worker> {
         }
         Ok(rows)
     }
+    /// Check that a retained read can be sealed without consulting later row
+    /// versions. The distributed coordinator already certified the common cut.
+    /// Storage replacement and failed/private-write attempts are still refused.
+    pub fn check_read_view_lifetime(&self) -> Result<()> {
+        let facts = self.read_view_facts()?;
+        if facts.captured_epoch != facts.current_epoch {
+            return Err(Error::Conflict);
+        }
+        if self.db.runtime.health() != sto_core::RuntimeHealth::Healthy {
+            return Err(Error::Fenced);
+        }
+        Ok(())
+    }
+    /// Release only the read bookkeeping after an external read-only decision.
+    /// No physical write or OCC publication occurs. Check the authoritative
+    /// core write set as well as this adapter's mutation flag before discarding
+    /// the items; cleanup failures cannot become successful completion.
+    pub fn release_read_view(self) -> Result<()> {
+        self.check_read_view_lifetime()?;
+        let mut retained = self.core.into_local_commit();
+        if retained.has_writes() {
+            return Err(Error::InvalidState("read view has private writes"));
+        }
+        retained.abort().map_err(core)?;
+        self.db.ensure_serving()?;
+        if self.db.runtime.health() != sto_core::RuntimeHealth::Healthy {
+            self.db.fence();
+            return Err(Error::Fenced);
+        }
+        Ok(())
+    }
+
     pub fn rollback(self) {
         self.core.abort();
     }

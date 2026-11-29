@@ -3,7 +3,8 @@
 //! This contract preserves the existing Rocks adapter's OCC behavior. Reads
 //! record dependencies; commit performs global write-lock acquisition, read
 //! validation and durable 2PC. It does not yet promise an opaque snapshot before
-//! commit. SQL result delivery requires the separate read-consistency work.
+//! commit by default. Explicit retained views capture all configured owners
+//! before returning data and keep their original snapshots through completion.
 #![forbid(unsafe_code)]
 
 mod error;
@@ -27,11 +28,24 @@ pub trait Backend: Send + Sync {
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }
 
-/// Methods record read/range dependencies and see their own writes. Commit must
-/// use global write-lock acquisition followed by read validation and durable 2PC.
-/// A failed/uncertain cleanup retains protection and prevents stream reuse.
+/// Methods record read/range dependencies and see their own writes. Writing
+/// attempts use global write-lock acquisition, read validation and durable 2PC.
+/// A certified view with no private writes can complete against its retained
+/// snapshot through the same durable decision protocol. A failed/uncertain
+/// cleanup retains protection and prevents stream reuse.
 pub trait Session: Send {
     fn id(&self) -> TransactionId;
+    /// Capture a common retained view before any data access. Implementations
+    /// that cannot provide this guarantee must refuse. Repetition cannot refresh
+    /// the view. A deferred SQL transaction should begin storage work lazily.
+    fn capture_read_view(&mut self) -> Result<()> {
+        Err(Error::unsupported("retained read views are unsupported"))
+    }
+    /// A stale result leaves the original reader usable. Call before a write
+    /// upgrade; errors retain their ordinary cleanup/fencing requirements.
+    fn read_view_is_current(&mut self) -> Result<bool> {
+        Err(Error::unsupported("retained read views are unsupported"))
+    }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()>;
     fn delete(&mut self, table: u64, key: &[u8]) -> Result<()>;

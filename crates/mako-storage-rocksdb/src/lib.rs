@@ -348,6 +348,9 @@ fn bounds(lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> (Vec<u8>, Option<Vec<u8>>
     (lower, upper)
 }
 impl api::ParticipantBackend for Guard<'_> {
+    fn seal_read_view(&mut self) -> api::Result<()> {
+        self.worker.call(Op::SealReadView).map(|_| ())
+    }
     fn capture_read_view(&mut self) -> api::Result<()> {
         self.worker.call(Op::CaptureReadView).map(|_| ())
     }

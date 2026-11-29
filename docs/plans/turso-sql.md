@@ -303,9 +303,13 @@ Phase 2 checkpoints:
   The [capture/check model](../testing/turso-sql/read-view-model.md) now passes
   exhaustive histories, formal proof and semantic negative controls. Rocks now
   implements retained capture/check with native metadata-race and storage
-  conformance tests. Next bind the operations into the distributed runtime and
-  qualify idle-view lifetime, read-only completion and partial-install rejection.
-  Do not expose SQL rows on commit-time certification alone.
+  conformance tests. The distributed path now captures all configured owners,
+  keeps idle views alive and completes read-only views through saved decisions.
+  Two-shard native histories pass, including stale upgrades and lost commit
+  replies. Runtime, engine regression, production binary and bounded upper gates
+  passed. Next qualify partial installation, authority changes and migration.
+  Masstree still refuses this optional
+  capability. Do not expose SQL rows on commit-time certification alone.
 - 2c: add savepoint-aware staged effects, bounded cursors and resumable command
   completion, then qualify cancellation, uncertain outcomes and dropped sessions.
 - 2d: map SQL transaction modes and errors, including overlapping statement
@@ -467,8 +471,10 @@ reproducers, failure schedules, compatibility results, and benchmark settings.
 Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
-The next development checkpoint is phase 2b: characterize the current read
-histories, then qualify reads before SQL observes results. Shared transaction
+Phase 2b now has explicit retained views over Rocks participants, with native
+histories and runtime gates passing. The next checkpoint qualifies controlled
+partial installation, authority changes, migration and Masstree snapshots.
+Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback
 through logical sessions; unmapped native storage operations are rejected.

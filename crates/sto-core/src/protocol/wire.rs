@@ -237,13 +237,22 @@ pub enum Action {
     Abort,
     /// Start an empty participant, including the coordinator's local shard.
     Begin,
+    /// Capture/check are bound to the expected physical owner as well as the
+    /// ordinary stream, lease, attempt, term and request sequence.
+    CaptureReadView {
+        owner: u32,
+    },
+    CheckReadView {
+        owner: u32,
+    },
+    Heartbeat {
+        owner: u32,
+    },
 }
 impl Action {
     pub fn valid(&self) -> bool {
         match self {
-            Self::ScanPage { request, .. } => {
-                request.len() <= SCAN_REQUEST_CAPACITY
-            }
+            Self::ScanPage { request, .. } => request.len() <= SCAN_REQUEST_CAPACITY,
             Self::Get { key, .. } => key.len() <= MAX_KEY,
             Self::Scan {
                 lower,
@@ -282,6 +291,7 @@ pub enum TransactionAction {
         transaction: crate::protocol::journal::Transaction,
         receipt: GatewayReceipt,
     },
+    LockReadView,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -331,7 +341,33 @@ pub enum Value {
         read_dependency: u32,
     },
     Timestamp(u32),
+    ReadView(ReadViewCheck),
 }
+/// Whole-view facts for one retained participant. An adapter must observe
+/// outstanding writers before the current generation, then the epoch, or
+/// supply an equivalent atomic observation. Generations cannot wrap or move
+/// backwards within an epoch. Captured row/absence/range contents stay immutable
+/// for the attempt, with its own later staged writes overlaid separately.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadViewCheck {
+    pub captured_generation: u64,
+    pub current_generation: u64,
+    pub captured_epoch: u64,
+    pub current_epoch: u64,
+    pub writers: u64,
+}
+impl ReadViewCheck {
+    pub fn is_current(&self) -> bool {
+        crate::protocol::verified::read_view::same_view(
+            self.captured_generation,
+            self.current_generation,
+            self.captured_epoch,
+            self.current_epoch,
+            self.writers,
+        )
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Response {
     pub identity: Identity,
@@ -372,9 +408,20 @@ pub enum Message {
         owner: u32,
     },
     /// Separate cluster control service; ordinary data messages retain their tags.
-    Manager { cluster: String, operation: u32, payload: Vec<u8> },
-    ShardRegistry { cluster: String, payload: Vec<u8>, retire: bool },
-    ShardReplication { cluster: String, payload: Vec<u8> },
+    Manager {
+        cluster: String,
+        operation: u32,
+        payload: Vec<u8>,
+    },
+    ShardRegistry {
+        cluster: String,
+        payload: Vec<u8>,
+        retire: bool,
+    },
+    ShardReplication {
+        cluster: String,
+        payload: Vec<u8>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -414,7 +461,8 @@ pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 }
 /// Check admission without first allocating a serialized copy of the payload.
 pub fn encoded_size<T: Serialize>(value: &T) -> Result<usize> {
-    codec().serialized_size(&(VERSION, value))
+    codec()
+        .serialized_size(&(VERSION, value))
         .map(|n| n as usize)
         .map_err(|e| Error::new(ErrorCode::Capacity, e.to_string()))
 }

@@ -7,6 +7,7 @@ pub(super) enum Op {
     Begin(u32),
     CaptureReadView,
     CheckReadView,
+    SealReadView,
     Get(u64, Vec<u8>),
     Mutate(u64, u16, api::Mutation, Vec<u8>, Vec<u8>),
     Scan(u64, Vec<u8>, Option<Vec<u8>>, bool, usize),
@@ -30,6 +31,7 @@ pub(super) enum Response {
 }
 enum Phase<'a> {
     Active(sto::Transaction<'a>),
+    ReadView(Option<sto::Transaction<'a>>),
     Prepared(Box<sto::Prepared<'a>>),
     Failed,
 }
@@ -109,7 +111,7 @@ impl<'a> Attempt<'a> {
         }
     }
     fn lock(&mut self) -> api::Result<()> {
-        if matches!(self.phase, Phase::Prepared(_)) {
+        if matches!(self.phase, Phase::Prepared(_) | Phase::ReadView(Some(_))) {
             return Ok(());
         }
         match std::mem::replace(&mut self.phase, Phase::Failed) {
@@ -133,6 +135,9 @@ impl<'a> Attempt<'a> {
             || time_term / 10 <= self.dependency
         {
             return Err(api::Error::invalid("invalid prepared logical time/state"));
+        }
+        if matches!(self.phase, Phase::ReadView(Some(_))) {
+            return Ok((Vec::new(), Vec::new()));
         }
         let Phase::Prepared(prepared) = &self.phase else {
             return Err(api::Error::invalid("participant not prepared"));
@@ -188,6 +193,24 @@ impl<'a> Attempt<'a> {
                     current_epoch: facts.current_epoch,
                     writers: facts.writers,
                 }))
+            }
+            Op::SealReadView => {
+                if !self.read_view_captured {
+                    return Err(api::Error::invalid("read view was not captured"));
+                }
+                match &self.phase {
+                    Phase::ReadView(Some(tx)) => tx.check_read_view_lifetime().map_err(error)?,
+                    Phase::Active(tx) => tx.check_read_view_lifetime().map_err(error)?,
+                    _ => return Err(api::Error::invalid("read view cannot be sealed")),
+                }
+                if matches!(self.phase, Phase::Active(_)) {
+                    let Phase::Active(tx) = std::mem::replace(&mut self.phase, Phase::Failed)
+                    else {
+                        unreachable!()
+                    };
+                    self.phase = Phase::ReadView(Some(tx));
+                }
+                Ok(Response::Unit)
             }
             Op::Get(table, key) => {
                 let tx = self.active()?;
@@ -268,10 +291,12 @@ impl<'a> Attempt<'a> {
                 }
                 if !self.validated {
                     self.lock()?;
-                    let Phase::Prepared(prepared) = &mut self.phase else {
-                        unreachable!()
+                    let result = match &mut self.phase {
+                        Phase::Prepared(prepared) => prepared.certify(),
+                        Phase::ReadView(Some(tx)) => tx.check_read_view_lifetime(),
+                        _ => unreachable!(),
                     };
-                    if let Err(e) = prepared.certify() {
+                    if let Err(e) = result {
                         self.phase = Phase::Failed;
                         return Err(error(e));
                     }
@@ -286,19 +311,26 @@ impl<'a> Attempt<'a> {
                     .and_then(|v| v.checked_add(self.term))
                     .ok_or_else(|| api::Error::invalid("logical time overflow"))?;
                 let (physical, _) = self.rows(time_term)?;
-                let Phase::Prepared(prepared) = &mut self.phase else {
-                    unreachable!()
-                };
-                if prepared.is_read_only() {
-                    prepared.complete_read_only().map_err(error)?;
-                } else {
-                    // Production log application has already done this batch.
-                    // Equal logical rows are a no-op; MemoryLog applies here.
-                    shared
-                        .db
-                        .apply_distributed(None, &physical, &Vec::new())
-                        .map_err(error)?;
-                    prepared.complete_distributed(time_term).map_err(error)?;
+                match &mut self.phase {
+                    Phase::ReadView(tx) => {
+                        tx.take()
+                            .ok_or_else(|| api::Error::invalid("read view already released"))?
+                            .release_read_view()
+                            .map_err(error)?;
+                    }
+                    Phase::Prepared(prepared) if prepared.is_read_only() => {
+                        prepared.complete_read_only().map_err(error)?;
+                    }
+                    Phase::Prepared(prepared) => {
+                        // Production log application has already done this batch.
+                        // Equal logical rows are a no-op; MemoryLog applies here.
+                        shared
+                            .db
+                            .apply_distributed(None, &physical, &Vec::new())
+                            .map_err(error)?;
+                        prepared.complete_distributed(time_term).map_err(error)?;
+                    }
+                    _ => unreachable!(),
                 }
                 shared.clock.fetch_max(timestamp, Ordering::AcqRel);
                 self.installed = Some(time_term);

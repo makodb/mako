@@ -249,3 +249,193 @@ fn history_controls_expose_missing_capture_generation_or_writer_checks() {
         println!("{rule:?}: {}", trace.unwrap().join("; "));
     }
 }
+
+mod delivery {
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    use sto_core::protocol::{contracts::Transport, journal::MemoryLog, remote::Remotes, wire::*};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Fault {
+        None,
+        Generation,
+        Epoch,
+        Writer,
+        LostCapture,
+        StaleCheck,
+        WrongShape,
+    }
+    struct State {
+        captured: [bool; 2],
+        sequences: [u64; 2],
+        trace: Vec<(usize, Action)>,
+    }
+    struct Network {
+        fault: Fault,
+        state: Mutex<State>,
+    }
+    impl Network {
+        fn new(fault: Fault) -> Arc<Self> {
+            Arc::new(Self {
+                fault,
+                state: Mutex::new(State {
+                    captured: [false; 2],
+                    sequences: [0; 2],
+                    trace: Vec::new(),
+                }),
+            })
+        }
+    }
+    impl Transport for Network {
+        fn call(&self, endpoint: &str, message: Message, _: Duration) -> Result<Reply> {
+            let member = match endpoint {
+                "a" => 0,
+                "b" => 1,
+                _ => panic!("unconfigured peer"),
+            };
+            let mut state = self.state.lock().unwrap();
+            match message {
+                Message::OpenStream { .. } => Ok(Reply::OpenStream(Ok(100 + member as u64))),
+                Message::Participant(request) => {
+                    assert_eq!(request.identity.incarnation, 100 + member as u64);
+                    state.sequences[member] += 1;
+                    assert_eq!(request.identity.sequence, state.sequences[member]);
+                    state.trace.push((member, request.action.clone()));
+                    let result = match request.action {
+                        Action::CaptureReadView { owner } => {
+                            assert_eq!(owner as usize, member);
+                            state.captured[member] = true;
+                            if member == 1 && self.fault == Fault::LostCapture {
+                                return Err(Error::new(
+                                    ErrorCode::Transport,
+                                    "lost capture acknowledgement",
+                                ));
+                            }
+                            Value::Done
+                        }
+                        Action::CheckReadView { owner } => {
+                            assert_eq!(owner as usize, member);
+                            assert_eq!(
+                                state.captured, [true; 2],
+                                "check preceded the capture barrier"
+                            );
+                            if member == 1 && self.fault == Fault::WrongShape {
+                                Value::Done
+                            } else {
+                                Value::ReadView(ReadViewCheck {
+                                    captured_generation: 7,
+                                    current_generation: if member == 1
+                                        && self.fault == Fault::Generation
+                                    {
+                                        8
+                                    } else {
+                                        7
+                                    },
+                                    captured_epoch: 3,
+                                    current_epoch: if member == 1 && self.fault == Fault::Epoch {
+                                        4
+                                    } else {
+                                        3
+                                    },
+                                    writers: u64::from(member == 1 && self.fault == Fault::Writer),
+                                })
+                            }
+                        }
+                        Action::Heartbeat { owner } => {
+                            assert_eq!(owner as usize, member);
+                            assert!(state.captured[member]);
+                            Value::Done
+                        }
+                        Action::Abort => {
+                            state.captured[member] = false;
+                            Value::Done
+                        }
+                        _ => panic!("unexpected read-view operation"),
+                    };
+                    let mut identity = request.identity;
+                    if member == 1
+                        && self.fault == Fault::StaleCheck
+                        && matches!(request.action, Action::CheckReadView { .. })
+                    {
+                        identity.sequence -= 1;
+                    }
+                    Ok(Reply::Participant(Response {
+                        identity,
+                        result: Ok(result),
+                    }))
+                }
+                _ => panic!("unexpected read-view message"),
+            }
+        }
+    }
+    fn remotes(network: Arc<Network>) -> Remotes {
+        Remotes::new(
+            network,
+            Arc::new(BTreeMap::from([(0, "a".into()), (1, "b".into())])),
+            BTreeMap::new(),
+            Stream { node: 0, worker: 0 },
+            Identity {
+                incarnation: 42,
+                attempt: 1,
+                sequence: 0,
+                term: 0,
+            },
+            Arc::new(MemoryLog::new(0)),
+            Duration::from_millis(10),
+        )
+    }
+    #[test]
+    fn complete_capture_checks_every_owner_then_keeps_the_same_membership() {
+        let network = Network::new(Fault::None);
+        let mut remote = remotes(network.clone());
+        let owners = remote.capture_read_view().unwrap();
+        assert_eq!(owners, vec![0, 1]);
+        assert_eq!(
+            network.state.lock().unwrap().trace,
+            vec![
+                (0, Action::CaptureReadView { owner: 0 }),
+                (1, Action::CaptureReadView { owner: 1 }),
+                (0, Action::CheckReadView { owner: 0 }),
+                (1, Action::CheckReadView { owner: 1 }),
+            ]
+        );
+        assert!(remote.read_view_is_current(&[]).is_err());
+        assert!(remote.read_view_is_current(&[0]).is_err());
+        assert!(remote.read_view_is_current(&owners).unwrap());
+        remote.heartbeat().unwrap();
+        remote.abort().unwrap();
+        assert_eq!(network.state.lock().unwrap().captured, [false; 2]);
+    }
+    #[test]
+    fn a_changed_generation_incarnation_or_pending_writer_refuses_publication() {
+        for fault in [Fault::Generation, Fault::Epoch, Fault::Writer] {
+            let network = Network::new(fault);
+            let mut remote = remotes(network.clone());
+            assert_eq!(
+                remote.capture_read_view().unwrap_err().code,
+                ErrorCode::Busy,
+                "{fault:?}"
+            );
+            remote.abort().unwrap();
+            assert_eq!(network.state.lock().unwrap().captured, [false; 2]);
+        }
+    }
+    #[test]
+    fn lost_capture_and_mismatched_check_replies_keep_every_peer_for_cleanup() {
+        for fault in [Fault::LostCapture, Fault::StaleCheck, Fault::WrongShape] {
+            let network = Network::new(fault);
+            let mut remote = remotes(network.clone());
+            assert_eq!(
+                remote.capture_read_view().unwrap_err().code,
+                ErrorCode::Transport,
+                "{fault:?}"
+            );
+            assert_eq!(remote.owners(), vec![0, 1]);
+            remote.abort().unwrap();
+            assert_eq!(network.state.lock().unwrap().captured, [false; 2]);
+        }
+    }
+}

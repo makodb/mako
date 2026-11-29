@@ -32,6 +32,7 @@ pub(crate) struct NativeEngine {
     receipt: Option<GatewayReceipt>,
     last_progress: Instant,
     staged_bytes: usize,
+    read_only_view: bool,
 }
 impl NativeEngine {
     pub(crate) fn new(store: &Arc<Store>, network: Arc<Network>) -> Result<Self> {
@@ -51,6 +52,7 @@ impl NativeEngine {
             receipt: None,
             last_progress: Instant::now(),
             staged_bytes: 0,
+            read_only_view: false,
         })
     }
     fn store(&self) -> Result<Arc<Store>> {
@@ -71,10 +73,22 @@ impl NativeEngine {
         self.protection.take();
         Ok(())
     }
-    fn lock(&mut self, id: TransactionId, lease: u64, term: u32) -> Result<TransactionValue> {
+    fn lock(
+        &mut self,
+        id: TransactionId,
+        lease: u64,
+        term: u32,
+        read_only_view: bool,
+    ) -> Result<TransactionValue> {
         let store = self.store()?;
         if self.id == Some(id) {
             if let Some(timestamp) = self.proposal {
+                if self.read_only_view != read_only_view {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "participant lock mode changed",
+                    ));
+                }
                 return Ok(TransactionValue::Locked {
                     timestamp,
                     durable: store.journal.durable(),
@@ -95,16 +109,21 @@ impl NativeEngine {
         }
         self.protection.as_ref().expect("executing epoch").check()?;
         let mut participant = self.worker.resume_participant().map_err(engine)?;
-        let result = participant
-            .lock()
-            .and_then(|()| participant.timestamp())
-            .map_err(engine);
+        let result = (|| {
+            if read_only_view {
+                participant.seal_read_view()?;
+            }
+            participant.lock()?;
+            participant.timestamp()
+        })()
+        .map_err(engine);
         participant.retain();
         let timestamp = result?;
         self.id = Some(id);
         self.lease = Some(lease);
         self.term = Some(term);
         self.proposal = Some(timestamp);
+        self.read_only_view = read_only_view;
         self.phase = Phase::Locked;
         self.last_progress = Instant::now();
         Ok(TransactionValue::Locked {
@@ -112,6 +131,7 @@ impl NativeEngine {
             durable: store.journal.durable(),
         })
     }
+
     fn prepare(
         &mut self,
         transaction: &Transaction,
@@ -412,6 +432,7 @@ impl ParticipantEngine for NativeEngine {
             self.receipt = None;
             self.phase = Phase::Executing;
             self.staged_bytes = 0;
+            self.read_only_view = false;
             store
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
@@ -493,7 +514,7 @@ pub(crate) fn transaction(
             ));
         }
         match &request.action {
-            TransactionAction::Lock => {
+            TransactionAction::Lock | TransactionAction::LockReadView => {
                 if !current {
                     return Err(Error::new(
                         ErrorCode::Conflict,
@@ -501,7 +522,7 @@ pub(crate) fn transaction(
                     ));
                 }
                 lane.engine_mut()
-                    .lock(request.id, request.lease, request.term)
+                    .lock(request.id, request.lease, request.term, matches!(request.action, TransactionAction::LockReadView))
             }
             TransactionAction::Prepare(transaction)
             | TransactionAction::PrepareGateway { transaction, .. }
@@ -763,6 +784,22 @@ fn execute(
                 }
             }
             Ok(Value::Done)
+        }
+        Action::CaptureReadView { owner } | Action::CheckReadView { owner }
+        | Action::Heartbeat { owner } => {
+            if *owner != store.owner {
+                return Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"));
+            }
+            match action {
+                Action::CaptureReadView { .. } => {
+                    participant.capture_read_view().map_err(engine)?;
+                    Ok(Value::Done)
+                }
+                Action::CheckReadView { .. } => {
+                    participant.check_read_view().map(Value::ReadView).map_err(engine)
+                }
+                _ => Ok(Value::Done),
+            }
         }
         Action::Begin => Ok(Value::Done),
         Action::Timestamp | Action::Validate | Action::Install { .. } => Err(Error::new(

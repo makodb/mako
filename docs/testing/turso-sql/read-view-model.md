@@ -112,18 +112,97 @@ its token checks do not claim a proof of native behavior.
 The native capture/check implementation assumes the configured physical table
 set stays fixed. SQL schema will be ordinary transactional records within that
 set. The distributed runtime must keep prepared write protection until local
-installation and restore it before serving after recovery. No SQL or distributed
-read-view API uses this new storage capability yet.
+installation and restore it before serving after recovery. At that storage-only checkpoint,
+no SQL or distributed read-view API used the new capability yet.
 
-## Runtime work next
+## Distributed runtime checkpoint
 
-Bind each capture/check reply to its attempt, owner and routing context. Capture
-all relevant participants before checking any, and withhold SQL rows until all
-checks pass. Masstree needs qualified historical visibility and retention too.
+The shared KV session can now explicitly capture a retained view before data
+access. The coordinator enrolls every owner in its fixed endpoint/replica map,
+uses the verified Round to capture all of them before checking any, and requires
+all checks before returning success. Requests carry the expected physical owner
+alongside the existing stream, lease, attempt, term and sequence. Ordinary reply
+identity validation remains in place. The owner set cannot grow after capture.
+A repeated capture retains the original view.
 
-The runtime currently abandons inactive executing participants after 30 seconds.
-A pinned SQL view needs explicit lifetime management, including idle connections
-and failures. Read-only completion needs a checked no-writes path for a certified
-historical view. Validating against the latest rows would incorrectly reject
-reads merely because subsequent writers committed. Writing attempts must retain
-the existing global lock/validation and durable decision protocol.
+The native KV command lane sends heartbeats every five idle seconds to the same
+participants and endpoints. The receiver still expires abandoned unprepared
+participants after 30 seconds. A heartbeat failure poisons the attempt; it never
+replaces a lost snapshot. Direct runtime callers own their heartbeat schedule.
+SQL BEGIN DEFERRED must delay creation of the KV attempt until first storage
+access, since beginning a Mako attempt already captures its local participant.
+
+Read-only completion uses an explicit LockReadView request. Storage must have a
+captured, live view with no private writes, and sealing prevents further data
+access. Prepare exports no redo. Begin, Prepare, Decide and Complete still use
+the existing durable decision protocol. Later committed values do not invalidate
+these reads. Physical completion checks the adapter mutation flag and the core's
+authoritative write set before releasing read bookkeeping. That release uses
+the core's checked cleanup path; it cannot discard writes and report success.
+Writing attempts continue to use ordinary write locks and current read validation.
+
+A stale read-to-write upgrade returns Busy before staging the first write and
+leaves the old reader usable. The SQL layer still needs to map this to its proper
+extended error and qualify write-transaction modes. Ordinary Rocks API calls do
+not opt into this new read behavior.
+
+The new wire variants append to existing enums. Golden tests retain the old
+Begin, Abort, Lock and Timestamp tags. Deterministic transport tests require the
+capture/check ordering and complete membership, reject changed generation,
+epoch and writer facts, and retain every peer for cleanup after lost capture or
+mismatched check replies. All seven read-view model/delivery tests and both wire
+compatibility tests passed.
+
+The real two-shard Rocks fixture passed 11 histories plus its child-process entry
+case. Five histories preserve the existing OCC behavior. Six exercise retained
+point/absence/range contents after a distributed writer, a stale upgrade that
+keeps the reader and stages nothing, a successful writing transaction, refusal
+of capture after access, 32 seconds without foreground requests, and a lost
+read-only commit reply resolved as the saved Commit. The shared storage tests
+also seal a stale but valid read, refuse access after sealing, and reject sealing
+private writes.
+
+The unchanged Rocks API regression suite passed all 43 fresh-process cases.
+The six optional Masstree cases also passed, covering ordinary transactions,
+mixed-engine conflicts, Raft, adoption and crash recovery. All eight Rocks-only
+production executables rebuilt and passed dependency and symbol audits. These
+Masstree results protect its existing behavior; they do not qualify a Masstree
+snapshot implementation.
+
+The upper gate passed all 78 stages in 250.829 seconds under its unchanged
+300-second limit. It passed 187 distributed STO, 16 workspace and 29 sharding
+tests, with 53 protocol proof obligations and all semantic controls retained.
+All 313 recorded source fingerprints match. The report is
+`/var/tmp/mako-turso-sql-build/mako-upper/upper/runs/20261129T073221-oe50b_j2/report.json`.
+Clippy passed with warnings denied for `mako-kv` and `mako-storage-rocksdb`,
+including their test targets. The component inventory was refreshed.
+
+Reproduction commands, in the same pinned build container:
+
+```sh
+export CARGO_TARGET_DIR=/build/mako-target CARGO_BUILD_JOBS=8
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-kv --features rocksdb-engine,test-hooks --test read_histories
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-storage-rocksdb --features sto-rocksdb/test-hooks
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-rocksdb --features mako-rocksdb/native-fixtures
+cargo clippy --locked --manifest-path crates/Cargo.toml \
+  -p mako-kv -p mako-storage-rocksdb --features mako-kv/rocksdb-engine \
+  --all-targets --no-deps -- -D warnings
+BUILD_DIR=/build/mako-upper bash ci/upper.sh --cpus 8
+```
+
+The optional Masstree run used the same six cases and native archive/link
+environment recorded in the shared KV runtime checkpoint. Production builds
+followed `cmake/RocksdbRuntime.cmake`. Logs and the upper report are retained in
+[read-view-runtime-logs.sha256](read-view-runtime-logs.sha256).
+
+These retained-view results cover Rocks participants. Masstree still explicitly refuses the
+optional read-view capability. Capture is eager and costs one retained attempt
+plus two requests per configured owner, including owners a query never reads.
+An unavailable owner can therefore prevent capture. Partial installations are
+covered by the finite history model and native pending-writer facts; a fully
+controlled multi-process partial-install schedule, authority changes and live
+migration still need qualification. SQL result delivery, savepoints and
+resumable frontend I/O remain later plan checkpoints.

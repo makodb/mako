@@ -111,9 +111,19 @@ successful checks before publication. It does not establish the native facts,
 transport identity, topology completeness or snapshot lifetime. Native adapters
 remain responsible for those facts; the runtime must bind every reply to the
 same retained attempt and captured routing. The current Rocks implementation
-passes concrete retained-view and forced metadata-race tests. Masstree and the
-distributed client do not yet implement this capability. Existing OCC clients
-therefore retain their existing commit-time validation behavior.
+passes concrete retained-view and forced metadata-race tests. The distributed
+client now uses this capability explicitly through `capture_read_view`, binds
+requests to their expected owner and existing attempt identity, and refuses
+owners outside the captured set. Native KV sessions heartbeat the original
+participants while idle. Errors cannot refresh the snapshot.
+
+A captured view with no private writes uses a separate read-only seal before the
+normal durable prepare/decision protocol. Storage checks the no-writes condition
+and freezes access. Prepare exports no row effects, and completion releases only
+read bookkeeping after the saved decision. Current row-version validation would
+incorrectly reject an otherwise valid historical read. Writing attempts retain
+ordinary OCC validation. Masstree still refuses the optional capability; existing
+clients that do not request capture keep their commit-time validation behavior.
 
 ## Journal and authority contract
 

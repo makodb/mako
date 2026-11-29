@@ -84,30 +84,7 @@ pub struct VersionedScan {
     pub read_dependency: u32,
 }
 
-/// Whole-view facts for one retained participant. An adapter must observe
-/// outstanding writers before the current generation, then the epoch, or
-/// supply an equivalent atomic observation. Generations cannot wrap or move
-/// backwards within an epoch. Captured row/absence/range contents stay immutable
-/// for the attempt, with its own later staged writes overlaid separately.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReadViewCheck {
-    pub captured_generation: u64,
-    pub current_generation: u64,
-    pub captured_epoch: u64,
-    pub current_epoch: u64,
-    pub writers: u64,
-}
-impl ReadViewCheck {
-    pub fn is_current(&self) -> bool {
-        sto_core::protocol::verified::read_view::same_view(
-            self.captured_generation,
-            self.current_generation,
-            self.captured_epoch,
-            self.current_epoch,
-            self.writers,
-        )
-    }
-}
+pub use sto_core::protocol::wire::ReadViewCheck;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointRow {
@@ -289,6 +266,14 @@ pub trait ParticipantBackend {
         Err(Error::invalid(
             "retained read views are unsupported by this backend",
         ))
+    }
+    /// Freeze a captured, unmodified view for read-only completion. This checks
+    /// that no private writes exist, without revalidating against later commits.
+    /// The coordinator must already have certified the complete captured view.
+    /// After sealing, ordinary access is forbidden; the normal durable decision
+    /// protocol still determines completion.
+    fn seal_read_view(&mut self) -> Result<()> {
+        Err(Error::invalid("retained read views are unsupported by this backend"))
     }
     fn get(&mut self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
     #[allow(clippy::too_many_arguments)]

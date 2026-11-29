@@ -34,6 +34,90 @@ impl Remotes {
     pub fn owners(&self) -> Vec<u32> {
         self.peers.keys().copied().collect()
     }
+    /// Eagerly enroll every configured owner. Call before any data access.
+    /// Ordinary request delivery checks the selected endpoint's lease, attempt
+    /// and sequence; the read-view request also checks the physical owner.
+    pub fn capture_read_view(&mut self) -> Result<Vec<u32>> {
+        use crate::protocol::verified::read_view::Round;
+        let owners: Vec<_> = self
+            .endpoints
+            .keys()
+            .chain(self.replicas.keys())
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut round = Round::new(owners.len()).ok_or_else(|| {
+            Error::new(ErrorCode::Capacity, "read view needs 1..=256 participants")
+        })?;
+        for (member, &owner) in owners.iter().enumerate() {
+            if self.call(owner, Action::CaptureReadView { owner })? != Value::Done
+                || !round.record_capture(member)
+            {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "invalid read-view capture reply",
+                ));
+            }
+        }
+        if !round.begin_validation() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "incomplete read-view capture",
+            ));
+        }
+        for (member, &owner) in owners.iter().enumerate() {
+            let Value::ReadView(check) = self.call(owner, Action::CheckReadView { owner })? else {
+                return Err(Error::new(ErrorCode::Transport, "missing read-view check"));
+            };
+            if !round.record_check(member, check.is_current()) {
+                return Err(Error::new(
+                    ErrorCode::Busy,
+                    "read view changed during capture",
+                ));
+            }
+        }
+        if !round.ready() {
+            return Err(Error::new(ErrorCode::Invalid, "read view is not certified"));
+        }
+        Ok(owners)
+    }
+    /// A stale result keeps the retained view; transport/storage errors retain
+    /// their ordinary cleanup requirements. No participant may be added here.
+    pub fn read_view_is_current(&mut self, owners: &[u32]) -> Result<bool> {
+        if owners.is_empty() || owners != self.owners() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "read-view membership changed",
+            ));
+        }
+        for &owner in owners {
+            if !self.peers.contains_key(&owner) {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "read-view participant disappeared",
+                ));
+            }
+            let Value::ReadView(check) = self.call(owner, Action::CheckReadView { owner })? else {
+                return Err(Error::new(ErrorCode::Transport, "missing read-view check"));
+            };
+            if !check.is_current() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    pub fn heartbeat(&mut self) -> Result<()> {
+        for owner in self.owners() {
+            if self.call(owner, Action::Heartbeat { owner })? != Value::Done {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "missing heartbeat acknowledgement",
+                ));
+            }
+        }
+        Ok(())
+    }
     pub fn members(&self) -> Vec<crate::protocol::journal::Member> {
         self.peers
             .iter()

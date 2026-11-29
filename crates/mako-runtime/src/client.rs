@@ -164,6 +164,9 @@ impl Client {
             failed: None,
             receipt: None,
             retain_snapshot: false,
+            accessed: false,
+            writes: false,
+            read_view: None,
         })
     }
     /// A body error runs cleanup before returning. Unknown outcomes and failed
@@ -280,8 +283,58 @@ pub struct Transaction<'client, 'worker> {
     failed: Option<Error>,
     receipt: Option<GatewayReceipt>,
     retain_snapshot: bool,
+    accessed: bool,
+    writes: bool,
+    read_view: Option<Vec<u32>>,
 }
 impl Transaction<'_, '_> {
+    /// Capture every owner in this transaction's fixed endpoint/replica map,
+    /// then certify the complete view before any data access. Repeating this
+    /// operation retains the original view. Start deferred SQL transactions
+    /// only at their first storage access, not at BEGIN DEFERRED itself.
+    pub fn capture_read_view(&mut self) -> Result<()> {
+        self.attempt(|this| {
+            if this.read_view.is_some() {
+                return Ok(());
+            }
+            if this.accessed {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "read view must precede data access",
+                ));
+            }
+            this.read_view = Some(this.remotes.capture_read_view()?);
+            Ok(())
+        })
+    }
+    pub fn read_view_is_current(&mut self) -> Result<bool> {
+        self.attempt(|this| {
+            let owners = this.read_view.as_ref().ok_or_else(|| {
+                Error::new(ErrorCode::Invalid, "transaction has no captured read view")
+            })?;
+            this.remotes.read_view_is_current(owners)
+        })
+    }
+    /// Keep the original participants alive. Failure poisons this attempt; it
+    /// never selects fresh endpoints or reconstructs a newer snapshot.
+    pub fn heartbeat(&mut self) -> Result<()> {
+        self.attempt(|this| this.remotes.heartbeat())
+    }
+    fn access_owner(&mut self, owner: u32) -> Result<()> {
+        if self
+            .read_view
+            .as_ref()
+            .is_some_and(|owners| owners.binary_search(&owner).is_err())
+        {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "owner is outside the captured read view",
+            ));
+        }
+        self.accessed = true;
+        Ok(())
+    }
+
     fn routed_target(
         &self,
         schema: &crate::migration::Schema,
@@ -327,11 +380,10 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
-        self.attempt(|this| {
-            let target = this.routed_target(schema, table, key)?;
-            this.mutate(&target, mutation, key, value)
-        })
+        let target = self.attempt(|this| this.routed_target(schema, table, key))?;
+        self.mutate(&target, mutation, key, value)
     }
+
     /// Scan all captured routing segments in key order. The existing checked
     /// cursor/page core bounds each RPC and verifies order, EOF and snapshot
     /// provenance before rows are delivered. Limit applies across all segments.
@@ -408,6 +460,7 @@ impl Transaction<'_, '_> {
         rows: &mut Vec<Row>,
         limit: usize,
     ) -> Result<()> {
+        self.access_owner(target.owner)?;
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
@@ -451,6 +504,7 @@ impl Transaction<'_, '_> {
     }
     pub fn get(&mut self, target: &Target, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.attempt(|this| {
+            this.access_owner(target.owner)?;
             if key.len() > MAX_KEY {
                 return Err(Error::new(
                     ErrorCode::Capacity,
@@ -479,7 +533,16 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
+        // Refusing a stale upgrade leaves the read-only view usable, matching
+        // SQLite's BUSY_SNAPSHOT lifecycle. Do this before staging any effect.
+        if self.read_view.is_some() && !self.writes && !self.read_view_is_current()? {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "retained snapshot cannot upgrade to a writer",
+            ));
+        }
         self.attempt(|this| {
+            this.access_owner(target.owner)?;
             if key.len() > MAX_KEY || value.len() > MAX_VALUE {
                 return Err(Error::new(
                     ErrorCode::Capacity,
@@ -488,9 +551,12 @@ impl Transaction<'_, '_> {
             }
             this.remotes.bind_target(target, key)?;
             this.remotes
-                .stage(target.owner, target.log_id, mutation, key, value)
+                .stage(target.owner, target.log_id, mutation, key, value)?;
+            this.writes = true;
+            Ok(())
         })
     }
+
     pub fn scan(
         &mut self,
         target: &Target,
@@ -500,6 +566,7 @@ impl Transaction<'_, '_> {
         limit: usize,
     ) -> Result<Vec<Row>> {
         self.attempt(|this| {
+            this.access_owner(target.owner)?;
             let action = Action::Scan {
                 access: target.access.clone(),
                 lower,
@@ -540,6 +607,7 @@ impl Transaction<'_, '_> {
             durable: None,
             receipt: self.receipt.take(),
             registered: false,
+            read_only_view: self.read_view.is_some() && !self.writes,
         };
         let result = match commit::coordinate(&mut effects) {
             Ok(completion) if completion.outcome == Outcome::Commit && completion.acknowledged => {
@@ -614,16 +682,21 @@ struct NativeEffects<'a> {
     durable: Option<bool>,
     receipt: Option<GatewayReceipt>,
     registered: bool,
+    read_only_view: bool,
 }
 impl Effects for NativeEffects<'_> {
     fn participants(&self) -> usize {
         self.owners.len()
     }
     fn lock(&mut self, member: usize) -> Result<()> {
-        match self
-            .remotes
-            .transaction_call(self.owners[member], TransactionAction::Lock)?
-        {
+        match self.remotes.transaction_call(
+            self.owners[member],
+            if self.read_only_view {
+                TransactionAction::LockReadView
+            } else {
+                TransactionAction::Lock
+            },
+        )? {
             TransactionValue::Locked { timestamp, durable } => {
                 if self.durable.is_some_and(|expected| expected != durable) {
                     return Err(Error::new(
@@ -641,6 +714,7 @@ impl Effects for NativeEffects<'_> {
             )),
         }
     }
+
     fn register(&mut self) -> Result<journal::Transaction> {
         use sto_core::clock::distributed::{DistributedTerm, DistributedTimeTerm, DistributedTimestamp};
         let timestamp = DistributedTimestamp::new(self.proposal)
