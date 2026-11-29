@@ -63,3 +63,41 @@ Preserve the existing adapter entry point for downstream implementations.
 Before exposing SQL results, qualify repeated point reads, missing-key reads,
 range phantoms, read/write skew, and a multi-key scan concurrent with commits.
 Commit-time certification alone is insufficient evidence for these reads.
+
+## Extraction audit after checkpoints 1a through 1d
+
+The logical entry point uses a disabled main pager for execution context and
+local pagers for ephemeral results. Persistent operations select the session
+before native storage. The following disposition is explicit in the fork:
+
+| Operation family | Logical backend disposition |
+| --- | --- |
+| Ordinary table/index open, traversal, records and count | Backend cursors |
+| Catalog cookies, tree allocation, clear and destroy | Same backend session as rows |
+| Transaction begin/upgrade, commit and rollback | Backend session with commit resumption state |
+| Statement and named savepoints | Backend marks plus SQL schema/counter snapshots |
+| Schema reload | Catalog and cookie read in one backend transaction |
+| Sorters, ephemeral tables and RETURNING buffers | Local temporary pager with independent layout |
+| SQL TEMP tables and ATTACH | Explicit unsupported error before native storage selection |
+| IMMEDIATE/EXCLUSIVE reservation modes | Explicit unsupported error pending the shared Mako transaction contract |
+| WAL/frame APIs, external restore, checkpoint, journal mode and cache flush | Explicit unsupported error at public/SQL entry points |
+| Page count/limits, physical integrity checks and VACUUM | Explicit unsupported error pending logical implementations |
+| Incremental blob handles and sqlite_dbpage | Explicit unsupported error |
+| Specialized index methods and virtual table writes | Explicit unsupported error pending backend-aware integration |
+| Read-only virtual tables and catalog metadata queries | SQL execution remains available; native page-table reads are rejected |
+| Internal native header/page reads, allocation, dirtying and commits | Main-pager guard rejects access; ephemeral pagers retain native behavior |
+
+Native storage retains its WAL/MVCC state machines and concrete cursor fast
+paths. The new Session trait describes logical transactional storage. Wrapping
+the native pager in that trait would require duplicating its existing state
+machines or introducing connection back-references for schema and statement
+state. The extraction keeps native dispatch in place and validates it with
+its existing core and SQL suites. Both backends use the logical cursor
+interface. This refines phase 1's initial suggestion of a native Session
+implementation; it does not change Mako's ownership of distributed storage.
+
+External application-defined SQL functions and read-only virtual table
+callbacks remain application code. They are not storage participants in a
+Mako transaction. Automatic retry and extension transaction hooks require
+separate qualification before deployment. The audit does not establish
+SQLite compatibility for currently rejected operations.

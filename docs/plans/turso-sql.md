@@ -237,8 +237,12 @@ an initial compatibility inventory, and a buildable dependency strategy.
 - Add a backend contract for sessions, cursors, logical tree/catalog operations,
   and transaction lifecycle. Split pager-specific cursor methods from logical
   record operations rather than satisfy them with dummy pagers.
-- Implement the contract for existing Turso storage and an instrumented model
-  backend. Keep ordinary table/index opcodes and SQL compilation reusable.
+- Implement logical sessions for an instrumented model backend. Retain native
+  WAL/MVCC state machines behind existing backend selection and shared cursor
+  operations. Keep ordinary table/index opcodes and SQL compilation reusable.
+  The [extraction audit](../testing/turso-sql/storage-boundary.md) records why
+  native storage retains its existing implementation instead of a second
+  adapter around its transaction state machines.
 - Exercise create table, insert, indexed lookup, update, delete, commit, and
   rollback against the model. Route schema writes through the same backend.
 - Inventory any remaining direct durable pager or MVCC calls. Keep temporary
@@ -259,8 +263,10 @@ Checkpoints:
 - 1c complete: named savepoints, shared reader lifetime and
   cancellation, with model regressions for schema/counter restoration and
   resumed operations. See [evidence](../testing/turso-sql/logical-lifecycle.md).
-- 1d: audit and close remaining persistent dispatch paths, including attachment,
-  maintenance and extension entry points; consolidate native backend dispatch.
+- 1d complete: audit and close unmapped persistent dispatch paths,
+  including attachment, maintenance and extension entry points. Retain native
+  dispatch with its existing state machines. See the
+  [extraction audit](../testing/turso-sql/storage-boundary.md).
 
 ### Phase 2 Shared Mako client contract and SQL transaction semantics
 
@@ -279,6 +285,20 @@ Exit: shared contract tests, existing Rocks API tests, and affected protocol
 checks pass. Model histories cover savepoint rollback, paged reads, uncertain
 commit, dropped sessions, and resumed I/O without duplicate effects. Any new
 core guarantee also needs real-adapter qualification, not only a model result.
+
+Phase 2 checkpoints:
+
+- 2a: move generic transaction identity, outcomes, errors, sessions and affine
+  coordinator ownership into `mako-kv`. Keep column-family and Rocks write-option
+  adaptation in `mako-rocksdb`; retain its existing adapter entry point. Run its
+  model/native tests and the bounded upper gate after extraction.
+- 2b: characterize current reads with history tests before changing semantics.
+  Choose and prove an opaque read model across participants and scan pages.
+  Do not expose SQL rows on commit-time certification alone.
+- 2c: add savepoint-aware staged effects, bounded cursors and resumable command
+  completion, then qualify cancellation, uncertain outcomes and dropped sessions.
+- 2d: map SQL transaction modes and errors, including overlapping statement
+  commit timing and cursor invalidation. Verify the contract with a real adapter.
 
 ### Phase 3 SQL catalog records and indexes
 
@@ -396,7 +416,7 @@ architecture target rather than making them silently.
 | --- | --- | --- |
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
-| 1 Turso separation | In progress | 1c passed; persistent dispatch audit and native contract remain |
+| 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | Not started | Read, cursor, savepoint, outcome histories |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
@@ -436,11 +456,12 @@ reproducers, failure schedules, compatibility results, and benchmark settings.
 Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
-The next development checkpoint is phase 1d: close persistent storage bypasses
-and review native/backend contract dispatch. The model executes ordinary SQL,
-transaction and statement rollback, named savepoints, and resumed operations. Phase 1 remains open until
-all persistent entry points dispatch through the selected backend or reject
-unimplemented operations explicitly.
+The next development checkpoint is phase 2a: extract shared transaction types,
+sessions and affine runtime ownership into `mako-kv`, preserving existing Rocks
+API behavior and re-exports. The model now executes ordinary SQL and rollback
+through logical sessions; unmapped native storage operations are rejected.
+Phase 1 passed its model and native regression gates. SQL must not reach Mako
+clients until phase 2 qualifies reads visible before commit.
 Source preparation and SQL checks are available through
 `scripts/sql/prepare_turso.py` and `ci/sql.sh`.
 

@@ -2,3 +2,4 @@
 0001-allow-logical-cursors-without-pagers.patch
 0002-add-logical-backend-sessions-and-catalog.patch
 0003-support-logical-savepoints-and-statement-lifetimes.patch
+0004-reject-unmapped-native-storage-for-logical-connections.patch
