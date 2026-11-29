@@ -11,6 +11,7 @@ pub mod range_lock;
 pub mod redo;
 pub mod remote;
 pub mod read_lease;
+pub mod reader_exclusion;
 pub mod write_reservations;
 pub mod wire;
 

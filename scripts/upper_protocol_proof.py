@@ -19,6 +19,7 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/sto-core/src/protocol/reader_exclusion.rs': ['core::blocks_new_reader(', 'core::may_capture(', 'core::may_exempt(', 'core::may_request(', 'core::is_foreign_reader(', 'core::may_grant(', 'core::may_prepare(', 'core::may_release(', 'allocate(self.next, self.readers.len(), self.reader_capacity)', 'allocate(self.next, self.gates.len(), self.gate_capacity)', 'source.id == self.reader_id(**serial)', 'gate.source != source', 'if !self.readers.is_empty()', 'reader.origin != origin', 'gate.origin != origin', 'id.owner, id.incarnation, id.serial', 'self.recovery = Recovery::Failed', 'Recovery::Loading', 'pub fn begin_recovery('],
     'crates/sto-core/src/protocol/journal.rs': ['mod participant_codec;', '#[serde(with = "participant_codec")]', 'Record::PrepareWriter { rows, .. }', 'p.writer.as_ref() == record.writer()', 'participant.writer.as_ref() != record.writer()', 'writer: record.writer().cloned()', 'writer: None', 'core::finish(', 'core::retains_protection('],
     'crates/sto-core/src/protocol/journal/participant_codec.rs': ['serializer.serialize_tuple(1)?', 'tuple.serialize_element(&0u8)?', 'if p.writer.is_some() { 2u8 } else { 1u8 }', 'tuple.serialize_element(writer)?', 'p.rows.is_none() || p.receipt.is_some()', 'deserializer.deserialize_tuple(3, Decode)', '0 => Ok(None)', '1 | 2 =>', 'if tag == 2', 'unknown participant tag'],
     'crates/sto-core/src/protocol/write_reservations.rs': ['core::overlaps(', 'core::compatible(', 'core::stronger(', 'core::may_change(', 'core::may_promote(', 'core::may_confirm_promotion(', 'core::may_revert_promotion(', 'core::promotion_is_final(', 'allocate(self.next, self.entries.len() - 1, self.capacity)', 'self.entries.remove(&id.serial)', 'entry.promotion = Promotion::Pending', 'entry.promotion = Promotion::Confirmed', 'entry.promotion = Promotion::Reverted', 'core::prepare(', 'core::renew(', 'core::uncertain(', 'core::may_cancel(', 'core::may_expire(', 'core::may_finish(', 'allocate(self.next, self.entries.len(), self.capacity)', 'Recovery::Loading', 'pub fn begin_recovery(', 'entry.lease.phase != Phase::Active', 'self.recovery = Recovery::Failed', 'if !self.is_ready()', 'entry.origin != origin', 'id.owner != self.owner', 'self.entries.insert('],
@@ -125,7 +126,7 @@ def audit_configuration():
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
-    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','read_lease','redo','remote','wire','write_reservations','verified'}
+    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','read_lease','reader_exclusion','redo','remote','wire','write_reservations','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')
     stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
     if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
@@ -172,6 +173,23 @@ def audit():
 
 # name, source, unique executable mutation, replacement, module, function.
 CONTROLS = [
+    ('reader capture ignores pending exclusion', 'reader_exclusion.rs',
+     '    ready && healthy && !blocked\n}', '    ready && healthy\n}',
+     'reader_exclusion', 'may_capture'),
+    ('reader exclusion grants while foreign readers remain', 'reader_exclusion.rs',
+     '    matches!(phase, Phase::Active) && healthy && reserved && foreign_readers == 0\n}',
+     '    matches!(phase, Phase::Active) && healthy && reserved\n}',
+     'reader_exclusion', 'may_grant'),
+    ('reader exclusion prepares pending ownership', 'reader_exclusion.rs',
+     '    matches!(phase, Phase::Active) && granted && healthy && reserved\n}',
+     '    matches!(phase, Phase::Active) && healthy && reserved\n}',
+     'reader_exclusion', 'may_prepare'),
+    ('reader exclusion exempts an unconfirmed source', 'reader_exclusion.rs',
+     '    ready && healthy && exact_source && completed\n}',
+     '    ready && healthy && exact_source\n}', 'reader_exclusion', 'may_exempt'),
+    ('reader exclusion releases a live physical holder', 'reader_exclusion.rs',
+     '    exact_owner && physically_finished\n}', '    exact_owner\n}',
+     'reader_exclusion', 'may_release'),
     ('writer promotion reverts confirmed ownership', 'write_reservation.rs',
      '(Mode::Reserved, Promotion::Pending) | (Mode::Shared, Promotion::Reverted))',
      '(Mode::Reserved, Promotion::Pending | Promotion::Confirmed) | (Mode::Shared, Promotion::Reverted))',

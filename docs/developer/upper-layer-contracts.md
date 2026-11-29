@@ -164,6 +164,25 @@ delivery, and ordinary maintenance renews the current claim ID. Final mode uses
 the existing durable writer-claim record. Public KV staging changes its cached
 mode only after success, preserving overlays and savepoints on typed refusal.
 
+The bounded reader-exclusion registry is specified separately and is not yet
+bound to native operations. Pending and Granted gates both reject new foreign
+readers in overlapping table/prefix scopes. Existing readers keep their original
+claims until every borrower has finished. The registry never expires a reader
+by elapsed time. A gate can become Granted only when foreign readers have
+drained; Pending cannot prepare. Same-origin readers and an exact completed
+source capability are exempt. Source identities include the owner, registry
+incarnation and a nonreused serial, so a replacement reader is not exempt.
+
+Native binding must serialize reader admission with writer reservation checks
+under one lock. It must supply confirmed completion, healthy authority, exact
+Reserved ownership and physical-release facts; the decision proofs do not
+establish those external facts. A source capability must come from an owned
+completed view, retained while admission runs. Exported views and in-flight reads
+must retain their reader claims. Recovery closes admission and existing reads,
+restores final exclusion, and waits for older reader holders to drain. Restore
+failure permanently closes that registry. These rules do not yet change the
+SQL journal policy or its WAL-compatible concurrency.
+
 ## Journal and authority contract
 
 `journal::Journal` provides atomic transitions, authoritative lookup and an

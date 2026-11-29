@@ -484,12 +484,20 @@ as IMMEDIATE. Journal queries and idempotent requests preserve transaction state
 Native pager controls that do not configure Mako now fail explicitly. Mako owns
 durability; the SQL policy introduces no SQLite WAL or page storage.
 
-Next, specify rollback-journal behavior as separate compatibility work.
-Rollback-style exclusion needs scoped reader admission and
-retained-reader ownership, including the pending lock kept by some failed
-upgrades. Existing writers also differ from new exclusive writers. Keep these
-distinctions in the oracle matrix; do not infer them from Turso's shared write
-opcode. Preserve WAL concurrency while implementing other policies.
+The [reader-exclusion contract](../testing/turso-sql/reader-exclusion-contract.md)
+adds bounded scoped readers and Pending/Granted gates. Existing readers finish
+while pending exclusion blocks new ones; exact completed-source capabilities
+support retained readers. Recovery restores exclusion before reopening admission
+and waits for older reader holders to drain. The native binding remains next.
+
+Rollback-style SQL policies remain disabled. The pinned SQLite probe distinguishes
+a fresh failed EXCLUSIVE, an established reader that keeps Pending after BUSY,
+and an existing writer that does not strengthen its reader lock. Explicit COMMIT
+BUSY retains the writer, while autocommit RETURNING completion BUSY rolls back
+the statement and permits a caller-driven restart. Bind those lifetimes through
+native scoped capture and durable exclusion, then implement SQL pre-commit
+admission without consuming a retryable explicit transaction. Preserve WAL
+concurrency while implementing the other policies.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes
