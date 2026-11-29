@@ -153,3 +153,35 @@ fn owned_view_envelopes_append_tags_and_bound_their_requests() {
         .valid());
     }
 }
+
+#[test]
+fn completed_view_facts_append_tags_without_retagging_old_reads() {
+    use wire::{ReadViewAction, ReadViewCheck, ReadViewValue};
+    for (action, tag) in [
+        (ReadViewAction::Check, 0u32),
+        (ReadViewAction::Renew, 1),
+        (ReadViewAction::Close, 2),
+        (ReadViewAction::CheckSuccessor, 5),
+    ] {
+        let bytes = wire::encode(&action).unwrap();
+        assert_eq!(&bytes[4..8], &tag.to_le_bytes());
+        assert_eq!(wire::decode::<ReadViewAction>(&bytes).unwrap(), action);
+    }
+    let value = ReadViewValue::Successor {
+        check: ReadViewCheck {
+            captured_generation: u64::MAX - 2,
+            current_generation: u64::MAX,
+            captured_epoch: 7,
+            current_epoch: 7,
+            writers: 0,
+        },
+        own_mutations: 2,
+    };
+    let bytes = wire::encode(&value).unwrap();
+    assert_eq!(&bytes[4..8], &3u32.to_le_bytes());
+    assert_eq!(wire::decode::<ReadViewValue>(&bytes).unwrap(), value);
+    assert_eq!(
+        wire::encode(&ReadViewValue::Done).unwrap(),
+        [2, 0, 0, 0, 0, 0, 0, 0]
+    );
+}

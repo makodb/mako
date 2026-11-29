@@ -269,3 +269,82 @@ fn owned_view_rejects_storage_replacement_even_when_mutation_generation_decrease
     std::fs::remove_dir_all(path).unwrap();
     std::fs::remove_dir_all(donor_path).unwrap();
 }
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn owned_view_facts_observe_pending_and_finishing_writers_without_refreshing() {
+    for pending_before_sample in [false, true] {
+        let (path, db) = fixture();
+        put(&db, b"a", Some(b"old-a"), 10);
+        put(&db, b"b", Some(b"old-b"), 10);
+        let mut worker = db.attach_worker().unwrap();
+        let mut tx = worker.begin().unwrap();
+        let view = tx.export_read_view().unwrap();
+        tx.rollback();
+        let before = view.read_view_facts().unwrap();
+        assert_eq!(before.captured_generation, before.current_generation);
+        assert_eq!(before.captured_epoch, before.current_epoch);
+        assert_eq!(before.writers, 0);
+        let publish = |mut prepared: sto_rocksdb::Prepared<'_>| {
+            db.apply_distributed(
+                None,
+                &[
+                    Row {
+                        table: 1,
+                        key: b"a".to_vec(),
+                        value: Some(b"new-a".to_vec()),
+                        time_term: 20,
+                    },
+                    Row {
+                        table: 1,
+                        key: b"b".to_vec(),
+                        value: Some(b"new-b".to_vec()),
+                        time_term: 20,
+                    },
+                ],
+                &Vec::new(),
+            )
+            .unwrap();
+            prepared.complete_distributed(20).unwrap();
+        };
+        let after = if pending_before_sample {
+            let prepared = prepare_view_publication(&mut worker);
+            let pending = view.read_view_facts().unwrap();
+            assert!(pending.writers > 0);
+            assert_eq!(pending.current_generation, before.current_generation);
+            view.read_view_facts_after_reservations(|| publish(prepared))
+                .unwrap()
+        } else {
+            view.read_view_facts_after_reservations(|| {
+                publish(prepare_view_publication(&mut worker));
+            })
+            .unwrap()
+        };
+        assert_eq!(after.writers > 0, pending_before_sample);
+        assert_eq!(after.captured_generation, before.captured_generation);
+        assert_eq!(after.current_generation, before.current_generation + 2);
+        assert_eq!(view.read_view_facts().unwrap().writers, 0);
+        assert_eq!(view.get(1, b"a").unwrap().value, Some(b"old-a".to_vec()));
+        db.fence();
+        assert!(matches!(view.read_view_facts(), Err(Error::Fenced)));
+        drop(worker);
+        drop(view);
+        drop(db);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+fn prepare_view_publication(worker: &mut sto_rocksdb::Worker) -> sto_rocksdb::Prepared<'_> {
+    let mut tx = worker.begin().unwrap();
+    tx.put(1, b"a", b"new-a").unwrap();
+    tx.put(1, b"b", b"new-b").unwrap();
+    let mut prepared = tx
+        .prepare(sto_rocksdb::RequestId {
+            client: 8,
+            sequence: 1,
+        })
+        .unwrap();
+    prepared.certify().unwrap();
+    prepared
+}

@@ -93,6 +93,13 @@ pub use sto_core::protocol::wire::ReadViewCheck;
 /// a SQL session must overlay its own known committed effects separately.
 pub trait OwnedReadViewBackend: Send + Sync {
     fn check_lifetime(&self) -> Result<()>;
+    /// Current publication facts for the same distributed base and epoch.
+    /// Each installed row version must advance the generation, including
+    /// multiple decisions coalesced into one batch. This does not grant write
+    /// admission or attest the exporting transaction's terminal outcome.
+    fn read_view_facts(&self) -> Result<ReadViewCheck> {
+        Err(Error::invalid("owned publication facts are unsupported"))
+    }
     fn get(&self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
     /// Bounded output. Row times are not a validation dependency for the range.
     fn scan(
@@ -178,9 +185,13 @@ impl ApplicationBatch {
 pub trait PersistentApplication: Send + Sync {
     /// Stable identity of pre-log data. Replicas must agree before voting or
     /// exchanging log entries. New empty databases return zero.
-    fn initial_state_id(&self) -> Result<[u8; 32]> { Ok([0;32]) }
+    fn initial_state_id(&self) -> Result<[u8; 32]> {
+        Ok([0; 32])
+    }
     /// Called only after the runtime establishes durable log ownership.
-    fn complete_bootstrap(&self) -> Result<()> { Ok(()) }
+    fn complete_bootstrap(&self) -> Result<()> {
+        Ok(())
+    }
     fn durable(&self) -> bool;
     fn bind_identity(&self, identity: &[u8]) -> Result<()>;
     fn position(&self) -> Result<LogPosition>;
@@ -300,7 +311,9 @@ pub trait ParticipantBackend {
     /// After sealing, ordinary access is forbidden; the normal durable decision
     /// protocol still determines completion.
     fn seal_read_view(&mut self) -> Result<()> {
-        Err(Error::invalid("retained read views are unsupported by this backend"))
+        Err(Error::invalid(
+            "retained read views are unsupported by this backend",
+        ))
     }
     fn get(&mut self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
     #[allow(clippy::too_many_arguments)]

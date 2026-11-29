@@ -69,6 +69,10 @@ impl RangeState {
             reservations: AtomicU64::new(0),
         }
     }
+
+    pub(crate) fn writer_reservations(&self) -> u64 {
+        self.reservations.load(Ordering::Acquire)
+    }
 }
 pub(crate) struct RangeLock {
     state: Arc<RangeState>,

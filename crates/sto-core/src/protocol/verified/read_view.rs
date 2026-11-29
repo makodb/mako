@@ -13,6 +13,19 @@ pub fn same_view(captured_generation: u64, current_generation: u64,
     captured_generation == current_generation && captured_epoch == current_epoch && writers == 0
 }
 
+/// A completed source owns exactly own_mutations new row versions. Any
+/// additional publication makes its original base plus those effects stale.
+pub fn same_successor(captured_generation: u64, own_mutations: u64,
+    current_generation: u64, captured_epoch: u64, current_epoch: u64,
+    writers: u64) -> (yes: bool)
+    ensures yes == (captured_generation as int + own_mutations as int == current_generation as int
+        && captured_epoch == current_epoch && writers == 0),
+{
+    if own_mutations > u64::MAX - captured_generation { return false; }
+    same_view(captured_generation + own_mutations, current_generation,
+        captured_epoch, current_epoch, writers)
+}
+
 /// All snapshots must be captured before the first certification. A failed or
 /// duplicate reply poisons the round; it cannot become ready by later replies.
 pub struct Round {

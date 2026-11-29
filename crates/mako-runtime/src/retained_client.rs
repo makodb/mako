@@ -142,6 +142,11 @@ impl RetainedReadView {
             }
         })
     }
+    /// Report whether a newly captured transaction could match this completed
+    /// base plus its own effects. Callers must still validate the successor.
+    pub fn successor_state(&self) -> Result<sto_core::protocol::remote::SuccessorState> {
+        self.read(|remotes, _| remotes.successor_state(Instant::now() + self.timeout))
+    }
     pub fn check(&self) -> Result<()> {
         self.read(|remotes, _| remotes.all(ReadViewAction::Check, Instant::now() + self.timeout))
     }

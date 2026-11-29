@@ -355,6 +355,7 @@ pub enum ReadViewAction {
     Close,
     Get { access: Access, #[serde(with = "serde_bytes")] key: Vec<u8> },
     Scan { access: Access, lower: Bound, upper: Bound, reverse: bool, limit: usize },
+    CheckSuccessor,
 }
 impl ReadViewAction {
     pub fn valid(&self) -> bool {
@@ -376,6 +377,8 @@ pub enum ReadViewValue {
     Done,
     Point { #[serde(with = "serde_bytes")] value: Option<Vec<u8>>, time_term: u32 },
     Rows(Vec<Row>),
+    /// own_mutations is attested by the source participant after completion.
+    Successor { check: ReadViewCheck, own_mutations: u64 },
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadViewResponse {
@@ -396,6 +399,13 @@ pub struct ReadViewCheck {
     pub writers: u64,
 }
 impl ReadViewCheck {
+    /// Only use a source participant's confirmed own-publication count.
+    pub fn is_successor(&self, own_mutations: u64) -> bool {
+        crate::protocol::verified::read_view::same_successor(
+            self.captured_generation, own_mutations, self.current_generation,
+            self.captured_epoch, self.current_epoch, self.writers,
+        )
+    }
     pub fn is_current(&self) -> bool {
         crate::protocol::verified::read_view::same_view(
             self.captured_generation,

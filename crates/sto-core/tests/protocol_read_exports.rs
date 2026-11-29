@@ -15,6 +15,8 @@ struct Network {
     wrong_reply: Mutex<bool>,
     wrong_export: Mutex<bool>,
     failed_close: Mutex<bool>,
+    successors: Mutex<BTreeMap<u32, (ReadViewCheck, u64)>>,
+    failed_successor: Mutex<Option<u32>>,
 }
 impl Transport for Network {
     fn find_leader(&self, _: u32, _: &ReplicaSet, _: Duration) -> Result<String> {
@@ -69,10 +71,22 @@ impl Transport for Network {
                 if *self.wrong_reply.lock().unwrap() {
                     id.serial += 1;
                 }
-                Reply::ReadView(ReadViewResponse {
-                    id,
-                    result: Ok(ReadViewValue::Done),
-                })
+                let result = if request.action == ReadViewAction::CheckSuccessor {
+                    if *self.failed_successor.lock().unwrap() == Some(owner) {
+                        Err(Error::new(ErrorCode::Transport, "successor reply lost"))
+                    } else {
+                        Ok(self.successors.lock().unwrap().get(&owner).map_or(
+                            ReadViewValue::Done,
+                            |&(check, own_mutations)| ReadViewValue::Successor {
+                                check,
+                                own_mutations,
+                            },
+                        ))
+                    }
+                } else {
+                    Ok(ReadViewValue::Done)
+                };
+                Reply::ReadView(ReadViewResponse { id, result })
             }
             _ => panic!("unexpected request"),
         })
@@ -194,4 +208,104 @@ fn export_identity_is_nonzero_and_close_visits_all_owners_with_one_budget() {
     assert_eq!(closes.len(), 2);
     assert!(closes[0].2 <= Duration::from_millis(500));
     assert!(closes[1].2 <= Duration::from_secs(1));
+}
+
+#[test]
+fn successor_checks_keep_original_owners_and_distinguish_stale_views_from_pending_writers() {
+    use sto_core::protocol::remote::SuccessorState;
+    let net = Arc::new(Network::default());
+    let facts = ReadViewCheck {
+        captured_generation: 7,
+        current_generation: 9,
+        captured_epoch: 3,
+        current_epoch: 3,
+        writers: 0,
+    };
+    net.successors.lock().unwrap().extend([
+        (0, (facts, 2)),
+        (
+            1,
+            (
+                ReadViewCheck {
+                    current_generation: 7,
+                    ..facts
+                },
+                0,
+            ),
+        ),
+    ]);
+    let (mut remote, owners) = setup(net.clone());
+    let view = remote.export_read_views(&owners).unwrap();
+    net.events.lock().unwrap().clear();
+    let check = || view.successor_state(Instant::now() + Duration::from_secs(1));
+    assert_eq!(
+        view.successor_state(Instant::now()).unwrap_err().code,
+        ErrorCode::Transport
+    );
+    assert_eq!(check().unwrap(), SuccessorState::Current);
+    let events = net.events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    for (owner, (endpoint, message, timeout)) in events.iter().enumerate() {
+        assert_eq!(endpoint, if owner == 0 { "first" } else { "second" });
+        assert!(*timeout <= Duration::from_secs(1));
+        assert!(matches!(message, Message::ReadView(ReadViewRequest {
+            id: Id { owner: actual, incarnation: 400, serial: 7 }, action: ReadViewAction::CheckSuccessor,
+        }) if *actual == owner as u32));
+    }
+    drop(events);
+    net.successors
+        .lock()
+        .unwrap()
+        .get_mut(&1)
+        .unwrap()
+        .0
+        .writers = 1;
+    assert_eq!(check().unwrap(), SuccessorState::WriterPending);
+    net.successors
+        .lock()
+        .unwrap()
+        .get_mut(&0)
+        .unwrap()
+        .0
+        .current_generation += 1;
+    assert_eq!(check().unwrap(), SuccessorState::Changed);
+    net.successors.lock().unwrap().get_mut(&0).unwrap().0 = facts;
+    net.successors
+        .lock()
+        .unwrap()
+        .get_mut(&1)
+        .unwrap()
+        .0
+        .current_epoch += 1;
+    assert_eq!(check().unwrap_err().code, ErrorCode::Conflict);
+    net.successors
+        .lock()
+        .unwrap()
+        .get_mut(&1)
+        .unwrap()
+        .0
+        .current_epoch = 3;
+    *net.failed_successor.lock().unwrap() = Some(1);
+    assert_eq!(check().unwrap_err().code, ErrorCode::Transport);
+    *net.failed_successor.lock().unwrap() = None;
+    *net.wrong_reply.lock().unwrap() = true;
+    assert_eq!(check().unwrap_err().code, ErrorCode::Transport);
+    *net.wrong_reply.lock().unwrap() = false;
+    net.successors.lock().unwrap().remove(&1);
+    assert_eq!(check().unwrap_err().code, ErrorCode::Transport);
+    net.successors.lock().unwrap().insert(
+        1,
+        (
+            ReadViewCheck {
+                captured_generation: u64::MAX,
+                current_generation: 0,
+                writers: 0,
+                ..facts
+            },
+            1,
+        ),
+    );
+    assert_eq!(check().unwrap(), SuccessorState::Changed);
+    drop(view);
+    remote.abort().unwrap();
 }

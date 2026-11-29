@@ -68,6 +68,43 @@ impl OwnedReadView {
         self.db.ensure_serving()
     }
 
+    /// Observe distributed publication and writer facts without replacing this snapshot.
+    /// The caller must retain distributed completion and routing authority.
+    pub fn read_view_facts(&self) -> Result<crate::ReadViewFacts> {
+        self.read_view_facts_inner(|| {})
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "test-hooks")]
+    pub fn read_view_facts_after_reservations(
+        &self,
+        after_reservations: impl FnOnce(),
+    ) -> Result<crate::ReadViewFacts> {
+        self.read_view_facts_inner(after_reservations)
+    }
+
+    fn read_view_facts_inner(
+        &self,
+        after_reservations: impl FnOnce(),
+    ) -> Result<crate::ReadViewFacts> {
+        self.db.ensure_distributed()?;
+        self.check_lifetime()?;
+        // Sample reservations first, so a writer finishing during observation
+        // cannot hide both its reservation and its new publication generation.
+        let writers = self.db.range.writer_reservations();
+        after_reservations();
+        let current_generation = self.db.range.generation.load(Ordering::Acquire);
+        let current_epoch = self.db.epoch.load(Ordering::Acquire);
+        self.check_lifetime()?;
+        Ok(crate::ReadViewFacts {
+            captured_generation: self.generation,
+            current_generation,
+            captured_epoch: self.epoch,
+            current_epoch,
+            writers,
+        })
+    }
+
     fn check_table(&self, table: u64) -> Result<()> {
         self.check_lifetime()?;
         if self.snapshot.get(&table_key(table))?.is_none() {

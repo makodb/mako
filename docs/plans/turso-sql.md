@@ -389,11 +389,16 @@ failed successor cleanup must preserve the responsible transaction identity.
 now counts every newly published distributed row version, including repeated
 keys within one batch. Replay, storage-failure recovery, ABA changes and storage
 replacement pass their focused histories. The old one-increment-per-batch rule
-could hide foreign publications; the new counter still needs completed-export
-ownership before it can establish that a successor sees the same data.
+could hide foreign publications.
 
-Next bind each completed export to its server-confirmed own publication count.
-Check every original owner and epoch when opening a successor. Capture and admit
+[Completed-export facts](../testing/turso-sql/successor-facts.md) now bind the
+server-confirmed source outcome to its own publication count. Checks use every
+original owner and distinguish a pending writer from a changed generation.
+Neither state discards the old reader. The verified relation rejects foreign
+publications and overflow; lost authority still fails the export. These facts
+do not yet open a successor.
+
+Next capture and admit
 the new transaction through the ordinary shared KV interface, then validate the
 old view again before returning it. Do not replace the old SQL session until all
 checks pass. New transaction IDs must own new allocations and uncertain outcomes;

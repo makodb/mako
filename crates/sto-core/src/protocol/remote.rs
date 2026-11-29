@@ -290,7 +290,45 @@ pub struct RemoteReadViews {
     peers: BTreeMap<u32, (String, crate::protocol::read_lease::Id)>,
     timeout: Duration,
 }
+/// Facts for a possible successor. This does not open or admit a transaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SuccessorState {
+    Current,
+    WriterPending,
+    Changed,
+}
+
 impl RemoteReadViews {
+    /// Check every original participant without replacing endpoints or leases.
+    /// A stale generation or pending writer leaves the old reader usable.
+    pub fn successor_state(&self, deadline: Instant) -> Result<SuccessorState> {
+        if self.peers.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "empty successor read view"));
+        }
+        let mut state = SuccessorState::Current;
+        for (index, &owner) in self.peers.keys().enumerate() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::new(ErrorCode::Transport, "successor check deadline"));
+            }
+            let timeout = remaining / (self.peers.len() - index) as u32;
+            let ReadViewValue::Successor { check, own_mutations } =
+                self.call(owner, ReadViewAction::CheckSuccessor, timeout)? else {
+                return Err(Error::new(ErrorCode::Transport, "missing successor facts"));
+            };
+            if check.is_successor(own_mutations) { continue; }
+            if check.captured_epoch != check.current_epoch {
+                return Err(Error::new(ErrorCode::Conflict, "successor storage epoch changed"));
+            }
+            if check.captured_generation.checked_add(own_mutations) != Some(check.current_generation) {
+                state = SuccessorState::Changed;
+            } else if state == SuccessorState::Current {
+                state = SuccessorState::WriterPending;
+            }
+        }
+        Ok(state)
+    }
+
     pub fn call(&self, owner: u32, action: ReadViewAction, timeout: Duration) -> Result<ReadViewValue> {
         if timeout.is_zero() || !action.valid() {
             return Err(Error::new(ErrorCode::Invalid, "invalid retained read request"));

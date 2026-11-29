@@ -82,8 +82,13 @@ impl NativeEngine {
         {
             // Lease loss cannot change a known terminal transaction outcome.
             // The client checks every retained handle before exposing the view.
+            let own_mutations = if outcome == Outcome::Commit {
+                u64::try_from(self.prepared_rows.as_ref().expect("committed export has frozen redo").len())
+                    .expect("prepared row count fits u64")
+            } else { 0 };
             let _ = store.read_views.complete(view,
-                sto_core::protocol::read_lease::Origin { transaction, participant_lease, term }, outcome);
+                sto_core::protocol::read_lease::Origin { transaction, participant_lease, term },
+                outcome, own_mutations);
         }
     }
     fn lock(

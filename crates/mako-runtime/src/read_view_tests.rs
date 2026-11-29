@@ -233,6 +233,7 @@ fn known_commit_with_failed_export_is_distinct_from_an_unknown_outcome() {
     assert_eq!(tx.commit().unwrap_err().code, ErrorCode::CommittedFailure);
     assert!(!client.is_fenced());
     assert!(view.check().is_err());
+    assert!(view.successor_state().is_err());
     let mut next = client.begin(fixture.store.clone(), &mut worker).unwrap();
     assert_eq!(next.get(&target, b"a").unwrap().unwrap(), b"committed");
     next.commit().unwrap();
@@ -347,5 +348,230 @@ fn fenced_views_refuse_reads_but_exact_close_can_release_ownership() {
     assert!(!fixture.store.epochs.drained(cut).unwrap());
     fixture.view(view, ReadViewAction::Close).unwrap();
     assert!(fixture.store.epochs.drained(cut).unwrap());
+    fixture.cleanup();
+}
+
+#[test]
+fn successor_facts_bind_own_publications_to_the_confirmed_source_outcome() {
+    for outcome in [Outcome::Commit, Outcome::Abort] {
+        let fixture = Fixture::new();
+        let lease = fixture.open(181);
+        let view = fixture.export(lease);
+        assert_eq!(
+            fixture
+                .view(view, ReadViewAction::CheckSuccessor)
+                .unwrap_err()
+                .code,
+            ErrorCode::Busy
+        );
+        if outcome == Outcome::Abort {
+            let origin = Origin {
+                transaction: TransactionId {
+                    coordinator: 0,
+                    worker: 0,
+                    incarnation: 181,
+                    attempt: 1,
+                },
+                participant_lease: lease,
+                term: 0,
+            };
+            assert_eq!(
+                fixture
+                    .store
+                    .read_views
+                    .complete(view, origin, Outcome::Abort, 1)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Invalid
+            );
+            assert_eq!(
+                fixture
+                    .view(view, ReadViewAction::CheckSuccessor)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Busy
+            );
+        }
+        fixture.op(
+            lease,
+            4,
+            Action::Stage {
+                writes: vec![
+                    Write {
+                        access: access(),
+                        mutation: Mutation::Put,
+                        key: b"a".to_vec(),
+                        value: b"own-a".to_vec(),
+                    },
+                    Write {
+                        access: access(),
+                        mutation: Mutation::Put,
+                        key: b"c".to_vec(),
+                        value: b"own-c".to_vec(),
+                    },
+                ],
+            },
+        );
+        fixture.complete(181, lease, outcome, || {
+            assert_eq!(
+                fixture
+                    .view(view, ReadViewAction::CheckSuccessor)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Busy
+            );
+        });
+        let ReadViewValue::Successor {
+            check,
+            own_mutations,
+        } = fixture.view(view, ReadViewAction::CheckSuccessor).unwrap()
+        else {
+            panic!("successor facts")
+        };
+        assert_eq!(
+            own_mutations,
+            if outcome == Outcome::Commit { 2 } else { 0 }
+        );
+        assert!(check.is_successor(own_mutations));
+        assert_eq!(
+            check.current_generation,
+            check.captured_generation + own_mutations
+        );
+        // Foreign writes count separately, even when they restore old values.
+        let mut worker = fixture.store.database.worker().unwrap();
+        let table = fixture.store.table(access().table).unwrap();
+        for value in [b"foreign".as_slice(), b"old-b"] {
+            let mut tx = worker.begin().unwrap();
+            tx.put(&table.tree, b"b", value).unwrap();
+            tx.commit().unwrap();
+        }
+        drop(worker);
+        let ReadViewValue::Successor {
+            check: changed,
+            own_mutations: still_own,
+        } = fixture.view(view, ReadViewAction::CheckSuccessor).unwrap()
+        else {
+            panic!("successor facts")
+        };
+        assert_eq!(still_own, own_mutations);
+        assert_eq!(changed.current_generation, check.current_generation + 2);
+        assert!(!changed.is_successor(still_own));
+        let ReadViewValue::Point { value, .. } = fixture.view(view, get()).unwrap() else {
+            panic!("old reader")
+        };
+        assert_eq!(value.as_deref(), Some(b"old-a".as_slice()));
+        fixture.view(view, ReadViewAction::Close).unwrap();
+        assert!(fixture.view(view, ReadViewAction::CheckSuccessor).is_err());
+        fixture.cleanup();
+    }
+}
+
+#[test]
+fn read_only_source_confirms_zero_publications_and_rejects_changed_attestations() {
+    let fixture = Fixture::new();
+    let lease = fixture.open(191);
+    let view = fixture.export(lease);
+    fixture.complete(191, lease, Outcome::Commit, || {});
+    let origin = Origin {
+        transaction: TransactionId {
+            coordinator: 0,
+            worker: 0,
+            incarnation: 191,
+            attempt: 1,
+        },
+        participant_lease: lease,
+        term: 0,
+    };
+    fixture
+        .store
+        .read_views
+        .complete(view, origin, Outcome::Commit, 0)
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .read_views
+            .complete(view, origin, Outcome::Commit, 1)
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    let ReadViewValue::Successor {
+        check,
+        own_mutations,
+    } = fixture.view(view, ReadViewAction::CheckSuccessor).unwrap()
+    else {
+        panic!("successor facts")
+    };
+    assert_eq!(own_mutations, 0);
+    assert!(check.is_successor(own_mutations));
+    fixture.view(view, ReadViewAction::Close).unwrap();
+    fixture.cleanup();
+}
+
+#[test]
+fn client_successor_states_preserve_the_original_reader_during_contention_and_staleness() {
+    use crate::client::Client;
+    use std::collections::BTreeMap;
+    use sto_core::protocol::remote::SuccessorState;
+    let fixture = Fixture::new();
+    let mut client = Client::new(
+        fixture.transport.network.clone(),
+        BTreeMap::new(),
+        stream(),
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut worker = fixture.store.database.worker().unwrap();
+    let mut tx = client.begin(fixture.store.clone(), &mut worker).unwrap();
+    tx.capture_read_view().unwrap();
+    let view = tx.export_read_view().unwrap();
+    assert_eq!(view.successor_state().unwrap_err().code, ErrorCode::Busy);
+    let target = Target {
+        owner: 0,
+        access: access(),
+        log_id: 1,
+    };
+    tx.mutate(&target, Mutation::Put, b"a", b"own-a").unwrap();
+    tx.commit().unwrap();
+    assert_eq!(view.successor_state().unwrap(), SuccessorState::Current);
+    let mut foreign_worker = fixture.store.database.worker().unwrap();
+    let table = fixture.store.table(access().table).unwrap();
+    let mut pending = foreign_worker.begin_participant(0).unwrap();
+    pending
+        .mutate(
+            &table.tree,
+            table.log_id,
+            sto::Mutation::Put,
+            b"b",
+            b"pending",
+            false,
+        )
+        .unwrap();
+    pending.lock().unwrap();
+    pending.validate().unwrap();
+    assert_eq!(
+        view.successor_state().unwrap(),
+        SuccessorState::WriterPending
+    );
+    view.check().unwrap();
+    pending.finish(false).unwrap();
+    assert_eq!(view.successor_state().unwrap(), SuccessorState::Current);
+    let mut foreign = foreign_worker.begin().unwrap();
+    foreign.put(&table.tree, b"b", b"foreign").unwrap();
+    foreign.commit().unwrap();
+    assert_eq!(view.successor_state().unwrap(), SuccessorState::Changed);
+    view.check().unwrap();
+    assert_eq!(view.outcome().unwrap(), Outcome::Commit);
+    view.invalidate(Error::new(
+        ErrorCode::Closed,
+        "lost original successor authority",
+    ));
+    assert_eq!(view.successor_state().unwrap_err().code, ErrorCode::Closed);
+    drop(view);
+    drop(foreign_worker);
+    drop(worker);
+    drop(client);
     fixture.cleanup();
 }

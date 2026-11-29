@@ -23,6 +23,17 @@ impl api::OwnedReadViewBackend for View {
         self.view.check_lifetime().map_err(error)
     }
 
+    fn read_view_facts(&self) -> api::Result<api::ReadViewCheck> {
+        let facts = self.view.read_view_facts().map_err(error)?;
+        Ok(api::ReadViewCheck {
+            captured_generation: facts.captured_generation,
+            current_generation: facts.current_generation,
+            captured_epoch: facts.captured_epoch,
+            current_epoch: facts.current_epoch,
+            writers: facts.writers,
+        })
+    }
+
     fn get(&self, table: &api::Table, key: &[u8]) -> api::Result<api::VersionedValue> {
         let row = self.view.get(self.table(table)?, key).map_err(error)?;
         Ok(api::VersionedValue {

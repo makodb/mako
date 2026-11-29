@@ -16,6 +16,8 @@ pub(crate) const LEASE_MILLIS: u64 = 30_000;
 pub(crate) struct View {
     pub native: Arc<dyn sto::OwnedReadViewBackend>,
     pub protection: Protection,
+    // Set only by the original participant after confirmed physical completion.
+    own_mutations: Mutex<Option<u64>>,
 }
 
 pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewResponse {
@@ -36,6 +38,19 @@ pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewRespon
                 let view = store.read_views.get(request.id)?;
                 let value = match action {
                     ReadViewAction::Check => ReadViewValue::Done,
+                    ReadViewAction::CheckSuccessor => {
+                        let own_mutations = (*view.own_mutations.lock()).ok_or_else(|| {
+                            Error::new(
+                                ErrorCode::Unknown,
+                                "source publication count is unconfirmed",
+                            )
+                        })?;
+                        let check = view.native.read_view_facts().map_err(engine)?;
+                        ReadViewValue::Successor {
+                            check,
+                            own_mutations,
+                        }
+                    }
                     ReadViewAction::Get { access, key } => {
                         view.protection.point(&access, &key)?;
                         let table = store.table(access.table)?;
@@ -151,6 +166,7 @@ impl Views {
         let payload = Arc::new(View {
             native,
             protection: protection.clone(),
+            own_mutations: Mutex::new(None),
         });
         self.with(|registry, now| {
             payload.protection.check()?;
@@ -161,8 +177,32 @@ impl Views {
 
     /// Losing a lease does not change an already completed transaction's outcome.
     /// The client must check the assembled view after all terminal acknowledgments.
-    pub(crate) fn complete(&self, id: Id, origin: Origin, outcome: Outcome) -> Result<()> {
-        self.with(|registry, now| registry.complete(id, origin, outcome, now, true))
+    pub(crate) fn complete(
+        &self,
+        id: Id,
+        origin: Origin,
+        outcome: Outcome,
+        own_mutations: u64,
+    ) -> Result<()> {
+        if outcome == Outcome::Abort && own_mutations != 0 {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "aborted source cannot publish rows",
+            ));
+        }
+        self.with(|registry, now| {
+            registry.complete(id, origin, outcome, now, true)?;
+            let view = registry.get(id, now, true)?;
+            let mut saved = view.own_mutations.lock();
+            if saved.is_some_and(|count| count != own_mutations) {
+                return Err(Error::new(
+                    ErrorCode::Conflict,
+                    "source publication count changed",
+                ));
+            }
+            *saved = Some(own_mutations);
+            Ok(())
+        })
     }
 
     pub(crate) fn get(&self, id: Id) -> Result<Arc<View>> {
