@@ -27,7 +27,7 @@ younger marks. Both retain original read dependencies. Scans merge surviving
 private effects with the fixed view in either direction. Only commit flushes
 the surviving mutations into the same native attempt. A failed commit consumes
 the attempt; preserve its identity and resolve UnknownCommit without replay.
-This low-level completion rule still needs the SQL transaction-state mapping.
+The SQL adapter maps these outcomes to statement and connection lifetimes.
 
 The default private-state budget is 4,096 keys, 65,536 undo records, 1,024
 savepoints and 32 MiB of charged data. Native commit checks its separate encoded
@@ -41,6 +41,19 @@ reseek. Default pages hold at most 128 rows and 1 MiB. EOF is explicit, and
 successive pages can read more than the collection limit. Active and idle
 sessions both keep unread participants alive.
 
+`commit_retaining` and `rollback_retaining` can return a `RetainedSession` after
+a confirmed outcome. Its reader keeps the original base and, after Commit, the
+source's own effects. `begin_successor` opens a new captured, write-admitted
+transaction only when the native provider establishes that its base equals that
+completed view. The new attempt has its own identity, savepoints and bounded
+cursor tokens. It does not copy or replay the old committed overlay.
+
+Foreign publications return Busy, including changes that restore old values.
+Pending writers return TryAgain. Both leave the original reader usable. A failed
+candidate cleanup reports the candidate's identity; an uncertain source cannot
+open a successor even after resolution. Opening a successor retains the original
+runtime and SQL table scope. It does not reserve a database-wide writer lock.
+
 `queued::QueuedSession` owns staged work on a command thread. Its typed tickets
 implement `Future`, nonblocking polling and synchronous waiting. Retain a ticket
 across yields; polling never resubmits its command. The bounded queue reports
@@ -49,8 +62,9 @@ the ticket and restores it on queue refusal. Drop aborts uncommitted effects;
 an accepted commit remains terminal even if its ticket is discarded. Preserve
 the identity and use `resolve` for an uncertain completion.
 
-Construct the queued transaction at first storage access. The SQL layer still
-needs to defer this construction across BEGIN DEFERRED and empty savepoints.
+Construct a queued transaction at first storage access. The SQL adapter currently
+uses staged sessions directly and defers capture across BEGIN DEFERRED and empty
+savepoints.
 If a retained view loses a participant lease before Prepare, failed ordinary
 cleanup saves an authoritative Abort and obtains terminal acknowledgements from
 the original owners. An unavailable owner leaves UnknownCommit and keeps the
@@ -60,7 +74,9 @@ One owned cleanup worker retries pending outcomes in the background. It keeps
 their slots fenced until resolution succeeds, and waits for the original
 command owner to be joined before reclaiming a slot. Explicit resolution can
 return Busy while that worker owns the same slot. Missing registrations and
-unavailable authorities remain unresolved. SQL transaction-state mapping and
-result delivery are not enabled yet.
+unavailable authorities remain unresolved. Sessions and retained readers keep
+the recovery worker alive after the original backend handle is dropped. The
+experimental SQL adapter and its remaining compatibility gaps are described in
+[sql/README.md](../../sql/README.md).
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).

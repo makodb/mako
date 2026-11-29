@@ -13,13 +13,23 @@ pub struct RetainedCompletion {
 }
 
 /// Read-only continuation with the same cursor identity and committed overlay.
-/// Opening another writer requires a separate proof of view equivalence; this
-/// type deliberately provides no fresh capture or write-upgrade operation.
+/// A successor has a separate transaction identity and requires the native
+/// provider to establish equivalence with this view and its committed effects.
 pub struct RetainedSession {
     state: StagedSession,
     base: Arc<dyn ReadView>,
 }
 impl RetainedSession {
+    /// Leave this reader intact while opening an equivalent new writer. Its base
+    /// already contains the old committed effects, so the old overlay, marks and
+    /// bounded cursor identities must not transfer to the new attempt.
+    pub fn begin_successor(&mut self) -> Result<StagedSession> {
+        self.state.healthy()?;
+        let inner = self.base.begin_successor()?;
+        let mut candidate = StagedSession::capture(inner, self.state.limits)?;
+        candidate.writing = true;
+        Ok(candidate)
+    }
     pub fn id(&self) -> TransactionId {
         self.state.id()
     }

@@ -131,6 +131,10 @@ struct Attempt {
 impl Attempt {
     fn complete_view(&self, outcome: Outcome, unknown: bool, lost: bool) {
         if let Some(view) = &self.exported {
+            // This sequential model increments once per atomic write commit.
+            // Native histories separately qualify per-row publication counts.
+            *view.successor_version.lock().unwrap() =
+                Some(self.version + u64::from(outcome == Outcome::Commit && self.writes));
             *view.completed.lock().unwrap() = if unknown {
                 Err(Error::new(
                     ErrorKind::UnknownCommit,
@@ -176,6 +180,7 @@ impl Session for Attempt {
         let view = Arc::new(retained::ModelView {
             model: self.model.clone(),
             rows: self.rows.clone(),
+            successor_version: Mutex::new(None),
             completed: Mutex::new(Err(Error::new(ErrorKind::Busy, "pending"))),
         });
         self.exported = Some(view.clone());

@@ -42,10 +42,16 @@ identity with `Database::resolve`. Resolution never replays SQL, refreshes a los
 view or reactivates an uncertain connection. Ordinary SQL operations currently
 wait synchronously for the shared KV command lane.
 
+An open read cursor can survive COMMIT or ROLLBACK and later writes on the same
+connection. Before opening the later writer, Mako checks that a new transaction
+would see the old base plus that connection's confirmed committed effects.
+Foreign publications return BUSY_SNAPSHOT and leave the old reader usable.
+Pending writers return ordinary BUSY. A lost successor commit reply fences the
+connection and preserves the successor transaction's identity for resolution.
+
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Write upgrade after an earlier transaction completes while readers remain open.
 - IMMEDIATE/EXCLUSIVE reservations and remaining rollback/cancellation cases.
 - Masstree retained snapshots and distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
@@ -53,5 +59,5 @@ gaps include:
 
 The logical frontend rejects mapped-out storage operations such as IMMEDIATE,
 EXCLUSIVE, ATTACH, explicit TEMP tables, VACUUM and native page pragmas. The
-adapter refuses completed-view write upgrades before effects. The full target
-and remaining exit checks are in [the implementation plan](../docs/plans/turso-sql.md).
+full target and remaining exit checks are in
+[the implementation plan](../docs/plans/turso-sql.md).

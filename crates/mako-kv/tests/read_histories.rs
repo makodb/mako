@@ -4,6 +4,8 @@ use mako_kv::{Backend, Bound, ErrorKind};
 
 mod support;
 use support::Cluster;
+#[path = "support/successor.rs"]
+mod successor;
 
 #[test]
 fn child_node() {
@@ -1331,4 +1333,147 @@ fn queued_lost_commit_reply_resolves_without_overwriting_later_writes() {
     assert_eq!(fresh.get(1, b"row").unwrap(), Some(b"two".to_vec()));
     assert_eq!(fresh.get(2, b"index").unwrap(), Some(b"two".to_vec()));
     fresh.commit().unwrap();
+}
+
+#[test]
+fn completed_readers_open_equivalent_successors_with_new_marks_and_cursors() {
+    use mako_kv::staged::{Limits, PageLimits, StagedSession};
+    let cluster = Cluster::new();
+    for mode in 0..5 {
+        let mut seed = cluster.backend.begin().unwrap();
+        seed.put(1, b"a", b"old-a").unwrap();
+        seed.put(2, b"b", b"old-b").unwrap();
+        seed.commit().unwrap();
+        let mut source = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+        let old_mark = source.savepoint().unwrap();
+        let mut old_cursor = source
+            .cursor(1, Bound::Unbounded, Bound::Unbounded, false)
+            .unwrap();
+        if mode < 3 {
+            source.put(1, b"a", b"own-a").unwrap();
+            if mode != 2 {
+                source.put(2, b"b", b"own-b").unwrap();
+            }
+        } else if mode == 4 {
+            source.put(1, b"a", b"discard").unwrap();
+            source.rollback_to(old_mark).unwrap();
+        }
+        // Missing deletes are KV successes but publish no physical row version.
+        source.delete(2, b"absent").unwrap();
+        let old_id = source.id();
+        let completion = if mode == 1 {
+            source.rollback_retaining()
+        } else {
+            source.commit_retaining()
+        };
+        completion.result.unwrap();
+        let mut reader = completion.reader.unwrap();
+        let before_a = reader.get(1, b"a").unwrap();
+        let before_b = reader.get(2, b"b").unwrap();
+        let mut next = reader.begin_successor().unwrap();
+        assert_ne!(next.id(), old_id);
+        assert_eq!(next.id().worker, old_id.worker);
+        assert_eq!(next.get(1, b"a").unwrap(), before_a);
+        assert_eq!(next.get(2, b"b").unwrap(), before_b);
+        assert_eq!(
+            next.rollback_to(old_mark).unwrap_err().kind(),
+            ErrorKind::InvalidArgument
+        );
+        assert_eq!(
+            next.page(&mut old_cursor, PageLimits::default())
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::InvalidArgument
+        );
+        let mark = next.savepoint().unwrap();
+        next.put(1, b"a", b"discard-again").unwrap();
+        next.rollback_to(mark).unwrap();
+        assert_eq!(next.get(1, b"a").unwrap(), before_a);
+        next.put(1, b"a", b"next-a").unwrap();
+        next.put(2, b"b", b"next-b").unwrap();
+        let completion = next.commit_retaining();
+        completion.result.unwrap();
+        let mut next_reader = completion.reader.unwrap();
+        let mut third = next_reader.begin_successor().unwrap();
+        assert_eq!(third.get(1, b"a").unwrap().unwrap(), b"next-a");
+        assert_eq!(third.get(2, b"b").unwrap().unwrap(), b"next-b");
+        third.rollback().unwrap();
+        assert_eq!(reader.get(1, b"a").unwrap(), before_a);
+        assert_eq!(reader.get(2, b"b").unwrap(), before_b);
+        assert_eq!(
+            reader.begin_successor().err().unwrap().kind(),
+            ErrorKind::Busy
+        );
+    }
+}
+
+#[test]
+fn completed_reader_refuses_foreign_point_range_and_aba_publications() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    for owner in [1, 2] {
+        for change in 0..3 {
+            let mut seed = cluster.backend.begin().unwrap();
+            seed.put(owner, b"a", b"old").unwrap();
+            seed.delete(owner, b"new").unwrap();
+            seed.commit().unwrap();
+            let mut source = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+            source.put(1, b"own", b"own-value").unwrap();
+            let completion = source.commit_retaining();
+            completion.result.unwrap();
+            let mut reader = completion.reader.unwrap();
+            let mut foreign = cluster.backend.begin().unwrap();
+            foreign
+                .put(owner, if change == 1 { b"new" } else { b"a" }, b"foreign")
+                .unwrap();
+            foreign.commit().unwrap();
+            if change == 2 {
+                let mut restore = cluster.backend.begin().unwrap();
+                restore.put(owner, b"a", b"old").unwrap();
+                restore.commit().unwrap();
+            }
+            let error = reader.begin_successor().err().expect("changed snapshot");
+            assert_eq!(error.kind(), ErrorKind::Busy);
+            assert_eq!(error.transaction_id(), Some(reader.id()));
+            assert_eq!(reader.get(owner, b"a").unwrap().unwrap(), b"old");
+            assert_eq!(reader.get(owner, b"new").unwrap(), None);
+            assert_eq!(reader.get(1, b"own").unwrap().unwrap(), b"own-value");
+        }
+    }
+}
+
+#[test]
+fn independently_admitted_successors_preserve_occ_without_reserving_one_writer() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let completion = StagedSession::begin(&cluster.backend, Limits::default())
+        .unwrap()
+        .commit_retaining();
+    completion.result.unwrap();
+    let mut reader = completion.reader.unwrap();
+    let mut left = reader.begin_successor().unwrap();
+    let mut right = reader.begin_successor().unwrap();
+    for owner in [1, 2] {
+        left.put(owner, b"left", b"left").unwrap();
+        right.put(owner, b"right", b"right").unwrap();
+    }
+    left.commit().unwrap();
+    right.commit().unwrap();
+    assert_eq!(reader.get(1, b"left").unwrap(), None);
+    let completion = StagedSession::begin(&cluster.backend, Limits::default())
+        .unwrap()
+        .commit_retaining();
+    completion.result.unwrap();
+    let mut reader = completion.reader.unwrap();
+    let mut dependent = reader.begin_successor().unwrap();
+    let mut other = reader.begin_successor().unwrap();
+    assert_eq!(dependent.get(1, b"left").unwrap().unwrap(), b"left");
+    dependent.put(2, b"dependent", b"must abort").unwrap();
+    other.put(1, b"left", b"changed").unwrap();
+    other.commit().unwrap();
+    assert_eq!(dependent.commit().unwrap_err().kind(), ErrorKind::Busy);
+    let mut check = cluster.backend.begin().unwrap();
+    assert_eq!(check.get(2, b"dependent").unwrap(), None);
+    check.commit().unwrap();
 }

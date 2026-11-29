@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 // Share the established process ownership and failed-directory preservation.
+#[path = "support/successor.rs"]
+mod successor;
 #[allow(dead_code)]
 #[path = "../../../crates/mako-kv/tests/support/mod.rs"]
 mod support;

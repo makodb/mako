@@ -40,7 +40,7 @@ It records every feature row from the pinned `COMPAT.md`, including entries
 claimed as supported. Mako statuses are `unqualified` where native coverage has
 not started and `partial` where the linked histories cover some behavior. No
 row is marked fully qualified. In particular, the transaction rows still need
-strong begin modes and completed-reader write upgrades. Initial
+strong begin modes and broader distributed recovery qualification. Initial
 [concurrent schema and uniqueness histories](schema-races.md) now pass; these
 cover selected interleavings and do not close the DDL/index corpus.
 [Sequential SQLite comparisons](sql-differential.md) now cover conflict policies,
@@ -51,6 +51,9 @@ and continued local-sort results. [Unfinished-writer rollback](writer-rollback.m
 now covers buffered RETURNING, obsolete statement cleanup and model I/O waits.
 [Interrupt histories](interrupt.md) cover short statements, progress handlers,
 whole writer rollback, reader preservation, reset/finalize and pending I/O.
+[Completed-reader write upgrades](successor-writers.md) now cover successor
+identities, retained SQL cursors, stale admission, savepoint rebinding and lost
+successor outcomes.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

@@ -7,10 +7,65 @@ pub(super) struct NativeReadView {
     pub inner: Arc<RetainedReadView>,
     pub shared: Arc<Shared>,
     pub _maintenance: Arc<ReadMaintenance>,
+    pub _cleanup: Arc<Cleanup>,
     pub id: TransactionId,
     pub access: TableScope,
 }
 impl ReadView for NativeReadView {
+    fn begin_successor(&self) -> Result<Box<dyn Session>> {
+        self.require_successor()?;
+        // The source is confirmed complete before this capture. Checking its
+        // exact publication count again after candidate admission establishes
+        // that the new base includes only that source's committed effects.
+        // Later foreign writes still face the candidate's ordinary OCC checks.
+        let mut candidate = begin_access(
+            &self.shared,
+            &self._cleanup,
+            &self._maintenance,
+            self.access,
+        )
+        .map_err(|error| transient_admission(error, self.id))?;
+        let id = candidate.id();
+        #[cfg(feature = "test-hooks")]
+        successor_pause::at(self.id, id, successor_pause::Point::BeforeCapture);
+        let admitted = candidate
+            .capture_read_view()
+            .and_then(|()| candidate.admit_write());
+        #[cfg(feature = "test-hooks")]
+        if matches!(admitted, Ok(true)) {
+            successor_pause::at(self.id, id, successor_pause::Point::AfterAdmission);
+        }
+        let checked = match admitted {
+            Ok(admitted) => self.require_successor().and_then(|()| {
+                if admitted {
+                    Ok(())
+                } else {
+                    Err(Error::new(
+                        ErrorKind::TryAgain,
+                        "candidate view could not admit a writer",
+                    )
+                    .with_transaction(id))
+                }
+            }),
+            // A writer may start between the first old-view check and capture.
+            // Recheck the original facts to distinguish staleness from contention.
+            Err(error) if error.kind() == ErrorKind::Busy => self
+                .require_successor()
+                .and(Err(transient_admission(error, id))),
+            Err(error) => Err(error),
+        };
+        match checked {
+            Ok(()) => Ok(candidate),
+            Err(operation) => match candidate.rollback() {
+                Ok(()) => Err(operation),
+                Err(cleanup) => Err(Error::new(
+                    cleanup.kind(),
+                    format!("successor admission failed: {operation}; cleanup failed: {cleanup}"),
+                )
+                .with_transaction(id)),
+            },
+        }
+    }
     fn outcome(&self) -> Result<Outcome> {
         self.inner
             .outcome()
@@ -63,6 +118,37 @@ impl ReadView for NativeReadView {
                 };
                 error.with_transaction(self.id)
             })
+    }
+}
+
+impl NativeReadView {
+    fn require_successor(&self) -> Result<()> {
+        use sto_core::protocol::remote::SuccessorState;
+        match self
+            .inner
+            .successor_state()
+            .map_err(|e| convert(e).with_transaction(self.id))?
+        {
+            SuccessorState::Current => Ok(()),
+            SuccessorState::WriterPending => Err(Error::new(
+                ErrorKind::TryAgain,
+                "a writer is pending on the retained view",
+            )
+            .with_transaction(self.id)),
+            SuccessorState::Changed => Err(Error::new(
+                ErrorKind::Busy,
+                "foreign publications changed the retained view",
+            )
+            .with_transaction(self.id)),
+        }
+    }
+}
+
+fn transient_admission(error: Error, id: TransactionId) -> Error {
+    if error.kind() == ErrorKind::Busy {
+        Error::new(ErrorKind::TryAgain, error.to_string()).with_transaction(id)
+    } else {
+        error
     }
 }
 

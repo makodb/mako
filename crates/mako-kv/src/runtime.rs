@@ -3,6 +3,9 @@ use crate::{
     Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, TransactionId,
 };
 mod readers;
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod successor_pause;
 pub use mako_runtime::node::Config;
 use mako_runtime::{
     client::{self, Client},
@@ -70,7 +73,7 @@ impl RuntimeBackend {
             lanes: Mutex::new(lanes),
             recovered_term: Mutex::new(None),
         });
-        let cleanup = Cleanup::start(Arc::downgrade(&shared))?;
+        let cleanup = Arc::new(Cleanup::start(Arc::downgrade(&shared))?);
         let readers = ReadMaintenance::start()?;
         Ok(Self {
             shared,
@@ -326,7 +329,7 @@ impl Drop for NodeOwner {
 /// Clone the Arc across API handles; begin does not start another shard server.
 pub struct RuntimeBackend {
     shared: Arc<Shared>,
-    _cleanup: Cleanup,
+    _cleanup: Arc<Cleanup>,
     readers: Arc<ReadMaintenance>,
 }
 impl Backend for RuntimeBackend {
@@ -393,61 +396,71 @@ impl TableScope {
 }
 impl RuntimeBackend {
     fn begin_access(&self, access: TableScope) -> Result<Box<dyn Session>> {
-        self.shared.reserve_recovered_streams()?;
-        let index = {
-            let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
-            let index = lanes
-                .iter()
-                .position(|lane| matches!(lane, Lane::Free))
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::Busy,
-                        "all coordinator streams are occupied or awaiting resolution",
-                    )
-                })?;
-            lanes[index] = Lane::Starting;
-            index
-        };
-        let (send, receive) = mpsc::sync_channel(1);
-        let (ready, wait) = mpsc::sync_channel(1);
-        let shared = self.shared.clone();
-        let thread = match thread::Builder::new()
-            .name(format!("mako-kv-{index}"))
-            .spawn(move || lane(shared, index, receive, ready))
-        {
-            Ok(thread) => thread,
-            Err(error) => {
-                self.shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
-                return Err(io_error(error));
+        begin_access(&self.shared, &self._cleanup, &self.readers, access)
+    }
+}
+
+fn begin_access(
+    shared: &Arc<Shared>,
+    cleanup: &Arc<Cleanup>,
+    readers: &Arc<ReadMaintenance>,
+    access: TableScope,
+) -> Result<Box<dyn Session>> {
+    shared.reserve_recovered_streams()?;
+    let index = {
+        let mut lanes = shared.lanes.lock().expect("coordinator lanes");
+        let index = lanes
+            .iter()
+            .position(|lane| matches!(lane, Lane::Free))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Busy,
+                    "all coordinator streams are occupied or awaiting resolution",
+                )
+            })?;
+        lanes[index] = Lane::Starting;
+        index
+    };
+    let (send, receive) = mpsc::sync_channel(1);
+    let (ready, wait) = mpsc::sync_channel(1);
+    let worker_shared = shared.clone();
+    let thread = match thread::Builder::new()
+        .name(format!("mako-kv-{index}"))
+        .spawn(move || lane(worker_shared, index, receive, ready))
+    {
+        Ok(thread) => thread,
+        Err(error) => {
+            shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+            return Err(io_error(error));
+        }
+    };
+    match wait.recv() {
+        Ok(Ok(id)) => Ok(Box::new(NativeSession {
+            shared: shared.clone(),
+            index,
+            id,
+            send,
+            thread: Some(thread),
+            readers: readers.clone(),
+            _cleanup: cleanup.clone(),
+            exported: None,
+            access,
+        })),
+        failure => {
+            drop(send);
+            let _ = thread.join();
+            let mut lanes = shared.lanes.lock().expect("coordinator lanes");
+            if let Lane::Finishing(id) = lanes[index] {
+                lanes[index] = Lane::Pending(id);
             }
-        };
-        match wait.recv() {
-            Ok(Ok(id)) => Ok(Box::new(NativeSession {
-                shared: self.shared.clone(),
-                index,
-                id,
-                send,
-                thread: Some(thread),
-                readers: self.readers.clone(),
-                exported: None,
-                access,
-            })),
-            failure => {
-                drop(send);
-                let _ = thread.join();
-                let mut lanes = self.shared.lanes.lock().expect("coordinator lanes");
-                if let Lane::Finishing(id) = lanes[index] {
-                    lanes[index] = Lane::Pending(id);
-                }
-                Err(failure
-                    .unwrap_or_else(|_| {
-                        Err(Error::new(
-                            ErrorKind::IOError,
-                            "coordinator failed to initialize",
-                        ))
-                    })
-                    .unwrap_err())
-            }
+            Err(failure
+                .unwrap_or_else(|_| {
+                    Err(Error::new(
+                        ErrorKind::IOError,
+                        "coordinator failed to initialize",
+                    ))
+                })
+                .unwrap_err())
         }
     }
 }
@@ -479,6 +492,7 @@ struct NativeSession {
     send: SyncSender<Work>,
     thread: Option<JoinHandle<()>>,
     readers: Arc<ReadMaintenance>,
+    _cleanup: Arc<Cleanup>,
     exported: Option<Arc<NativeReadView>>,
     access: TableScope,
 }
@@ -548,6 +562,7 @@ impl Session for NativeSession {
             inner,
             shared: self.shared.clone(),
             _maintenance: self.readers.clone(),
+            _cleanup: self._cleanup.clone(),
             id: self.id,
             access: self.access,
         });

@@ -19,10 +19,10 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
-    'crates/mako-kv/src/staged/retained.rs': ['export_read_view()', 'inner.commit()', 'inner.rollback()', 'base.outcome()', 'self.changes.clear()', 'self.advance()', 'self.base.check()', 'ErrorKind::UnknownCommit => None', 'ErrorKind::CommittedFailure => Some(Outcome::Commit)'],
+    'crates/mako-kv/src/staged/retained.rs': ['export_read_view()', 'inner.commit()', 'inner.rollback()', 'base.outcome()', 'self.changes.clear()', 'self.advance()', 'self.base.check()', 'self.base.begin_successor()?', 'StagedSession::capture(inner, self.state.limits)?', 'candidate.writing = true', 'ErrorKind::UnknownCommit => None', 'ErrorKind::CommittedFailure => Some(Outcome::Commit)'],
     'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(1)', 'ticket.disconnect_kind = ErrorKind::IOError', 'thread.join()', 'held.lock()'],
     'crates/mako-runtime/src/retained_client.rs': ['Phase::Pending', 'Phase::Ready(outcome)', 'Phase::Failed(error.clone())', 'state.resources.take()', 'remotes.all(ReadViewAction::Check', 'remotes.all(ReadViewAction::Renew', 'remotes.successor_state(', 'protection.check()', 'protection.captured_route(', 'protection.segments('],
-    'crates/mako-kv/src/runtime/readers.rs': ['Weak<RetainedReadView>', 'ReadView for NativeReadView', 'views[index].maintain(deadline)', 'thread.join()'],
+    'crates/mako-kv/src/runtime/readers.rs': ['Weak<RetainedReadView>', 'ReadView for NativeReadView', '_cleanup: Arc<Cleanup>', 'self.require_successor()?;', 'candidate.capture_read_view().and_then(|()| candidate.admit_write())', 'Ok(admitted) => self.require_successor().and_then(', 'Ok(()) => Ok(candidate)', 'candidate.rollback()', 'self.inner.successor_state()', 'SuccessorState::WriterPending', 'SuccessorState::Changed', 'views[index].maintain(deadline)', 'thread.join()'],
     'crates/mako-runtime/src/read_view.rs': ['Registry::new(', 'registry.reserve(', 'registry.complete(', 'registry.get(', 'view.native.read_view_facts()', 'own_mutations: Mutex::new(None)', 'saved.is_some_and(|count| count != own_mutations)', 'registry.renew_with(', 'registry.close(', 'registry.sweep(', 'view.protection.check()', 'view.native.check_lifetime()', 'view.protection.point(', 'view.protection.range('],
     'crates/mako-runtime/src/storage.rs': ['shared: Arc<ProtectionState>', 'self.shared.permit.check()', 'self.shared._pin', 'self.read_views.clear()'],
     'crates/sto-core/src/protocol/read_lease.rs': ['core::allocate(', 'core::live(', 'core::may_read(', 'core::complete(', 'core::renew(', 'core::may_close(', 'entry.origin != origin', 'now < self.now', 'id.owner != self.owner', 'self.entries.insert('],
@@ -36,7 +36,7 @@ ADAPTERS = {
     'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)'],
     'src/cluster/runtime.rs': ['self.host.acquire_range(plan)', 'self.host.reset_ranges()', 'guard.drained()', 'guard.finish()'],
     'crates/mako-rocksdb/src/runtime.rs': ['RuntimeBackend::open_config_checked(', 'self.0.begin()', 'self.0.resolve(id)'],
-    'crates/mako-kv/src/runtime.rs': ['client.begin(', 'tx.get_routed(', 'tx.mutate_routed(', 'tx.scan_routed(', 'tx.commit()', 'client::resolve_transaction('],
+    'crates/mako-kv/src/runtime.rs': ['client.begin(', '_cleanup: Arc<Cleanup>', '_cleanup: self._cleanup.clone()', '_cleanup: cleanup.clone()', 'begin_access(&self.shared, &self._cleanup, &self.readers, access)', 'tx.get_routed(', 'tx.mutate_routed(', 'tx.scan_routed(', 'tx.commit()', 'client::resolve_transaction('],
     'crates/sto-masstree-api/src/native.rs': [
         'self.worker.phase(ParticipantPhase::Collecting)',
         'p.lock_writes()', 'p.validate()', 'p.install(time)',

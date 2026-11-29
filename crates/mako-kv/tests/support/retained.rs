@@ -4,9 +4,41 @@ use mako_kv::{staged::PageLimits, ReadView};
 pub(super) struct ModelView {
     pub model: Model,
     pub rows: Rows,
+    pub successor_version: Mutex<Option<u64>>,
     pub completed: Mutex<Result<Outcome>>,
 }
 impl ReadView for ModelView {
+    fn begin_successor(&self) -> Result<Box<dyn Session>> {
+        self.check()?;
+        let version = self
+            .successor_version
+            .lock()
+            .unwrap()
+            .expect("known source outcome");
+        if self.model.0.lock().unwrap().version != version {
+            return Err(Error::new(ErrorKind::Busy, "model successor is stale"));
+        }
+        let mut candidate = self.model.begin()?;
+        let id = candidate.id();
+        let result = candidate.capture_read_view().and_then(|()| {
+            if candidate.admit_write()? && self.model.0.lock().unwrap().version == version {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    ErrorKind::Busy,
+                    "model successor changed during capture",
+                ))
+            }
+        });
+        if let Err(error) = result {
+            return Err(candidate
+                .rollback()
+                .err()
+                .unwrap_or(error)
+                .with_transaction(id));
+        }
+        Ok(candidate)
+    }
     fn check(&self) -> Result<()> {
         if self.model.0.lock().unwrap().fail_reads {
             return Err(Error::new(ErrorKind::TryAgain, "reader lost authority"));
@@ -72,6 +104,70 @@ impl Drop for ModelView {
     fn drop(&mut self) {
         self.model.0.lock().unwrap().dropped_views += 1;
     }
+}
+
+#[test]
+fn successor_owns_fresh_effects_and_does_not_copy_the_committed_overlay() {
+    for commit in [false, true] {
+        let model = Model::default();
+        model.seed(1, b"a", b"old");
+        let mut source = model.session();
+        source.put(1, b"a", b"own").unwrap();
+        let completion = if commit {
+            source.commit_retaining()
+        } else {
+            source.rollback_retaining()
+        };
+        completion.result.unwrap();
+        let mut reader = completion.reader.unwrap();
+        let mut next = reader.begin_successor().unwrap();
+        assert_ne!(next.id(), reader.id());
+        assert_eq!(next.get(1, b"a").unwrap(), reader.get(1, b"a").unwrap());
+        let staged = model.0.lock().unwrap().staged;
+        let completion = next.commit_retaining();
+        completion.result.unwrap();
+        assert_eq!(
+            model.0.lock().unwrap().staged,
+            staged,
+            "old effects were staged again"
+        );
+        let mut next_reader = completion.reader.unwrap();
+        let mut third = next_reader.begin_successor().unwrap();
+        third.put(1, b"a", b"next").unwrap();
+        third.commit().unwrap();
+        assert_eq!(
+            reader.get(1, b"a").unwrap().unwrap(),
+            if commit { b"own" } else { b"old" }
+        );
+        assert_eq!(
+            reader.begin_successor().err().unwrap().kind(),
+            ErrorKind::Busy
+        );
+        assert_eq!(
+            next_reader.begin_successor().err().unwrap().kind(),
+            ErrorKind::Busy
+        );
+    }
+}
+
+#[test]
+fn successor_capture_cleanup_error_keeps_the_new_identity_and_old_reader() {
+    let model = Model::default();
+    model.seed(1, b"a", b"old");
+    let completed = model.session().commit_retaining();
+    completed.result.unwrap();
+    let mut reader = completed.reader.unwrap();
+    {
+        let mut state = model.0.lock().unwrap();
+        state.capture_failure = Some(Error::new(ErrorKind::IOError, "capture lost"));
+        state.lose_abort = true;
+    }
+    let error = reader.begin_successor().err().unwrap();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    let candidate = error.transaction_id().unwrap();
+    assert_ne!(candidate, reader.id());
+    assert_eq!(model.resolve(candidate).unwrap(), Outcome::Abort);
+    assert_eq!(reader.get(1, b"a").unwrap().unwrap(), b"old");
 }
 
 #[test]

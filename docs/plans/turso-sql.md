@@ -361,7 +361,7 @@ Phase 2 checkpoints:
   [Private write admission](../testing/turso-sql/staged-admission.md) preserves
   concurrent disjoint staged writers through flush, while OCC still rejects
   point and range conflicts. All 46 KV histories, three shared Rocks/KV cases
-  and 89 upper stages passed. Later write upgrades remain open.
+  and 89 upper stages passed. The successor checkpoint below adds later write upgrades.
   Distributed retained-view completion, transaction
   modes, cursor invalidation and full outcome mapping remain open.
   [Sequential SQLite comparisons](../testing/turso-sql/sql-differential.md) now
@@ -374,42 +374,61 @@ Phase 2 checkpoints:
   preserves buffered RETURNING rows, aborts suspended writes and discards
   obsolete statement marks. [Interrupt histories](../testing/turso-sql/interrupt.md)
   now distinguish read and write cancellation, preserve cleanup failures and
-  retain pending commit outcomes. Next are completed-reader write upgrades
-  and strong transaction modes.
+  retain pending commit outcomes.
+  [Successor writers](../testing/turso-sql/successor-writers.md) now preserve SQL
+  cursors across completed transactions and later writes, reject stale views,
+  and keep new outcome identities. Strong transaction modes follow.
 
-#### Next checkpoint: completed-reader write upgrades
-
-A completed reader currently refuses another write before effects. Add a
-successor transaction only after proving that its captured view equals the
-original base plus the source transaction's committed overlay. Keep a stale
-reader usable and return BUSY_SNAPSHOT. Uncertain completion, authority loss or
-failed successor cleanup must preserve the responsible transaction identity.
+#### Completed-reader write upgrades
 
 [Physical publication accounting](../testing/turso-sql/publication-count.md)
-now counts every newly published distributed row version, including repeated
-keys within one batch. Replay, storage-failure recovery, ABA changes and storage
-replacement pass their focused histories. The old one-increment-per-batch rule
-could hide foreign publications.
+counts each newly published row version. [Completed-export facts](../testing/turso-sql/successor-facts.md)
+bind the confirmed source outcome to its own publication count and check every
+original owner. The verified relation rejects foreign publications and overflow;
+lost authority fails the export.
 
-[Completed-export facts](../testing/turso-sql/successor-facts.md) now bind the
-server-confirmed source outcome to its own publication count. Checks use every
-original owner and distinguish a pending writer from a changed generation.
-Neither state discards the old reader. The verified relation rejects foreign
-publications and overflow; lost authority still fails the export. These facts
-do not yet open a successor.
+[Successor writers](../testing/turso-sql/successor-writers.md) now capture and
+admit a new transaction through shared KV, then validate the old exports again
+before returning it. SQL replaces its source only after admission and savepoint
+setup succeed. The new transaction owns allocations and uncertain outcomes.
+Old bounded KV continuations cannot move into it, while SQL cursor positions
+continue according to the pinned SQLite lifecycle histories.
 
-Next capture and admit
-the new transaction through the ordinary shared KV interface, then validate the
-old view again before returning it. Do not replace the old SQL session until all
-checks pass. New transaction IDs must own new allocations and uncertain outcomes;
-old savepoints must never become valid in the successor. Qualify same-connection
-SQL cursors separately from bounded KV continuations tied to the old attempt.
+Focused model and durable two-owner histories cover commit, abort, no-op writes,
+foreign changes, capture/admission races, pending writers, unknown outcomes,
+owner loss and repeated successors. Existing concurrent writers remain enabled.
+The SQL cases also cover savepoint rebinding, sorted results, schema rollback
+and resolution without replay. This does not implement IMMEDIATE/EXCLUSIVE.
 
-Finish with model and durable two-owner histories for commit, abort, no-op writes,
-foreign commits and ABA changes, co-batched publications, failure between owner
-checks, lost authority, and repeated successor commits. The existing concurrent
-writer histories must continue to pass. This does not introduce a database-wide
-writer reservation or implement IMMEDIATE/EXCLUSIVE.
+#### Next checkpoint: reserved transaction modes
+
+First specify and qualify a distributed writer-reservation contract, then bind
+it to BEGIN IMMEDIATE. An explicit reservation must conflict with already
+admitted ordinary writers and prevent later writer admission before private
+effects. Ordinary deferred writers must retain their existing concurrent OCC
+behavior when no explicit reservation is held. Scope reservations to a SQL
+database and preserve raw KV/Rocks behavior.
+
+Tie each reservation to the original transaction, participant lease, owner and
+authority epoch. Decide its routing and recovery representation before adding
+SQL syntax support. Prepare must retain ownership durably; a known terminal
+releases it only after required physical acknowledgements. Unknown completion
+keeps it fenced for exact-ID resolution. Lease expiry, restart, migration and
+leader changes must not admit a conflicting writer while an older prepared
+transaction can still publish.
+
+Start with a bounded model and proof of the ownership/conflict rules, then
+native two-owner histories and recovery schedules. Add the Turso transaction
+mode hook only after these pass. Keep failed BEGIN in its prior autocommit state
+and preserve an existing reader on retryable refusal. Test empty transactions,
+zero-row writes, savepoint rollback, retained-source upgrades, cancellation and
+lost replies.
+
+EXCLUSIVE also needs reader admission and retained-reader ownership, with an
+explicit journal-mode policy. SQLite treats EXCLUSIVE like IMMEDIATE in WAL
+mode and blocks other readers in rollback-journal modes. Keep this distinction
+in the oracle matrix; do not infer it from Turso's shared write opcode.
+See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes
 

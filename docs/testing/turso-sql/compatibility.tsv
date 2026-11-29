@@ -2,8 +2,8 @@ area	feature	upstream_status	upstream_notes	mako_status	evidence
 Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	ANALYZE	✅ Yes		unqualified	
 Statements	ATTACH DATABASE	✅ Yes		unqualified	
-Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
-Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md
+Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md
+Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md; successor-writers.md
 Statements	CHECK	✅ Yes		partial	sql-differential.md
 Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
@@ -27,8 +27,8 @@ Statements	REINDEX	✅ Yes		unqualified
 Statements	RELEASE SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
 Statements	REPLACE	✅ Yes		partial	sql-differential.md
 Statements	RETURNING clause	✅ Yes		partial	sql-differential.md; writer-rollback.md
-Statements	ROLLBACK TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md; writer-rollback.md
-Statements	SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md; writer-rollback.md
+Statements	ROLLBACK TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md; writer-rollback.md; successor-writers.md
+Statements	SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md; writer-rollback.md; successor-writers.md
 Statements	SELECT	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; schema-rollback.md
 Statements	SELECT ... WHERE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	SELECT ... WHERE ... LIKE	✅ Yes		unqualified	

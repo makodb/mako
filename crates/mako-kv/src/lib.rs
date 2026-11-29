@@ -25,6 +25,16 @@ pub trait ReadView: Send + Sync {
     fn check(&self) -> Result<()>;
     /// Confirmed outcome of the exporting transaction, while its view is live.
     fn outcome(&self) -> Result<Outcome>;
+    /// Open a new captured and write-admitted transaction in this view's runtime
+    /// and table scope. Its base must equal this snapshot plus the exporting
+    /// transaction's confirmed committed effects. Foreign publications refuse
+    /// with Busy; temporary writer contention returns TryAgain. Neither refreshes
+    /// this reader. Failed candidate cleanup retains the candidate's identity.
+    fn begin_successor(&self) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported(
+            "completed-reader write upgrades are unsupported",
+        ))
+    }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     /// Bounded to 1..=4096 rows and the native collection byte budget.
     fn scan(

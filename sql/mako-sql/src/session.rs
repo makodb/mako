@@ -244,6 +244,38 @@ impl Read for View<'_> {
     }
 }
 impl Session {
+    fn upgrade_retained(&self, state: &mut State) -> mako_kv::Result<()> {
+        let Source::Retained(reader) = &mut state.source else {
+            unreachable!("retained source required")
+        };
+        let mut candidate = reader.session.begin_successor()?;
+        let id = candidate.id();
+        // These SQL marks opened after the previous terminal. Bind them to the
+        // new attempt only after every mark succeeds; the reader stays intact
+        // if setup or candidate cleanup fails.
+        let marks: mako_kv::Result<Vec<_>> =
+            state.marks.iter().map(|_| candidate.savepoint()).collect();
+        let marks = match marks {
+            Ok(marks) => marks,
+            Err(operation) => {
+                return Err(match candidate.rollback() {
+                    Ok(()) => operation.with_transaction(id),
+                    Err(cleanup) => Error::new(
+                        cleanup.kind(),
+                        format!(
+                            "successor savepoints failed: {operation}; cleanup failed: {cleanup}"
+                        ),
+                    )
+                    .with_transaction(id),
+                });
+            }
+        };
+        state.source = Source::Active(Writer::new(candidate, self.database.table));
+        for ((_, token), mark) in state.marks.iter_mut().zip(marks) {
+            *token = Some(mark);
+        }
+        Ok(())
+    }
     fn capture(&self, state: &mut State) -> Result<()> {
         state.healthy()?;
         if !state.begun {
@@ -292,7 +324,9 @@ impl Session {
         state.advance()?;
         self.capture(&mut state)?;
         let Source::Active(s) = &mut state.source else {
-            return Err(completed_upgrade());
+            return Err(LimboError::InternalError(
+                "logical write requires writer admission".into(),
+            ));
         };
         let result = f(s, self.database.catalog);
         result.map_err(|e| {
@@ -345,11 +379,6 @@ impl Session {
         })
     }
 }
-fn completed_upgrade() -> LimboError {
-    LimboError::IoBackendUnavailable(
-        "write upgrade after retained completion is not implemented".into(),
-    )
-}
 impl logical::Session for Session {
     fn begin(&self, write: bool) -> IOResultOr<()> {
         let mut state = self.state.lock().expect("SQL session");
@@ -359,7 +388,7 @@ impl logical::Session for Session {
             self.capture(&mut state)?;
             let result = match &mut state.source {
                 Source::Active(s) => s.session.admit_write(),
-                Source::Retained(_) => return Err(completed_upgrade().into()),
+                Source::Retained(_) => self.upgrade_retained(&mut state),
                 Source::Empty => unreachable!(),
             };
             if let Err(e) = result {
