@@ -798,3 +798,82 @@ fn mixed_numeric_binary_and_long_index_ordering_matches_pinned_sqlite() {
         assert_eq!(query(&conn, sql), expected, "{sql}");
     }
 }
+
+#[test]
+fn sql_schema_rollback_invalidates_storage_cursors_but_preserves_sorted_results() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    for schema in 0..3 {
+        for savepoint in [false, true] {
+            for access in 0..3 {
+                let namespace = 1 + schema * 6 + u8::from(savepoint) * 3 + access;
+                let db = Database::new(cluster.clone(), 1, [namespace; 16]);
+                db.initialize().unwrap();
+                let conn = db.connect().unwrap();
+                conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v INTEGER); CREATE INDEX ix ON t(v); INSERT INTO t VALUES(1,10),(2,20),(3,30)").unwrap();
+                conn.execute("BEGIN; UPDATE t SET v=11 WHERE id=1").unwrap();
+                if schema == 2 {
+                    conn.execute("CREATE TABLE other(x)").unwrap();
+                }
+                conn.execute("SAVEPOINT s; UPDATE t SET v=21 WHERE id=2")
+                    .unwrap();
+                if schema == 1 {
+                    conn.execute("CREATE TABLE other(x)").unwrap();
+                }
+                let sql = match access {
+                    0 => "SELECT id,v FROM t ORDER BY id",
+                    1 => "SELECT id,v FROM t INDEXED BY ix ORDER BY v",
+                    _ => "SELECT id,v FROM t ORDER BY id+0",
+                };
+                let mut reader = conn.prepare(sql).unwrap();
+                assert!(matches!(
+                    reader.step().unwrap(),
+                    turso_core::StepResult::Row
+                ));
+                conn.execute(if savepoint {
+                    "ROLLBACK TO s"
+                } else {
+                    "ROLLBACK"
+                })
+                .unwrap();
+                assert_eq!(conn.get_auto_commit(), !savepoint);
+                if schema != 0 && access != 2 {
+                    let error = reader
+                        .step()
+                        .expect_err("schema rollback must trip a storage cursor");
+                    assert_eq!(error.sqlite_result_code(), 4);
+                    assert_eq!(error.sqlite_extended_result_code(), 516);
+                } else {
+                    assert!(matches!(
+                        reader.step().unwrap(),
+                        turso_core::StepResult::Row
+                    ));
+                    assert_eq!(
+                        reader.row().unwrap().get_value(0),
+                        &turso_core::Value::from_i64(2)
+                    );
+                    assert_eq!(
+                        reader.row().unwrap().get_value(1),
+                        &turso_core::Value::from_i64(if access == 2 { 21 } else { 20 })
+                    );
+                    assert!(matches!(
+                        reader.step().unwrap(),
+                        turso_core::StepResult::Row
+                    ));
+                    assert!(matches!(
+                        reader.step().unwrap(),
+                        turso_core::StepResult::Done
+                    ));
+                }
+                drop(reader);
+                let expected = if savepoint { 11 } else { 10 };
+                assert_eq!(
+                    query(&conn, "SELECT v FROM t ORDER BY id"),
+                    vec![vec![json!(expected)], vec![json!(20)], vec![json!(30)]]
+                );
+                if savepoint {
+                    conn.execute("COMMIT").unwrap();
+                }
+            }
+        }
+    }
+}

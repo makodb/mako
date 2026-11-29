@@ -367,7 +367,10 @@ Phase 2 checkpoints:
   [Sequential SQLite comparisons](../testing/turso-sql/sql-differential.md) now
   cover statement conflict policies, deferred foreign keys, trigger rollback,
   AUTOINCREMENT and atomic record-limit rejection on native Mako. Next are
-  active cursors across ROLLBACK and ROLLBACK TO, including schema changes.
+  unfinished write statements across ROLLBACK and ROLLBACK TO. The
+  [schema rollback checkpoint](../testing/turso-sql/schema-rollback.md) now
+  invalidates persistent cursors after DDL rollback, preserves local sort
+  results, and retains read cursors through row-only rollback.
 
 ### Phase 3 SQL catalog records and indexes
 

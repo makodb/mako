@@ -46,6 +46,8 @@ cover selected interleavings and do not close the DDL/index corpus.
 [Sequential SQLite comparisons](sql-differential.md) now cover conflict policies,
 foreign keys, trigger rollback, AUTOINCREMENT and record-limit rejection. They
 compare typed rows, primary error codes and autocommit state after each statement.
+[Schema rollback histories](schema-rollback.md) cover persistent cursor invalidation
+and continued local-sort results; unfinished writer rollback remains open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 

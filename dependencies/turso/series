@@ -8,3 +8,4 @@
 0007-preserve-logical-snapshots-during-reprepare.patch
 0008-preserve-logical-cleanup-failures-with-operation-errors.patch
 0009-keep-logical-readers-after-explicit-rollback.patch
+0010-invalidate-cursors-after-logical-schema-rollback.patch

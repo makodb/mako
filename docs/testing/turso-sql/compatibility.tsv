@@ -27,13 +27,13 @@ Statements	REINDEX	✅ Yes		unqualified
 Statements	RELEASE SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
 Statements	REPLACE	✅ Yes		partial	sql-differential.md
 Statements	RETURNING clause	✅ Yes		partial	sql-differential.md
-Statements	ROLLBACK TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
-Statements	SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
-Statements	SELECT	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
+Statements	ROLLBACK TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md
+Statements	SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md
+Statements	SELECT	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; schema-rollback.md
 Statements	SELECT ... WHERE	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	SELECT ... WHERE ... LIKE	✅ Yes		unqualified	
 Statements	SELECT ... LIMIT	✅ Yes		unqualified	
-Statements	SELECT ... ORDER BY	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	SELECT ... ORDER BY	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-rollback.md
 Statements	SELECT ... GROUP BY	✅ Yes		unqualified	
 Statements	SELECT ... HAVING	✅ Yes		unqualified	
 Statements	SELECT ... JOIN	✅ Yes		unqualified	

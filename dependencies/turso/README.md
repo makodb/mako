@@ -34,7 +34,9 @@ capture in the model. The sixth preserves those readers on writer failure and
 keeps savepoints deferred through schema preparation. The seventh keeps an
 active logical snapshot when an older prepared statement recompiles. The eighth
 returns logical cleanup failures together with the original operation error.
-This does not establish full
-SQLite compatibility or a usable Mako SQL backend. See the
+The ninth preserves active readers across explicit read-only rollback. The
+tenth invalidates persistent cursors after schema rollback while preserving
+local sort buffers. The [experimental Mako adapter](../../sql/README.md) now
+uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).

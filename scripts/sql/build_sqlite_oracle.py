@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--check-read-view", action="store_true")
     parser.add_argument("--check-transaction-state", action="store_true")
     parser.add_argument("--build-differential", action="store_true")
+    parser.add_argument("--check-schema-rollback", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -74,6 +75,14 @@ def main():
             str(engine), "-lm", "-ldl", "-lpthread",
             "-o", str(output / "sql-differential"),
         ], check=True)
+    if args.check_schema_rollback:
+        oracle = output / "schema-rollback"
+        subprocess.run([
+            "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/schema_rollback.c"),
+            str(engine), "-lm", "-ldl", "-lpthread", "-o", str(oracle),
+        ], check=True)
+        subprocess.run([str(oracle)], check=True)
     if args.check_lifecycle:
         lifecycle = output / "returning-finalize"
         subprocess.run([
