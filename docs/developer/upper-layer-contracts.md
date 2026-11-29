@@ -93,6 +93,28 @@ transaction manager tests use synthetic datatypes; each engine runs the shared
 storage conformance scenarios and its own component suite. The outer protocol
 gate links neither native implementation.
 
+## Retained read-view contract
+
+The optional participant capture/check capability supports the SQL work in
+[the Turso plan](../plans/turso-sql.md). A capture retains one immutable view of
+present rows, absence and ranges. Repeating capture cannot refresh it. The
+adapter reports captured/current whole-view generations and storage epochs,
+plus outstanding writers. Generations cannot wrap or decrease within an epoch.
+Read writer reservations before the current generation and epoch, or provide an
+equivalent atomic observation. Reading an old generation before a concurrently
+released writer count can falsely certify a partial distributed installation.
+A stale check returns false without destroying the reader. Own staged writes
+make this initial capture/check operation invalid.
+
+The verified `read_view::Round` requires all captures before any checks and all
+successful checks before publication. It does not establish the native facts,
+transport identity, topology completeness or snapshot lifetime. Native adapters
+remain responsible for those facts; the runtime must bind every reply to the
+same retained attempt and captured routing. The current Rocks implementation
+passes concrete retained-view and forced metadata-race tests. Masstree and the
+distributed client do not yet implement this capability. Existing OCC clients
+therefore retain their existing commit-time validation behavior.
+
 ## Journal and authority contract
 
 `journal::Journal` provides atomic transitions, authoritative lookup and an

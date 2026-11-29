@@ -216,6 +216,62 @@ pub fn checkpoint_keeps_committed_state_behind_prepare(db: &Database) {
     owner.resume_participant().unwrap().finish(false).unwrap();
 }
 
+/// Optional retained-view capability. Call only for an adapter that implements
+/// capture/check; the base conformance suite does not assume this capability.
+pub fn retained_read_view_survives_later_writes(db: &Database) {
+    let first = table(db);
+    let second = table(db);
+    let mut owner = Session::new(db);
+    let mut other = Session::new(db);
+    let mut reader = owner.begin_participant(0).unwrap();
+    assert!(reader.check_read_view().is_err());
+    reader.capture_read_view().unwrap();
+    assert!(reader.check_read_view().unwrap().is_current());
+    assert!(reader.get(&first, b"absent").unwrap().value.is_none());
+
+    let mut writer = other.begin_participant(0).unwrap();
+    writer
+        .mutate(&second, 2, Mutation::Put, b"unread", b"new", false)
+        .unwrap();
+    writer.lock().unwrap();
+    let pending = reader.check_read_view().unwrap();
+    assert!(pending.writers > 0);
+    assert!(!pending.is_current());
+    let timestamp = writer.timestamp().unwrap();
+    writer.validate().unwrap();
+    writer.install(timestamp).unwrap();
+    writer.finish(true).unwrap();
+
+    let changed = reader.check_read_view().unwrap();
+    assert_eq!(changed.writers, 0);
+    assert_ne!(changed.captured_generation, changed.current_generation);
+    assert!(!changed.is_current());
+    // Repeated capture cannot silently replace this attempt's old snapshot.
+    reader.capture_read_view().unwrap();
+    assert!(!reader.check_read_view().unwrap().is_current());
+    assert!(reader.get(&second, b"unread").unwrap().value.is_none());
+    assert!(reader
+        .scan(&second, Unbounded, Unbounded, false, 2)
+        .unwrap()
+        .rows
+        .is_empty());
+    reader.finish(false).unwrap();
+
+    let mut fresh = owner.begin_participant(0).unwrap();
+    fresh.capture_read_view().unwrap();
+    assert!(fresh.check_read_view().unwrap().is_current());
+    assert_eq!(
+        fresh.get(&second, b"unread").unwrap().value,
+        Some(b"new".to_vec())
+    );
+    fresh
+        .mutate(&first, 1, Mutation::Put, b"private", b"value", false)
+        .unwrap();
+    assert!(fresh.check_read_view().is_err());
+    fresh.finish(false).unwrap();
+    assert!(read(db, &first, b"private").value.is_none());
+}
+
 // Each worker is created and destroyed on its own OS thread. Masstree permits
 // only one worker attachment per thread, including across database handles.
 // Commands carry owned values; transaction borrows never cross a channel.
@@ -288,6 +344,12 @@ struct SessionParticipant<'a> {
     done: bool,
 }
 impl SessionParticipant<'_> {
+    fn capture_read_view(&mut self) -> Result<()> {
+        self.step(|p| p.capture_read_view())
+    }
+    fn check_read_view(&mut self) -> Result<ReadViewCheck> {
+        self.step(|p| p.check_read_view())
+    }
     fn step<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Participant<'_>) -> R + Send + 'static,

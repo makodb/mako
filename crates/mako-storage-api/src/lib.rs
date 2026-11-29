@@ -20,9 +20,9 @@ use std::{
     sync::Arc,
 };
 
-pub use sto_core::protocol::redo::Row as RedoRow;
 /// Shared migration exclusion above either physical transaction backend.
 pub use sto_core::protocol::range_lock;
+pub use sto_core::protocol::redo::Row as RedoRow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
@@ -82,6 +82,31 @@ pub struct VersionedRow {
 pub struct VersionedScan {
     pub rows: Vec<VersionedRow>,
     pub read_dependency: u32,
+}
+
+/// Whole-view facts for one retained participant. An adapter must observe
+/// outstanding writers before the current generation, then the epoch, or
+/// supply an equivalent atomic observation. Generations cannot wrap or move
+/// backwards within an epoch. Captured row/absence/range contents stay immutable
+/// for the attempt, with its own later staged writes overlaid separately.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadViewCheck {
+    pub captured_generation: u64,
+    pub current_generation: u64,
+    pub captured_epoch: u64,
+    pub current_epoch: u64,
+    pub writers: u64,
+}
+impl ReadViewCheck {
+    pub fn is_current(&self) -> bool {
+        sto_core::protocol::verified::read_view::same_view(
+            self.captured_generation,
+            self.current_generation,
+            self.captured_epoch,
+            self.current_epoch,
+            self.writers,
+        )
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -248,6 +273,23 @@ pub trait LocalTransaction {
 /// Drop before installation aborts. An uncertain/installed outcome must fence
 /// instead of rolling back. After validate, writes and returned intent are frozen.
 pub trait ParticipantBackend {
+    /// Retain a fixed view before staging any mutations. The coordinator must
+    /// capture every relevant participant before checking any of them, bind
+    /// replies to the same attempt and routing context, and withhold data until
+    /// every check succeeds. Unsupported backends fail before SQL sees rows.
+    fn capture_read_view(&mut self) -> Result<()> {
+        Err(Error::invalid(
+            "retained read views are unsupported by this backend",
+        ))
+    }
+    /// A stale or busy view is a successful observation with is_current false;
+    /// it must not destroy the captured view or freeze the transaction. Errors
+    /// still carry their ordinary cleanup/fencing requirements.
+    fn check_read_view(&mut self) -> Result<ReadViewCheck> {
+        Err(Error::invalid(
+            "retained read views are unsupported by this backend",
+        ))
+    }
     fn get(&mut self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
     #[allow(clippy::too_many_arguments)]
     fn mutate(

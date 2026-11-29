@@ -125,7 +125,7 @@ impl State {
                     next.generation[member] += 1;
                     out.push((format!("writer {} installs {member}", self.writer), next));
                 }
-                if self.installed == 3 && self.released & bit == 0 {
+                if self.installed & bit != 0 && self.released & bit == 0 {
                     let mut next = self.clone();
                     next.released |= bit;
                     out.push((format!("writer {} releases {member}", self.writer), next));

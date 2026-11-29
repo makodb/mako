@@ -5,6 +5,8 @@ pub(super) struct Envelope {
 }
 pub(super) enum Op {
     Begin(u32),
+    CaptureReadView,
+    CheckReadView,
     Get(u64, Vec<u8>),
     Mutate(u64, u16, api::Mutation, Vec<u8>, Vec<u8>),
     Scan(u64, Vec<u8>, Option<Vec<u8>>, bool, usize),
@@ -24,6 +26,7 @@ pub(super) enum Response {
     Time(u32),
     Rows(Vec<api::RedoRow>),
     Report(api::ParticipantReport),
+    ReadView(api::ReadViewCheck),
 }
 enum Phase<'a> {
     Active(sto::Transaction<'a>),
@@ -37,6 +40,7 @@ struct Attempt<'a> {
     validated: bool,
     installed: Option<u32>,
     tables: BTreeMap<u64, u16>,
+    read_view_captured: bool,
 }
 pub(super) fn run(
     worker: &mut sto::Worker,
@@ -62,6 +66,7 @@ pub(super) fn run(
                         validated: false,
                         installed: None,
                         tables: BTreeMap::new(),
+                        read_view_captured: false,
                     };
                     if serve(attempt, shared, receiver) {
                         return;
@@ -166,6 +171,24 @@ impl<'a> Attempt<'a> {
     }
     fn apply(&mut self, op: Op, shared: &Shared) -> api::Result<Response> {
         match op {
+            Op::CaptureReadView => {
+                self.active()?.read_view_facts().map_err(error)?;
+                self.read_view_captured = true;
+                Ok(Response::Unit)
+            }
+            Op::CheckReadView => {
+                if !self.read_view_captured {
+                    return Err(api::Error::invalid("read view was not captured"));
+                }
+                let facts = self.active()?.read_view_facts().map_err(error)?;
+                Ok(Response::ReadView(api::ReadViewCheck {
+                    captured_generation: facts.captured_generation,
+                    current_generation: facts.current_generation,
+                    captured_epoch: facts.captured_epoch,
+                    current_epoch: facts.current_epoch,
+                    writers: facts.writers,
+                }))
+            }
             Op::Get(table, key) => {
                 let tx = self.active()?;
                 let value = tx.get(table, &key).map_err(error)?;

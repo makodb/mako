@@ -63,6 +63,92 @@ fn read(db: &Arc<Database>, table: u64, key: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[test]
+#[cfg(feature = "test-hooks")]
+fn retained_view_metadata_cannot_miss_a_writer_finishing_between_loads() {
+    let directory = tempfile::tempdir().unwrap().keep();
+    eprintln!("retained-view fixture: {}", directory.display());
+    let db = Database::open(&directory, 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut worker = db.attach_worker().unwrap();
+    let mut reader = worker.begin().unwrap();
+    let before = reader.read_view_facts().unwrap();
+    assert_eq!(before.captured_generation, before.current_generation);
+    assert_eq!(before.writers, 0);
+
+    let facts = reader
+        .read_view_facts_after_reservations(|| {
+            on_worker(&db, |writer| {
+                let mut tx = writer.begin().unwrap();
+                tx.put(table, b"unread", b"new").unwrap();
+                commit(&db, tx, 2, 2);
+            });
+        })
+        .unwrap();
+    assert_eq!(facts.writers, 0, "sampled before the writer acquired locks");
+    assert_ne!(facts.captured_generation, facts.current_generation);
+    assert_eq!(reader.get(table, b"unread").unwrap(), None);
+    reader.rollback();
+    assert_eq!(read(&db, table, b"unread"), Some(b"new".to_vec()));
+    drop(worker);
+    drop(db);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn retained_view_metadata_observes_reservations_before_a_prepared_writer_finishes() {
+    let directory = tempfile::tempdir().unwrap().keep();
+    eprintln!("retained-view fixture: {}", directory.display());
+    let db = Database::open(&directory, 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut worker = db.attach_worker().unwrap();
+    let mut reader = worker.begin().unwrap();
+    std::thread::scope(|scope| {
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let (finish_tx, finish_rx) = std::sync::mpsc::sync_channel(1);
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+        let database = Arc::clone(&db);
+        let timeout = std::time::Duration::from_secs(10);
+        let writer = scope.spawn(move || {
+            let mut worker = database.attach_worker().unwrap();
+            let mut tx = worker.begin().unwrap();
+            tx.put(table, b"unread", b"new").unwrap();
+            let mut prepared = tx.prepare(request(2)).unwrap();
+            prepared.certify().unwrap();
+            ready_tx.send(()).unwrap();
+            finish_rx.recv_timeout(timeout).unwrap();
+            prepared.mark_submitted().unwrap();
+            let bytes = prepared.take_bytes().unwrap();
+            prepared.mark_committed().unwrap();
+            database.apply(position(2), &bytes).unwrap();
+            prepared.complete_applied().unwrap();
+            done_tx.send(()).unwrap();
+        });
+        ready_rx.recv_timeout(timeout).unwrap();
+        let pending = reader.read_view_facts().unwrap();
+        assert!(pending.writers > 0);
+        assert_eq!(pending.captured_generation, pending.current_generation);
+        let observed = reader
+            .read_view_facts_after_reservations(|| {
+                finish_tx.send(()).unwrap();
+                done_rx.recv_timeout(timeout).unwrap();
+            })
+            .unwrap();
+        // These facts straddle the installation. Reading generation first and
+        // reservations second would falsely report the old view as current.
+        assert!(observed.writers > 0);
+        assert_ne!(observed.captured_generation, observed.current_generation);
+        writer.join().unwrap();
+    });
+    assert_eq!(reader.read_view_facts().unwrap().writers, 0);
+    assert_eq!(reader.get(table, b"unread").unwrap(), None);
+    reader.rollback();
+    drop(worker);
+    drop(db);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn real_rows_intents_rollback_and_multiple_tables() {
     let directory = tempfile::tempdir().unwrap();
     let db = Database::open(directory.path(), 7, true).unwrap();

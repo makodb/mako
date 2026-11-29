@@ -248,8 +248,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 34 accounting units across 1,073 owned source files:
-**301,591 nonblank lines**
-and 323,005 physical lines including blanks. Excluded
+**301,863 nonblank lines**
+and 323,286 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -261,9 +261,9 @@ and 323,005 physical lines including blanks. Excluded
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
 | `mako-runtime` | 24,862 | 15,044 | 9,377 | 0 | 441 | 0 | 9 / 3 | 297 |
 | `mako-sharding` | 32,330 | 17,149 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,085 |
-| `mako-storage-api` | 1,312 | 386 | 926 | 0 | 0 | 0 | 1 / 5 | 51 |
+| `mako-storage-api` | 1,411 | 427 | 984 | 0 | 0 | 0 | 1 / 5 | 53 |
 | `mako-storage-masstree` | 247 | 247 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 961 | 961 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
+| `mako-storage-rocksdb` | 1,002 | 1,002 | 0 | 0 | 0 | 0 | 2 / 1 | 5 |
 | `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
@@ -275,7 +275,7 @@ and 323,005 physical lines including blanks. Excluded
 | `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,876 | 0 | 1,355 | 0 | 20,521 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,879 | 0 | 1,355 | 0 | 20,524 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -285,10 +285,10 @@ and 323,005 physical lines including blanks. Excluded
 | `sto-core` | 35,490 | 22,224 | 12,160 | 201 | 905 | 0 | 0 / 9 | 730 |
 | `sto-masstree` | 5,786 | 2,526 | 2,943 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 1,994 | 1,137 | 846 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 4,650 | 3,426 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
+| `sto-rocksdb` | 4,779 | 3,472 | 1,307 | 0 | 0 | 0 | 2 / 2 | 114 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **301,591** | **152,466** | **74,530** | **46,778** | **27,701** | **116** | | |
+| **Total** | **301,863** | **152,594** | **74,671** | **46,778** | **27,704** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -349,7 +349,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `ParticipantBackend` | 10 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `ParticipantBackend` | 12 |
 | [`crates/sto-core/src/object.rs`](../crates/sto-core/src/object.rs) | `TObject` | 12 |
 | [`crates/mako-rocksdb-store/src/bytes.rs`](../crates/mako-rocksdb-store/src/bytes.rs) | `Blobs` | 6 |
 | [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | `Service` | 2 |

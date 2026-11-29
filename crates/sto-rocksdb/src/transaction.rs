@@ -1,8 +1,8 @@
 use crate::command::{encode_transaction, MutationRef};
 use crate::database::{data_key, optional_u64, required_u64, table_key, version_key, GENERATION};
+use crate::layout::Snapshot;
 use crate::{core, Database, Error, Position, RequestId, Result, MAX_COMMAND_BYTES, MAX_KEY_BYTES};
 use mako_rocksdb_store::Blobs;
-use crate::layout::Snapshot;
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -383,6 +383,18 @@ impl Worker {
         })
     }
 }
+/// Metadata for certifying this transaction's retained immutable snapshot.
+/// This is evidence for the distributed read-view protocol, not a certificate
+/// that other participants captured the same view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadViewFacts {
+    pub captured_generation: u64,
+    pub current_generation: u64,
+    pub captured_epoch: u64,
+    pub current_epoch: u64,
+    pub writers: u64,
+}
+
 pub struct Transaction<'worker> {
     db: Arc<Database>,
     core: sto_core::Transaction<'worker, Active>,
@@ -396,6 +408,41 @@ pub struct Transaction<'worker> {
 impl<'worker> Transaction<'worker> {
     pub fn position(&self) -> Position {
         self.position
+    }
+    /// Observe pending writers before the current generation, then check the
+    /// epoch. Reversing the first two loads could accept an old generation
+    /// together with zero writers observed after concurrent installation.
+    /// The configured physical table set must be fixed while the view is used.
+    pub fn read_view_facts(&self) -> Result<ReadViewFacts> {
+        self.read_view_facts_inner(|| {})
+    }
+    #[doc(hidden)]
+    #[cfg(feature = "test-hooks")]
+    pub fn read_view_facts_after_reservations(
+        &self,
+        after_reservations: impl FnOnce(),
+    ) -> Result<ReadViewFacts> {
+        self.read_view_facts_inner(after_reservations)
+    }
+    fn read_view_facts_inner(&self, after_reservations: impl FnOnce()) -> Result<ReadViewFacts> {
+        if self.failed || self.writes {
+            return Err(Error::InvalidState(
+                "read view requires an unmodified live transaction",
+            ));
+        }
+        self.db.ensure_serving()?;
+        let writers = self.db.range.reservations.load(Ordering::Acquire);
+        after_reservations();
+        let current_generation = self.db.range.generation.load(Ordering::Acquire);
+        let current_epoch = self.db.epoch.load(Ordering::Acquire);
+        self.db.ensure_serving()?;
+        Ok(ReadViewFacts {
+            captured_generation: self.data_generation,
+            current_generation,
+            captured_epoch: self.epoch,
+            current_epoch,
+            writers,
+        })
     }
     fn ensure_row(&mut self, table: u64, key: &[u8]) -> Result<Key> {
         let result = self.load_row(table, key);

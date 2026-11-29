@@ -301,10 +301,11 @@ Phase 2 checkpoints:
   also proves that incremental validation alone misses fixed-snapshot timing:
   a later participant can advance the view without invalidating earlier reads.
   The [capture/check model](../testing/turso-sql/read-view-model.md) now passes
-  exhaustive histories, formal proof and semantic negative controls. Next
-  integrate and qualify the retained view in storage/runtime, including
-  idle-view lifetime, read-only completion and partial-install rejection. Do not expose SQL rows on
-  commit-time certification alone.
+  exhaustive histories, formal proof and semantic negative controls. Rocks now
+  implements retained capture/check with native metadata-race and storage
+  conformance tests. Next bind the operations into the distributed runtime and
+  qualify idle-view lifetime, read-only completion and partial-install rejection.
+  Do not expose SQL rows on commit-time certification alone.
 - 2c: add savepoint-aware staged effects, bounded cursors and resumable command
   completion, then qualify cancellation, uncertain outcomes and dropped sessions.
 - 2d: map SQL transaction modes and errors, including overlapping statement

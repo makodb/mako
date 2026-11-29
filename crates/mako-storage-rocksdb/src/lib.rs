@@ -348,6 +348,15 @@ fn bounds(lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> (Vec<u8>, Option<Vec<u8>>
     (lower, upper)
 }
 impl api::ParticipantBackend for Guard<'_> {
+    fn capture_read_view(&mut self) -> api::Result<()> {
+        self.worker.call(Op::CaptureReadView).map(|_| ())
+    }
+    fn check_read_view(&mut self) -> api::Result<api::ReadViewCheck> {
+        match self.worker.call(Op::CheckReadView)? {
+            Response::ReadView(check) => Ok(check),
+            _ => Err(unavailable()),
+        }
+    }
     fn get(&mut self, table: &api::Table, key: &[u8]) -> api::Result<api::VersionedValue> {
         let (table, _) = self.worker.table(table)?;
         match self.worker.call(Op::Get(table, key.to_vec()))? {
@@ -493,6 +502,15 @@ impl Guard<'_> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retained_read_view() {
+        let directory = tempfile::tempdir().unwrap().keep();
+        eprintln!("retained-view fixture: {}", directory.display());
+        let db = super::database(&directory, 1, true).unwrap();
+        mako_storage_api::conformance::retained_read_view_survives_later_writes(&db);
+        drop(db);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
     #[test]
     fn shared_contract() {
         let directory = tempfile::tempdir().unwrap();
