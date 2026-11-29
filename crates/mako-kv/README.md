@@ -14,8 +14,28 @@ optional Masstree adapter. Share an `Arc<RuntimeBackend>` between KV clients and
 `mako_rocksdb::DB::from_runtime_backend` handles. Sessions retain runtime ownership
 until they finish, including when all API handles have been dropped.
 
-Current reads retain the Rocks adapter's OCC semantics; an opaque pre-commit read view,
-continuation cursors and savepoint effects are not implemented by this move.
-SQL result delivery remains disabled until those guarantees are qualified.
+Ordinary sessions retain the Rocks adapter's OCC semantics. Explicit
+`capture_read_view` fixes a distributed snapshot before returning data. The
+Rocks path is qualified under concurrent writers, partial installation,
+participant restart, Raft leader loss and migration. Masstree currently refuses
+this optional capability.
+
+`staged::StagedSession` captures that view and adds bounded private mutations
+and nested savepoints. Begin it at the first storage access. `rollback_to`
+keeps its mark and restores earlier effects; `release` removes its mark and
+younger marks. Both retain original read dependencies. Scans merge surviving
+private effects with the fixed view in either direction. Only commit flushes
+the surviving mutations into the same native attempt. A failed commit consumes
+the attempt; preserve its identity and resolve UnknownCommit without replay.
+This low-level completion rule still needs the SQL transaction-state mapping.
+
+The default private-state budget is 4,096 keys, 65,536 undo records, 1,024
+savepoints and 32 MiB of charged data. Native commit checks its separate encoded
+prepare limit. Rollback and release reclaim undo budget. These limits are not
+a claim of SQLite's maximum database or transaction sizes.
+
+Continuation cursors, resumable frontend commands, abandoned-session
+reclamation and SQL transaction modes remain under development. SQL result
+delivery is not enabled yet.
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).

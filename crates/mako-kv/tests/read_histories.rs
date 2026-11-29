@@ -323,3 +323,90 @@ fn restarted_participant_cannot_silently_replace_a_lost_snapshot() {
     assert_eq!(fresh.get(2, b"b").unwrap(), Some(b"new".to_vec()));
     fresh.commit().unwrap();
 }
+
+#[test]
+fn staged_statement_rollback_keeps_earlier_cross_shard_writes() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"row", b"old").unwrap();
+    seed.put(2, b"index", b"old index").unwrap();
+    seed.commit().unwrap();
+    let mut session = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    session.put(1, b"row", b"earlier").unwrap();
+    let statement = session.savepoint().unwrap();
+    session.delete(1, b"row").unwrap();
+    session.put(2, b"index", b"discard").unwrap();
+    let nested = session.savepoint().unwrap();
+    session.put(1, b"new", b"discard").unwrap();
+    session.release(nested).unwrap();
+    session.rollback_to(statement).unwrap();
+    assert_eq!(session.get(1, b"row").unwrap(), Some(b"earlier".to_vec()));
+    assert_eq!(session.get(1, b"new").unwrap(), None);
+    assert_eq!(
+        session.get(2, b"index").unwrap(),
+        Some(b"old index".to_vec())
+    );
+    session.put(2, b"index", b"earlier index").unwrap();
+    session.release(statement).unwrap();
+    session.commit().unwrap();
+    let mut fresh = cluster.backend.begin().unwrap();
+    assert_eq!(fresh.get(1, b"row").unwrap(), Some(b"earlier".to_vec()));
+    assert_eq!(fresh.get(1, b"new").unwrap(), None);
+    assert_eq!(
+        fresh.get(2, b"index").unwrap(),
+        Some(b"earlier index".to_vec())
+    );
+    fresh.commit().unwrap();
+}
+
+#[test]
+fn staged_rolled_back_writes_complete_against_the_original_snapshot() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut session = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    let mark = session.savepoint().unwrap();
+    session.put(1, b"a", b"private").unwrap();
+    session.put(2, b"b", b"private").unwrap();
+    let mut writer = cluster.backend.begin().unwrap();
+    writer.put(1, b"a", b"new").unwrap();
+    writer.put(2, b"b", b"new").unwrap();
+    writer.commit().unwrap();
+    session.rollback_to(mark).unwrap();
+    assert_eq!(session.get(1, b"a").unwrap(), None);
+    assert!(session
+        .scan(2, Bound::Unbounded, Bound::Unbounded, false, 1)
+        .unwrap()
+        .is_empty());
+    session.commit().unwrap();
+    let mut fresh = cluster.backend.begin().unwrap();
+    assert_eq!(fresh.get(1, b"a").unwrap(), Some(b"new".to_vec()));
+    assert_eq!(fresh.get(2, b"b").unwrap(), Some(b"new".to_vec()));
+    fresh.commit().unwrap();
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn staged_unknown_commit_reply_resolves_the_original_effects_once() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new();
+    let mut session = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
+    session.put(1, b"row", b"committed").unwrap();
+    session.put(2, b"index", b"committed").unwrap();
+    let mark = session.savepoint().unwrap();
+    session.put(2, b"index", b"discard").unwrap();
+    session.rollback_to(mark).unwrap();
+    let id = session.id();
+    mako_kv::runtime::drop_next_commit_reply();
+    let error = session.commit().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Commit
+    );
+    let mut fresh = cluster.backend.begin().unwrap();
+    assert_eq!(fresh.get(1, b"row").unwrap(), Some(b"committed".to_vec()));
+    assert_eq!(fresh.get(2, b"index").unwrap(), Some(b"committed".to_vec()));
+    fresh.commit().unwrap();
+}

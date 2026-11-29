@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod error;
+pub mod staged;
 #[cfg(feature = "rocksdb-engine")]
 pub mod runtime;
 

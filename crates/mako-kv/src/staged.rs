@@ -1,0 +1,386 @@
+//! Savepoint-aware private writes over one retained distributed read view.
+//!
+//! Begin this session at the first storage access, not at SQL BEGIN DEFERRED.
+//! No mutations reach the participant until commit. Undo only changes private
+//! effects; read dependencies and the original snapshot remain retained.
+use crate::{Backend, Bound, Error, ErrorKind, Result, Row, Session, TransactionId};
+use std::collections::BTreeMap;
+
+type Key = (u64, Vec<u8>);
+type Value = Option<Vec<u8>>;
+
+/// Limits on private state, independent of the final encoded prepare limit.
+/// Byte charges include keys, values and fixed per-entry metadata. They do not
+/// describe allocator overhead or transient returned rows. Native commit still
+/// checks its own durable record budget before publishing any mutation.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub keys: usize,
+    pub undo_entries: usize,
+    pub savepoints: usize,
+    pub bytes: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            keys: 4096,
+            undo_entries: 65536,
+            savepoints: 1024,
+            bytes: sto_core::limits::MAX_TRANSACTION_BYTES,
+        }
+    }
+}
+
+/// An opaque mark belongs to exactly one transaction. Rollback retains the
+/// named mark and removes younger marks; release removes it and younger marks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Savepoint {
+    transaction: TransactionId,
+    sequence: u64,
+}
+struct Mark {
+    token: Savepoint,
+    undo: usize,
+}
+struct Undo {
+    key: Key,
+    previous: Option<Value>,
+}
+
+pub struct StagedSession {
+    inner: Option<Box<dyn Session>>,
+    id: TransactionId,
+    changes: BTreeMap<Key, Value>,
+    undo: Vec<Undo>,
+    marks: Vec<Mark>,
+    next_mark: u64,
+    generation: u64,
+    bytes: usize,
+    limits: Limits,
+    writing: bool,
+    failed: Option<Error>,
+}
+
+impl StagedSession {
+    /// Capture before exposing data. Cleanup failures retain the native outcome
+    /// identity; they cannot be hidden by a capture or staging error.
+    pub fn begin(backend: &dyn Backend, limits: Limits) -> Result<Self> {
+        let mut inner = backend.begin()?;
+        let id = inner.id();
+        if let Err(error) = inner.capture_read_view() {
+            return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
+        }
+        Ok(Self {
+            inner: Some(inner),
+            id,
+            changes: BTreeMap::new(),
+            undo: Vec::new(),
+            marks: Vec::new(),
+            next_mark: 0,
+            generation: 0,
+            bytes: 0,
+            limits,
+            writing: false,
+            failed: None,
+        })
+    }
+
+    pub fn id(&self) -> TransactionId {
+        self.id
+    }
+    /// Monotone across attempted writes and rollback, including rejected writes.
+    /// Cursors can use this to detect that their private contents need reseeking.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    fn healthy(&self) -> Result<()> {
+        self.failed.clone().map_or(Ok(()), Err)
+    }
+    fn advance(&mut self) -> Result<()> {
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| Error::invalid("staged generation exhausted"))?;
+        Ok(())
+    }
+    fn call<T>(&mut self, f: impl FnOnce(&mut dyn Session) -> Result<T>) -> Result<T> {
+        self.healthy()?;
+        let result = f(self.inner.as_mut().expect("active staged session").as_mut())
+            .map_err(|error| error.with_transaction(self.id));
+        if let Err(error) = &result {
+            self.failed = Some(error.clone());
+        }
+        result
+    }
+    pub fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.healthy()?;
+        valid_key(key)?;
+        if let Some(value) = self.changes.get(&(table, key.to_vec())) {
+            return Ok(value.clone());
+        }
+        self.call(|inner| inner.get(table, key))
+    }
+    pub fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.mutate(table, key, Some(value))
+    }
+    pub fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        self.mutate(table, key, None)
+    }
+    fn mutate(&mut self, table: u64, key: &[u8], value: Option<&[u8]>) -> Result<()> {
+        self.healthy()?;
+        self.advance()?;
+        valid_key(key)?;
+        if value.is_some_and(|v| v.len() > sto_core::limits::MAX_VALUE) {
+            return Err(Error::invalid("staged value exceeds native limit"));
+        }
+        let key = (table, key.to_vec());
+        let previous = self.changes.get(&key);
+        let record_undo = !self.marks.is_empty();
+        let old_charge = previous.map_or(0, |v| charge(&key, v.as_deref()));
+        let undo_charge = if record_undo {
+            charge(&key, previous.and_then(|v| v.as_deref()))
+        } else {
+            0
+        };
+        let bytes = self.bytes - old_charge;
+        let bytes = bytes
+            .saturating_add(charge(&key, value))
+            .saturating_add(undo_charge);
+        if (previous.is_none() && self.changes.len() >= self.limits.keys)
+            || (record_undo && self.undo.len() >= self.limits.undo_entries)
+            || bytes > self.limits.bytes
+        {
+            return Err(Error::invalid("staged effects exceed private state budget"));
+        }
+        if !self.writing && !self.call(|inner| inner.read_view_is_current())? {
+            // A refused upgrade must leave the old reader and savepoints usable.
+            return Err(
+                Error::new(ErrorKind::Busy, "retained view is stale").with_transaction(self.id)
+            );
+        }
+        if !self.changes.contains_key(&key) {
+            // Resolve routing, validate the table, and retain the original point
+            // or absence dependency before accepting a private mutation.
+            self.call(|inner| inner.get(table, &key.1))?;
+        }
+        if record_undo {
+            self.undo.push(Undo {
+                key: key.clone(),
+                previous: self.changes.get(&key).cloned(),
+            });
+        }
+        self.changes.insert(key, value.map(<[u8]>::to_vec));
+        self.bytes = bytes;
+        self.writing = true;
+        Ok(())
+    }
+
+    pub fn savepoint(&mut self) -> Result<Savepoint> {
+        self.healthy()?;
+        if self.marks.len() >= self.limits.savepoints {
+            return Err(Error::invalid(
+                "savepoint depth exceeds private state budget",
+            ));
+        }
+        self.next_mark = self
+            .next_mark
+            .checked_add(1)
+            .ok_or_else(|| Error::invalid("savepoint identities exhausted"))?;
+        let token = Savepoint {
+            transaction: self.id,
+            sequence: self.next_mark,
+        };
+        self.marks.push(Mark {
+            token,
+            undo: self.undo.len(),
+        });
+        Ok(token)
+    }
+    fn mark(&self, token: Savepoint) -> Result<usize> {
+        self.healthy()?;
+        self.marks
+            .iter()
+            .position(|mark| mark.token == token)
+            .ok_or_else(|| Error::invalid("savepoint is not active in this transaction"))
+    }
+    pub fn rollback_to(&mut self, token: Savepoint) -> Result<()> {
+        let index = self.mark(token)?;
+        self.advance()?;
+        while self.undo.len() > self.marks[index].undo {
+            let undo = self.undo.pop().expect("undo after mark");
+            self.bytes -= charge(&undo.key, undo.previous.as_ref().and_then(|v| v.as_deref()));
+            if let Some(value) = self.changes.remove(&undo.key) {
+                self.bytes -= charge(&undo.key, value.as_deref());
+            }
+            if let Some(value) = undo.previous {
+                self.bytes += charge(&undo.key, value.as_deref());
+                self.changes.insert(undo.key, value);
+            }
+        }
+        self.marks.truncate(index + 1);
+        Ok(())
+    }
+    pub fn release(&mut self, token: Savepoint) -> Result<()> {
+        let index = self.mark(token)?;
+        self.marks.truncate(index);
+        if self.marks.is_empty() {
+            for undo in self.undo.drain(..) {
+                self.bytes -= charge(&undo.key, undo.previous.as_ref().and_then(|v| v.as_deref()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Merge private mutations with the retained ordered view. Tombstones do
+    /// not consume the requested row limit. Private rows carry time_term zero.
+    /// Native reads use one row of lookahead, so a collection-budget failure
+    /// cannot poison the underlying attempt before the caller narrows a scan.
+    pub fn scan(
+        &mut self,
+        table: u64,
+        mut lower: Bound,
+        mut upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.healthy()?;
+        let mut rows = Vec::new();
+        let mut bytes = 0usize;
+        let mut base = None;
+        let mut base_done = false;
+        while rows.len() < limit {
+            if base.is_none() && !base_done {
+                let mut page =
+                    self.call(|inner| inner.scan(table, lower.clone(), upper.clone(), reverse, 1))?;
+                base = page.pop();
+                base_done = base.is_none();
+            }
+            let mut matching = self
+                .changes
+                .iter()
+                .filter(|((t, key), _)| *t == table && contains(key, &lower, &upper));
+            let staged = if reverse {
+                matching.next_back()
+            } else {
+                matching.next()
+            };
+            let choose_staged = staged.is_some_and(|((_, key), _)| {
+                base.as_ref().is_none_or(|row: &Row| {
+                    if reverse {
+                        *key >= row.key
+                    } else {
+                        *key <= row.key
+                    }
+                })
+            });
+            let (key, row) = if choose_staged {
+                let ((_, key), value) = staged.expect("chosen staged row");
+                if base.as_ref().is_some_and(|row| row.key == *key) {
+                    base.take();
+                }
+                (
+                    key.clone(),
+                    value.as_ref().map(|value| Row {
+                        key: key.clone(),
+                        value: value.clone(),
+                        time_term: 0,
+                    }),
+                )
+            } else if let Some(row) = base.take() {
+                (row.key.clone(), Some(row))
+            } else {
+                break;
+            };
+            if reverse {
+                upper = Bound::Excluded(key);
+            } else {
+                lower = Bound::Excluded(key);
+            }
+            if let Some(row) = row {
+                bytes = bytes
+                    .saturating_add(row.key.len())
+                    .saturating_add(row.value.len());
+                if bytes > sto_core::limits::MAX_TRANSACTION_BYTES {
+                    return Err(Error::new(
+                        ErrorKind::Incomplete,
+                        "staged scan exceeds collection budget; use narrower bounds",
+                    ));
+                }
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Flush the surviving effects once into the original attempt, then use its
+    /// normal atomic commit. A failure consumes this attempt; UnknownCommit must
+    /// be resolved by id and must never cause replay of the staged mutations.
+    pub fn commit(mut self) -> Result<()> {
+        if let Some(error) = self.failed.take() {
+            return Err(self.abort_error(error));
+        }
+        let mut inner = self.inner.take().expect("active staged session");
+        for ((table, key), value) in &self.changes {
+            let result = match value {
+                Some(value) => inner.put(*table, key, value),
+                None => inner.delete(*table, key),
+            };
+            if let Err(error) = result {
+                return Err(inner
+                    .rollback()
+                    .err()
+                    .unwrap_or(error)
+                    .with_transaction(self.id));
+            }
+        }
+        inner
+            .commit()
+            .map_err(|error| error.with_transaction(self.id))
+    }
+    fn abort_error(&mut self, error: Error) -> Error {
+        self.inner
+            .take()
+            .expect("active staged session")
+            .rollback()
+            .err()
+            .unwrap_or(error)
+            .with_transaction(self.id)
+    }
+    pub fn rollback(mut self) -> Result<()> {
+        self.inner
+            .take()
+            .expect("active staged session")
+            .rollback()
+            .map_err(|error| error.with_transaction(self.id))
+    }
+}
+impl Drop for StagedSession {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            let _ = inner.rollback();
+        }
+    }
+}
+fn valid_key(key: &[u8]) -> Result<()> {
+    if key.len() > sto_core::limits::MAX_KEY {
+        Err(Error::invalid("staged key exceeds native limit"))
+    } else {
+        Ok(())
+    }
+}
+fn charge(key: &Key, value: Option<&[u8]>) -> usize {
+    128 + key.1.len() + value.map_or(0, <[u8]>::len)
+}
+fn contains(key: &[u8], lower: &Bound, upper: &Bound) -> bool {
+    let lo = match lower {
+        Bound::Unbounded => true,
+        Bound::Included(v) => key >= v,
+        Bound::Excluded(v) => key > v,
+    };
+    let hi = match upper {
+        Bound::Unbounded => true,
+        Bound::Included(v) => key <= v,
+        Bound::Excluded(v) => key < v,
+    };
+    lo && hi
+}

@@ -1,0 +1,458 @@
+use mako_kv::{
+    staged::{Limits, StagedSession},
+    Backend, Bound, Error, ErrorKind, Outcome, Result, Row, Session, TransactionId,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
+#[derive(Default)]
+struct State {
+    rows: Rows,
+    version: u64,
+    sequence: u64,
+    decisions: BTreeMap<TransactionId, Outcome>,
+    staged: usize,
+    aborts: usize,
+    commits: usize,
+    fail_stage: Option<usize>,
+    lose_commit: bool,
+    lose_abort: bool,
+    fail_reads: bool,
+}
+#[derive(Clone, Default)]
+struct Model(Arc<Mutex<State>>);
+impl Model {
+    fn session(&self) -> StagedSession {
+        StagedSession::begin(self, Limits::default()).unwrap()
+    }
+    fn seed(&self, table: u64, key: &[u8], value: &[u8]) {
+        let mut state = self.0.lock().unwrap();
+        state.rows.insert((table, key.to_vec()), value.to_vec());
+        state.version += 1;
+    }
+    fn rows(&self) -> Rows {
+        self.0.lock().unwrap().rows.clone()
+    }
+}
+impl Backend for Model {
+    fn begin(&self) -> Result<Box<dyn Session>> {
+        let mut state = self.0.lock().unwrap();
+        state.sequence += 1;
+        Ok(Box::new(Attempt {
+            model: self.clone(),
+            rows: state.rows.clone(),
+            version: state.version,
+            id: TransactionId {
+                coordinator: 0,
+                worker: 0,
+                incarnation: 1,
+                attempt: state.sequence,
+            },
+            writes: false,
+            captured: false,
+        }))
+    }
+    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
+        self.0
+            .lock()
+            .unwrap()
+            .decisions
+            .get(&id)
+            .copied()
+            .ok_or_else(|| Error::new(ErrorKind::UnknownCommit, "undecided").with_transaction(id))
+    }
+}
+struct Attempt {
+    model: Model,
+    rows: Rows,
+    version: u64,
+    id: TransactionId,
+    writes: bool,
+    captured: bool,
+}
+impl Attempt {
+    fn stage(&mut self) -> Result<()> {
+        let mut state = self.model.0.lock().unwrap();
+        state.staged += 1;
+        if state.fail_stage == Some(state.staged) {
+            return Err(Error::new(ErrorKind::IOError, "injected stage failure"));
+        }
+        self.writes = true;
+        Ok(())
+    }
+}
+impl Session for Attempt {
+    fn id(&self) -> TransactionId {
+        self.id
+    }
+    fn capture_read_view(&mut self) -> Result<()> {
+        self.captured = true;
+        Ok(())
+    }
+    fn read_view_is_current(&mut self) -> Result<bool> {
+        assert!(self.captured);
+        Ok(self.model.0.lock().unwrap().version == self.version)
+    }
+    fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        assert!(self.captured);
+        if self.model.0.lock().unwrap().fail_reads {
+            return Err(Error::new(ErrorKind::TryAgain, "lost participant"));
+        }
+        Ok(self.rows.get(&(table, key.to_vec())).cloned())
+    }
+    fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.stage()?;
+        self.rows.insert((table, key.to_vec()), value.to_vec());
+        Ok(())
+    }
+    fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        self.stage()?;
+        self.rows.remove(&(table, key.to_vec()));
+        Ok(())
+    }
+    fn scan(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.get(table, b"")?;
+        let mut rows: Vec<_> = self
+            .rows
+            .iter()
+            .filter(|((t, k), _)| {
+                *t == table
+                    && match &lower {
+                        Bound::Unbounded => true,
+                        Bound::Included(v) => k >= v,
+                        Bound::Excluded(v) => k > v,
+                    }
+                    && match &upper {
+                        Bound::Unbounded => true,
+                        Bound::Included(v) => k <= v,
+                        Bound::Excluded(v) => k < v,
+                    }
+            })
+            .map(|((_, k), v)| Row {
+                key: k.clone(),
+                value: v.clone(),
+                time_term: 7,
+            })
+            .collect();
+        if reverse {
+            rows.reverse();
+        }
+        rows.truncate(limit);
+        Ok(rows)
+    }
+    fn commit(self: Box<Self>) -> Result<()> {
+        let mut state = self.model.0.lock().unwrap();
+        state.commits += 1;
+        if self.writes && state.version != self.version {
+            state.decisions.insert(self.id, Outcome::Abort);
+            return Err(Error::new(ErrorKind::Busy, "write conflict"));
+        }
+        if self.writes {
+            state.rows = self.rows;
+            state.version += 1;
+        }
+        state.decisions.insert(self.id, Outcome::Commit);
+        if state.lose_commit {
+            return Err(Error::new(ErrorKind::UnknownCommit, "lost commit reply"));
+        }
+        Ok(())
+    }
+    fn rollback(self: Box<Self>) -> Result<()> {
+        let mut state = self.model.0.lock().unwrap();
+        state.aborts += 1;
+        state.decisions.insert(self.id, Outcome::Abort);
+        if state.lose_abort {
+            return Err(Error::new(ErrorKind::UnknownCommit, "lost abort reply"));
+        }
+        Ok(())
+    }
+}
+fn contents(session: &mut StagedSession, table: u64) -> Vec<(Vec<u8>, Vec<u8>)> {
+    session
+        .scan(table, Bound::Unbounded, Bound::Unbounded, false, 100)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.key, r.value))
+        .collect()
+}
+
+#[test]
+fn nested_statement_rollback_preserves_earlier_effects_across_tables() {
+    let model = Model::default();
+    model.seed(1, b"a", b"initial");
+    let mut session = model.session();
+    session.put(1, b"a", b"earlier").unwrap();
+    let outer = session.savepoint().unwrap();
+    session.delete(1, b"a").unwrap();
+    session.put(2, b"index", b"one").unwrap();
+    let inner = session.savepoint().unwrap();
+    session.put(1, b"a", b"later").unwrap();
+    session.delete(2, b"index").unwrap();
+    session.rollback_to(inner).unwrap();
+    assert_eq!(session.get(1, b"a").unwrap(), None);
+    assert_eq!(session.get(2, b"index").unwrap(), Some(b"one".to_vec()));
+    session.put(2, b"index", b"two").unwrap();
+    session.release(inner).unwrap();
+    assert!(session.rollback_to(inner).is_err());
+    session.rollback_to(outer).unwrap();
+    assert_eq!(session.get(1, b"a").unwrap(), Some(b"earlier".to_vec()));
+    assert_eq!(session.get(2, b"index").unwrap(), None);
+    assert_eq!(model.0.lock().unwrap().staged, 0);
+    session.put(1, b"b", b"after rollback").unwrap();
+    session.release(outer).unwrap();
+    session.commit().unwrap();
+    assert_eq!(model.rows().len(), 2);
+    assert_eq!(model.rows()[&(1, b"a".to_vec())], b"earlier");
+}
+
+#[test]
+fn scans_merge_binary_keys_deletes_and_overwrites_in_both_directions() {
+    let model = Model::default();
+    for key in [b"".as_slice(), b"a", b"a\0", b"b", b"\xff"] {
+        model.seed(1, key, b"base");
+    }
+    model.seed(2, b"other", b"unrelated");
+    let mut session = model.session();
+    session.delete(1, b"").unwrap();
+    session.delete(1, b"a").unwrap();
+    session.put(1, b"a\0", b"private").unwrap();
+    session.put(1, b"a\0\0", b"insert").unwrap();
+    session.put(1, b"c", b"insert").unwrap();
+    let forward = contents(&mut session, 1);
+    assert_eq!(
+        forward.iter().map(|r| r.0.as_slice()).collect::<Vec<_>>(),
+        [b"a\0".as_slice(), b"a\0\0", b"b", b"c", b"\xff"]
+    );
+    assert_eq!(forward[0].1, b"private");
+    let reverse = session
+        .scan(1, Bound::Unbounded, Bound::Unbounded, true, 100)
+        .unwrap();
+    assert_eq!(
+        reverse
+            .into_iter()
+            .map(|r| (r.key, r.value))
+            .collect::<Vec<_>>(),
+        forward.into_iter().rev().collect::<Vec<_>>()
+    );
+    let bounded = session
+        .scan(
+            1,
+            Bound::Excluded(b"a\0".to_vec()),
+            Bound::Included(b"c".to_vec()),
+            false,
+            2,
+        )
+        .unwrap();
+    assert_eq!(
+        bounded.iter().map(|r| r.key.as_slice()).collect::<Vec<_>>(),
+        [b"a\0\0".as_slice(), b"b"]
+    );
+    session.rollback().unwrap();
+    assert_eq!(model.0.lock().unwrap().staged, 0);
+}
+
+#[test]
+fn rollback_and_release_reclaim_budget_without_reusing_marks() {
+    let model = Model::default();
+    let limits = Limits {
+        keys: 1,
+        undo_entries: 1,
+        savepoints: 2,
+        bytes: 1024,
+    };
+    let mut session = StagedSession::begin(&model, limits).unwrap();
+    session.put(1, b"a", b"one").unwrap();
+    let first = session.savepoint().unwrap();
+    session.put(1, b"a", b"two").unwrap();
+    let generation = session.generation();
+    assert!(session.put(1, b"a", b"three").is_err());
+    assert!(session.generation() > generation);
+    assert_eq!(session.get(1, b"a").unwrap(), Some(b"two".to_vec()));
+    session.rollback_to(first).unwrap();
+    session.put(1, b"a", b"four").unwrap();
+    session.release(first).unwrap();
+    let second = session.savepoint().unwrap();
+    assert_ne!(first, second);
+    assert!(session.rollback_to(first).is_err());
+    assert!(session.put(1, b"b", b"overflow").is_err());
+    session.put(1, b"a", b"five").unwrap();
+    session.rollback_to(second).unwrap();
+    assert_eq!(session.get(1, b"a").unwrap(), Some(b"four".to_vec()));
+    session.commit().unwrap();
+}
+
+#[test]
+fn byte_budget_and_savepoint_depth_fail_before_any_effect() {
+    let model = Model::default();
+    let mut session = StagedSession::begin(
+        &model,
+        Limits {
+            bytes: 260,
+            savepoints: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    session.put(1, b"a", b"v").unwrap(); // charge 130
+    let mark = session.savepoint().unwrap();
+    assert!(session.savepoint().is_err());
+    assert!(session.put(1, b"a", b"vv").is_err()); // new 131 + undo 130
+    assert_eq!(session.get(1, b"a").unwrap(), Some(b"v".to_vec()));
+    session.put(1, b"a", b"w").unwrap();
+    session.rollback_to(mark).unwrap();
+    session.release(mark).unwrap();
+    session.put(1, b"a", b"larger").unwrap();
+    session.commit().unwrap();
+}
+
+#[test]
+fn foreign_marks_fail_and_rolled_back_writes_finish_as_an_old_reader() {
+    let model = Model::default();
+    model.seed(1, b"a", b"old");
+    let mut session = model.session();
+    let mut other = model.session();
+    let foreign = other.savepoint().unwrap();
+    assert!(session.release(foreign).is_err());
+    let mark = session.savepoint().unwrap();
+    session.put(1, b"a", b"discard").unwrap();
+    session.rollback_to(mark).unwrap();
+    model.seed(1, b"a", b"new");
+    assert_eq!(session.get(1, b"a").unwrap(), Some(b"old".to_vec()));
+    session.commit().unwrap();
+    assert_eq!(model.0.lock().unwrap().staged, 0);
+    assert_eq!(model.rows()[&(1, b"a".to_vec())], b"new");
+}
+
+#[test]
+fn stale_first_write_keeps_snapshot_and_savepoints_usable() {
+    let model = Model::default();
+    let mut session = model.session();
+    let mark = session.savepoint().unwrap();
+    model.seed(2, b"unread", b"new");
+    assert_eq!(
+        session.put(1, b"a", b"private").unwrap_err().kind(),
+        ErrorKind::Busy
+    );
+    assert_eq!(session.get(2, b"unread").unwrap(), None);
+    session.rollback_to(mark).unwrap();
+    session.commit().unwrap();
+    assert_eq!(model.0.lock().unwrap().staged, 0);
+}
+
+#[test]
+fn failure_while_flushing_aborts_all_effects_and_keeps_uncertain_cleanup_identity() {
+    for lose_abort in [false, true] {
+        let model = Model::default();
+        let mut session = model.session();
+        let id = session.id();
+        session.put(1, b"a", b"first").unwrap();
+        session.put(2, b"b", b"second").unwrap();
+        model.0.lock().unwrap().fail_stage = Some(2);
+        model.0.lock().unwrap().lose_abort = lose_abort;
+        let error = session.commit().unwrap_err();
+        assert_eq!(
+            error.kind(),
+            if lose_abort {
+                ErrorKind::UnknownCommit
+            } else {
+                ErrorKind::IOError
+            }
+        );
+        assert_eq!(error.transaction_id(), Some(id));
+        assert!(model.rows().is_empty());
+        assert_eq!(model.0.lock().unwrap().aborts, 1);
+        assert_eq!(model.0.lock().unwrap().commits, 0);
+    }
+}
+
+#[test]
+fn lost_commit_reply_retains_the_saved_identity_and_never_replays_or_aborts() {
+    let model = Model::default();
+    let mut session = model.session();
+    session.put(1, b"a", b"committed").unwrap();
+    let id = session.id();
+    model.0.lock().unwrap().lose_commit = true;
+    let error = session.commit().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(model.resolve(id).unwrap(), Outcome::Commit);
+    let state = model.0.lock().unwrap();
+    assert_eq!((state.staged, state.commits, state.aborts), (1, 1, 0));
+}
+
+#[test]
+fn failed_base_reads_poison_even_private_reads_and_drop_aborts_without_flush() {
+    let model = Model::default();
+    let mut session = model.session();
+    session.put(1, b"private", b"value").unwrap();
+    model.0.lock().unwrap().fail_reads = true;
+    assert!(session.get(2, b"missing").is_err());
+    assert!(session.get(1, b"private").is_err());
+    assert!(session.savepoint().is_err());
+    drop(session);
+    let state = model.0.lock().unwrap();
+    assert_eq!((state.staged, state.commits, state.aborts), (0, 0, 1));
+}
+
+#[test]
+fn short_savepoint_histories_match_full_state_copies() {
+    // The reference stores whole states at marks, independently of the undo
+    // implementation. Exhaust all five-step schedules over seven operations.
+    for mut schedule in 0..7usize.pow(5) {
+        let model = Model::default();
+        model.seed(1, b"a", b"base");
+        let mut expected = BTreeMap::from([(b"a".to_vec(), b"base".to_vec())]);
+        let mut marks = Vec::new();
+        let mut session = model.session();
+        for step in 0..5 {
+            let op = schedule % 7;
+            schedule /= 7;
+            match op {
+                0 | 1 => {
+                    let key = if op == 0 { b"a" } else { b"b" };
+                    session.put(1, key, &[step]).unwrap();
+                    expected.insert(key.to_vec(), vec![step]);
+                }
+                2 => {
+                    session.delete(1, b"a").unwrap();
+                    expected.remove(b"a".as_slice());
+                }
+                3 => marks.push((session.savepoint().unwrap(), expected.clone())),
+                4 if !marks.is_empty() => {
+                    let (token, rows) = marks.last().unwrap();
+                    session.rollback_to(*token).unwrap();
+                    expected = rows.clone();
+                }
+                5 if !marks.is_empty() => {
+                    session.rollback_to(marks[0].0).unwrap();
+                    expected = marks[0].1.clone();
+                    marks.truncate(1);
+                }
+                6 if !marks.is_empty() => {
+                    session.release(marks[0].0).unwrap();
+                    marks.clear();
+                }
+                _ => (),
+            }
+            assert_eq!(
+                contents(&mut session, 1),
+                expected.clone().into_iter().collect::<Vec<_>>()
+            );
+        }
+        session.commit().unwrap();
+        assert_eq!(
+            model.rows(),
+            expected.into_iter().map(|(k, v)| ((1, k), v)).collect()
+        );
+    }
+}
