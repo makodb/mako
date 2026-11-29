@@ -1,10 +1,10 @@
 # KV read histories before SQL integration
 
-Four deterministic histories now characterize the existing `mako-kv` OCC
+The initial four deterministic histories characterize the existing `mako-kv` OCC
 interface on two real RocksDB shards. All four passed, plus the child-process
 entry point. They confirm that commit certification is too late for SQL result
 delivery. These tests preserve the legacy API behavior; passing them does not
-qualify it for SQL.
+qualify it for SQL. The initial history checkpoint is `39571a2c9`.
 
 The point history is:
 
@@ -59,8 +59,9 @@ there is no complete public distributed operation that supplies this guarantee.
 The current prepare/validate operation locks and freezes writes; it cannot be
 reused as a nonterminal read check.
 
-Before adopting that candidate, prove what histories it admits and compare them
-with the pinned SQLite oracle. An opaque, serializable prefix is not by itself
+The subsequent [SQLite oracle comparison](read-view.md) rejects incremental
+validation alone as the SQL read contract. Before adopting any replacement,
+prove what histories it admits and compare them with the pinned SQLite oracle. An opaque, serializable prefix is not by itself
 a promise of SQLite's fixed read snapshot. Cover a writer that changes only an
 as-yet unread key as well as the mixed-state counterexamples above. A stronger
 snapshot implementation may need retained history or a qualified distributed

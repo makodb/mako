@@ -5,6 +5,8 @@ import argparse
 import hashlib
 from pathlib import Path
 import subprocess
+import shutil
+import tempfile
 import tomllib
 import urllib.request
 import zipfile
@@ -18,6 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build_sql/sqlite-oracle")
     parser.add_argument("--check-lifecycle", action="store_true")
+    parser.add_argument("--check-read-view", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -61,6 +64,18 @@ def main():
             "-o", str(lifecycle),
         ], check=True)
         subprocess.run([str(lifecycle)], check=True)
+    if args.check_read_view:
+        read_view = output / "read-view"
+        subprocess.run([
+            "cc", "-O2", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/read_view.c"),
+            str(output / "sqlite3.c"), "-lm", "-ldl", "-lpthread",
+            "-o", str(read_view),
+        ], check=True)
+        fixture = Path(tempfile.mkdtemp(prefix="read-view-", dir=output))
+        # Keep the database and sidecars if an assertion fails.
+        subprocess.run([str(read_view), str(fixture / "database.sqlite")], check=True)
+        shutil.rmtree(fixture)
 
 
 if __name__ == "__main__":

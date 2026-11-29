@@ -31,6 +31,25 @@ fn legacy_points_can_expose_a_mixed_prefix_before_commit_rejects_it() {
 }
 
 #[test]
+fn legacy_late_participant_can_advance_the_view_and_commit() {
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"0").unwrap();
+    seed.put(2, b"b", b"0").unwrap();
+    seed.commit().unwrap();
+
+    let mut reader = cluster.backend.begin().unwrap();
+    assert_eq!(reader.get(1, b"a").unwrap(), Some(b"0".to_vec()));
+    let mut writer = cluster.backend.begin().unwrap();
+    writer.put(2, b"b", b"1").unwrap();
+    writer.commit().unwrap();
+    assert_eq!(reader.get(2, b"b").unwrap(), Some(b"1".to_vec()));
+    // A serializable order can place this reader after the writer. That is
+    // different from fixing the view when the reader first observed a.
+    reader.commit().unwrap();
+}
+
+#[test]
 fn legacy_absence_can_escape_before_a_late_participant_is_read() {
     let cluster = Cluster::new();
     let mut seed = cluster.backend.begin().unwrap();

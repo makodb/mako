@@ -247,16 +247,16 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 34 accounting units across 1,070 owned source files:
-**301,072 nonblank lines**
-and 322,454 physical lines including blanks. Excluded
+Counted 34 accounting units across 1,071 owned source files:
+**301,168 nonblank lines**
+and 322,560 physical lines including blanks. Excluded
 153 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 920 | 648 | 272 | 0 | 0 | 0 | 3 / 1 | 22 |
+| `mako-kv` | 937 | 648 | 289 | 0 | 0 | 0 | 3 / 1 | 22 |
 | `mako-rocksdb` | 2,428 | 1,016 | 1,383 | 0 | 29 | 0 | 3 / 0 | 94 |
 | `mako-rocksdb-store` | 1,165 | 603 | 562 | 0 | 0 | 0 | 0 / 1 | 27 |
 | `mako-runtime` | 24,862 | 15,044 | 9,377 | 0 | 441 | 0 | 9 / 3 | 297 |
@@ -275,7 +275,7 @@ and 322,454 physical lines including blanks. Excluded
 | `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,776 | 0 | 1,355 | 0 | 20,421 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 21,855 | 0 | 1,355 | 0 | 20,500 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -288,7 +288,7 @@ and 322,454 physical lines including blanks. Excluded
 | `sto-rocksdb` | 4,650 | 3,426 | 1,224 | 0 | 0 | 0 | 2 / 2 | 111 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **301,072** | **152,305** | **74,272** | **46,778** | **27,601** | **116** | | |
+| **Total** | **301,168** | **152,305** | **74,289** | **46,778** | **27,680** | **116** | | |
 
 #### Declared local production dependencies
 

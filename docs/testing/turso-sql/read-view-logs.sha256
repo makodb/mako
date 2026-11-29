@@ -1,0 +1,10 @@
+4ad84f16acc2f3bdcfbc7b0788f1e74a4e649b962154a585b8f8d0b28eb0dd06  /var/tmp/mako-turso-sql-build/runs/20261129T061933-CJgvvI/compiler.log
+8fca2e4d80a60d44bbb8c5d9f5b7e6e638df1b3327f41c5e8b95116ebee01e04  /var/tmp/mako-turso-sql-build/runs/20261129T061933-CJgvvI/oracle.log
+0e8db06272deee45f4652df9bb6c5a4eef9ed1bef23c681f73175488d88de81c  /var/tmp/mako-turso-sql-build/runs/20261129T061933-CJgvvI/source.log
+ab88bb6fe9ff59eb4bb40c13167183d590ff3624d7475b2253222767b35722ec  /var/tmp/mako-turso-sql-build/logs/mako-kv-read-histories-03.log
+96f1cf7ae41074497ba72e4fe8702df759e10cecc12b297846604200c99ec0b0  /var/tmp/mako-turso-sql-build/logs/mako-kv-read-view-oracle-01.log
+5a1834bdb9c30eff5558e7a127764bb67027865aeafdd8ef20f9ba9df48daecd  crates/mako-kv/tests/read_histories.rs
+965699346c69c76f476421528be8da2f50e8221b9ec5a7404bd5eecb19839cdf  scripts/sql/oracles/read_view.c
+52aa27b7ffbb308496cb90a59916a8310edc627900b2c9d38c3afab0f7fe85fd  scripts/sql/build_sqlite_oracle.py
+30366fa60d383f585e34fb5797d417c89d666bedaed01af4abc1568c6aa765ad  dependencies/sqlite-oracle/pin.toml
+e6e20f1174a2874870be07c2264fb2ffebef19aa932ddda44b2f3aa6b974b75f  ci/sql.sh
