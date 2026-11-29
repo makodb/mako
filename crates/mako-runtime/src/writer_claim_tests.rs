@@ -24,6 +24,9 @@ use sto_core::protocol::{
 #[path = "writer_promotion_tests.rs"]
 mod promotion;
 
+#[path = "scoped_reader_tests.rs"]
+mod readers;
+
 struct Disk(PathBuf);
 impl Disk {
     fn new() -> Self {
@@ -171,7 +174,7 @@ fn partial_admission(capacity: bool) {
         Node::open(&disks[1].0, 1, true),
     ];
     if capacity {
-        *nodes[1].store.writer_claims.registry.lock() =
+        nodes[1].store.writer_claims.registry.lock().writers =
             Registry::new(1, crate::receiver::fresh_lease().unwrap(), 1).unwrap();
     }
     // Model another coordinator still acquiring its all-owner claim set.
@@ -211,8 +214,8 @@ fn partial_admission(capacity: bool) {
             Admission::WriterBusy
         }
     );
-    assert_eq!(nodes[0].store.writer_claims.registry.lock().len(), 0);
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().len(), 1);
+    assert_eq!(nodes[0].store.writer_claims.registry.lock().writers.len(), 0);
+    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
     for owner in 0..2 {
         assert_eq!(
             tx.get(
@@ -235,7 +238,7 @@ fn partial_admission(capacity: bool) {
     let id = tx.id();
     tx.commit().unwrap();
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
         let entry = node.store.journal.lookup(id).unwrap().unwrap();
         assert_eq!(
             entry.participant.unwrap().writer,
@@ -287,7 +290,7 @@ fn pending_physical_writer_is_retryable_without_replacing_the_old_reader() {
         Admission::WriterBusy
     );
     assert_eq!(tx.get(&target, b"db/a").unwrap(), Some(b"base".to_vec()));
-    assert!(node.store.writer_claims.registry.lock().is_empty());
+    assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     pending.finish(false).unwrap();
     assert_eq!(
         tx.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
@@ -384,7 +387,7 @@ fn a_writer_starting_during_acquisition_retracts_every_claim_before_retry() {
         Admission::WriterBusy
     );
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     pending.finish(false).unwrap();
     retry.send(()).unwrap();
@@ -435,8 +438,8 @@ fn lost_partial_cancellation_reply_requires_abort_and_keeps_the_original_identit
     );
     assert_eq!(tx.id(), id);
     assert_eq!(tx.heartbeat().unwrap_err().code, ErrorCode::Transport);
-    assert!(nodes[0].store.writer_claims.registry.lock().is_empty());
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().len(), 1);
+    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
+    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
     tx.abort().unwrap();
     nodes[1].op(stream, lease, 3, Action::Abort).unwrap();
     let mut next = client.begin(nodes[1].store.clone(), &mut worker).unwrap();
@@ -516,7 +519,7 @@ fn a_final_check_reply_cannot_admit_a_reservation_after_its_participants_expire(
     let deadline = std::time::Instant::now() + Duration::from_secs(40);
     while nodes
         .iter()
-        .any(|n| !n.store.writer_claims.registry.lock().is_empty())
+        .any(|n| !n.store.writer_claims.registry.lock().writers.is_empty())
     {
         assert!(
             std::time::Instant::now() < deadline,
@@ -538,11 +541,11 @@ fn a_final_check_reply_cannot_admit_a_reservation_after_its_participants_expire(
     assert_eq!(admission.unwrap_err().code, ErrorCode::Transport);
     cleanup.unwrap();
     for node in &nodes {
-        assert_eq!(node.store.writer_claims.registry.lock().len(), 1);
+        assert_eq!(node.store.writer_claims.registry.lock().writers.len(), 1);
     }
     other.abort().unwrap();
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     proxy.shutdown();
 }
@@ -567,7 +570,7 @@ fn drop_and_fenced_shutdown_release_active_claims_only_after_aborting_private_wr
         );
         tx.mutate(&target, Mutation::Put, b"db/a", b"private")
             .unwrap();
-        assert_eq!(node.store.writer_claims.registry.lock().len(), 1);
+        assert_eq!(node.store.writer_claims.registry.lock().writers.len(), 1);
         if lose_authority {
             node.store
                 .fence(Error::new(ErrorCode::Fatal, "injected authority failure"));
@@ -577,9 +580,9 @@ fn drop_and_fenced_shutdown_release_active_claims_only_after_aborting_private_wr
         if lose_authority {
             // Foreground cleanup cannot use a fenced service. The affine
             // participant still owns its claim until shutdown confirms abort.
-            assert_eq!(node.store.writer_claims.registry.lock().len(), 1);
+            assert_eq!(node.store.writer_claims.registry.lock().writers.len(), 1);
             node.store.shutdown();
-            assert!(node.store.writer_claims.registry.lock().is_empty());
+            assert!(node.store.writer_claims.registry.lock().writers.is_empty());
             let table = node.store.table(access().table).unwrap();
             let mut check = worker.begin().unwrap();
             assert_eq!(
@@ -589,7 +592,7 @@ fn drop_and_fenced_shutdown_release_active_claims_only_after_aborting_private_wr
             check.abort().unwrap();
             continue;
         }
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
         let mut next = client.begin(node.store.clone(), &mut worker).unwrap();
         next.capture_read_view().unwrap();
         assert_eq!(next.get(&target, b"db/a").unwrap(), Some(b"base".to_vec()));
@@ -684,7 +687,7 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
         .unwrap(),
         Some(b"base".to_vec())
     );
-    assert_eq!(participant.store.writer_claims.registry.lock().len(), 1);
+    assert_eq!(participant.store.writer_claims.registry.lock().writers.len(), 1);
     // Saving completion is not the affine participant's physical acknowledgement.
     coordinator
         .store
@@ -727,7 +730,7 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
         Admission::Admitted
     );
     tx.abort().unwrap();
-    assert!(participant.store.writer_claims.registry.lock().is_empty());
+    assert!(participant.store.writer_claims.registry.lock().writers.is_empty());
     proxy.shutdown();
 }
 
@@ -790,8 +793,8 @@ fn lost_prepare_claim(promote: bool) {
     let id = tx.id();
     assert_eq!(tx.commit().unwrap_err().code, ErrorCode::Unknown);
     assert!(source.is_fenced());
-    assert!(nodes[0].store.writer_claims.registry.lock().is_empty());
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().len(), 1);
+    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
+    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
     assert_eq!(
         nodes[0].store.journal.lookup(id).unwrap().unwrap().decision,
         Some(Outcome::Abort)
@@ -820,7 +823,7 @@ fn lost_prepare_claim(promote: bool) {
             Outcome::Abort
         );
         for node in &nodes {
-            assert!(node.store.writer_claims.registry.lock().is_empty());
+            assert!(node.store.writer_claims.registry.lock().writers.is_empty());
         }
         let mut next = other.begin(nodes[0].store.clone(), &mut worker).unwrap();
         next.capture_read_view().unwrap();
@@ -861,7 +864,7 @@ fn lost_prepare_claim(promote: bool) {
         Outcome::Abort
     );
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     assert!(source.is_fenced());
     assert_eq!(
@@ -905,7 +908,7 @@ fn abandoned_active_claim_expires_by_aborting_the_participant_and_fencing_old_re
     )
     .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(40);
-    while !node.store.writer_claims.registry.lock().is_empty() {
+    while !node.store.writer_claims.registry.lock().writers.is_empty() {
         assert!(
             std::time::Instant::now() < deadline,
             "idle claim was not reclaimed"
@@ -979,11 +982,11 @@ fn lost_acquisition_reply_poisoned_attempt_aborts_every_original_claim() {
         ErrorCode::Transport
     );
     for node in &nodes {
-        assert_eq!(node.store.writer_claims.registry.lock().len(), 1);
+        assert_eq!(node.store.writer_claims.registry.lock().writers.len(), 1);
     }
     tx.abort().unwrap();
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     let mut next = client.begin(nodes[0].store.clone(), &mut worker).unwrap();
     next.capture_read_view().unwrap();
@@ -1039,8 +1042,8 @@ fn partially_completed_empty_reservation_still_blocks_distributed_admission() {
     let (message, respond) = held
         .recv_timeout(Duration::from_secs(10))
         .expect("remote completion did not reach hold");
-    assert!(nodes[0].store.writer_claims.registry.lock().is_empty());
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().len(), 1);
+    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
+    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
     let mut client = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
     let mut worker = nodes[0].store.database.worker().unwrap();
     let mut next = client.begin(nodes[0].store.clone(), &mut worker).unwrap();
@@ -1049,7 +1052,7 @@ fn partially_completed_empty_reservation_still_blocks_distributed_admission() {
         next.admit_scoped_write(claim(Mode::Shared)).unwrap(),
         Admission::WriterBusy
     );
-    assert!(nodes[0].store.writer_claims.registry.lock().is_empty());
+    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
     nodes[1].service.dispatch(message, respond);
     result
         .recv_timeout(Duration::from_secs(10))
@@ -1142,7 +1145,7 @@ fn unknown_reserved_claim(promote: bool) {
             .unwrap();
         assert_eq!(p.outcome, Some(Outcome::Commit));
         assert_eq!(p.writer, Some(claim(Mode::Reserved)));
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     let mut later = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
     let mut tx = later.begin(nodes[0].store.clone(), &mut worker).unwrap();
@@ -1237,7 +1240,7 @@ fn a_zero_byte_staged_mutation_cannot_cancel_its_claim_as_effect_free() {
     );
     // The failed illegal operation aborts the whole native attempt before its
     // claim is released. An empty key/value must still count as a private write.
-    assert!(node.store.writer_claims.registry.lock().is_empty());
+    assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     let mut client = node.client(1, BTreeMap::new());
     let mut worker = node.store.database.worker().unwrap();
     let mut check = client.begin(node.store.clone(), &mut worker).unwrap();

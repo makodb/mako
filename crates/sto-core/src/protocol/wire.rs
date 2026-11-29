@@ -268,6 +268,10 @@ pub enum Action {
     RevertWriterPromotion {
         id: crate::protocol::write_reservations::Id,
     },
+    CaptureScopedReadView {
+        owner: u32,
+        scope: crate::protocol::write_reservations::Scope,
+    },
 }
 impl Action {
     pub fn valid(&self) -> bool {

@@ -174,6 +174,7 @@ impl Client {
             writer_admitted: false,
             writer_claim: None,
             read_view: None,
+            read_scope: None,
             read_view_requested: false,
             exported_read_view: None,
             last_read_view_heartbeat: Instant::now(),
@@ -301,6 +302,7 @@ pub struct Transaction<'client, 'worker> {
     writer_admitted: bool,
     writer_claim: Option<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
+    read_scope: Option<sto_core::protocol::write_reservations::Scope>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
     exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
@@ -331,8 +333,27 @@ impl Transaction<'_, '_> {
     /// operation retains the original view. Start deferred SQL transactions
     /// only at their first storage access, not at BEGIN DEFERRED itself.
     pub fn capture_read_view(&mut self) -> Result<()> {
+        self.capture_view(None)
+    }
+    /// Capture the fixed SQL table/prefix on every original owner before access.
+    pub fn capture_scoped_read_view(
+        &mut self,
+        scope: sto_core::protocol::write_reservations::Scope,
+    ) -> Result<()> {
+        self.capture_view(Some(scope))
+    }
+    fn capture_view(
+        &mut self,
+        scope: Option<sto_core::protocol::write_reservations::Scope>,
+    ) -> Result<()> {
         self.attempt(|this| {
             if this.read_view.is_some() {
+                if this.read_scope != scope {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "captured reader scope changed",
+                    ));
+                }
                 return this.maintain_read_view();
             }
             if this.accessed {
@@ -342,7 +363,11 @@ impl Transaction<'_, '_> {
                 ));
             }
             this.read_view_requested = true;
-            this.read_view = Some(this.remotes.capture_read_view()?);
+            this.read_scope = scope;
+            this.read_view = Some(match &this.read_scope {
+                Some(scope) => this.remotes.capture_scoped_read_view(scope)?,
+                None => this.remotes.capture_read_view()?,
+            });
             this.last_read_view_heartbeat = Instant::now();
             Ok(())
         })

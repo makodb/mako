@@ -488,7 +488,13 @@ The [reader-exclusion contract](../testing/turso-sql/reader-exclusion-contract.m
 adds bounded scoped readers and Pending/Granted gates. Existing readers finish
 while pending exclusion blocks new ones; exact completed-source capabilities
 support retained readers. Recovery restores exclusion before reopening admission
-and waits for older reader holders to drain. The native binding remains next.
+and waits for older reader holders to drain. The
+[native scoped-reader binding](../testing/turso-sql/scoped-readers.md) now owns
+those claims through participant capture, exported views and in-flight users.
+Public SQL KV capture sends the fixed scope to every original owner. Native
+access checks enforce it. Lost replies and unknown cleanup keep the original
+transaction identity, and borrowed exports hold recovery closed until they finish.
+Durable exclusion and its production request binding remain next.
 
 Rollback-style SQL policies remain disabled. The pinned SQLite probe distinguishes
 a fresh failed EXCLUSIVE, an established reader that keeps Pending after BUSY,

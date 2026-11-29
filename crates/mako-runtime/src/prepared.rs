@@ -37,6 +37,7 @@ pub(crate) struct NativeEngine {
     read_only_view: bool,
     exported_read_view: Option<sto_core::protocol::read_lease::Id>,
     writer_claim: Option<crate::writer_claims::Held>,
+    reader_claim: Option<Arc<crate::writer_claims::Reader>>,
     captured_view: bool,
     staged_writes: bool,
 }
@@ -61,6 +62,7 @@ impl NativeEngine {
             read_only_view: false,
             exported_read_view: None,
             writer_claim: None,
+            reader_claim: None,
             captured_view: false,
             staged_writes: false,
         })
@@ -82,6 +84,7 @@ impl NativeEngine {
         self.phase = Phase::Aborted;
         self.confirm_read_view(Outcome::Abort);
         self.finish_writer()?;
+        self.reader_claim.take();
         self.protection.take();
         Ok(())
     }
@@ -156,6 +159,9 @@ impl NativeEngine {
             ));
         }
         self.protection.as_ref().expect("executing epoch").check()?;
+        if let Some(reader) = &self.reader_claim {
+            reader.check(self.protection.as_ref().expect("executing epoch"))?;
+        }
         if let Some(held) = &self.writer_claim {
             if held.promotion_pending { return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before locking")); }
             store.writer_claims.renew(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
@@ -177,6 +183,11 @@ impl NativeEngine {
         self.proposal = Some(timestamp);
         self.read_only_view = read_only_view;
         self.phase = Phase::Locked;
+        // Locked participants cannot serve application reads again. Exported
+        // views retain their own Arc until every borrower finishes. Keeping an
+        // otherwise unused read claim here would obstruct authority recovery
+        // of the prepared writer that must resolve that very claim.
+        self.reader_claim.take();
         self.last_progress = Instant::now();
         Ok(TransactionValue::Locked {
             timestamp,
@@ -351,6 +362,7 @@ impl NativeEngine {
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
             self.confirm_read_view(outcome);
             self.finish_writer()?;
+            self.reader_claim.take();
             self.protection.take();
         }
         self.last_progress = Instant::now();
@@ -517,6 +529,7 @@ impl ParticipantEngine for NativeEngine {
             self.read_only_view = false;
             self.exported_read_view = None;
             self.writer_claim = None;
+            self.reader_claim = None;
             self.captured_view = false;
             self.staged_writes = false;
             store
@@ -538,6 +551,10 @@ impl ParticipantEngine for NativeEngine {
         }
         let origin = self.writer_origin();
         let preflight = (|| {
+            if let Some(reader) = &self.reader_claim {
+                reader.check(self.protection.as_ref().expect("executing epoch"))?;
+                reader.action(&request.action)?;
+            }
             if let Some(held) = &self.writer_claim {
                 if !matches!(request.action, Action::CancelWriter { .. }) {
                     store.writer_claims.renew(held, origin, self.protection.as_ref().expect("executing epoch"))?;
@@ -572,7 +589,24 @@ impl ParticipantEngine for NativeEngine {
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let protection = self.protection.as_ref().expect("executing epoch");
-        let result = if let Action::AcquireWriter { owner, claim } = &request.action {
+        let result = if let Action::CaptureScopedReadView { owner, scope } = &request.action {
+            if *owner != store.owner || (self.captured_view && self.reader_claim.is_none())
+                || self.staged_writes || self.writer_claim.is_some()
+            {
+                Err(Error::new(ErrorCode::Invalid, "scoped reader requires its original effect-free capture"))
+            } else {
+                let capture = if self.reader_claim.is_some() { Ok(()) } else {
+                    store.writer_claims.capture_reader(origin, scope, protection).map(|reader| {
+                        self.reader_claim = Some(reader);
+                    })
+                };
+                capture.and_then(|()| {
+                    participant.capture_read_view().map_err(engine)?;
+                    self.captured_view = true;
+                    Ok(Value::Done)
+                })
+            }
+        } else if let Action::AcquireWriter { owner, claim } = &request.action {
             if *owner != store.owner || !self.captured_view || self.staged_writes
                 || self.writer_claim.as_ref().is_some_and(|held| held.claim != *claim)
             {
@@ -636,7 +670,7 @@ impl ParticipantEngine for NativeEngine {
                 let origin = sto_core::protocol::read_lease::Origin {
                     transaction: id, participant_lease: request.identity.incarnation, term: request.identity.term,
                 };
-                store.read_views.export(&mut participant, protection, origin).map(|view| {
+                store.read_views.export(&mut participant, protection, origin, self.reader_claim.clone()).map(|view| {
                     self.exported_read_view = Some(view);
                     Value::OwnedReadView(view)
                 })
@@ -652,6 +686,10 @@ impl ParticipantEngine for NativeEngine {
                 })
         };
         participant.retain();
+        let result = result.and_then(|value| {
+            if let Some(reader) = &self.reader_claim { reader.check(protection)?; }
+            Ok(value)
+        });
         if result.is_err() {
             self.abort_unprepared()?;
         }
@@ -996,6 +1034,7 @@ fn execute(
         }
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
+        Action::CaptureScopedReadView { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
         Action::AcquireWriter { .. } | Action::CancelWriter { .. }
         | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }
         | Action::RevertWriterPromotion { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),

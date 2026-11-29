@@ -38,6 +38,12 @@ impl Remotes {
     /// Ordinary request delivery checks the selected endpoint's lease, attempt
     /// and sequence; the read-view request also checks the physical owner.
     pub fn capture_read_view(&mut self) -> Result<Vec<u32>> {
+        self.capture_view(None)
+    }
+    pub fn capture_scoped_read_view(&mut self, scope: &crate::protocol::write_reservations::Scope) -> Result<Vec<u32>> {
+        self.capture_view(Some(scope))
+    }
+    fn capture_view(&mut self, scope: Option<&crate::protocol::write_reservations::Scope>) -> Result<Vec<u32>> {
         use crate::protocol::verified::read_view::Round;
         let owners: Vec<_> = self
             .endpoints
@@ -51,7 +57,9 @@ impl Remotes {
             Error::new(ErrorCode::Capacity, "read view needs 1..=256 participants")
         })?;
         for (member, &owner) in owners.iter().enumerate() {
-            if self.call(owner, Action::CaptureReadView { owner })? != Value::Done
+            let action = scope.map_or(Action::CaptureReadView { owner }, |scope|
+                Action::CaptureScopedReadView { owner, scope: scope.clone() });
+            if self.call(owner, action)? != Value::Done
                 || !round.record_capture(member)
             {
                 return Err(Error::new(

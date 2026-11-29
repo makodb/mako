@@ -67,6 +67,13 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
         ),
         (Action::ConfirmWriterPromotion { id }, 16),
         (Action::RevertWriterPromotion { id }, 17),
+        (
+            Action::CaptureScopedReadView {
+                owner: 3,
+                scope: Scope::new(1, vec![0, 0xff]).unwrap(),
+            },
+            18,
+        ),
     ] {
         let bytes = wire::encode(&action).unwrap();
         assert_eq!(&bytes[4..8], &tag.to_le_bytes());
@@ -88,6 +95,8 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
             assert!(wire::decode::<Action>(&bytes).is_err());
         }
     }
+    let oversized = wire::encode(&(18u32, 3u32, 1u64, vec![0u8; wire::MAX_KEY + 1])).unwrap();
+    assert!(wire::decode::<Action>(&oversized).is_err());
 }
 
 #[test]

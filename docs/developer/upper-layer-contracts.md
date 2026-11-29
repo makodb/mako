@@ -164,8 +164,8 @@ delivery, and ordinary maintenance renews the current claim ID. Final mode uses
 the existing durable writer-claim record. Public KV staging changes its cached
 mode only after success, preserving overlays and savepoints on typed refusal.
 
-The bounded reader-exclusion registry is specified separately and is not yet
-bound to native operations. Pending and Granted gates both reject new foreign
+Native scoped captures now register owned readers in the bounded
+reader-exclusion registry. Pending and Granted gates both reject new foreign
 readers in overlapping table/prefix scopes. Existing readers keep their original
 claims until every borrower has finished. The registry never expires a reader
 by elapsed time. A gate can become Granted only when foreign readers have
@@ -173,15 +173,23 @@ drained; Pending cannot prepare. Same-origin readers and an exact completed
 source capability are exempt. Source identities include the owner, registry
 incarnation and a nonreused serial, so a replacement reader is not exempt.
 
-Native binding must serialize reader admission with writer reservation checks
-under one lock. It must supply confirmed completion, healthy authority, exact
+Reader admission and writer reservations use one native mutex. A single shared
+guard owns each reader claim, including repeated capture, exported views and
+borrowed views. Close and lease expiry remove the registry's view reference;
+they cannot release a claim while another borrower holds it. A locked participant
+cannot serve application reads and releases its own guard at that transition.
+Exports retain their guard independently. Native scope checks cover points,
+ranges, scan pages, mutations and writer admission.
+
+The forthcoming exclusion binding must supply confirmed completion, healthy authority, exact
 Reserved ownership and physical-release facts; the decision proofs do not
 establish those external facts. A source capability must come from an owned
 completed view, retained while admission runs. Exported views and in-flight reads
 must retain their reader claims. Recovery closes admission and existing reads,
 restores final exclusion, and waits for older reader holders to drain. Restore
-failure permanently closes that registry. These rules do not yet change the
-SQL journal policy or its WAL-compatible concurrency.
+failure permanently closes that registry. Production exclusion requests and
+their durable metadata remain separate work. SQL still uses its WAL-compatible
+policy and concurrency.
 
 ## Journal and authority contract
 

@@ -18,6 +18,8 @@ pub(crate) struct View {
     pub protection: Protection,
     // Set only by the original participant after confirmed physical completion.
     own_mutations: Mutex<Option<u64>>,
+    // The same Arc is retained by the participant and every borrowed View.
+    reader: Option<Arc<crate::writer_claims::Reader>>,
 }
 
 pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewResponse {
@@ -52,6 +54,9 @@ pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewRespon
                         }
                     }
                     ReadViewAction::Get { access, key } => {
+                        if let Some(reader) = &view.reader {
+                            reader.point(&access, &key)?;
+                        }
                         view.protection.point(&access, &key)?;
                         let table = store.table(access.table)?;
                         let row = view.native.get(&table.tree, &key).map_err(engine)?;
@@ -77,6 +82,9 @@ pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewRespon
                         reverse,
                         limit,
                     } => {
+                        if let Some(reader) = &view.reader {
+                            reader.range(&access, &lower, &upper)?;
+                        }
                         view.protection.range(&access, &lower, &upper)?;
                         let table = store.table(access.table)?;
                         let rows = view
@@ -104,6 +112,9 @@ pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewRespon
                 };
                 view.protection.check()?;
                 view.native.check_lifetime().map_err(engine)?;
+                if let Some(reader) = &view.reader {
+                    reader.check(&view.protection)?;
+                }
                 value
             }
         };
@@ -160,6 +171,7 @@ impl Views {
         participant: &mut sto::Participant<'_>,
         protection: &Protection,
         origin: Origin,
+        reader: Option<Arc<crate::writer_claims::Reader>>,
     ) -> Result<Id> {
         protection.check()?;
         let native = participant.export_read_view().map_err(engine)?;
@@ -167,10 +179,14 @@ impl Views {
             native,
             protection: protection.clone(),
             own_mutations: Mutex::new(None),
+            reader,
         });
         self.with(|registry, now| {
             payload.protection.check()?;
             payload.native.check_lifetime().map_err(engine)?;
+            if let Some(reader) = &payload.reader {
+                reader.check(&payload.protection)?;
+            }
             registry.reserve(origin, payload, now, LEASE_MILLIS)
         })
     }
@@ -209,6 +225,9 @@ impl Views {
         let view = self.with(|registry, now| registry.get(id, now, true).cloned())?;
         view.protection.check()?;
         view.native.check_lifetime().map_err(engine)?;
+        if let Some(reader) = &view.reader {
+            reader.check(&view.protection)?;
+        }
         Ok(view)
     }
 
@@ -216,6 +235,9 @@ impl Views {
         self.with(|registry, now| {
             registry.renew_with(id, now, LEASE_MILLIS, |view| {
                 view.protection.check()?;
+                if let Some(reader) = &view.reader {
+                    reader.check(&view.protection)?;
+                }
                 view.native.check_lifetime().map_err(engine)
             })
         })

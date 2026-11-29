@@ -58,7 +58,10 @@ successor outcomes.
 retry, existing-reader staleness, nesting precedence, live writer promotion,
 savepoint retention and uncertain completion. The [WAL policy](wal-policy.md)
 adds EXCLUSIVE under that explicit policy, journal reporting and native-control
-refusal. Rollback-journal modes remain unsupported.
+refusal. [Native scoped readers](scoped-readers.md) add admission ownership
+through participant capture and exported-view lifetimes, with native scope
+checks and exact-ID cleanup. Durable exclusion and rollback-journal modes
+remain unsupported.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

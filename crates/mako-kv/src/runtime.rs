@@ -502,7 +502,7 @@ fn begin_access(
 }
 
 enum Command {
-    CaptureReadView,
+    CaptureReadView(Option<sto_core::protocol::write_reservations::Scope>),
     CheckReadView,
     AdmitWrite,
     AdmitScoped(sto_core::protocol::write_reservations::Claim),
@@ -667,7 +667,10 @@ impl Session for NativeSession {
         Ok(view)
     }
     fn capture_read_view(&mut self) -> Result<()> {
-        self.call(Command::CaptureReadView)?;
+        let scope = self
+            .sql_scope()
+            .map(|scope| scope.claim(crate::WriteMode::Shared).scope);
+        self.call(Command::CaptureReadView(scope))?;
         self.captured = true;
         Ok(())
     }
@@ -904,7 +907,11 @@ fn serve(
             warehouse: 0,
         };
         let result = match command {
-            Command::CaptureReadView => tx.capture_read_view().map(|()| {
+            Command::CaptureReadView(scope) => match scope {
+                Some(scope) => tx.capture_scoped_read_view(scope),
+                None => tx.capture_read_view(),
+            }
+            .map(|()| {
                 retained_view = true;
                 Response::Unit
             }),

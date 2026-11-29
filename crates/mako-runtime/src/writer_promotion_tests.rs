@@ -72,7 +72,7 @@ fn partial_promotion(retry: bool) {
         );
     }
     // Partial reversal must restore Shared, not cancel or leave Reserved.
-    assert_eq!(nodes[0].store.writer_claims.registry.lock().len(), 1);
+    assert_eq!(nodes[0].store.writer_claims.registry.lock().writers.len(), 1);
     let (probe, probe_lease) = shared_actor(&nodes[0], 6);
     nodes[0].op(probe, probe_lease, 3, Action::Abort).unwrap();
     nodes[1].op(blocker, lease, 3, Action::Abort).unwrap();
@@ -98,7 +98,7 @@ fn partial_promotion(retry: bool) {
             Some(claim(if retry { Mode::Reserved } else { Mode::Shared }))
         );
         assert_eq!(p.rows.unwrap().len(), 1);
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     let mut check = client.begin(nodes[0].store.clone(), &mut worker).unwrap();
     for owner in 0..2 {
@@ -203,15 +203,15 @@ fn lost_reply(lost: Lost, remote: usize, unavailable_abort: bool) {
         ErrorCode::Transport
     );
     // A replaced claim ID remains owned even if its reply never reached us.
-    assert_eq!(nodes[0].store.writer_claims.registry.lock().len(), 1);
+    assert_eq!(nodes[0].store.writer_claims.registry.lock().writers.len(), 1);
     assert_eq!(
-        nodes[1].store.writer_claims.registry.lock().len(),
+        nodes[1].store.writer_claims.registry.lock().writers.len(),
         1 + usize::from(blocker.is_some())
     );
     if unavailable_abort {
         assert_eq!(tx.abort().unwrap_err().code, ErrorCode::Unknown);
         assert!(client.is_fenced());
-        assert_eq!(nodes[remote].store.writer_claims.registry.lock().len(), 1);
+        assert_eq!(nodes[remote].store.writer_claims.registry.lock().writers.len(), 1);
         unavailable.store(false, Ordering::Release);
         for _ in 0..2 {
             assert_eq!(
@@ -232,7 +232,7 @@ fn lost_reply(lost: Lost, remote: usize, unavailable_abort: bool) {
         nodes[1].op(stream, lease, 3, Action::Abort).unwrap();
     }
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     let mut next_client = local.client(
         1,
@@ -332,7 +332,7 @@ fn pending_promotion_rejects_new_mutation_and_aborts_original_rows() {
         .code,
         ErrorCode::Invalid
     );
-    assert!(node.store.writer_claims.registry.lock().is_empty());
+    assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     let mut client = node.client(0, BTreeMap::new());
     let mut worker = node.store.database.worker().unwrap();
     let mut tx = client.begin(node.store.clone(), &mut worker).unwrap();
@@ -425,7 +425,7 @@ fn pending_promotion_cannot_lock_and_exact_reversal_keeps_original_private_rows(
             .code,
         ErrorCode::Conflict
     );
-    assert!(node.store.writer_claims.registry.lock().is_empty());
+    assert!(node.store.writer_claims.registry.lock().writers.is_empty());
 }
 
 #[test]
@@ -496,7 +496,7 @@ fn late_final_confirmation_cannot_revive_expired_promoted_writers() {
     let deadline = std::time::Instant::now() + Duration::from_secs(40);
     while nodes
         .iter()
-        .any(|n| !n.store.writer_claims.registry.lock().is_empty())
+        .any(|n| !n.store.writer_claims.registry.lock().writers.is_empty())
     {
         assert!(
             std::time::Instant::now() < deadline,
@@ -518,11 +518,11 @@ fn late_final_confirmation_cannot_revive_expired_promoted_writers() {
     assert_eq!(admission.unwrap_err().code, ErrorCode::Transport);
     cleanup.unwrap();
     for node in &nodes {
-        assert_eq!(node.store.writer_claims.registry.lock().len(), 1);
+        assert_eq!(node.store.writer_claims.registry.lock().writers.len(), 1);
     }
     other.abort().unwrap();
     for node in &nodes {
-        assert!(node.store.writer_claims.registry.lock().is_empty());
+        assert!(node.store.writer_claims.registry.lock().writers.is_empty());
     }
     proxy.shutdown();
 }

@@ -307,7 +307,7 @@ mod delivery {
                     assert_eq!(request.identity.sequence, state.sequences[member]);
                     state.trace.push((member, request.action.clone()));
                     let result = match request.action {
-                        Action::CaptureReadView { owner } => {
+                        Action::CaptureReadView { owner } | Action::CaptureScopedReadView { owner, .. } => {
                             assert_eq!(owner as usize, member);
                             state.captured[member] = true;
                             if member == 1 && self.fault == Fault::LostCapture {
@@ -390,6 +390,22 @@ mod delivery {
             Arc::new(MemoryLog::new(0)),
             Duration::from_millis(10),
         )
+    }
+    #[test]
+    fn scoped_capture_sends_the_same_scope_to_every_original_owner() {
+        use sto_core::protocol::write_reservations::Scope;
+        let network = Network::new(Fault::None);
+        let mut remote = remotes(network.clone());
+        let scope = Scope::new(7, vec![0, 0xff]).unwrap();
+        assert_eq!(remote.capture_scoped_read_view(&scope).unwrap(), vec![0, 1]);
+        assert_eq!(network.state.lock().unwrap().trace, vec![
+            (0, Action::CaptureScopedReadView { owner: 0, scope: scope.clone() }),
+            (1, Action::CaptureScopedReadView { owner: 1, scope }),
+            (0, Action::CheckReadView { owner: 0 }),
+            (1, Action::CheckReadView { owner: 1 }),
+        ]);
+        remote.abort().unwrap();
+        assert_eq!(network.state.lock().unwrap().captured, [false; 2]);
     }
     #[test]
     fn complete_capture_checks_every_owner_then_keeps_the_same_membership() {

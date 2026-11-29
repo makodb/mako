@@ -7,6 +7,41 @@ use crate::{
 use std::{path::PathBuf, time::Duration};
 use sto_core::protocol::journal::{self, Member, Record, Transaction, TransactionId};
 
+#[path = "scoped_read_view_tests.rs"]
+mod scoped;
+
+#[test]
+fn scoped_capture_refuses_foreign_keys_before_access() {
+    let fixture = Fixture::new();
+    let lease = fixture.open(47);
+    fixture.op(
+        lease,
+        1,
+        Action::CaptureScopedReadView {
+            owner: 0,
+            scope: sto_core::protocol::write_reservations::Scope::new(1, b"a".to_vec()).unwrap(),
+        },
+    );
+    let Reply::Participant(reply) = fixture.call(Message::Participant(Request {
+        stream: stream(),
+        identity: Identity {
+            incarnation: lease,
+            attempt: 1,
+            sequence: 2,
+            term: 0,
+        },
+        action: Action::Get {
+            access: access(),
+            key: b"b".to_vec(),
+        },
+    })) else {
+        panic!("participant response")
+    };
+    assert_eq!(reply.result.unwrap_err().code, ErrorCode::Invalid);
+    assert_eq!(fixture.store.writer_claims.reader_count(), 0);
+    fixture.cleanup();
+}
+
 struct Fixture {
     path: PathBuf,
     store: Arc<Store>,
