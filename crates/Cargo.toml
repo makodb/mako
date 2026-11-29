@@ -3,6 +3,7 @@
 resolver = "2"
 members = [
     "mako-history",
+    "mako-kv",
     "mako-runtime",
     "mako-workloads",
     "mako-rocksdb",

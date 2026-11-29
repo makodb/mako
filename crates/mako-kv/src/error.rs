@@ -1,6 +1,6 @@
 use crate::TransactionId;
 
-/// Familiar RocksDB error categories, with an explicit distributed uncertainty.
+/// Client error categories, including an explicitly uncertain distributed outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     Busy,
@@ -38,10 +38,10 @@ impl Error {
         self.transaction = Some(id);
         self
     }
-    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+    pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::InvalidArgument, message)
     }
-    pub(crate) fn unsupported(message: impl Into<String>) -> Self {
+    pub fn unsupported(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::NotSupported, message)
     }
 }

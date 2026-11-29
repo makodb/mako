@@ -8,14 +8,12 @@
 
 pub mod backend;
 mod batch;
-mod error;
 mod options;
 #[cfg(feature = "rocksdb-engine")]
 mod runtime;
 
 pub use batch::WriteBatch;
-pub use error::{Error, ErrorKind, Result};
-pub use sto_core::protocol::journal::{Outcome, TransactionId};
+pub use mako_kv::{Error, ErrorKind, Outcome, Result, TransactionId};
 use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
 #[cfg(feature = "rocksdb-engine")]
 pub use mako_runtime::node::Config as MakoConfig;

@@ -288,10 +288,14 @@ core guarantee also needs real-adapter qualification, not only a model result.
 
 Phase 2 checkpoints:
 
-- 2a: move generic transaction identity, outcomes, errors, sessions and affine
+- 2a in progress: move generic transaction identity, outcomes, errors, sessions and affine
   coordinator ownership into `mako-kv`. Keep column-family and Rocks write-option
   adaptation in `mako-rocksdb`; retain its existing adapter entry point. Run its
-  model/native tests and the bounded upper gate after extraction.
+  model/native tests and the bounded upper gate after extraction. First move
+  types and sessions with the existing adapter entry point intact, then move
+  runtime ownership and qualify concrete integration before closing 2a. The
+  [type/session checkpoint](../testing/turso-sql/mako-kv-types.md) passed; runtime
+  ownership is next.
 - 2b: characterize current reads with history tests before changing semantics.
   Choose and prove an opaque read model across participants and scan pages.
   Do not expose SQL rows on commit-time certification alone.
@@ -417,7 +421,7 @@ architecture target rather than making them silently.
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
-| 2 Shared transaction contract | Not started | Read, cursor, savepoint, outcome histories |
+| 2 Shared transaction contract | In progress | 2a types/sessions passed; runtime ownership and read histories follow |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |

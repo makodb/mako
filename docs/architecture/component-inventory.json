@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "29d7df18d3b1a5d7e6800d57144d0490dd5178cc5eec0a2426923218128826bf",
+  "source_sha256": "3e2a624cc64672c55314cb646a454fd692b897ce8b77b4a031ce82cc859a6f84",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -33,19 +33,39 @@
       "out": [],
       "in": []
     },
+    "mako-kv": {
+      "path": "crates/mako-kv",
+      "kind": "cargo",
+      "source": 100,
+      "tests": 0,
+      "proofs": 0,
+      "auxiliary": 0,
+      "generated": 0,
+      "files": 2,
+      "lines": 106,
+      "nloc": 100,
+      "pub_hits": 14,
+      "out": [
+        "sto-core"
+      ],
+      "in": [
+        "mako-rocksdb"
+      ]
+    },
     "mako-rocksdb": {
       "path": "crates/mako-rocksdb",
       "kind": "cargo",
-      "source": 1518,
+      "source": 1439,
       "tests": 1313,
       "proofs": 0,
       "auxiliary": 29,
       "generated": 0,
-      "files": 10,
-      "lines": 2915,
-      "nloc": 2860,
-      "pub_hits": 101,
+      "files": 9,
+      "lines": 2833,
+      "nloc": 2781,
+      "pub_hits": 93,
       "out": [
+        "mako-kv",
         "mako-runtime",
         "mako-storage-api",
         "sto-core"
@@ -371,13 +391,13 @@
       "path": ".",
       "kind": "support",
       "source": 0,
-      "tests": 1271,
+      "tests": 1355,
       "proofs": 0,
-      "auxiliary": 20187,
+      "auxiliary": 20420,
       "generated": 0,
-      "files": 238,
-      "lines": 23843,
-      "nloc": 21458,
+      "files": 243,
+      "lines": 24197,
+      "nloc": 21775,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -495,6 +515,7 @@
       "pub_hits": 712,
       "out": [],
       "in": [
+        "mako-kv",
         "mako-rocksdb",
         "mako-runtime",
         "mako-storage-api",
@@ -601,6 +622,22 @@
     }
   },
   "dependencies": [
+    {
+      "from": "mako-kv",
+      "to": "sto-core",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": true
+    },
+    {
+      "from": "mako-rocksdb",
+      "to": "mako-kv",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": true
+    },
     {
       "from": "mako-rocksdb",
       "to": "mako-runtime",
@@ -1417,18 +1454,16 @@
       ]
     },
     {
-      "path": "crates/mako-rocksdb/src/backend.rs",
+      "path": "crates/mako-kv/src/lib.rs",
       "trait": "Backend",
       "methods": [
         "ready",
-        "column_families",
-        "validate_write",
         "begin",
         "resolve"
       ]
     },
     {
-      "path": "crates/mako-rocksdb/src/backend.rs",
+      "path": "crates/mako-kv/src/lib.rs",
       "trait": "Session",
       "methods": [
         "id",
@@ -1438,6 +1473,17 @@
         "scan",
         "commit",
         "rollback"
+      ]
+    },
+    {
+      "path": "crates/mako-rocksdb/src/backend.rs",
+      "trait": "Backend",
+      "methods": [
+        "ready",
+        "column_families",
+        "validate_write",
+        "begin",
+        "resolve"
       ]
     },
     {
@@ -2349,6 +2395,7 @@
     {"path": "ci/masstree_tx.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 21, "nloc": 21, "pub_hits": 0},
     {"path": "ci/native_rust.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 66, "nloc": 65, "pub_hits": 0},
     {"path": "ci/replication.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 40, "nloc": 38, "pub_hits": 0},
+    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 62, "nloc": 58, "pub_hits": 0},
     {"path": "ci/test_client_server.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_comprehensive_throttling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_cpu_throttling_scaling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
@@ -2369,11 +2416,12 @@
     {"path": "crates/mako-history/src/replay.rs", "component": "mako-history", "category": "source", "lines": 174, "nloc": 166, "pub_hits": 0},
     {"path": "crates/mako-history/tests/application.rs", "component": "mako-history", "category": "tests", "lines": 863, "nloc": 794, "pub_hits": 0},
     {"path": "crates/mako-history/tests/oracle.rs", "component": "mako-history", "category": "tests", "lines": 565, "nloc": 513, "pub_hits": 0},
+    {"path": "crates/mako-kv/src/error.rs", "component": "mako-kv", "category": "source", "lines": 58, "nloc": 56, "pub_hits": 9},
+    {"path": "crates/mako-kv/src/lib.rs", "component": "mako-kv", "category": "source", "lines": 48, "nloc": 44, "pub_hits": 5},
     {"path": "crates/mako-rocksdb/examples/rocksdb_transactions.rs", "component": "mako-rocksdb", "category": "auxiliary", "lines": 31, "nloc": 29, "pub_hits": 0},
-    {"path": "crates/mako-rocksdb/src/backend.rs", "component": "mako-rocksdb", "category": "source", "lines": 40, "nloc": 38, "pub_hits": 2},
+    {"path": "crates/mako-rocksdb/src/backend.rs", "component": "mako-rocksdb", "category": "source", "lines": 18, "nloc": 17, "pub_hits": 2},
     {"path": "crates/mako-rocksdb/src/batch.rs", "component": "mako-rocksdb", "category": "source", "lines": 65, "nloc": 64, "pub_hits": 8},
-    {"path": "crates/mako-rocksdb/src/error.rs", "component": "mako-rocksdb", "category": "source", "lines": 58, "nloc": 56, "pub_hits": 7},
-    {"path": "crates/mako-rocksdb/src/lib.rs", "component": "mako-rocksdb", "category": "source", "lines": 596, "nloc": 586, "pub_hits": 63},
+    {"path": "crates/mako-rocksdb/src/lib.rs", "component": "mako-rocksdb", "category": "source", "lines": 594, "nloc": 584, "pub_hits": 62},
     {"path": "crates/mako-rocksdb/src/options.rs", "component": "mako-rocksdb", "category": "source", "lines": 103, "nloc": 98, "pub_hits": 15},
     {"path": "crates/mako-rocksdb/src/runtime.rs", "component": "mako-rocksdb", "category": "source", "lines": 685, "nloc": 676, "pub_hits": 6},
     {"path": "crates/mako-rocksdb/src/tests.rs", "component": "mako-rocksdb", "category": "tests", "lines": 416, "nloc": 413, "pub_hits": 0},
@@ -2681,7 +2729,7 @@
     {"path": "scripts/ci/test_select_gates.py", "component": "repository-tooling", "category": "tests", "lines": 46, "nloc": 44, "pub_hits": 0},
     {"path": "scripts/ci/test_weekly_performance.py", "component": "repository-tooling", "category": "tests", "lines": 17, "nloc": 15, "pub_hits": 0},
     {"path": "scripts/ci/weekly_performance.py", "component": "repository-tooling", "category": "auxiliary", "lines": 104, "nloc": 97, "pub_hits": 0},
-    {"path": "scripts/component_inventory.py", "component": "repository-tooling", "category": "auxiliary", "lines": 257, "nloc": 237, "pub_hits": 0},
+    {"path": "scripts/component_inventory.py", "component": "repository-tooling", "category": "auxiliary", "lines": 258, "nloc": 238, "pub_hits": 0},
     {"path": "scripts/csv_order_by_experiement_id.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 6, "nloc": 6, "pub_hits": 0},
     {"path": "scripts/del_latency.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 1, "nloc": 1, "pub_hits": 0},
     {"path": "scripts/deptran_gdb.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 23, "nloc": 17, "pub_hits": 0},
@@ -2731,6 +2779,10 @@
     {"path": "scripts/run_native_rust_tests.py", "component": "repository-tooling", "category": "tests", "lines": 86, "nloc": 80, "pub_hits": 0},
     {"path": "scripts/run_rust_sto_miri.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 240, "nloc": 221, "pub_hits": 0},
     {"path": "scripts/shard_host_core_proof.py", "component": "repository-tooling", "category": "auxiliary", "lines": 495, "nloc": 463, "pub_hits": 0},
+    {"path": "scripts/sql/build_sqlite_oracle.py", "component": "repository-tooling", "category": "auxiliary", "lines": 67, "nloc": 61, "pub_hits": 0},
+    {"path": "scripts/sql/oracles/returning_finalize.c", "component": "repository-tooling", "category": "auxiliary", "lines": 31, "nloc": 30, "pub_hits": 0},
+    {"path": "scripts/sql/prepare_turso.py", "component": "repository-tooling", "category": "auxiliary", "lines": 95, "nloc": 83, "pub_hits": 0},
+    {"path": "scripts/sql/test_prepare_turso.py", "component": "repository-tooling", "category": "tests", "lines": 98, "nloc": 84, "pub_hits": 0},
     {"path": "scripts/sto_cpu_accounting.py", "component": "repository-tooling", "category": "auxiliary", "lines": 136, "nloc": 121, "pub_hits": 0},
     {"path": "scripts/temp_scripts/conflict_test.py", "component": "repository-tooling", "category": "auxiliary", "lines": 67, "nloc": 52, "pub_hits": 0},
     {"path": "scripts/temp_scripts/dep.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 59, "nloc": 51, "pub_hits": 0},

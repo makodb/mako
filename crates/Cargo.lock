@@ -613,10 +613,18 @@ name = "mako-history"
 version = "0.1.0"
 
 [[package]]
+name = "mako-kv"
+version = "0.1.0"
+dependencies = [
+ "sto-core",
+]
+
+[[package]]
 name = "mako-rocksdb"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "mako-kv",
  "mako-runtime",
  "mako-sharding",
  "mako-storage-api",

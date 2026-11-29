@@ -14,6 +14,7 @@ masstree-engine = ["rocksdb-engine", "mako-runtime/masstree-engine"]
 native-fixtures = ["rocksdb-engine", "dep:rocksdb"]
 
 [dependencies]
+mako-kv = { path = "../mako-kv" }
 sto-core = { path = "../sto-core", features = ["protocol"] }
 mako-runtime = { path = "../mako-runtime", optional = true }
 mako-storage-api = { path = "../mako-storage-api", optional = true }
