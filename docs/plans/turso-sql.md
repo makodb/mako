@@ -398,9 +398,9 @@ Focused model and durable two-owner histories cover commit, abort, no-op writes,
 foreign changes, capture/admission races, pending writers, unknown outcomes,
 owner loss and repeated successors. Existing concurrent writers remain enabled.
 The SQL cases also cover savepoint rebinding, sorted results, schema rollback
-and resolution without replay. This does not implement IMMEDIATE/EXCLUSIVE.
+and resolution without replay. Explicit reservation modes are covered below.
 
-#### Next checkpoint: reserved transaction modes
+#### Reserved transaction modes
 
 The [bounded reservation contract](../testing/turso-sql/writer-reservation-contract.md)
 now passes 12 decision/registry tests, 15 proof obligations and seven semantic
@@ -454,17 +454,22 @@ also enforces the existing lease budget. All 80 native runtime/claim tests,
 24 recovery tests and the complete upper gate pass. The full KV, Rocks, SQL,
 SQLite differential and CLI regressions pass as recorded in that checkpoint.
 
-Next, add the explicit Turso transaction-mode hook and scope the SQL adapter to
-its catalog namespace. A fresh
-failed BEGIN must clean up its candidate, while refusal over an existing reader
-must preserve that reader and distinguish BUSY from BUSY_SNAPSHOT. Keep ordinary
-writers concurrent and preserve raw KV/Rocks behavior. Enable BEGIN IMMEDIATE
-only after these lifecycle cases pass against the pinned SQLite oracle.
-SQLite 3.50.4 probes require BEGIN IMMEDIATE over an unfinished autocommit INSERT
-RETURNING to preserve its writer. Nested BEGIN IMMEDIATE can acquire ownership
-before reporting the nesting error, and contention takes precedence over that
-error. The same prepared fresh BEGIN can retry after BUSY without reset. These
-cases are drafted for the next native SQL checkpoint.
+The [SQL IMMEDIATE binding](../testing/turso-sql/immediate.md) now carries explicit
+reservation intent through Turso and scopes all adapter transactions to their
+catalog namespace. A fresh failed BEGIN cleans up its candidate; refusal over
+an existing reader keeps the old view and distinguishes BUSY from BUSY_SNAPSHOT.
+Ordinary writers retain concurrent OCC behavior. The callback is synchronous,
+matching the current KV client, so a suspended BEGIN cannot strand an accepted
+promotion.
+
+The native lifecycle histories match the pinned SQLite 3.50.4 oracle. BEGIN
+IMMEDIATE over an unfinished autocommit INSERT RETURNING preserves its writer.
+Nested BEGIN acquires ownership before reporting the nesting error, and
+contention takes precedence over that error. The same prepared fresh BEGIN can
+retry after BUSY without reset. Further cases cover savepoint undo, zero-row
+writes, retained-source successors, namespace isolation, dropped connections
+and uncertain completion. The checkpoint also fixes the numeric extended
+BUSY_SNAPSHOT code to 517.
 
 Reservations now use the original transaction, participant lease, captured owners
 and authority epoch. Prepare retains the final mode durably; a known terminal
@@ -473,15 +478,14 @@ keeps it fenced for exact-ID resolution. Lease expiry, restart, migration and
 leader changes must not admit a conflicting writer while an older prepared
 transaction can still publish.
 
-For frontend qualification, keep failed BEGIN in its prior autocommit state
-and preserve an existing reader on retryable refusal. Test empty transactions,
-zero-row writes, savepoint rollback, retained-source upgrades, cancellation and
-lost replies.
-
-EXCLUSIVE also needs reader admission and retained-reader ownership, with an
-explicit journal-mode policy. SQLite treats EXCLUSIVE like IMMEDIATE in WAL
-mode and blocks other readers in rollback-journal modes. Keep this distinction
-in the oracle matrix; do not infer it from Turso's shared write opcode.
+Next, define and expose the logical journal policy. Implement WAL-compatible
+EXCLUSIVE using the qualified writer reservation, and keep rollback-journal
+behavior as separate compatibility work. SQLite treats EXCLUSIVE like IMMEDIATE
+in WAL mode. Rollback-style exclusion needs scoped reader admission and
+retained-reader ownership, including the pending lock kept by some failed
+upgrades. Existing writers also differ from new exclusive writers. Keep these
+distinctions in the oracle matrix; do not infer them from Turso's shared write
+opcode. Mako continues to own durability; no SQLite WAL or pager is introduced.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes

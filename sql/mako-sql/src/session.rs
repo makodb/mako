@@ -1,10 +1,12 @@
 use crate::cursor::Cursor;
 use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
 use mako_kv::staged::{Limits, Savepoint, StagedSession};
-use mako_kv::{Backend as KvBackend, Error, ErrorKind, Outcome, TransactionId};
+use mako_kv::{
+    Backend as KvBackend, Error, ErrorKind, Outcome, SqlScope, TransactionId, WriteMode,
+};
 use mako_sql_storage::{Database as Catalog, Kind, Read, Rows};
 use std::sync::{Arc, Mutex};
-use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, Tree};
+use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, ReservationMode, Tree};
 use turso_core::{ConnectOpts, LimboError, Result};
 
 /// Opening can perform a schema read or metadata transaction before returning
@@ -42,10 +44,17 @@ pub struct Database {
 impl Database {
     pub fn new(backend: Arc<dyn KvBackend>, table: u64, namespace: [u8; 16]) -> Self {
         Self {
-            backend: Arc::new(SqlTransactions { backend, table }),
+            backend,
             catalog: Catalog::new(namespace),
             table,
         }
+    }
+    fn begin_storage(&self) -> mako_kv::Result<StagedSession> {
+        StagedSession::begin_sql_scoped(
+            self.backend.as_ref(),
+            SqlScope::new(self.table, self.catalog.scope_prefix())?,
+            Limits::default(),
+        )
     }
     /// Initialize only metadata in an ordinary Mako transaction. Errors retain
     /// the original transaction identity. The caller must resolve an uncertain
@@ -56,11 +65,7 @@ impl Database {
     fn initialize_storage(&self) -> mako_sql_storage::Result<(), Failure> {
         use mako_sql_storage::Error as StorageError;
         let backend_error = |e| StorageError::Backend(Failure::Kv(e));
-        let mut writer = Writer::new(
-            StagedSession::begin(self.backend.as_ref(), Limits::default())
-                .map_err(backend_error)?,
-            self.table,
-        );
+        let mut writer = Writer::new(self.begin_storage().map_err(backend_error)?, self.table);
         let result = self.catalog.initialize(&mut writer).and_then(|()| {
             // These defaults are properties of the SQLite dialect, not pages.
             if self
@@ -110,25 +115,6 @@ impl Database {
         Ok(Connection { frontend, session })
     }
     pub fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
-        self.backend.resolve(id)
-    }
-}
-
-// Preserve the supplied backend's lifetime, cleanup and outcome resolution.
-// SQL receives the same affine coordinator sessions as other APIs, with a
-// narrower table scope. Generic providers must explicitly support SQL ownership.
-struct SqlTransactions {
-    backend: Arc<dyn KvBackend>,
-    table: u64,
-}
-impl KvBackend for SqlTransactions {
-    fn ready(&self) -> bool {
-        self.backend.ready()
-    }
-    fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
-        self.backend.begin_sql(self.table)
-    }
-    fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }
 }
@@ -244,17 +230,28 @@ impl Read for View<'_> {
     }
 }
 impl Session {
-    fn upgrade_retained(&self, state: &mut State) -> mako_kv::Result<()> {
+    fn upgrade_retained(&self, state: &mut State, mode: WriteMode) -> mako_kv::Result<()> {
         let Source::Retained(reader) = &mut state.source else {
             unreachable!("retained source required")
         };
-        let mut candidate = reader.session.begin_successor()?;
+        let candidate = reader.session.begin_successor_mode(mode)?;
+        self.adopt_candidate(state, candidate, None)
+    }
+    fn adopt_candidate(
+        &self,
+        state: &mut State,
+        mut candidate: StagedSession,
+        mode: Option<WriteMode>,
+    ) -> mako_kv::Result<()> {
         let id = candidate.id();
-        // These SQL marks opened after the previous terminal. Bind them to the
-        // new attempt only after every mark succeeds; the reader stays intact
-        // if setup or candidate cleanup fails.
-        let marks: mako_kv::Result<Vec<_>> =
-            state.marks.iter().map(|_| candidate.savepoint()).collect();
+        // Bind marks and replace the source only after admission and mark
+        // creation succeed. A refusal must leave any prior reader intact.
+        let marks: mako_kv::Result<Vec<_>> = (|| {
+            if let Some(mode) = mode {
+                candidate.admit_write_mode(mode)?;
+            }
+            state.marks.iter().map(|_| candidate.savepoint()).collect()
+        })();
         let marks = match marks {
             Ok(marks) => marks,
             Err(operation) => {
@@ -262,9 +259,7 @@ impl Session {
                     Ok(()) => operation.with_transaction(id),
                     Err(cleanup) => Error::new(
                         cleanup.kind(),
-                        format!(
-                            "successor savepoints failed: {operation}; cleanup failed: {cleanup}"
-                        ),
+                        format!("writer candidate failed: {operation}; cleanup failed: {cleanup}"),
                     )
                     .with_transaction(id),
                 });
@@ -276,6 +271,31 @@ impl Session {
         }
         Ok(())
     }
+    fn begin_storage_mode(&self, requested: Option<WriteMode>) -> Result<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        if let Some(mode) = requested {
+            let fresh = matches!(state.source, Source::Empty);
+            let result = match &mut state.source {
+                Source::Active(writer) => writer.session.admit_write_mode(mode),
+                Source::Retained(_) => self.upgrade_retained(&mut state, mode),
+                Source::Empty => self
+                    .database
+                    .begin_storage()
+                    .and_then(|candidate| self.adopt_candidate(&mut state, candidate, Some(mode))),
+            };
+            if let Err(e) = result {
+                state.error(&e);
+                return Err(if !fresh && e.kind() == ErrorKind::Busy {
+                    LimboError::BusySnapshot
+                } else {
+                    kv_error(e)
+                });
+            }
+        }
+        state.begun = true;
+        Ok(())
+    }
     fn capture(&self, state: &mut State) -> Result<()> {
         state.healthy()?;
         if !state.begun {
@@ -284,18 +304,13 @@ impl Session {
             ));
         }
         if matches!(state.source, Source::Empty) {
-            let tx = match StagedSession::begin(self.database.backend.as_ref(), Limits::default()) {
-                Ok(tx) => tx,
-                Err(e) => {
-                    state.error(&e);
-                    return Err(kv_error(e));
-                }
-            };
-            state.source = Source::Active(Writer::new(tx, self.database.table));
-            if let Source::Active(writer) = &mut state.source {
-                for (_, mark) in &mut state.marks {
-                    *mark = Some(writer.session.savepoint().map_err(kv_error)?);
-                }
+            let result = self
+                .database
+                .begin_storage()
+                .and_then(|candidate| self.adopt_candidate(state, candidate, None));
+            if let Err(e) = result {
+                state.error(&e);
+                return Err(kv_error(e));
             }
         }
         Ok(())
@@ -381,27 +396,16 @@ impl Session {
 }
 impl logical::Session for Session {
     fn begin(&self, write: bool) -> IOResultOr<()> {
-        let mut state = self.state.lock().expect("SQL session");
-        state.healthy()?;
-        state.begun = true;
-        if write {
-            self.capture(&mut state)?;
-            let result = match &mut state.source {
-                Source::Active(s) => s.session.admit_write(),
-                Source::Retained(_) => self.upgrade_retained(&mut state),
-                Source::Empty => unreachable!(),
-            };
-            if let Err(e) = result {
-                state.error(&e);
-                return Err(if e.kind() == ErrorKind::Busy {
-                    LimboError::BusySnapshot
-                } else {
-                    kv_error(e)
-                }
-                .into());
-            }
-        }
+        self.begin_storage_mode(write.then_some(WriteMode::Shared))?;
         Ok(IOResult::Done(()))
+    }
+    fn reserve(&self, mode: ReservationMode) -> Result<()> {
+        match mode {
+            ReservationMode::Immediate => self.begin_storage_mode(Some(WriteMode::Reserved)),
+            ReservationMode::Exclusive => Err(LimboError::InvalidArgument(
+                "EXCLUSIVE reader exclusion is not implemented for Mako storage".into(),
+            )),
+        }
     }
     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn logical::CursorTrait>> {
         let expected = match kind {

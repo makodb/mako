@@ -2,7 +2,7 @@ area	feature	upstream_status	upstream_notes	mako_status	evidence
 Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	ANALYZE	✅ Yes		unqualified	
 Statements	ATTACH DATABASE	✅ Yes		unqualified	
-Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md
+Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md
 Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md; successor-writers.md
 Statements	CHECK	✅ Yes		partial	sql-differential.md
 Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md

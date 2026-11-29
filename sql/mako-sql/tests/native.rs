@@ -10,6 +10,8 @@ mod successor;
 #[allow(dead_code)]
 #[path = "../../../crates/mako-kv/tests/support/mod.rs"]
 mod support;
+#[path = "support/transaction_modes.rs"]
+mod transaction_modes;
 impl Backend for support::Cluster {
     fn ready(&self) -> bool {
         self.backend.ready()
@@ -19,6 +21,12 @@ impl Backend for support::Cluster {
     }
     fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.backend.begin_sql(table)
+    }
+    fn begin_sql_scoped(
+        &self,
+        scope: mako_kv::SqlScope,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql_scoped(scope)
     }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)

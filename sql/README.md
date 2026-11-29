@@ -26,8 +26,8 @@ provides the [embedded `mako_sql` command](mako-sql-cli/README.md). Use
 An embedded caller supplies an `Arc<dyn mako_kv::Backend>`, a physical table ID,
 and a stable 16-byte database namespace to `mako_sql::Database::new`. The table
 must have `"access": "sql"` in its `TableSpec` configuration. Existing configs
-without `access` keep ordinary raw ownership. SQL sessions use `Backend::begin_sql`
-and can access only that physical table. Ordinary KV sessions, exported readers
+without `access` keep ordinary raw ownership. SQL sessions use `Backend::begin_sql_scoped`
+and can access only their namespace within that physical table. Ordinary KV sessions, exported readers
 and the gateway reject SQL-owned tables; Rocks omits them from its column families.
 The ownership setting is part of the durable schema identity and cannot change
 on reopen. SQL namespaces separate logical catalogs within the owned table.
@@ -49,15 +49,23 @@ Foreign publications return BUSY_SNAPSHOT and leave the old reader usable.
 Pending writers return ordinary BUSY. A lost successor commit reply fences the
 connection and preserves the successor transaction's identity for resolution.
 
+`BEGIN IMMEDIATE` reserves writer ownership for the database namespace. Readers
+continue, while another connection's write admission returns BUSY. An existing
+writer promotes in its original transaction without replaying private effects.
+Savepoint rollback keeps the reservation; transaction completion releases it.
+A fresh failed BEGIN can retry after the competing writer finishes. An existing
+stale reader reports BUSY_SNAPSHOT, extended code 517, and keeps its old view.
+The reservation callback completes synchronously, like the current KV client.
+
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- IMMEDIATE/EXCLUSIVE reservations and remaining rollback/cancellation cases.
+- EXCLUSIVE reader exclusion and remaining rollback/cancellation cases.
 - Masstree retained snapshots and distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.
 
-The logical frontend rejects mapped-out storage operations such as IMMEDIATE,
-EXCLUSIVE, ATTACH, explicit TEMP tables, VACUUM and native page pragmas. The
+The logical frontend rejects mapped-out storage operations such as EXCLUSIVE,
+ATTACH, explicit TEMP tables, VACUUM and native page pragmas. The
 full target and remaining exit checks are in
 [the implementation plan](../docs/plans/turso-sql.md).

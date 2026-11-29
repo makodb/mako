@@ -11,3 +11,4 @@
 0010-invalidate-cursors-after-logical-schema-rollback.patch
 0011-rollback-unfinished-logical-writers.patch
 0012-match-logical-sqlite-interrupt-semantics.patch
+0013-support-logical-writer-reservations.patch

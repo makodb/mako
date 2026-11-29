@@ -23,6 +23,12 @@ impl Backend for support::Cluster {
     fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.backend.begin_sql(table)
     }
+    fn begin_sql_scoped(
+        &self,
+        scope: mako_kv::SqlScope,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql_scoped(scope)
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }

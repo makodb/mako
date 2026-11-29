@@ -1,0 +1,321 @@
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index bb16b6b27..7eb2e304b 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -1,5 +1,5 @@
+ use super::{Connection, TransactionState};
+-use crate::storage::logical::{Cookie, IOResult, IOResultOr};
++use crate::storage::logical::{Cookie, IOResult, IOResultOr, ReservationMode};
+ use crate::sync::atomic::{AtomicBool, Ordering};
+ use crate::sync::Arc;
+ use crate::util::IOExt;
+@@ -25,12 +25,25 @@ impl Connection {
+     pub(crate) fn begin_logical(&self, write: bool) -> IOResultOr<()> {
+         let session = self.logical_session.as_ref().expect("logical session");
+         return_if_io!(session.begin(write));
++        self.save_logical_schema();
++        Ok(IOResult::Done(()))
++    }
++
++    pub(crate) fn reserve_logical(&self, mode: ReservationMode) -> Result<()> {
++        self.logical_session
++            .as_ref()
++            .expect("logical session")
++            .reserve(mode)?;
++        self.save_logical_schema();
++        Ok(())
++    }
++
++    fn save_logical_schema(&self) {
+         let mut saved = self.logical_saved_schema.lock();
+         if saved.is_none() {
+             *saved = Some(self.schema.read().clone());
+             self.logical_schema_pending.store(true, Ordering::SeqCst);
+         }
+-        Ok(IOResult::Done(()))
+     }
+ 
+     pub(crate) fn materialize_logical_savepoints(&self) -> Result<()> {
+diff --git a/core/error.rs b/core/error.rs
+index bae534484..144799226 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -320,14 +320,15 @@ impl LimboError {
+     }
+ 
+     /// The extended SQLite result code for this error, e.g. what
+-    /// sqlite3_extended_errcode reports. Only constraint violations of a
+-    /// known kind have a code more specific than the primary one.
++    /// sqlite3_extended_errcode reports. Preserve a known subtype instead of
++    /// collapsing it into its primary result code.
+     pub fn sqlite_extended_result_code(&self) -> i32 {
+         let code = match self {
+             Self::ConstraintViolation(violation) => violation.kind.sqlite_extended_result_code(),
+             Self::ForeignKeyConstraint(_) => SQLITE_CONSTRAINT_FOREIGNKEY,
+             Self::Raise(_, error) => return error.sqlite_extended_result_code(),
+             Self::AbortRollback => return 516,
++            Self::BusySnapshot => return 517,
+             _ => return self.sqlite_result_code(),
+         };
+         code as i32
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 3662e45a6..dd9d96b4a 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -21,6 +21,14 @@ pub enum Tree {
+     Index { info: Arc<IndexInfo> },
+ }
+ 
++/// Intent for the main logical database. Explicit modes must retain their
++/// semantics even when the connection already owns an ordinary writer.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum ReservationMode {
++    Immediate,
++    Exclusive,
++}
++
+ pub trait Backend: Send + Sync {
+     /// Open a connection session without starting a transaction or another server.
+     fn connect(&self) -> Result<Arc<dyn Session>>;
+@@ -35,6 +43,15 @@ pub trait Session: Send + Sync {
+     /// Re-entry after an I/O yield resumes the same operation. Reads must be
+     /// coherent before returning, and rollback to a mark retains that view.
+     fn begin(&self, write: bool) -> IOResultOr<()>;
++    /// Acquire explicit writer ownership in the current transaction. This call
++    /// completes without an I/O yield, so dropping a suspended BEGIN cannot
++    /// strand an unacknowledged promotion of an existing writer. Contention
++    /// preserves any existing view and private effects. Providers opt in.
++    fn reserve(&self, mode: ReservationMode) -> Result<()> {
++        Err(crate::LimboError::InvalidArgument(format!(
++            "{mode:?} transaction mode is not implemented for logical storage"
++        )))
++    }
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>>;
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()>;
+diff --git a/core/translate/transaction.rs b/core/translate/transaction.rs
+index 3db77959b..f5e207de6 100644
+--- a/core/translate/transaction.rs
++++ b/core/translate/transaction.rs
+@@ -32,6 +32,11 @@ pub fn translate_tx_begin(
+             });
+         }
+         TransactionType::Immediate | TransactionType::Exclusive => {
++            program.logical_reservation = Some(match tx_type {
++                TransactionType::Immediate => crate::storage::logical::ReservationMode::Immediate,
++                TransactionType::Exclusive => crate::storage::logical::ReservationMode::Exclusive,
++                _ => unreachable!(),
++            });
+             // SQLite emits Transaction for every open database (main, temp, each attached)
+             // on BEGIN IMMEDIATE / EXCLUSIVE. We match that exactly. As in SQLite, the temp
+             // Transaction is a no-op in op_transaction while the temp database has not been
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 589ea1ba6..5bb5b7428 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -342,6 +342,8 @@ pub struct ProgramBuilder {
+     txn_mode: TransactionMode,
+     /// Set of database IDs that need write transactions (for attached databases).
+     write_databases: BitSet,
++    /// Explicit BEGIN intent for a logical storage provider.
++    pub(crate) logical_reservation: Option<crate::storage::logical::ReservationMode>,
+     /// Set of attached database IDs that need read transactions.
+     read_databases: BitSet,
+     /// Schema cookies for attached databases at prepare time.
+@@ -930,6 +932,7 @@ impl ProgramBuilder {
+             mvcc_enabled,
+             txn_mode: TransactionMode::None,
+             write_databases: BitSet::default(),
++            logical_reservation: None,
+             read_databases: BitSet::default(),
+             write_database_cookies: HashMap::default(),
+             read_database_cookies: HashMap::default(),
+@@ -2817,6 +2820,7 @@ impl ProgramBuilder {
+             prepare_context,
+             custom_collations,
+             write_databases: self.write_databases,
++            logical_reservation: self.logical_reservation,
+             read_databases: self.read_databases,
+             destroys_btree,
+         };
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 81f5abbe1..b6cbc802e 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -4826,11 +4826,6 @@ pub fn op_transaction_inner(
+     // `write_databases` count for same-connection writer blocking and
+     // active-writer cleanup.
+     let statement_writes_db = program.write_databases.get(*db);
+-    if *db == crate::MAIN_DB_ID && write && !statement_writes_db {
+-        // The logical contract does not yet implement SQLite's explicit
+-        // IMMEDIATE/EXCLUSIVE reservations. Do not silently weaken them.
+-        connection.require_native_storage("reserved transaction modes")?;
+-    }
+     if *db == crate::TEMP_DB_ID {
+         // BEGIN IMMEDIATE / EXCLUSIVE / CONCURRENT emit a write Transaction for
+         // temp without touching it. Like SQLite (OP_Transaction is a no-op when
+@@ -4988,7 +4983,11 @@ pub fn op_transaction_inner(
+ 
+                 // 2. Start transaction if needed
+                 if is_main_db && conn.logical_session.is_some() {
+-                    return_if_io!(state, conn.begin_logical(write));
++                    if let Some(mode) = program.logical_reservation {
++                        conn.reserve_logical(mode)?;
++                    } else {
++                        return_if_io!(state, conn.begin_logical(write));
++                    }
+                     if !conn.is_nested_stmt() {
+                         conn.materialize_logical_savepoints()?;
+                     }
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index f1014ea58..ba21a93b7 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -2370,6 +2370,8 @@ pub struct PreparedProgram {
+     pub custom_collations: Vec<Arc<crate::function::ExternalCollation>>,
+     /// Set of attached database indices that need write transactions.
+     pub write_databases: BitSet,
++    /// Explicit BEGIN intent, independent of ordinary statement write tracking.
++    pub(crate) logical_reservation: Option<crate::storage::logical::ReservationMode>,
+     /// Set of attached database indices that need read transactions.
+     pub read_databases: BitSet,
+     /// Whether the program frees a b-tree (`Insn::Destroy`) or the storage of an
+diff --git a/docs/sql-reference/statements/transactions.mdx b/docs/sql-reference/statements/transactions.mdx
+index 1232bd580..dd99f0dbd 100644
+--- a/docs/sql-reference/statements/transactions.mdx
++++ b/docs/sql-reference/statements/transactions.mdx
+@@ -36,6 +36,19 @@ The BEGIN statement starts a new explicit transaction. While a transaction is op
+ 
+ If no type is specified, the transaction defaults to `DEFERRED`.
+ 
++Logical storage providers handle explicit `IMMEDIATE` and `EXCLUSIVE` requests
++through `Session::reserve`. This callback completes synchronously and preserves
++an existing transaction on contention. Providers must opt in to each mode.
++The Mako provider supports `IMMEDIATE` with a writer reservation over the SQL
++database namespace. Reads can continue, and savepoint rollback retains the
++reservation. Mako currently rejects `EXCLUSIVE` pending its reader-exclusion
++and journal-mode policy.
++
++A stale existing snapshot reports primary code `SQLITE_BUSY` and extended code
++`SQLITE_BUSY_SNAPSHOT` (517). Retrying requires ending that old snapshot. Ordinary
++writer contention reports `SQLITE_BUSY` (5) and can be retried after the competing
++writer finishes.
++
+ ```sql
+ -- Start a deferred transaction (default)
+ BEGIN;
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index e3c2e97a9..4cf4e780e 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -40,6 +40,7 @@ struct Model {
+     lose_commit: Arc<AtomicBool>,
+     pause_insert: Arc<Mutex<Option<Completion>>>,
+     pause_commit: Arc<Mutex<Option<Completion>>>,
++    reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
+ }
+ impl Model {
+     fn new() -> Self {
+@@ -62,6 +63,7 @@ impl Model {
+             lose_commit: Arc::new(AtomicBool::new(false)),
+             pause_insert: Arc::new(Mutex::new(None)),
+             pause_commit: Arc::new(Mutex::new(None)),
++            reservation_calls: Arc::new(Mutex::new(None)),
+         }
+     }
+     fn open(&self) -> Arc<Connection> {
+@@ -141,6 +143,23 @@ impl ModelSession {
+     }
+ }
+ impl Session for ModelSession {
++    fn reserve(&self, mode: ReservationMode) -> Result<()> {
++        {
++            let mut calls = self.model.reservation_calls.lock().unwrap();
++            let Some(calls) = calls.as_mut() else {
++                return Err(LimboError::InvalidArgument(
++                    "model reservations disabled".into(),
++                ));
++            };
++            calls.push(mode);
++        }
++        // This opt-in recorder checks frontend dispatch and lifecycle only.
++        // Distributed ownership and contention have separate native histories.
++        match self.begin(true)? {
++            IOResult::Done(()) => Ok(()),
++            IOResult::IO(_) => panic!("model begin is synchronous"),
++        }
++    }
+     fn begin(&self, write: bool) -> IOResultOr<()> {
+         let mut local = self.local.lock().unwrap();
+         if local.failed_cleanup {
+@@ -2151,3 +2170,56 @@ fn logical_late_interrupt_preserves_pending_commit_outcome() {
+         }
+     }
+ }
++
++#[test]
++fn logical_explicit_reservation_modes_preserve_nesting_order_and_live_writer() {
++    let model = Model::new();
++    *model.reservation_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    for (sql, id) in [("BEGIN IMMEDIATE", 1), ("BEGIN EXCLUSIVE", 2)] {
++        conn.execute(sql).unwrap();
++        assert!(!conn.get_auto_commit());
++        conn.execute(format!("INSERT INTO t VALUES({id}); COMMIT"))
++            .unwrap();
++    }
++    conn.execute("BEGIN; SELECT * FROM t").unwrap();
++    let error = conn.execute("BEGIN IMMEDIATE").unwrap_err();
++    assert!(
++        matches!(error, LimboError::TransactionAlreadyActive),
++        "{error:?}"
++    );
++    assert!(!conn.get_auto_commit());
++    conn.execute("ROLLBACK").unwrap();
++    let mut writer = conn
++        .prepare("INSERT INTO t VALUES(3) RETURNING id")
++        .unwrap();
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("BEGIN IMMEDIATE").unwrap();
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    drop(writer);
++    conn.execute("ROLLBACK").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT id FROM t ORDER BY id"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)]
++        ]
++    );
++    assert_eq!(
++        model.reservation_calls.lock().unwrap().as_ref().unwrap(),
++        &[
++            ReservationMode::Immediate,
++            ReservationMode::Exclusive,
++            ReservationMode::Immediate,
++            ReservationMode::Immediate
++        ]
++    );
++}
+diff --git a/tests/integration/query_processing/test_write_path.rs b/tests/integration/query_processing/test_write_path.rs
+index bd74773a1..073b13084 100644
+--- a/tests/integration/query_processing/test_write_path.rs
++++ b/tests/integration/query_processing/test_write_path.rs
+@@ -1535,6 +1535,9 @@ pub fn test_busy_snapshot_txn_upgrade() {
+     let result = stmt1.step();
+     println!("result: {result:?}");
+     assert!(matches!(result, Err(LimboError::BusySnapshot)));
++    let error = result.unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 5);
++    assert_eq!(error.sqlite_extended_result_code(), 517);
+     drop(stmt1);
+ }
+ 

@@ -38,6 +38,11 @@ The ninth preserves active readers across explicit read-only rollback. The
 tenth invalidates persistent cursors after schema rollback while preserving
 local sort buffers. The eleventh permits rollback with unfinished logical
 writers, preserves buffered RETURNING results and rejects resumed stale writes.
+The twelfth matches SQLite interrupt behavior for logical statements, including
+pending writes and uncertain completion. The thirteenth passes explicit
+IMMEDIATE and EXCLUSIVE intent to a synchronous provider reservation callback,
+including promotion of an existing writer, and preserves BUSY_SNAPSHOT's
+extended error code. Providers opt in to each mode; Mako supports IMMEDIATE.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

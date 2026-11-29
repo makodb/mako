@@ -37,9 +37,14 @@ impl Database {
     pub fn catalog(&self) -> Tree {
         self.tree(1)
     }
-    pub(crate) fn prefix(&self, kind: u8) -> Vec<u8> {
+    /// All catalog, table, index and garbage-collection keys for this database.
+    pub fn scope_prefix(&self) -> Vec<u8> {
         let mut out = b"MKSQL\x01".to_vec();
         out.extend(self.namespace);
+        out
+    }
+    pub(crate) fn prefix(&self, kind: u8) -> Vec<u8> {
+        let mut out = self.scope_prefix();
         out.push(kind);
         out
     }

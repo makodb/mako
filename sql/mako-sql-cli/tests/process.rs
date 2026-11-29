@@ -315,6 +315,28 @@ fn eof_and_quit_roll_back_explicit_transactions() {
 }
 
 #[test]
+fn immediate_transactions_commit_reopen_and_roll_back_on_eof() {
+    let mut f = Fixture::new();
+    f.execute(
+        true,
+        "CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN IMMEDIATE; INSERT INTO t VALUES(1); COMMIT;",
+    )
+    .success();
+    f.configure(false);
+    let mut shell = f.spawn(true, &[]);
+    shell.ready();
+    assert!(!shell.statement("BEGIN IMMEDIATE;").1);
+    shell.statement("INSERT INTO t VALUES(2);");
+    shell.finish().success();
+    let out = f.execute(
+        false,
+        "BEGIN IMMEDIATE; SELECT id FROM t ORDER BY id; COMMIT;",
+    );
+    out.success();
+    assert_eq!(out.rows(), vec![json!([1])]);
+}
+
+#[test]
 fn first_sql_error_stops_the_batch_and_cleans_up_its_explicit_transaction() {
     let mut f = Fixture::new();
     let out=f.execute(true,"CREATE TABLE t(id INTEGER PRIMARY KEY); INSERT INTO t VALUES(1); BEGIN; INSERT INTO t VALUES(2); SELECT * FROM absent; INSERT INTO t VALUES(3);");
