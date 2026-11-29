@@ -164,7 +164,7 @@ impl NativeEngine {
         }
         if let Some(held) = &self.writer_claim {
             if held.promotion_pending { return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before locking")); }
-            store.writer_claims.renew(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
+            store.writer_claims.before_lock(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let result = (|| {
@@ -258,7 +258,11 @@ impl NativeEngine {
             if self.receipt.is_some() {
                 return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
             }
-            Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+            if held.exclusion.is_some() {
+                Record::PrepareExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+            } else {
+                Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+            }
         } else {
             Record::Prepare { transaction: transaction.clone(), rows, receipt: self.receipt.clone() }
         };
@@ -373,6 +377,12 @@ impl NativeEngine {
             return Ok(());
         }
         let store = self.store()?;
+        let prepared = entry.participant.expect("unresolved participant");
+        if prepared.reader_exclusion && prepared.writer.as_ref().is_none_or(|claim|
+            claim.mode != sto_core::protocol::write_reservations::Mode::Reserved)
+        {
+            return Err(Error::new(ErrorCode::Invalid, "saved reader exclusion has no Reserved writer"));
+        }
         let transaction = entry.transaction;
         store
             .term
@@ -381,20 +391,19 @@ impl NativeEngine {
             if self.transaction.as_ref() == Some(&transaction) {
                 // Reacquire authority for a new term without dropping locks.
                 self.protection = Some(store.protect_recovered()?);
-                self.writer_claim = entry.participant.as_ref().and_then(|p| p.writer.clone())
-                    .map(|claim| store.writer_claims.restore(self.writer_origin(), claim)).transpose()?;
+                self.writer_claim = prepared.writer.clone()
+                    .map(|claim| store.writer_claims.restore(self.writer_origin(), claim, prepared.reader_exclusion)).transpose()?;
                 return Ok(());
             }
             self.abort_unprepared()?;
         }
         self.protection = Some(store.protect_recovered()?);
-        let prepared = entry.participant.expect("unresolved participant");
         let origin = sto_core::protocol::read_lease::Origin {
             transaction: transaction.id,
             participant_lease: transaction.member(store.owner).expect("recovered member").lease,
             term: transaction.time_term % 10,
         };
-        let writer_claim = prepared.writer.clone().map(|claim| store.writer_claims.restore(origin, claim)).transpose()?;
+        let writer_claim = prepared.writer.clone().map(|claim| store.writer_claims.restore(origin, claim, prepared.reader_exclusion)).transpose()?;
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self
             .worker
@@ -614,7 +623,11 @@ impl ParticipantEngine for NativeEngine {
             } else {
                 store.writer_claims.acquire(origin, claim, protection).and_then(|acquisition| {
                     if let sto_core::protocol::write_reservations::Acquisition::Granted(id) = acquisition {
-                        self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false });
+                        if let Some(held) = &self.writer_claim {
+                            if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
+                        } else {
+                            self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None });
+                        }
                     }
                     protection.check()?;
                     Ok(Value::WriterClaim(acquisition))

@@ -494,7 +494,12 @@ those claims through participant capture, exported views and in-flight users.
 Public SQL KV capture sends the fixed scope to every original owner. Native
 access checks enforce it. Lost replies and unknown cleanup keep the original
 transaction identity, and borrowed exports hold recovery closed until they finish.
-Durable exclusion and its production request binding remain next.
+The [durable exclusion binding](../testing/turso-sql/durable-exclusion.md) now
+persists granted exclusion with Reserved ownership and redo. Recovery restores
+both before admission opens, and only confirmed physical completion releases
+them. Format, native, recovery, public KV, Rocks, SQL, CLI and upper qualification
+pass. Production exclusion requests and exact completed-source transfer remain
+next.
 
 Rollback-style SQL policies remain disabled. The pinned SQLite probe distinguishes
 a fresh failed EXCLUSIVE, an established reader that keeps Pending after BUSY,

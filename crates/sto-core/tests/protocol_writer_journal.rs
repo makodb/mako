@@ -1,6 +1,9 @@
 #![cfg(feature = "protocol")]
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use sto_core::protocol;
+#[path = "protocol_support/prior_writer_format.rs"]
+mod prior_writer_format;
 use sto_core::protocol::{
     journal::{self, Entry, Member, Outcome, Record, Transaction, TransactionId},
     read_lease::Origin,
@@ -79,6 +82,24 @@ fn prepared(mode: Mode, empty: bool) -> Entry {
     )
     .unwrap()
     .entry
+}
+
+#[test]
+fn durable_reader_exclusion_has_an_appended_prepare_tag() {
+    let bytes = wire::encode(&(5u32, transaction(), rows(), claim(Mode::Reserved))).unwrap();
+    let record: Record = wire::decode(&bytes).unwrap();
+    assert_eq!(record.writer(), Some(&claim(Mode::Reserved)));
+    assert_eq!(record.prepared_rows(), Some(rows().as_slice()));
+    assert_eq!(wire::encode(&record).unwrap(), bytes);
+    assert!(record.excludes_readers());
+    let entry = journal::transition(1, true, None, &record).unwrap().entry;
+    assert!(entry.participant.as_ref().unwrap().reader_exclusion);
+    assert!(
+        !journal::transition(1, true, Some(&entry), &record)
+            .unwrap()
+            .changed
+    );
+    journal::acknowledge(&record, &entry).unwrap();
 }
 
 // Independent copies of the pre-extension format. Keep these unchanged when
@@ -491,7 +512,20 @@ fn truncated_or_unknown_extended_metadata_is_never_accepted() {
         );
     }
     let prefix = wire::encode(&(&entry.transaction, entry.begun, entry.decision)).unwrap();
-    for tag in 3..=255u8 {
+    // Tag 3 now explicitly carries reader exclusion with the Reserved claim.
+    let mut exclusive = bytes.clone();
+    exclusive[prefix.len()] = 3;
+    assert!(
+        wire::decode::<Entry>(&exclusive)
+            .unwrap()
+            .participant
+            .unwrap()
+            .reader_exclusion
+    );
+    for cut in 0..exclusive.len() {
+        assert!(wire::decode::<Entry>(&exclusive[..cut]).is_err());
+    }
+    for tag in 4..=255u8 {
         let mut bad = bytes.clone();
         bad[prefix.len()] = tag;
         assert!(wire::decode::<Entry>(&bad).is_err());
@@ -530,4 +564,206 @@ fn truncated_or_unknown_extended_metadata_is_never_accepted() {
     ))
     .unwrap();
     assert!(wire::decode::<Entry>(&malformed).is_err());
+}
+
+fn exclusive_record() -> Record {
+    Record::PrepareExclusive {
+        transaction: transaction(),
+        rows: rows(),
+        writer: claim(Mode::Reserved),
+    }
+}
+fn exclusive_entry() -> Entry {
+    journal::transition(1, true, None, &exclusive_record())
+        .unwrap()
+        .entry
+}
+
+#[test]
+fn prepared_exclusion_cannot_be_added_removed_or_changed_on_retry() {
+    let exclusive = exclusive_record();
+    let ordinary = Record::PrepareWriter {
+        transaction: transaction(),
+        rows: rows(),
+        writer: claim(Mode::Reserved),
+    };
+    for (first, changed) in [(&exclusive, &ordinary), (&ordinary, &exclusive)] {
+        let entry = journal::transition(1, true, None, first).unwrap().entry;
+        assert!(journal::transition(1, true, Some(&entry), changed).is_err());
+        assert!(journal::acknowledge(changed, &entry).is_err());
+        assert_eq!(
+            wire::decode::<Entry>(&wire::encode(&entry).unwrap()).unwrap(),
+            entry
+        );
+    }
+    let mut changed = exclusive.clone();
+    let Record::PrepareExclusive { writer, .. } = &mut changed else {
+        unreachable!()
+    };
+    writer.scope = Scope::new(2, b"other/".to_vec()).unwrap();
+    assert!(journal::transition(1, true, Some(&exclusive_entry()), &changed).is_err());
+}
+
+#[test]
+fn reader_exclusion_requires_reserved_writer_metadata_in_every_entry_encoding() {
+    let bad = Record::PrepareExclusive {
+        transaction: transaction(),
+        rows: rows(),
+        writer: claim(Mode::Shared),
+    };
+    assert_eq!(
+        journal::transition(1, true, None, &bad).err().unwrap().code,
+        ErrorCode::Invalid
+    );
+    for invalid in 0..4 {
+        let mut entry = exclusive_entry();
+        let p = entry.participant.as_mut().unwrap();
+        match invalid {
+            0 => p.writer = None,
+            1 => p.writer = Some(claim(Mode::Shared)),
+            2 => p.rows = None,
+            _ => p.receipt = Some(receipt()),
+        }
+        assert!(wire::encode(&entry).is_err());
+        assert!(serde_json::to_vec(&entry).is_err());
+    }
+    for (rows, receipt, mode) in [
+        (Some(rows()), None, Mode::Shared),
+        (None, None, Mode::Reserved),
+        (Some(rows()), Some(receipt()), Mode::Reserved),
+    ] {
+        let malformed = wire::encode(&(
+            transaction(),
+            false,
+            None::<Outcome>,
+            3u8,
+            LegacyParticipant {
+                rows,
+                outcome: None,
+                receipt,
+            },
+            claim(mode),
+        ))
+        .unwrap();
+        assert!(wire::decode::<Entry>(&malformed).is_err());
+    }
+    let mut human = serde_json::to_value(prepared(Mode::Shared, false)).unwrap();
+    human["participant"]["reader_exclusion"] = true.into();
+    assert!(serde_json::from_value::<Entry>(human).is_err());
+    let bytes = serde_json::to_vec(&exclusive_entry()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Entry>(&bytes).unwrap(),
+        exclusive_entry()
+    );
+}
+
+#[test]
+fn exclusion_checkpoint_collections_preserve_old_writer_bytes_and_new_flags() {
+    for mode in [Mode::Shared, Mode::Reserved] {
+        let ordinary = prepared(mode, false);
+        let old_bytes = wire::encode(&(
+            transaction(),
+            false,
+            None::<Outcome>,
+            2u8,
+            LegacyParticipant {
+                rows: Some(rows()),
+                outcome: None,
+                receipt: None,
+            },
+            claim(mode),
+        ))
+        .unwrap();
+        assert_eq!(wire::encode(&ordinary).unwrap(), old_bytes);
+        assert!(
+            !wire::decode::<Entry>(&old_bytes)
+                .unwrap()
+                .participant
+                .unwrap()
+                .reader_exclusion
+        );
+        let entries = vec![ordinary.clone(), exclusive_entry(), ordinary];
+        let bytes = wire::encode(&(entries.clone(), 0xff007755u64)).unwrap();
+        assert_eq!(
+            wire::decode::<(Vec<Entry>, u64)>(&bytes).unwrap(),
+            (entries.clone(), 0xff007755)
+        );
+        let map: BTreeMap<_, _> = entries.into_iter().enumerate().collect();
+        assert_eq!(
+            wire::decode::<BTreeMap<usize, Entry>>(&wire::encode(&map).unwrap()).unwrap(),
+            map
+        );
+    }
+}
+
+#[test]
+fn completed_exclusion_remains_recorded_without_republishing_rows() {
+    for outcome in [Outcome::Commit, Outcome::Abort] {
+        let completion = Record::Complete {
+            transaction: transaction(),
+            outcome,
+        };
+        let done = journal::transition(1, true, Some(&exclusive_entry()), &completion).unwrap();
+        assert!(done.entry.participant.as_ref().unwrap().reader_exclusion);
+        assert_eq!(
+            done.rows,
+            if outcome == Outcome::Commit {
+                rows()
+            } else {
+                vec![]
+            }
+        );
+        let repeated = journal::transition(1, true, Some(&done.entry), &completion).unwrap();
+        assert!(!repeated.changed);
+        assert!(repeated.rows.is_empty());
+        assert_eq!(
+            journal::acknowledge(&exclusive_record(), &done.entry).is_ok(),
+            outcome == Outcome::Commit
+        );
+        let ordinary = Record::PrepareWriter {
+            transaction: transaction(),
+            rows: rows(),
+            writer: claim(Mode::Reserved),
+        };
+        assert!(journal::acknowledge(&ordinary, &done.entry).is_err());
+    }
+}
+
+#[test]
+fn an_abort_tombstone_cannot_acquire_exclusion_through_a_late_prepare() {
+    let abort = Record::Complete {
+        transaction: transaction(),
+        outcome: Outcome::Abort,
+    };
+    let entry = journal::transition(1, true, None, &abort).unwrap().entry;
+    assert!(!entry.participant.as_ref().unwrap().reader_exclusion);
+    assert!(journal::transition(1, true, Some(&entry), &exclusive_record()).is_err());
+    assert!(journal::acknowledge(&exclusive_record(), &entry).is_err());
+}
+
+#[test]
+fn prior_writer_readers_reject_exclusion_but_keep_every_older_writer_encoding() {
+    for mode in [Mode::Shared, Mode::Reserved] {
+        let record = Record::PrepareWriter {
+            transaction: transaction(),
+            rows: rows(),
+            writer: claim(mode),
+        };
+        let bytes = wire::encode(&record).unwrap();
+        let prior: prior_writer_format::Record = wire::decode(&bytes).unwrap();
+        assert_eq!(wire::encode(&prior).unwrap(), bytes);
+        for empty in [false, true] {
+            let bytes = wire::encode(&prepared(mode, empty)).unwrap();
+            let prior: prior_writer_format::Entry = wire::decode(&bytes).unwrap();
+            assert_eq!(wire::encode(&prior).unwrap(), bytes);
+        }
+    }
+    assert!(wire::decode::<prior_writer_format::Record>(
+        &wire::encode(&exclusive_record()).unwrap()
+    )
+    .is_err());
+    assert!(
+        wire::decode::<prior_writer_format::Entry>(&wire::encode(&exclusive_entry()).unwrap())
+            .is_err()
+    );
 }

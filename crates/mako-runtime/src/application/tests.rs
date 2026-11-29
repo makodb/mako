@@ -269,7 +269,11 @@ fn position(index: u64) -> Position {
 #[test]
 fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
     use sto_core::protocol::write_reservations::{Claim, Mode, Scope};
-    for mode in [Mode::Shared, Mode::Reserved] {
+    for (mode, exclusive) in [
+        (Mode::Shared, false),
+        (Mode::Reserved, false),
+        (Mode::Reserved, true),
+    ] {
         for empty in [false, true] {
             for outcome in [Outcome::Commit, Outcome::Abort] {
                 let directory = tempfile::tempdir().unwrap();
@@ -300,10 +304,18 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                 } else {
                     vec![row(1, b"db/key", Some(b"v"), 400)]
                 };
-                let prepare = Record::PrepareWriter {
-                    transaction: tx.clone(),
-                    rows: redo.clone(),
-                    writer: writer.clone(),
+                let prepare = if exclusive {
+                    Record::PrepareExclusive {
+                        transaction: tx.clone(),
+                        rows: redo.clone(),
+                        writer: writer.clone(),
+                    }
+                } else {
+                    Record::PrepareWriter {
+                        transaction: tx.clone(),
+                        rows: redo.clone(),
+                        writer: writer.clone(),
+                    }
                 };
                 let checkpoint = snapshots.path().join("prepared");
                 let saved;
@@ -321,6 +333,10 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                         Some(writer.clone())
                     );
                     assert_eq!(entry.participant.as_ref().unwrap().rows, Some(redo.clone()));
+                    assert_eq!(
+                        entry.participant.as_ref().unwrap().reader_exclusion,
+                        exclusive
+                    );
                     saved = entry;
                     db.create_checkpoint(&checkpoint, position(2)).unwrap();
                 }
@@ -359,6 +375,10 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                         Fixture::open(replica.path(), 9, true, b"writer-schema").unwrap();
                     let pending = follower.transaction(tx.id).unwrap().unwrap();
                     assert!(pending.unresolved());
+                    assert_eq!(
+                        pending.participant.as_ref().unwrap().reader_exclusion,
+                        exclusive
+                    );
                     assert_eq!(pending.participant.unwrap().writer, Some(writer.clone()));
                     let complete = Record::Complete {
                         transaction: tx.clone(),
@@ -376,6 +396,10 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                     assert_eq!(all(&follower), expected);
                     assert!(!finished.unresolved());
                     assert_eq!(finished.participant.as_ref().unwrap().writer, Some(writer));
+                    assert_eq!(
+                        finished.participant.as_ref().unwrap().reader_exclusion,
+                        exclusive
+                    );
                     let (repeated, same) = follower
                         .apply_journal(position(5), b"repeat", 0, &complete)
                         .unwrap();

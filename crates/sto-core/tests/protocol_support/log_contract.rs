@@ -48,12 +48,13 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
         outcome: Outcome::Commit,
     };
     log.apply(&commit).unwrap();
-    assert!(log
-        .apply(&Record::Decide {
+    assert!(
+        log.apply(&Record::Decide {
             transaction: transaction.clone(),
             outcome: Outcome::Abort
         })
-        .is_err());
+        .is_err()
+    );
     let complete = Record::Complete {
         transaction: transaction.clone(),
         outcome: Outcome::Commit,
@@ -61,19 +62,24 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     let finished = log.apply(&complete).unwrap();
     assert!(!finished.unresolved());
     assert_eq!(log.apply(&complete).unwrap(), finished);
-    assert!(log
-        .apply(&Record::Complete {
+    assert!(
+        log.apply(&Record::Complete {
             transaction: transaction.clone(),
             outcome: Outcome::Abort
         })
-        .is_err());
+        .is_err()
+    );
     assert_eq!(log.lookup(transaction.id).unwrap(), Some(finished.clone()));
     assert_eq!(log.entries().unwrap(), vec![finished]);
 
     // Claim-bearing empty prepares use the same production journal in all
     // three backends. No row mutation is needed to hold an explicit writer.
     let mut attempt = transaction.id.attempt;
-    for mode in [Mode::Shared, Mode::Reserved] {
+    for (mode, exclusive) in [
+        (Mode::Shared, false),
+        (Mode::Reserved, false),
+        (Mode::Reserved, true),
+    ] {
         for outcome in [Outcome::Commit, Outcome::Abort] {
             attempt += 1;
             let mut tx = transaction.clone();
@@ -83,22 +89,35 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
                 scope: Scope::new(1, b"db/".to_vec()).unwrap(),
                 mode,
             };
-            let prepare = Record::PrepareWriter {
-                transaction: tx.clone(),
-                rows: vec![],
-                writer: writer.clone(),
+            let prepare = if exclusive {
+                Record::PrepareExclusive {
+                    transaction: tx.clone(),
+                    rows: vec![],
+                    writer: writer.clone(),
+                }
+            } else {
+                Record::PrepareWriter {
+                    transaction: tx.clone(),
+                    rows: vec![],
+                    writer: writer.clone(),
+                }
             };
             let saved = log.apply(&prepare).unwrap();
             assert!(saved.unresolved());
             assert_eq!(saved.participant.as_ref().unwrap().writer, Some(writer));
+            assert_eq!(
+                saved.participant.as_ref().unwrap().reader_exclusion,
+                exclusive
+            );
             assert_eq!(log.apply(&prepare).unwrap(), saved);
-            assert!(log
-                .apply(&Record::Prepare {
+            assert!(
+                log.apply(&Record::Prepare {
                     transaction: tx.clone(),
                     rows: vec![],
                     receipt: None
                 })
-                .is_err());
+                .is_err()
+            );
             assert_eq!(log.lookup(tx.id).unwrap(), Some(saved));
             log.apply(&Record::Decide {
                 transaction: tx.clone(),
@@ -111,9 +130,13 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
             };
             let finished = log.apply(&complete).unwrap();
             assert!(!finished.unresolved());
+            assert_eq!(
+                finished.participant.as_ref().unwrap().reader_exclusion,
+                exclusive
+            );
             assert_eq!(log.apply(&complete).unwrap(), finished);
             assert_eq!(log.lookup(tx.id).unwrap(), Some(finished));
         }
     }
-    assert_eq!(log.entries().unwrap().len(), 5);
+    assert_eq!(log.entries().unwrap().len(), 7);
 }

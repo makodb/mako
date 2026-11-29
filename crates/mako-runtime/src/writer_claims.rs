@@ -8,8 +8,8 @@ use std::{
 };
 use sto_core::protocol::{
     read_lease::Origin,
-    reader_exclusion::{self, ReadAdmission, ReaderId},
-    write_reservations::{Acquisition, Claim, Id, Mode, Registry, MAX_WRITER_CLAIMS},
+    reader_exclusion::{self, GateId, Phase, ReadAdmission, ReaderId},
+    write_reservations::{Acquisition, Claim, Id, MAX_WRITER_CLAIMS, Mode, Registry},
 };
 
 #[path = "scoped_reader.rs"]
@@ -29,6 +29,7 @@ pub(crate) struct Held {
     pub id: Id,
     pub claim: Claim,
     pub promotion_pending: bool,
+    pub exclusion: Option<GateId>,
 }
 pub(crate) struct Claims {
     started: Instant,
@@ -52,13 +53,16 @@ impl Claims {
         })
     }
     fn with<T>(&self, f: impl FnOnce(&mut Registry, u64) -> Result<T>) -> Result<T> {
+        self.with_state(|state, now| f(&mut state.writers, now))
+    }
+    fn with_state<T>(&self, f: impl FnOnce(&mut State, u64) -> Result<T>) -> Result<T> {
         let mut registry = self.registry.lock();
         if let Some(error) = &registry.failure {
             return Err(error.clone());
         }
         let now = u64::try_from(self.started.elapsed().as_millis())
             .map_err(|_| Error::new(ErrorCode::Capacity, "writer claim clock exhausted"))?;
-        f(&mut registry.writers, now)
+        f(&mut registry, now)
     }
     pub(crate) fn begin_recovery(&self) -> Result<()> {
         let mut state = self.registry.lock();
@@ -73,16 +77,40 @@ impl Claims {
         state.readers.finish_recovery()?;
         state.writers.finish_recovery()
     }
-    pub(crate) fn restore(&self, origin: Origin, claim: Claim) -> Result<Held> {
-        let id = self
-            .registry
-            .lock()
-            .writers
-            .restore(origin, claim.scope.clone(), claim.mode)?;
-        Ok(Held {
-            id,
-            claim,
-            promotion_pending: false,
+    pub(crate) fn restore(
+        &self,
+        origin: Origin,
+        claim: Claim,
+        reader_exclusion: bool,
+    ) -> Result<Held> {
+        self.with_state(|state, _| {
+            let result = (|| {
+                if reader_exclusion && claim.mode != Mode::Reserved {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "reader exclusion requires a Reserved writer",
+                    ));
+                }
+                let id = state
+                    .writers
+                    .restore(origin, claim.scope.clone(), claim.mode)?;
+                let exclusion = if reader_exclusion {
+                    Some(state.readers.restore(origin, claim.scope.clone())?)
+                } else {
+                    None
+                };
+                Ok(Held {
+                    id,
+                    claim,
+                    promotion_pending: false,
+                    exclusion,
+                })
+            })();
+            if let Err(error) = &result {
+                // A partial restore must not reopen either admission registry.
+                state.failure = Some(error.clone());
+            }
+            result
         })
     }
     pub(crate) fn acquire(
@@ -154,9 +182,62 @@ impl Claims {
         protection: &Protection,
     ) -> Result<()> {
         protection.check()?;
-        self.with(|r, now| r.prepare(held.id, origin, now, true))
+        self.with_state(|state, now| {
+            if let Some(gate) = held.exclusion {
+                if held.claim.mode != Mode::Reserved || held.promotion_pending {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "reader exclusion has no final Reserved writer",
+                    ));
+                }
+                let saved = state.readers.state(gate, origin)?;
+                if !saved.granted || saved.phase == Phase::Uncertain {
+                    return Err(Error::new(
+                        ErrorCode::Busy,
+                        "reader exclusion is not granted",
+                    ));
+                }
+                if saved.phase != Phase::Prepared {
+                    state.readers.prepare(gate, origin, true, true)?;
+                }
+            }
+            state.writers.prepare(held.id, origin, now, true)
+        })
+    }
+    pub(crate) fn before_lock(
+        &self,
+        held: &Held,
+        origin: Origin,
+        protection: &Protection,
+    ) -> Result<()> {
+        protection.check()?;
+        self.with_state(|state, now| {
+            state
+                .writers
+                .renew(held.id, origin, now, LEASE_MILLIS, true)?;
+            if let Some(gate) = held.exclusion {
+                let saved = state.readers.state(gate, origin)?;
+                if held.claim.mode != Mode::Reserved
+                    || held.promotion_pending
+                    || !saved.granted
+                    || saved.phase != Phase::Active
+                {
+                    return Err(Error::new(
+                        ErrorCode::Busy,
+                        "reader exclusion must be granted before locking",
+                    ));
+                }
+            }
+            Ok(())
+        })
     }
     pub(crate) fn cancel(&self, held: &Held, origin: Origin, before_effects: bool) -> Result<()> {
+        if held.exclusion.is_some() {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                "reader exclusion requires physical abort",
+            ));
+        }
         if !self
             .registry
             .lock()
@@ -171,13 +252,32 @@ impl Claims {
         Ok(())
     }
     pub(crate) fn finish(&self, held: &Held, origin: Origin) -> Result<()> {
-        if !self.registry.lock().writers.finish(held.id, origin, true)? {
-            return Err(Error::new(
-                ErrorCode::Fatal,
-                "completed participant lost its writer claim",
-            ));
+        let mut state = self.registry.lock();
+        let result = (|| {
+            if let Some(gate) = held.exclusion {
+                state.readers.state(gate, origin)?;
+            }
+            if !state.writers.finish(held.id, origin, true)? {
+                return Err(Error::new(
+                    ErrorCode::Fatal,
+                    "completed participant lost its writer claim",
+                ));
+            }
+            if let Some(gate) = held.exclusion {
+                if !state.readers.finish(gate, origin, true)? {
+                    return Err(Error::new(
+                        ErrorCode::Fatal,
+                        "completed participant lost reader exclusion",
+                    ));
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = &result {
+            // No capture or writer admission may observe a partial release.
+            state.failure.get_or_insert_with(|| error.clone());
         }
-        Ok(())
+        result
     }
 
     /// A single Arc owns each claim. Duplicate capture shares that Arc; it must
@@ -205,13 +305,13 @@ impl Claims {
                 return Err(Error::new(
                     ErrorCode::Busy,
                     "SQL scope excludes new readers",
-                ))
+                ));
             }
             ReadAdmission::Capacity => {
                 return Err(Error::new(
                     ErrorCode::Capacity,
                     "SQL reader capacity exhausted",
-                ))
+                ));
             }
         };
         if let Some(prior) = state.guards.get(&id.serial) {

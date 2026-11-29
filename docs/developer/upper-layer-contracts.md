@@ -181,15 +181,20 @@ cannot serve application reads and releases its own guard at that transition.
 Exports retain their guard independently. Native scope checks cover points,
 ranges, scan pages, mutations and writer admission.
 
-The forthcoming exclusion binding must supply confirmed completion, healthy authority, exact
+The exclusion request binding must supply confirmed completion, healthy authority, exact
 Reserved ownership and physical-release facts; the decision proofs do not
 establish those external facts. A source capability must come from an owned
 completed view, retained while admission runs. Exported views and in-flight reads
 must retain their reader claims. Recovery closes admission and existing reads,
 restores final exclusion, and waits for older reader holders to drain. Restore
-failure permanently closes that registry. Production exclusion requests and
-their durable metadata remain separate work. SQL still uses its WAL-compatible
-policy and concurrency.
+failure permanently closes admission. The native durable binding now restores
+its gate and Reserved writer under one mutex. Pending exclusion cannot lock or
+prepare. A new journal record and checkpoint tag preserve granted exclusion with
+redo; older decoders reject these tags. Only confirmed physical completion
+releases the gate and writer. Format and native binding tests cover these trusted
+effects; the decision proofs do not establish storage persistence or concurrency.
+Production exclusion requests remain separate work. SQL still uses its
+WAL-compatible policy and concurrency.
 
 ## Journal and authority contract
 

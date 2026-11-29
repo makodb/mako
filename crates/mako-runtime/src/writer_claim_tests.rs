@@ -27,6 +27,9 @@ mod promotion;
 #[path = "scoped_reader_tests.rs"]
 mod readers;
 
+#[path = "durable_exclusion_tests.rs"]
+mod exclusion;
+
 struct Disk(PathBuf);
 impl Disk {
     fn new() -> Self {
@@ -606,6 +609,20 @@ fn drop_and_fenced_shutdown_release_active_claims_only_after_aborting_private_wr
 
 #[test]
 fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
+    restored_empty_ownership(false, Outcome::Abort);
+}
+
+#[test]
+fn restored_exclusion_blocks_readers_until_confirmed_abort() {
+    restored_empty_ownership(true, Outcome::Abort);
+}
+
+#[test]
+fn restored_exclusion_blocks_readers_until_confirmed_commit() {
+    restored_empty_ownership(true, Outcome::Commit);
+}
+
+fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
     let disks = [Disk::new(), Disk::new()];
     let participant = Node::open(&disks[0].0, 0, true);
     let coordinator = Node::open(&disks[1].0, 1, true);
@@ -655,16 +672,39 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
         .journal
         .apply(&Record::Begin(transaction.clone()))
         .unwrap();
-    let prepared = Record::PrepareWriter {
-        transaction: transaction.clone(),
-        rows: vec![],
-        writer: claim(Mode::Reserved),
+    let prepared = if exclusive {
+        Record::PrepareExclusive {
+            transaction: transaction.clone(),
+            rows: vec![],
+            writer: claim(Mode::Reserved),
+        }
+    } else {
+        Record::PrepareWriter {
+            transaction: transaction.clone(),
+            rows: vec![],
+            writer: claim(Mode::Reserved),
+        }
     };
     for node in [&participant, &coordinator] {
         node.store.journal.apply(&prepared).unwrap();
     }
     drop(participant);
     let participant = Node::open(&disks[0].0, 0, false);
+    let check_reader = |blocked: bool| {
+        let mut client = participant.client(8, BTreeMap::new());
+        let mut worker = participant.store.database.worker().unwrap();
+        let mut tx = client
+            .begin(participant.store.clone(), &mut worker)
+            .unwrap();
+        let result = tx.capture_scoped_read_view(claim(Mode::Shared).scope);
+        if blocked {
+            assert_eq!(result.unwrap_err().code, ErrorCode::Busy);
+        } else {
+            result.unwrap();
+            tx.abort().unwrap();
+        }
+    };
+    check_reader(exclusive);
     let mut client = participant.client(0, BTreeMap::new());
     let mut worker = participant.store.database.worker().unwrap();
     let mut tx = client
@@ -687,14 +727,23 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
         .unwrap(),
         Some(b"base".to_vec())
     );
-    assert_eq!(participant.store.writer_claims.registry.lock().writers.len(), 1);
+    assert_eq!(
+        participant
+            .store
+            .writer_claims
+            .registry
+            .lock()
+            .writers
+            .len(),
+        1
+    );
     // Saving completion is not the affine participant's physical acknowledgement.
     coordinator
         .store
         .journal
         .apply(&Record::Decide {
             transaction: transaction.clone(),
-            outcome: Outcome::Abort,
+            outcome,
         })
         .unwrap();
     participant
@@ -702,13 +751,14 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
         .journal
         .apply(&Record::Complete {
             transaction: transaction.clone(),
-            outcome: Outcome::Abort,
+            outcome,
         })
         .unwrap();
     assert_eq!(
         tx.admit_scoped_write(claim(Mode::Shared)).unwrap(),
         Admission::WriterBusy
     );
+    check_reader(exclusive);
     unavailable.store(false, Ordering::Release);
     let Reply::Transaction(reply) = participant.call(Message::Transaction(TransactionRequest {
         id: transaction.id,
@@ -716,21 +766,35 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
         term: 0,
         action: TransactionAction::Decide {
             transaction,
-            outcome: Outcome::Abort,
+            outcome,
         },
     })) else {
         panic!("completion reply")
     };
-    assert_eq!(
-        reply.result.unwrap(),
-        TransactionValue::Completed(Outcome::Abort)
-    );
+    assert_eq!(reply.result.unwrap(), TransactionValue::Completed(outcome));
     assert_eq!(
         tx.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
         Admission::Admitted
     );
     tx.abort().unwrap();
-    assert!(participant.store.writer_claims.registry.lock().writers.is_empty());
+    assert!(participant
+        .store
+        .writer_claims
+        .registry
+        .lock()
+        .writers
+        .is_empty());
+    assert_eq!(
+        participant
+            .store
+            .writer_claims
+            .registry
+            .lock()
+            .readers
+            .gate_count(),
+        0
+    );
+    check_reader(false);
     proxy.shutdown();
 }
 

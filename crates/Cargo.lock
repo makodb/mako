@@ -1143,6 +1143,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_bytes",
+ "serde_json",
  "trybuild",
  "verus_builtin",
  "verus_builtin_macros",

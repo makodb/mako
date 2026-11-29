@@ -1,12 +1,12 @@
 //! Immutable transaction identities and the journal shared by 2PC adapters.
 //! A journal acknowledgement means the selected durability policy is met.
 //! Errors may follow a saved record: resolve by reading or repeating that record.
+use crate::protocol::verified::two_phase::{self as core, Decision};
 use crate::protocol::{
     redo::Row,
     wire::{Error, ErrorCode, Result},
 };
 use bincode::Options;
-use crate::protocol::verified::two_phase::{self as core, Decision};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,7 +49,8 @@ impl Transaction {
             || self.id.attempt == 0
             || self.members.is_empty()
             || self.members.len() > 256
-            || crate::clock::distributed::DistributedTimeTerm::decode_legacy(self.time_term).is_err()
+            || crate::clock::distributed::DistributedTimeTerm::decode_legacy(self.time_term)
+                .is_err()
         {
             return Err(invalid("invalid transaction descriptor"));
         }
@@ -115,6 +116,13 @@ pub enum Record {
         rows: Vec<Row>,
         writer: crate::protocol::write_reservations::Claim,
     },
+    /// Reserved writer ownership plus granted reader exclusion. The adapter
+    /// must freeze both before saving this record. Pending exclusion cannot use it.
+    PrepareExclusive {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writer: crate::protocol::write_reservations::Claim,
+    },
 }
 impl Record {
     pub fn transaction(&self) -> &Transaction {
@@ -122,21 +130,29 @@ impl Record {
             Self::Begin(transaction)
             | Self::Prepare { transaction, .. }
             | Self::PrepareWriter { transaction, .. }
+            | Self::PrepareExclusive { transaction, .. }
             | Self::Decide { transaction, .. }
             | Self::Complete { transaction, .. } => transaction,
         }
     }
     pub fn prepared_rows(&self) -> Option<&[Row]> {
         match self {
-            Self::Prepare { rows, .. } | Self::PrepareWriter { rows, .. } => Some(rows),
+            Self::Prepare { rows, .. }
+            | Self::PrepareWriter { rows, .. }
+            | Self::PrepareExclusive { rows, .. } => Some(rows),
             _ => None,
         }
     }
     pub fn writer(&self) -> Option<&crate::protocol::write_reservations::Claim> {
         match self {
-            Self::PrepareWriter { writer, .. } => Some(writer),
+            Self::PrepareWriter { writer, .. } | Self::PrepareExclusive { writer, .. } => {
+                Some(writer)
+            }
             _ => None,
         }
+    }
+    pub fn excludes_readers(&self) -> bool {
+        matches!(self, Self::PrepareExclusive { .. })
     }
     fn receipt(&self) -> Option<&crate::protocol::wire::GatewayReceipt> {
         match self {
@@ -154,6 +170,8 @@ pub struct Participant {
     pub receipt: Option<crate::protocol::wire::GatewayReceipt>,
     #[serde(default)]
     pub writer: Option<crate::protocol::write_reservations::Claim>,
+    #[serde(default)]
+    pub reader_exclusion: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -188,14 +206,15 @@ pub fn acknowledge(record: &Record, entry: &Entry) -> Result<()> {
     }
     let matches = match record {
         Record::Begin(_) => entry.begun,
-        Record::Prepare { rows, .. } | Record::PrepareWriter { rows, .. } => {
-            entry.participant.as_ref().is_some_and(|p| {
-                p.rows.as_ref() == Some(rows)
-                    && p.receipt.as_ref() == record.receipt()
-                    && p.writer.as_ref() == record.writer()
-                    && p.outcome != Some(Outcome::Abort)
-            })
-        }
+        Record::Prepare { rows, .. }
+        | Record::PrepareWriter { rows, .. }
+        | Record::PrepareExclusive { rows, .. } => entry.participant.as_ref().is_some_and(|p| {
+            p.rows.as_ref() == Some(rows)
+                && p.receipt.as_ref() == record.receipt()
+                && p.writer.as_ref() == record.writer()
+                && p.reader_exclusion == record.excludes_readers()
+                && p.outcome != Some(Outcome::Abort)
+        }),
         Record::Decide { outcome, .. } => entry.decision == Some(*outcome),
         Record::Complete { outcome, .. } => {
             entry.participant.as_ref().and_then(|p| p.outcome) == Some(*outcome)
@@ -230,6 +249,15 @@ pub fn transition(
     if transaction.durable != durable || transaction.member(owner).is_none() {
         return Err(invalid("transaction durability or participant mismatch"));
     }
+    if record.excludes_readers()
+        && record
+            .writer()
+            .is_none_or(|writer| writer.mode != crate::protocol::write_reservations::Mode::Reserved)
+    {
+        return Err(invalid(
+            "durable reader exclusion requires a Reserved writer",
+        ));
+    }
     let limit = if durable {
         crate::limits::MAX_TRANSACTION_BYTES
     } else {
@@ -262,7 +290,9 @@ pub fn transition(
             }
             entry.begun = true;
         }
-        Record::Prepare { rows, .. } | Record::PrepareWriter { rows, .. } => {
+        Record::Prepare { rows, .. }
+        | Record::PrepareWriter { rows, .. }
+        | Record::PrepareExclusive { rows, .. } => {
             let receipt = record.receipt();
             if let Some(receipt) = receipt {
                 receipt.validate()?;
@@ -294,6 +324,7 @@ pub fn transition(
                 if participant.rows.as_ref() != Some(rows)
                     || participant.receipt.as_ref() != receipt
                     || participant.writer.as_ref() != record.writer()
+                    || participant.reader_exclusion != record.excludes_readers()
                 {
                     return Err(conflict(
                         "prepared intent changed or transaction was aborted",
@@ -311,6 +342,7 @@ pub fn transition(
                     outcome: None,
                     receipt: receipt.cloned(),
                     writer: record.writer().cloned(),
+                    reader_exclusion: record.excludes_readers(),
                 });
             }
         }
@@ -338,6 +370,7 @@ pub fn transition(
                 outcome: None,
                 receipt: None,
                 writer: None,
+                reader_exclusion: false,
             });
             if let Some(saved) = participant.outcome {
                 if saved != *outcome {
