@@ -108,6 +108,12 @@ publication-failure case lives in `sto-masstree/tests/local_versions_native.rs`
 and retains its exact intentional-quarantine exception in the native inventory.
 Every other sanitizer test retains normal leak checking.
 
+Fresh-process runners forward Cargo's binary artifact paths through runtime
+`CARGO_BIN_EXE_*` variables. Cross-package fixtures use those paths when launching
+the manager, so they keep the selected instrumentation and work with nightly's
+per-package output directories. They must not guess an uninstrumented executable
+from another build tree.
+
 For distributed transaction, sharding and migration work, use:
 
 ```sh

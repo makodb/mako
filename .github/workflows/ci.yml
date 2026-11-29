@@ -36,6 +36,7 @@ jobs:
           python3 -m unittest discover -s scripts/ci -p test_weekly_performance.py
           python3 -m unittest discover -s scripts/ci -p test_test_inventory.py
           python3 -m unittest discover -s scripts -p test_run_rust_sto_miri.py
+          python3 -m unittest discover -s scripts -p test_run_native_runners.py
       - id: select
         env:
           EVENT: ${{ github.event_name }}
