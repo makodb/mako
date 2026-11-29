@@ -49,7 +49,9 @@ compare typed rows, primary error codes and autocommit state after each statemen
 [Schema rollback histories](schema-rollback.md) cover persistent cursor invalidation
 and continued local-sort results. [Unfinished-writer rollback](writer-rollback.md)
 now covers buffered RETURNING, obsolete statement cleanup and model I/O waits.
-Cancellation and interrupt outcomes still need qualification.
+[Interrupt histories](interrupt.md) cover short statements, progress handlers,
+whole writer rollback, reader preservation, reset/finalize and pending I/O.
+Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 

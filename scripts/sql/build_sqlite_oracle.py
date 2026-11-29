@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--build-differential", action="store_true")
     parser.add_argument("--check-schema-rollback", action="store_true")
     parser.add_argument("--check-writer-rollback", action="store_true")
+    parser.add_argument("--check-interrupt", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -76,6 +77,14 @@ def main():
             str(engine), "-lm", "-ldl", "-lpthread",
             "-o", str(output / "sql-differential"),
         ], check=True)
+    if args.check_interrupt:
+        oracle = output / "interrupt"
+        subprocess.run([
+            "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/interrupt.c"),
+            str(engine), "-lm", "-ldl", "-lpthread", "-o", str(oracle),
+        ], check=True)
+        subprocess.run([str(oracle)], check=True)
     if args.check_writer_rollback:
         oracle = output / "writer-rollback"
         subprocess.run([

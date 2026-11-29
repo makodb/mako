@@ -372,8 +372,41 @@ Phase 2 checkpoints:
   results, and retains read cursors through row-only rollback.
   [Unfinished-writer rollback](../testing/turso-sql/writer-rollback.md) now
   preserves buffered RETURNING rows, aborts suspended writes and discards
-  obsolete statement marks. Cancellation and interrupt semantics are next,
-  followed by completed-reader write upgrades and strong transaction modes.
+  obsolete statement marks. [Interrupt histories](../testing/turso-sql/interrupt.md)
+  now distinguish read and write cancellation, preserve cleanup failures and
+  retain pending commit outcomes. Next are completed-reader write upgrades
+  and strong transaction modes.
+
+#### Next checkpoint: completed-reader write upgrades
+
+A completed reader currently refuses another write before effects. Add a
+successor transaction only after proving that its captured view equals the
+original base plus the source transaction's committed overlay. Keep a stale
+reader usable and return BUSY_SNAPSHOT. Uncertain completion, authority loss or
+failed successor cleanup must preserve the responsible transaction identity.
+
+First establish physical publication accounting. Rocks currently increments
+its data generation once per applied batch, which can contain multiple
+transactions. Therefore `old generation + one own commit` is unsafe evidence.
+Qualify a counter that accounts for each published row mutation, including
+multiple changes to the same key within one batch. Replay must not advance it;
+a foreign mutation followed by restoration must still advance it. Check normal
+and ambiguous storage failures, restart and storage replacement before exposing
+these facts above the engine.
+
+Then bind each completed export to its server-confirmed own publication count.
+Check every original owner and epoch when opening a successor. Capture and admit
+the new transaction through the ordinary shared KV interface, then validate the
+old view again before returning it. Do not replace the old SQL session until all
+checks pass. New transaction IDs must own new allocations and uncertain outcomes;
+old savepoints must never become valid in the successor. Qualify same-connection
+SQL cursors separately from bounded KV continuations tied to the old attempt.
+
+Finish with model and durable two-owner histories for commit, abort, no-op writes,
+foreign commits and ABA changes, co-batched publications, failure between owner
+checks, lost authority, and repeated successor commits. The existing concurrent
+writer histories must continue to pass. This does not introduce a database-wide
+writer reservation or implement IMMEDIATE/EXCLUSIVE.
 
 ### Phase 3 SQL catalog records and indexes
 
@@ -580,7 +613,9 @@ reclaims their slots and pins after confirmation. Phase 2c has passed on Rocks.
 Phase 2d's first frontend change preserves writer completion timing and surviving
 read cursors in the logical model, including I/O during commit and read-view
 release. The native adapter now passes initial Rocks histories. Transaction modes, broader
-schema refresh, cancellation and remaining error-state histories still need qualification.
+schema refresh and remaining error-state histories still need qualification.
+Connection/progress interrupts now pass focused model, native and SQLite checks;
+distributed cancellation schedules remain part of the recovery gate.
 Masstree snapshots remain
 required for the phase 4 two-engine integration exit.
 Shared transaction

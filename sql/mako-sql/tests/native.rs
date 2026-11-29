@@ -1005,3 +1005,138 @@ fn sql_rollback_returning_restores_trigger_effects_and_deferred_foreign_keys() {
         }
     }
 }
+
+#[test]
+fn sql_connection_interrupt_matches_sqlite_for_reader_writer_and_finalize() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    for manual in [false, true] {
+        for write in [false, true] {
+            for finish in 0..3 {
+                let namespace = 1 + u8::from(manual) * 6 + u8::from(write) * 3 + finish;
+                let db = Database::new(cluster.clone(), 1, [namespace; 16]);
+                db.initialize().unwrap();
+                let conn = db.connect().unwrap();
+                conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v INTEGER); INSERT INTO t VALUES(1,10),(2,20),(3,30)").unwrap();
+                if manual {
+                    conn.execute("BEGIN; INSERT INTO t VALUES(99,99); SAVEPOINT s")
+                        .unwrap();
+                }
+                let mut stmt = conn
+                    .prepare(if write {
+                        "UPDATE t SET v=v+1 WHERE id<99 RETURNING id"
+                    } else {
+                        "SELECT id FROM t ORDER BY id"
+                    })
+                    .unwrap();
+                assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Row));
+                conn.interrupt();
+                if finish == 0 {
+                    assert!(matches!(
+                        stmt.step().unwrap(),
+                        turso_core::StepResult::Interrupt
+                    ));
+                } else if finish == 1 {
+                    stmt.reset().unwrap();
+                }
+                drop(stmt);
+                let rollback = write && finish == 0;
+                assert_eq!(conn.get_auto_commit(), !manual || rollback);
+                let earlier = i64::from(manual && !rollback);
+                let kept = i64::from(write && finish != 0);
+                let changes = if rollback {
+                    0
+                } else if write {
+                    3
+                } else if manual {
+                    1
+                } else {
+                    3
+                };
+                let expected = vec![vec![
+                    json!(3 + earlier),
+                    json!(60 + 99 * earlier + 3 * kept),
+                    json!(changes),
+                    json!(3 + i64::from(manual) + 3 * kept),
+                ]];
+                assert_eq!(
+                    query(
+                        &conn,
+                        "SELECT count(*),sum(v),changes(),total_changes() FROM t"
+                    ),
+                    expected
+                );
+                if manual {
+                    if rollback {
+                        let error = conn.execute("RELEASE s").unwrap_err();
+                        assert!(error.to_string().contains("no such savepoint"), "{error}");
+                    } else {
+                        conn.execute("RELEASE s").unwrap();
+                    }
+                }
+                if !conn.get_auto_commit() {
+                    conn.execute("COMMIT").unwrap();
+                }
+                conn.interrupt();
+                conn.execute("INSERT INTO t VALUES(100,100)").unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn sql_interrupt_old_returning_writer_rolls_back_a_new_explicit_transaction() {
+    let db = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN")
+        .unwrap();
+    let mut writer = conn
+        .prepare("INSERT INTO t VALUES(1),(2) RETURNING id")
+        .unwrap();
+    assert!(matches!(
+        writer.step().unwrap(),
+        turso_core::StepResult::Row
+    ));
+    conn.execute("ROLLBACK; BEGIN").unwrap();
+    conn.interrupt();
+    assert!(matches!(
+        writer.step().unwrap(),
+        turso_core::StepResult::Interrupt
+    ));
+    drop(writer);
+    assert!(conn.get_auto_commit());
+    assert!(query(&conn, "SELECT id FROM t").is_empty());
+    conn.execute("INSERT INTO t VALUES(3)").unwrap();
+}
+
+#[test]
+fn sql_progress_interrupt_preserves_read_transactions_and_aborts_writes() {
+    for write in [false, true] {
+        let db = database();
+        let conn = db.connect().unwrap();
+        conn.execute(
+            "CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN; INSERT INTO t VALUES(1); SAVEPOINT s",
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare(if write {
+                "INSERT INTO t VALUES(2)"
+            } else {
+                "SELECT id FROM t"
+            })
+            .unwrap();
+        conn.set_progress_handler(1, Some(Box::new(|| true)));
+        let error = stmt.run_with_row_callback(|_| Ok(())).unwrap_err();
+        assert_eq!(error.sqlite_result_code(), 9);
+        conn.set_progress_handler(0, None);
+        drop(stmt);
+        assert_eq!(conn.get_auto_commit(), write);
+        assert_eq!(
+            query(&conn, "SELECT count(*) FROM t"),
+            vec![vec![json!(i64::from(!write))]]
+        );
+        if !write {
+            conn.execute("COMMIT").unwrap();
+        }
+        conn.execute("INSERT INTO t VALUES(3)").unwrap();
+    }
+}
