@@ -95,6 +95,9 @@ impl ParticipantService {
             .spawn(move || {
                 let mut recovered_term = None;
                 while !stopped.load(Ordering::Acquire) {
+                    if let Some(store) = weak.upgrade().and_then(|service| service.store.upgrade()) {
+                        if let Err(error) = store.read_views.sweep() { store.fence(error); }
+                    }
                     let work = match receive.recv_timeout(Duration::from_millis(100)) {
                         Ok(work) => work,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -106,6 +109,14 @@ impl ParticipantService {
                     let Some(store) = service.store.upgrade() else {
                         break;
                     };
+                    // These handles retain their original authority. Closing
+                    // one is safe even after that authority has been lost;
+                    // reads and renewal validate the retained permit themselves.
+                    if matches!(&work.message, Some(Message::ReadView(_))) {
+                        let Some(Message::ReadView(request)) = work.message else { unreachable!() };
+                        (work.respond)(Reply::ReadView(crate::read_view::process(&store, request)));
+                        continue;
+                    }
                     let result = (|| {
                         store.health()?;
                         let status = store.log.replica_status(store.owner);
@@ -476,7 +487,7 @@ impl Transport for LocalTransport {
             .map_err(|_| Error::new(ErrorCode::Transport, "local participant deadline elapsed"))
     }
 }
-fn fresh_lease() -> Result<u64> {
+pub(crate) fn fresh_lease() -> Result<u64> {
     use std::io::Read;
     let mut bytes = [0; 8];
     std::fs::File::open("/dev/urandom")

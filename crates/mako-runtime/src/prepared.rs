@@ -33,6 +33,7 @@ pub(crate) struct NativeEngine {
     last_progress: Instant,
     staged_bytes: usize,
     read_only_view: bool,
+    exported_read_view: Option<sto_core::protocol::read_lease::Id>,
 }
 impl NativeEngine {
     pub(crate) fn new(store: &Arc<Store>, network: Arc<Network>) -> Result<Self> {
@@ -53,6 +54,7 @@ impl NativeEngine {
             last_progress: Instant::now(),
             staged_bytes: 0,
             read_only_view: false,
+            exported_read_view: None,
         })
     }
     fn store(&self) -> Result<Arc<Store>> {
@@ -70,8 +72,19 @@ impl NativeEngine {
         self.worker.abort().map_err(engine)?;
         self.retained = false;
         self.phase = Phase::Aborted;
+        self.confirm_read_view(Outcome::Abort);
         self.protection.take();
         Ok(())
+    }
+    fn confirm_read_view(&self, outcome: Outcome) {
+        if let (Some(view), Some(transaction), Some(participant_lease), Some(term), Ok(store)) =
+            (self.exported_read_view, self.id, self.lease, self.term, self.store())
+        {
+            // Lease loss cannot change a known terminal transaction outcome.
+            // The client checks every retained handle before exposing the view.
+            let _ = store.read_views.complete(view,
+                sto_core::protocol::read_lease::Origin { transaction, participant_lease, term }, outcome);
+        }
     }
     fn lock(
         &mut self,
@@ -288,6 +301,7 @@ impl NativeEngine {
             // A Preparing state can resolve a saved Prepare whose reply was lost.
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
+            self.confirm_read_view(outcome);
             self.protection.take();
         }
         self.last_progress = Instant::now();
@@ -443,6 +457,7 @@ impl ParticipantEngine for NativeEngine {
             self.phase = Phase::Executing;
             self.staged_bytes = 0;
             self.read_only_view = false;
+            self.exported_read_view = None;
             store
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
@@ -471,13 +486,30 @@ impl ParticipantEngine for NativeEngine {
             self.staged_bytes = bytes;
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
-        let result = execute(
-            &store,
-            self.protection.as_ref().expect("executing epoch"),
-            &mut participant,
-            request.identity,
-            &request.action,
-        );
+        let protection = self.protection.as_ref().expect("executing epoch");
+        let result = if let Action::ExportReadView { owner } = &request.action {
+            if *owner != store.owner {
+                Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"))
+            } else if let Some(view) = self.exported_read_view {
+                store.read_views.renew(view).map(|()| Value::OwnedReadView(view))
+            } else {
+                let origin = sto_core::protocol::read_lease::Origin {
+                    transaction: id, participant_lease: request.identity.incarnation, term: request.identity.term,
+                };
+                store.read_views.export(&mut participant, protection, origin).map(|view| {
+                    self.exported_read_view = Some(view);
+                    Value::OwnedReadView(view)
+                })
+            }
+        } else {
+            execute(&store, protection, &mut participant, request.identity, &request.action)
+                .and_then(|value| {
+                    if let (Action::Heartbeat { .. }, Some(view)) = (&request.action, self.exported_read_view) {
+                        store.read_views.renew(view)?;
+                    }
+                    Ok(value)
+                })
+        };
         participant.retain();
         if result.is_err() {
             self.abort_unprepared()?;
@@ -812,6 +844,7 @@ fn execute(
             }
         }
         Action::Begin => Ok(Value::Done),
+        Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
         Action::Timestamp | Action::Validate | Action::Install { .. } => Err(Error::new(
             ErrorCode::Invalid,
             "use the OCC prepare/decision protocol",

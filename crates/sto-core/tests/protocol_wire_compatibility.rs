@@ -83,3 +83,73 @@ fn scan_request_budget_fits_native_bounds_but_rejects_over_budget_envelopes() {
         action
     );
 }
+
+#[test]
+fn owned_view_envelopes_append_tags_and_bound_their_requests() {
+    use sto_core::protocol::read_lease::Id;
+    use wire::{
+        Action, ReadViewAction, ReadViewRequest, ReadViewResponse, ReadViewValue, Reply, Value,
+    };
+    let id = Id {
+        owner: 3,
+        incarnation: 7,
+        serial: 11,
+    };
+    assert_eq!(
+        wire::encode(&Action::Heartbeat { owner: 5 }).unwrap(),
+        [2, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
+    );
+    let export = Action::ExportReadView { owner: 3 };
+    let bytes = wire::encode(&export).unwrap();
+    assert_eq!(&bytes[4..8], &12u32.to_le_bytes());
+    assert_eq!(wire::decode::<Action>(&bytes).unwrap(), export);
+    let value = Value::OwnedReadView(id);
+    let bytes = wire::encode(&value).unwrap();
+    assert_eq!(&bytes[4..8], &6u32.to_le_bytes());
+    assert_eq!(wire::decode::<Value>(&bytes).unwrap(), value);
+    for action in [
+        ReadViewAction::Check,
+        ReadViewAction::Renew,
+        ReadViewAction::Close,
+    ] {
+        let request = ReadViewRequest { id, action };
+        let bytes = wire::encode(&Message::ReadView(request.clone())).unwrap();
+        assert_eq!(&bytes[4..8], &12u32.to_le_bytes());
+        let Message::ReadView(decoded) = wire::decode::<Message>(&bytes).unwrap() else {
+            panic!("read view")
+        };
+        assert_eq!(decoded, request);
+    }
+    let response = ReadViewResponse {
+        id,
+        result: Ok(ReadViewValue::Done),
+    };
+    let bytes = wire::encode(&Reply::ReadView(response.clone())).unwrap();
+    assert_eq!(&bytes[4..8], &10u32.to_le_bytes());
+    let Reply::ReadView(decoded) = wire::decode::<Reply>(&bytes).unwrap() else {
+        panic!("read view")
+    };
+    assert_eq!(decoded, response);
+    let access = wire::Access {
+        table: wire::TableKey {
+            table: 1,
+            warehouse: 0,
+        },
+        route: None,
+    };
+    assert!(!ReadViewAction::Get {
+        access: access.clone(),
+        key: vec![0; wire::MAX_KEY + 1]
+    }
+    .valid());
+    for limit in [0, 4097, usize::MAX] {
+        assert!(!ReadViewAction::Scan {
+            access: access.clone(),
+            lower: wire::Bound::Unbounded,
+            upper: wire::Bound::Unbounded,
+            reverse: false,
+            limit
+        }
+        .valid());
+    }
+}

@@ -68,6 +68,13 @@ impl<T> Registry<T> {
         self.entries.is_empty()
     }
 
+    /// Shutdown releases all registry references without recycling serials.
+    pub fn clear(&mut self) -> usize {
+        let count = self.entries.len();
+        self.entries.clear();
+        count
+    }
+
     /// Expiration drops registry ownership only. An in-flight read may retain
     /// its own shared payload, and must retain its protection until it finishes.
     pub fn sweep(&mut self, now: u64) -> Result<usize> {
@@ -180,18 +187,33 @@ impl<T> Registry<T> {
     }
 
     pub fn renew(&mut self, id: Id, now: u64, ttl: u64, healthy: bool) -> Result<()> {
+        self.renew_with(id, now, ttl, |_| {
+            if healthy {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    ErrorCode::Conflict,
+                    "read-view authority unavailable",
+                ))
+            }
+        })
+    }
+
+    /// Check retained authority before renewing a pending or completed entry.
+    /// The callback must not use a pending payload for application reads.
+    pub fn renew_with(
+        &mut self,
+        id: Id,
+        now: u64,
+        ttl: u64,
+        check: impl FnOnce(&T) -> Result<()>,
+    ) -> Result<()> {
         self.sweep(now)?;
         let deadline = deadline(now, ttl)?;
         let entry = self.entry(id)?;
-        let lease = core::renew(
-            entry.lease,
-            id.incarnation,
-            id.serial,
-            now,
-            deadline,
-            healthy,
-        )
-        .ok_or_else(|| Error::new(ErrorCode::Conflict, "read-view renewal refused"))?;
+        check(&entry.payload)?;
+        let lease = core::renew(entry.lease, id.incarnation, id.serial, now, deadline, true)
+            .ok_or_else(|| Error::new(ErrorCode::Conflict, "read-view renewal refused"))?;
         entry.lease = lease;
         Ok(())
     }
@@ -258,6 +280,55 @@ mod tests {
             participant_lease: 6,
             term: 0,
         }
+    }
+
+    #[test]
+    fn clearing_ownership_never_recycles_a_serial() {
+        let mut registry = Registry::new(1, 90, 2).unwrap();
+        let payload = Arc::new(17);
+        let weak = Arc::downgrade(&payload);
+        let old = registry.reserve(origin(), payload, 0, 10).unwrap();
+        assert_eq!(registry.clear(), 1);
+        assert!(weak.upgrade().is_none());
+        assert_eq!(registry.clear(), 0);
+        let next = registry.reserve(origin(), Arc::new(18), 1, 10).unwrap();
+        assert!(next.serial > old.serial);
+        assert!(!registry.close(old, 1).unwrap());
+        registry
+            .complete(next, origin(), Outcome::Commit, 1, true)
+            .unwrap();
+        assert_eq!(**registry.get(next, 1, true).unwrap(), 18);
+    }
+
+    #[test]
+    fn pending_renewal_checks_the_original_payload_without_exposing_it() {
+        let mut registry = Registry::new(1, 90, 1).unwrap();
+        let id = registry.reserve(origin(), 17, 0, 10).unwrap();
+        registry
+            .renew_with(id, 5, 10, |value| {
+                assert_eq!(*value, 17);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            registry.get(id, 11, true).unwrap_err().code,
+            ErrorCode::Busy
+        );
+        let error = Error::new(ErrorCode::Fatal, "original permit failed");
+        assert_eq!(
+            registry
+                .renew_with(id, 12, 50, |_| Err(error.clone()))
+                .unwrap_err(),
+            error
+        );
+        registry
+            .complete(id, origin(), Outcome::Commit, 14, true)
+            .unwrap();
+        assert_eq!(*registry.get(id, 14, true).unwrap(), 17);
+        assert!(
+            registry.get(id, 15, true).is_err(),
+            "failed validation must not extend retention"
+        );
     }
 
     #[test]

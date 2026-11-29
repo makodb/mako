@@ -19,6 +19,8 @@ ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
+    'crates/mako-runtime/src/read_view.rs': ['Registry::new(', 'registry.reserve(', 'registry.complete(', 'registry.get(', 'registry.renew_with(', 'registry.close(', 'registry.sweep(', 'view.protection.check()', 'view.native.check_lifetime()', 'view.protection.point(', 'view.protection.range('],
+    'crates/mako-runtime/src/storage.rs': ['shared: Arc<ProtectionState>', 'self.shared.permit.check()', 'self.shared._pin', 'self.read_views.clear()'],
     'crates/sto-core/src/protocol/read_lease.rs': ['core::allocate(', 'core::live(', 'core::may_read(', 'core::complete(', 'core::renew(', 'core::may_close(', 'entry.origin != origin', 'now < self.now', 'id.owner != self.owner', 'self.entries.insert('],
     'crates/mako-runtime/src/replication.rs': ['host.change_membership_at(', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
     'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],

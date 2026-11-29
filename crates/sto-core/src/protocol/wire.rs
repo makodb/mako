@@ -248,6 +248,9 @@ pub enum Action {
     Heartbeat {
         owner: u32,
     },
+    ExportReadView {
+        owner: u32,
+    },
 }
 impl Action {
     pub fn valid(&self) -> bool {
@@ -342,6 +345,42 @@ pub enum Value {
     },
     Timestamp(u32),
     ReadView(ReadViewCheck),
+    OwnedReadView(crate::protocol::read_lease::Id),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ReadViewAction {
+    Check,
+    Renew,
+    Close,
+    Get { access: Access, #[serde(with = "serde_bytes")] key: Vec<u8> },
+    Scan { access: Access, lower: Bound, upper: Bound, reverse: bool, limit: usize },
+}
+impl ReadViewAction {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Get { key, .. } => key.len() <= MAX_KEY,
+            Self::Scan { lower, upper, limit, .. } => lower.valid() && upper.valid()
+                && *limit > 0 && *limit <= 4096,
+            _ => true,
+        }
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadViewRequest {
+    pub id: crate::protocol::read_lease::Id,
+    pub action: ReadViewAction,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ReadViewValue {
+    Done,
+    Point { #[serde(with = "serde_bytes")] value: Option<Vec<u8>>, time_term: u32 },
+    Rows(Vec<Row>),
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadViewResponse {
+    pub id: crate::protocol::read_lease::Id,
+    pub result: Result<ReadViewValue>,
 }
 /// Whole-view facts for one retained participant. An adapter must observe
 /// outstanding writers before the current generation, then the epoch, or
@@ -422,6 +461,7 @@ pub enum Message {
         cluster: String,
         payload: Vec<u8>,
     },
+    ReadView(ReadViewRequest),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -446,6 +486,7 @@ pub enum Reply {
         owner: u32,
         position: Result<(u64, u64)>,
     },
+    ReadView(ReadViewResponse),
 }
 
 fn codec() -> impl Options {
