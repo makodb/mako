@@ -3,7 +3,9 @@
 //! Begin this session at the first storage access, not at SQL BEGIN DEFERRED.
 //! No mutations reach the participant until commit. Undo only changes private
 //! effects; read dependencies and the original snapshot remain retained.
-use crate::{Backend, Bound, Error, ErrorKind, Result, Row, Session, TransactionId};
+use crate::{
+    Backend, Bound, Error, ErrorKind, Result, Row, Session, SqlScope, TransactionId, WriteMode,
+};
 use std::collections::BTreeMap;
 mod retained;
 pub use retained::{RetainedCompletion, RetainedSession};
@@ -91,7 +93,8 @@ pub struct StagedSession {
     generation: u64,
     bytes: usize,
     limits: Limits,
-    writing: bool,
+    write_mode: Option<WriteMode>,
+    scope: Option<SqlScope>,
     failed: Option<Error>,
 }
 
@@ -101,11 +104,32 @@ impl StagedSession {
     pub fn begin(backend: &dyn Backend, limits: Limits) -> Result<Self> {
         Self::capture(backend.begin()?, limits)
     }
+    pub fn begin_sql_scoped(
+        backend: &dyn Backend,
+        scope: SqlScope,
+        limits: Limits,
+    ) -> Result<Self> {
+        let inner = backend.begin_sql_scoped(scope.clone())?;
+        Self::capture_scoped(inner, limits, Some(scope))
+    }
+    fn capture_scoped(
+        inner: Box<dyn Session>,
+        limits: Limits,
+        expected: Option<SqlScope>,
+    ) -> Result<Self> {
+        if inner.sql_scope() != expected {
+            let id = inner.id();
+            let error = Error::invalid("provider changed the SQL storage scope");
+            return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
+        }
+        Self::capture(inner, limits)
+    }
     pub(crate) fn capture(mut inner: Box<dyn Session>, limits: Limits) -> Result<Self> {
         let id = inner.id();
         if let Err(error) = inner.capture_read_view() {
             return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
         }
+        let scope = inner.sql_scope();
         Ok(Self {
             inner: Some(inner),
             id,
@@ -116,7 +140,8 @@ impl StagedSession {
             generation: 0,
             bytes: 0,
             limits,
-            writing: false,
+            write_mode: None,
+            scope,
             failed: None,
         })
     }
@@ -132,13 +157,39 @@ impl StagedSession {
     /// Admit an explicit SQL write begin before its first private mutation.
     /// This publishes no effects and does not reserve an exclusive writer lock.
     pub fn admit_write(&mut self) -> Result<()> {
+        self.admit_write_mode(WriteMode::Shared)
+    }
+    /// Acquire the final mode before private effects. A typed refusal leaves
+    /// this reader healthy, and savepoint rollback retains admitted ownership.
+    pub fn admit_write_mode(&mut self, mode: WriteMode) -> Result<()> {
         self.healthy()?;
-        if !self.writing && !self.call(|inner| inner.admit_write())? {
-            return Err(
-                Error::new(ErrorKind::Busy, "retained view is stale").with_transaction(self.id)
-            );
+        if let Some(prior) = self.write_mode {
+            return if prior == mode || prior == WriteMode::Reserved {
+                Ok(())
+            } else {
+                Err(Error::invalid("an admitted writer cannot change mode")
+                    .with_transaction(self.id))
+            };
         }
-        self.writing = true;
+        let admission = self.call(|inner| inner.admit_write_mode(mode))?;
+        crate::scope::admission_result(admission).map_err(|e| e.with_transaction(self.id))?;
+        self.write_mode = Some(mode);
+        Ok(())
+    }
+    fn check_point(&self, table: u64, key: &[u8]) -> Result<()> {
+        if let Some(scope) = &self.scope {
+            scope
+                .check_point(table, key)
+                .map_err(|e| e.with_transaction(self.id))?;
+        }
+        Ok(())
+    }
+    fn check_range(&self, table: u64, lower: &Bound, upper: &Bound) -> Result<()> {
+        if let Some(scope) = &self.scope {
+            scope
+                .check_range(table, lower, upper)
+                .map_err(|e| e.with_transaction(self.id))?;
+        }
         Ok(())
     }
     fn healthy(&self) -> Result<()> {
@@ -162,6 +213,7 @@ impl StagedSession {
     }
     pub fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.healthy()?;
+        self.check_point(table, key)?;
         valid_key(key)?;
         if let Some(value) = self.changes.get(&(table, key.to_vec())) {
             return Ok(value.clone());
@@ -177,6 +229,7 @@ impl StagedSession {
     fn mutate(&mut self, table: u64, key: &[u8], value: Option<&[u8]>) -> Result<()> {
         self.healthy()?;
         self.advance()?;
+        self.check_point(table, key)?;
         valid_key(key)?;
         if value.is_some_and(|v| v.len() > sto_core::limits::MAX_VALUE) {
             return Err(Error::invalid("staged value exceeds native limit"));
@@ -214,7 +267,6 @@ impl StagedSession {
         }
         self.changes.insert(key, value.map(<[u8]>::to_vec));
         self.bytes = bytes;
-        self.writing = true;
         Ok(())
     }
 
@@ -276,6 +328,7 @@ impl StagedSession {
 
     pub fn cursor(&self, table: u64, lower: Bound, upper: Bound, reverse: bool) -> Result<Cursor> {
         self.healthy()?;
+        self.check_range(table, &lower, &upper)?;
         for bound in [&lower, &upper] {
             match bound {
                 Bound::Included(key) | Bound::Excluded(key) => valid_key(key)?,
@@ -376,6 +429,7 @@ impl StagedSession {
         limit: usize,
     ) -> Result<Vec<Row>> {
         self.healthy()?;
+        self.check_range(table, &lower, &upper)?;
         let mut rows = Vec::new();
         let mut bytes = 0usize;
         let mut base = None;

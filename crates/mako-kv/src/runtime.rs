@@ -1,6 +1,7 @@
 //! Affine coordinator lanes. Only owned commands and results cross threads.
 use crate::{
-    Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, TransactionId,
+    Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, SqlScope,
+    TransactionId, WriteAdmission, WriteMode,
 };
 mod readers;
 #[cfg(feature = "test-hooks")]
@@ -343,11 +344,19 @@ impl Backend for RuntimeBackend {
         self.begin_access(TableScope::Raw)
     }
     fn begin_sql(&self, table: u64) -> Result<Box<dyn Session>> {
-        let spec = self.shared.node.schema.spec(table).map_err(convert)?;
+        self.begin_sql_scoped(SqlScope::new(table, Vec::new())?)
+    }
+    fn begin_sql_scoped(&self, scope: SqlScope) -> Result<Box<dyn Session>> {
+        let spec = self
+            .shared
+            .node
+            .schema
+            .spec(scope.table())
+            .map_err(convert)?;
         if spec.access != TableAccess::Sql {
             return Err(Error::invalid("SQL requires a configured SQL-owned table"));
         }
-        self.begin_access(TableScope::Sql(table))
+        self.begin_access(TableScope::Sql(scope))
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         if id.coordinator != self.shared.config.owner
@@ -379,19 +388,44 @@ impl Backend for RuntimeBackend {
 
 /// Checked on both live sessions and exported readers. The SQL entry point
 /// cannot read or mutate any other physical table.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum TableScope {
     Raw,
-    Sql(u64),
+    Sql(SqlScope),
 }
 impl TableScope {
-    fn check(self, shared: &Shared, table: u64, id: TransactionId) -> Result<()> {
+    fn check(&self, shared: &Shared, table: u64, id: TransactionId) -> Result<()> {
         let result = match self {
             Self::Raw => shared.node.schema.require_raw(table).map_err(convert),
-            Self::Sql(owned) if owned == table => Ok(()),
+            Self::Sql(owned) if owned.table() == table => Ok(()),
             Self::Sql(_) => Err(Error::invalid("table is outside this SQL storage session")),
         };
         result.map_err(|e| e.with_transaction(id))
+    }
+    fn point(&self, shared: &Shared, table: u64, key: &[u8], id: TransactionId) -> Result<()> {
+        self.check(shared, table, id)?;
+        if let Self::Sql(scope) = self {
+            scope
+                .check_point(table, key)
+                .map_err(|e| e.with_transaction(id))?;
+        }
+        Ok(())
+    }
+    fn range(
+        &self,
+        shared: &Shared,
+        table: u64,
+        lower: &Bound,
+        upper: &Bound,
+        id: TransactionId,
+    ) -> Result<()> {
+        self.check(shared, table, id)?;
+        if let Self::Sql(scope) = self {
+            scope
+                .check_range(table, lower, upper)
+                .map_err(|e| e.with_transaction(id))?;
+        }
+        Ok(())
     }
 }
 impl RuntimeBackend {
@@ -445,6 +479,8 @@ fn begin_access(
             _cleanup: cleanup.clone(),
             exported: None,
             access,
+            captured: false,
+            admitted: None,
         })),
         failure => {
             drop(send);
@@ -469,6 +505,7 @@ enum Command {
     CaptureReadView,
     CheckReadView,
     AdmitWrite,
+    AdmitScoped(sto_core::protocol::write_reservations::Claim),
     ExportReadView,
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
@@ -480,6 +517,7 @@ enum Command {
 enum Response {
     Unit,
     Bool(bool),
+    Admission(WriteAdmission),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
     ReadView(Arc<mako_runtime::retained_client::RetainedReadView>),
@@ -495,8 +533,23 @@ struct NativeSession {
     _cleanup: Arc<Cleanup>,
     exported: Option<Arc<NativeReadView>>,
     access: TableScope,
+    captured: bool,
+    admitted: Option<WriteMode>,
 }
 impl NativeSession {
+    fn ensure_sql_read_view(&mut self) -> Result<()> {
+        if matches!(self.access, TableScope::Sql(_)) && !self.captured {
+            self.capture_read_view()?;
+        }
+        Ok(())
+    }
+    fn admit_sql_mutation(&mut self) -> Result<()> {
+        if matches!(self.access, TableScope::Sql(_)) {
+            let admission = self.admit_write_mode(WriteMode::Shared)?;
+            crate::scope::admission_result(admission).map_err(|e| e.with_transaction(self.id))?;
+        }
+        Ok(())
+    }
     fn call(&self, command: Command) -> Result<Response> {
         let (send, receive) = mpsc::sync_channel(1);
         self.send
@@ -544,13 +597,56 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn sql_scope(&self) -> Option<SqlScope> {
+        match &self.access {
+            TableScope::Raw => None,
+            TableScope::Sql(scope) => Some(scope.clone()),
+        }
+    }
     fn admit_write(&mut self) -> Result<bool> {
+        if matches!(self.access, TableScope::Sql(_)) {
+            let admission = self.admit_write_mode(WriteMode::Shared)?;
+            return Ok(admission == WriteAdmission::Admitted);
+        }
         match self.call(Command::AdmitWrite)? {
             Response::Bool(admitted) => Ok(admitted),
             _ => unreachable!(),
         }
     }
+    fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
+        self.ensure_sql_read_view()?;
+        let TableScope::Sql(scope) = &self.access else {
+            return match mode {
+                WriteMode::Shared => self.admit_write().map(|yes| {
+                    if yes {
+                        WriteAdmission::Admitted
+                    } else {
+                        WriteAdmission::SnapshotChanged
+                    }
+                }),
+                WriteMode::Reserved => Err(Error::unsupported(
+                    "reserved admission requires a SQL scope",
+                )
+                .with_transaction(self.id)),
+            };
+        };
+        if self.admitted == Some(WriteMode::Shared) && mode == WriteMode::Reserved {
+            return Err(
+                Error::invalid("an admitted writer cannot change mode").with_transaction(self.id)
+            );
+        }
+        let mode = self.admitted.unwrap_or(mode);
+        let Response::Admission(admission) = self.call(Command::AdmitScoped(scope.claim(mode)))?
+        else {
+            unreachable!()
+        };
+        if admission == WriteAdmission::Admitted {
+            self.admitted = Some(mode);
+        }
+        Ok(admission)
+    }
     fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
+        self.ensure_sql_read_view()?;
         if let Some(view) = &self.exported {
             return Ok(view.clone());
         }
@@ -564,13 +660,15 @@ impl Session for NativeSession {
             _maintenance: self.readers.clone(),
             _cleanup: self._cleanup.clone(),
             id: self.id,
-            access: self.access,
+            access: self.access.clone(),
         });
         self.exported = Some(view.clone());
         Ok(view)
     }
     fn capture_read_view(&mut self) -> Result<()> {
-        self.call(Command::CaptureReadView).map(|_| ())
+        self.call(Command::CaptureReadView)?;
+        self.captured = true;
+        Ok(())
     }
     fn read_view_is_current(&mut self) -> Result<bool> {
         match self.call(Command::CheckReadView)? {
@@ -582,19 +680,22 @@ impl Session for NativeSession {
         self.id
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
-        self.access.check(&self.shared, table, self.id)?;
+        self.access.point(&self.shared, table, key, self.id)?;
+        self.ensure_sql_read_view()?;
         match self.call(Command::Get(table, key.to_vec()))? {
             Response::Value(v) => Ok(v),
             _ => unreachable!(),
         }
     }
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
-        self.access.check(&self.shared, table, self.id)?;
+        self.access.point(&self.shared, table, key, self.id)?;
+        self.admit_sql_mutation()?;
         self.call(Command::Put(table, key.to_vec(), value.to_vec()))
             .map(|_| ())
     }
     fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
-        self.access.check(&self.shared, table, self.id)?;
+        self.access.point(&self.shared, table, key, self.id)?;
+        self.admit_sql_mutation()?;
         self.call(Command::Delete(table, key.to_vec())).map(|_| ())
     }
     fn scan(
@@ -605,7 +706,9 @@ impl Session for NativeSession {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.access.check(&self.shared, table, self.id)?;
+        self.access
+            .range(&self.shared, table, &lower, &upper, self.id)?;
+        self.ensure_sql_read_view()?;
         match self.call(Command::Scan(table, lower, upper, reverse, limit))? {
             Response::Rows(v) => Ok(v),
             _ => unreachable!(),
@@ -806,6 +909,7 @@ fn serve(
             }),
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
+            Command::AdmitScoped(claim) => tx.admit_scoped_write(claim).map(Response::Admission),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)

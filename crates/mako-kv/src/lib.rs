@@ -11,11 +11,14 @@ mod error;
 pub mod queued;
 #[cfg(feature = "rocksdb-engine")]
 pub mod runtime;
+mod scope;
 pub mod staged;
 
 pub use error::{Error, ErrorKind, Result};
+pub use scope::SqlScope;
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::wire::{Bound, Row};
+pub use sto_core::protocol::write_reservations::{Admission as WriteAdmission, Mode as WriteMode};
 
 /// Immutable certified base retained after a known transaction outcome. A
 /// pending handle refuses reads; an uncertain completion permanently fails it.
@@ -34,6 +37,14 @@ pub trait ReadView: Send + Sync {
         Err(Error::unsupported(
             "completed-reader write upgrades are unsupported",
         ))
+    }
+    /// Acquire the requested final writer mode before exposing the candidate.
+    /// Refusal leaves this reader intact; it never promotes an exposed writer.
+    fn begin_successor_mode(&self, mode: WriteMode) -> Result<Box<dyn Session>> {
+        match mode {
+            WriteMode::Shared => self.begin_successor(),
+            WriteMode::Reserved => Err(Error::unsupported("reserved successors are unsupported")),
+        }
     }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     /// Bounded to 1..=4096 rows and the native collection byte budget.
@@ -62,6 +73,11 @@ pub trait Backend: Send + Sync {
     fn begin_sql(&self, _table: u64) -> Result<Box<dyn Session>> {
         Err(Error::unsupported("SQL table ownership is unsupported"))
     }
+    /// Restrict SQL storage to this exact table/prefix. The returned session
+    /// must report the same immutable sql_scope for private staging checks.
+    fn begin_sql_scoped(&self, _scope: SqlScope) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported("scoped SQL storage is unsupported"))
+    }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }
@@ -73,6 +89,11 @@ pub trait Backend: Send + Sync {
 /// cleanup retains protection and prevents stream reuse.
 pub trait Session: Send {
     fn id(&self) -> TransactionId;
+    /// Immutable SQL ownership, including an empty prefix for a whole table.
+    /// Wrappers must forward this metadata so private overlays can enforce it.
+    fn sql_scope(&self) -> Option<SqlScope> {
+        None
+    }
     /// Capture a common retained view before any data access. Implementations
     /// that cannot provide this guarantee must refuse. Repetition cannot refresh
     /// the view. A deferred SQL transaction should begin storage work lazily.
@@ -85,11 +106,29 @@ pub trait Session: Send {
         Err(Error::unsupported("retained read views are unsupported"))
     }
     /// Admit the first private write against the current retained view without
-    /// staging a native mutation. False keeps the stale reader usable. Native
+    /// staging a native mutation. False keeps the original reader usable; use
+    /// admit_write_mode to distinguish staleness from contention. Native
     /// providers retain admission through later flush and validate actual read
     /// dependencies at commit; this is not an exclusive writer reservation.
     fn admit_write(&mut self) -> Result<bool> {
         self.read_view_is_current()
+    }
+    /// Typed refusal preserves the original reader. Ordinary writes following
+    /// Reserved keep that stronger mode. An exposed Shared writer cannot be
+    /// promoted; create a fresh candidate with its final mode instead.
+    fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
+        match mode {
+            WriteMode::Shared => self.admit_write().map(|admitted| {
+                if admitted {
+                    WriteAdmission::Admitted
+                } else {
+                    WriteAdmission::SnapshotChanged
+                }
+            }),
+            WriteMode::Reserved => Err(Error::unsupported(
+                "reserved writer admission is unsupported",
+            )),
+        }
     }
     /// Export before native writes. Repeated calls share one owner. The source
     /// session activates it after every completion acknowledgement; losing a

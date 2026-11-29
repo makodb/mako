@@ -127,6 +127,23 @@ incorrectly reject an otherwise valid historical read. Writing attempts retain
 ordinary OCC validation. Masstree still refuses the optional capability; existing
 clients that do not request capture keep their commit-time validation behavior.
 
+SQL KV sessions carry an immutable physical table and byte-prefix scope. They
+capture before exposing rows, acquire a Shared or Reserved claim before direct
+mutations, and preserve Reserved ownership through ordinary writes and savepoint
+rollback. Whole-table SQL admission uses an empty prefix and overlaps every
+database in that table. Raw KV and Rocks sessions retain their existing policy.
+The staging wrapper checks scope before private overlay access, including empty
+scans. A scoped begin or successor with missing or changed metadata rolls back
+the candidate; cleanup uncertainty keeps that candidate's identity.
+
+Typed writer contention and capacity refusal leave the captured reader healthy.
+They map to TryAgain, while a changed snapshot maps to Busy. Mode-aware successors
+must acquire their final mode and prove equivalence with the completed source
+before exposure. They cannot promote an exposed Shared writer. Native histories
+exercise these contracts and idle renewal; the source audit maps the calls to
+the bounded reservation rules. Prefix checks and the native adapter remain
+trusted Rust code, rather than new verified protocol decisions.
+
 ## Journal and authority contract
 
 `journal::Journal` provides atomic transitions, authoritative lookup and an

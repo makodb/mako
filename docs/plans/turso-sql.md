@@ -427,17 +427,32 @@ an elapsed-time check. A history that expires both original participants and
 admits a competing writer rejects the delayed old response. All 67 native
 tests and the complete upper gate pass for that correction.
 
-Next, bind the shared KV API to checked table/prefix scopes. Enforce those scopes
-before private overlay access as well as native I/O. Direct SQL reads must capture
-their view before any data access, and direct mutations must acquire claims even
-when the caller bypasses staging. Preserve typed refusals through the staging
-wrapper. Use mode-aware successor creation to avoid exposing a partial
-promotion of an already admitted writer. Enable BEGIN IMMEDIATE only after
-native qualification. An explicit reservation must conflict with already
-admitted ordinary writers and prevent later writer admission before private
-effects. Ordinary deferred writers must retain their existing concurrent OCC
-behavior when no explicit reservation is held. Scope reservations to a SQL
-database and preserve raw KV/Rocks behavior.
+[Scoped public KV admission](../testing/turso-sql/kv-scopes.md) now checks immutable
+table/prefix ownership before private overlay access and native I/O. Direct SQL
+reads capture their view before data access; direct mutations acquire claims,
+including absent deletes. Staging preserves typed refusals and Reserved ownership
+through savepoint rollback. Mode-aware successors acquire their final mode before
+exposure. Legacy whole-table SQL sessions take overlapping claims. Ordinary
+writers retain concurrent OCC behavior. The current API refuses promotion of an
+already admitted Shared writer.
+
+Next, extend that last restriction with safe distributed promotion. SQLite 3.50.4
+probes show that BEGIN IMMEDIATE over an unfinished autocommit INSERT RETURNING
+succeeds while keeping the original writer. A nested BEGIN IMMEDIATE can also
+acquire writer ownership before reporting the nesting error. Initial Reserved
+admission and fresh successors alone cannot implement those cases. A partially
+acquired promotion must restore every original Shared claim on typed refusal,
+without discarding private effects. Use exact, nonreused promotion identities so
+a delayed rollback cannot undo a later successful reservation. Unknown promotion
+or rollback acknowledgements retain the original attempt's cleanup identity;
+prepared and uncertain claims cannot change mode.
+
+After promotion passes its bounded and native histories, add the explicit Turso
+transaction-mode hook and scope the SQL adapter to its catalog namespace. A fresh
+failed BEGIN must clean up its candidate, while refusal over an existing reader
+must preserve that reader and distinguish BUSY from BUSY_SNAPSHOT. Keep ordinary
+writers concurrent and preserve raw KV/Rocks behavior. Enable BEGIN IMMEDIATE
+only after these lifecycle cases pass against the pinned SQLite oracle.
 
 Tie each reservation to the original transaction, participant lease, owner and
 authority epoch. Decide its routing and recovery representation before adding

@@ -6,6 +6,8 @@ mod support;
 use support::Cluster;
 #[path = "support/successor.rs"]
 mod successor;
+#[path = "support/writer_scopes.rs"]
+mod writer_scopes;
 
 #[test]
 fn child_node() {

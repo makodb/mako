@@ -24,10 +24,14 @@ impl RetainedSession {
     /// already contains the old committed effects, so the old overlay, marks and
     /// bounded cursor identities must not transfer to the new attempt.
     pub fn begin_successor(&mut self) -> Result<StagedSession> {
+        self.begin_successor_mode(WriteMode::Shared)
+    }
+    pub fn begin_successor_mode(&mut self, mode: WriteMode) -> Result<StagedSession> {
         self.state.healthy()?;
-        let inner = self.base.begin_successor()?;
-        let mut candidate = StagedSession::capture(inner, self.state.limits)?;
-        candidate.writing = true;
+        let inner = self.base.begin_successor_mode(mode)?;
+        let mut candidate =
+            StagedSession::capture_scoped(inner, self.state.limits, self.state.scope.clone())?;
+        candidate.write_mode = Some(mode);
         Ok(candidate)
     }
     pub fn id(&self) -> TransactionId {
@@ -210,7 +214,7 @@ impl StagedSession {
         }
         self.undo.clear();
         self.marks.clear();
-        self.writing = false;
+        self.write_mode = None;
         self.bytes = self
             .changes
             .iter()

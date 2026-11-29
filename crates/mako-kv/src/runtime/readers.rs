@@ -13,6 +13,9 @@ pub(super) struct NativeReadView {
 }
 impl ReadView for NativeReadView {
     fn begin_successor(&self) -> Result<Box<dyn Session>> {
+        self.begin_successor_mode(WriteMode::Shared)
+    }
+    fn begin_successor_mode(&self, mode: WriteMode) -> Result<Box<dyn Session>> {
         self.require_successor()?;
         // The source is confirmed complete before this capture. Checking its
         // exact publication count again after candidate admission establishes
@@ -22,7 +25,7 @@ impl ReadView for NativeReadView {
             &self.shared,
             &self._cleanup,
             &self._maintenance,
-            self.access,
+            self.access.clone(),
         )
         .map_err(|error| transient_admission(error, self.id))?;
         let id = candidate.id();
@@ -30,21 +33,26 @@ impl ReadView for NativeReadView {
         successor_pause::at(self.id, id, successor_pause::Point::BeforeCapture);
         let admitted = candidate
             .capture_read_view()
-            .and_then(|()| candidate.admit_write());
+            .and_then(|()| candidate.admit_write_mode(mode));
         #[cfg(feature = "test-hooks")]
-        if matches!(admitted, Ok(true)) {
+        if matches!(admitted, Ok(WriteAdmission::Admitted)) {
             successor_pause::at(self.id, id, successor_pause::Point::AfterAdmission);
         }
         let checked = match admitted {
             Ok(admitted) => self.require_successor().and_then(|()| {
-                if admitted {
-                    Ok(())
-                } else {
+                // The original raw bool API conflates a pending physical writer
+                // with a changed generation. A current old source keeps that
+                // candidate refusal transient, as before scoped admission.
+                if matches!(self.access, TableScope::Raw)
+                    && admitted == WriteAdmission::SnapshotChanged
+                {
                     Err(Error::new(
                         ErrorKind::TryAgain,
                         "candidate view could not admit a writer",
                     )
                     .with_transaction(id))
+                } else {
+                    crate::scope::admission_result(admitted).map_err(|e| e.with_transaction(id))
                 }
             }),
             // A writer may start between the first old-view check and capture.
@@ -77,7 +85,7 @@ impl ReadView for NativeReadView {
             .map_err(|e| convert(e).with_transaction(self.id))
     }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
-        self.access.check(&self.shared, table, self.id)?;
+        self.access.point(&self.shared, table, key, self.id)?;
         self.inner
             .get_routed(
                 &self.shared.node.schema,
@@ -97,7 +105,8 @@ impl ReadView for NativeReadView {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.access.check(&self.shared, table, self.id)?;
+        self.access
+            .range(&self.shared, table, &lower, &upper, self.id)?;
         self.inner
             .scan_routed(
                 &self.shared.node.schema,

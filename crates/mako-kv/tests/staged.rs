@@ -1,6 +1,7 @@
 use mako_kv::{
     staged::{Limits, StagedSession},
-    Backend, Bound, Error, ErrorKind, Outcome, Result, Row, Session, TransactionId,
+    Backend, Bound, Error, ErrorKind, Outcome, Result, Row, Session, SqlScope, TransactionId,
+    WriteAdmission, WriteMode,
 };
 use std::{
     collections::BTreeMap,
@@ -11,6 +12,8 @@ use std::{
 mod queued;
 #[path = "support/retained.rs"]
 mod retained;
+#[path = "support/scoped_staging.rs"]
+mod scoped_staging;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 
@@ -74,6 +77,10 @@ struct State {
     exports: usize,
     dropped_views: usize,
     export_gate: Option<queued::Gate>,
+    sql_scope: Option<SqlScope>,
+    requested_scopes: Vec<SqlScope>,
+    admissions: std::collections::VecDeque<WriteAdmission>,
+    admitted_modes: Vec<WriteMode>,
 }
 #[derive(Clone, Default)]
 struct Model(Arc<Mutex<State>>);
@@ -107,7 +114,12 @@ impl Backend for Model {
             writes: false,
             captured: false,
             exported: None,
+            scope: state.sql_scope.clone(),
         }))
+    }
+    fn begin_sql_scoped(&self, scope: SqlScope) -> Result<Box<dyn Session>> {
+        self.0.lock().unwrap().requested_scopes.push(scope);
+        self.begin()
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         self.0
@@ -127,6 +139,7 @@ struct Attempt {
     writes: bool,
     captured: bool,
     exported: Option<Arc<retained::ModelView>>,
+    scope: Option<SqlScope>,
 }
 impl Attempt {
     fn complete_view(&self, outcome: Outcome, unknown: bool, lost: bool) {
@@ -158,6 +171,21 @@ impl Attempt {
     }
 }
 impl Session for Attempt {
+    fn sql_scope(&self) -> Option<SqlScope> {
+        self.scope.clone()
+    }
+    fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
+        let mut state = self.model.0.lock().unwrap();
+        state.admitted_modes.push(mode);
+        if let Some(admission) = state.admissions.pop_front() {
+            return Ok(admission);
+        }
+        Ok(if state.version == self.version {
+            WriteAdmission::Admitted
+        } else {
+            WriteAdmission::SnapshotChanged
+        })
+    }
     fn export_read_view(&mut self) -> Result<Arc<dyn mako_kv::ReadView>> {
         assert!(
             self.captured && !self.writes,
