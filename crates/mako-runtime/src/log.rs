@@ -342,7 +342,7 @@ impl StateMachine for State {
             {
                 return Err(storage("invalid transaction log record"));
             }
-            if let Record::Prepare { rows, .. } = &command.record {
+            if let Some(rows) = command.record.prepared_rows() {
                 for row in rows {
                     self.schema.key_for_log(row.table)?;
                 }
@@ -932,7 +932,7 @@ impl<C: Into<Mode>> Log<C> {
             .ok_or_else(|| storage("transaction log not started"))?;
         let prior = binding.state.transaction(record.transaction().id)?;
         journal::transition(binding.state.owner, self.durable(), prior.as_ref(), record)?;
-        if let Record::Prepare { rows, .. } = record {
+        if let Some(rows) = record.prepared_rows() {
             for row in rows {
                 binding.state.schema.key_for_log(row.table)?;
             }

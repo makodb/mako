@@ -11,15 +11,62 @@ use super::{
     wire::{Error, ErrorCode, Result},
 };
 use core::{Lease, Phase};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub use core::Mode;
 pub const MAX_WRITER_CLAIMS: usize = 4096;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "WireScope")]
 pub struct Scope {
     table: u64,
     prefix: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+struct WireScope {
+    table: u64,
+    prefix: Vec<u8>,
+}
+impl TryFrom<WireScope> for Scope {
+    type Error = Error;
+    fn try_from(scope: WireScope) -> Result<Self> {
+        Self::new(scope.table, scope.prefix)
+    }
+}
+
+// Keep serialization outside the verified decision module. Unknown tags must
+// fail closed; they must never become a weaker writer mode.
+impl Serialize for Mode {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_u8(match self {
+            Self::Shared => 0,
+            Self::Reserved => 1,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for Mode {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
+            0 => Ok(Self::Shared),
+            1 => Ok(Self::Reserved),
+            _ => Err(serde::de::Error::custom("unknown writer claim mode")),
+        }
+    }
+}
+
+/// Frozen prepare metadata. Recovery obtains the original transaction, lease
+/// and term from its enclosing journal entry, then allocates a fresh claim ID.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Claim {
+    pub scope: Scope,
+    pub mode: Mode,
 }
 impl Scope {
     /// An empty prefix covers the whole table. Prefixes have no SQL encoding

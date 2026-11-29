@@ -11,6 +11,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod participant_codec;
+
 pub const VERSION: u32 = 1;
 pub const MAX_VOLATILE_PREPARE_BYTES: usize = 128 * 1024 * 1024;
 
@@ -90,10 +92,6 @@ impl Outcome {
     }
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Journal commands own their bounded payloads and are passed by reference"
-)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Record {
     Begin(Transaction),
@@ -110,14 +108,40 @@ pub enum Record {
         transaction: Transaction,
         outcome: Outcome,
     },
+    /// Appended tag; old Prepare records retain their exact encoding. A writer
+    /// claim and its redo become durable in the same journal transition.
+    PrepareWriter {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writer: crate::protocol::write_reservations::Claim,
+    },
 }
 impl Record {
     pub fn transaction(&self) -> &Transaction {
         match self {
             Self::Begin(transaction)
             | Self::Prepare { transaction, .. }
+            | Self::PrepareWriter { transaction, .. }
             | Self::Decide { transaction, .. }
             | Self::Complete { transaction, .. } => transaction,
+        }
+    }
+    pub fn prepared_rows(&self) -> Option<&[Row]> {
+        match self {
+            Self::Prepare { rows, .. } | Self::PrepareWriter { rows, .. } => Some(rows),
+            _ => None,
+        }
+    }
+    pub fn writer(&self) -> Option<&crate::protocol::write_reservations::Claim> {
+        match self {
+            Self::PrepareWriter { writer, .. } => Some(writer),
+            _ => None,
+        }
+    }
+    fn receipt(&self) -> Option<&crate::protocol::wire::GatewayReceipt> {
+        match self {
+            Self::Prepare { receipt, .. } => receipt.as_ref(),
+            _ => None,
         }
     }
 }
@@ -128,6 +152,8 @@ pub struct Participant {
     pub rows: Option<Vec<Row>>,
     pub outcome: Option<Outcome>,
     pub receipt: Option<crate::protocol::wire::GatewayReceipt>,
+    #[serde(default)]
+    pub writer: Option<crate::protocol::write_reservations::Claim>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,6 +161,7 @@ pub struct Entry {
     pub transaction: Transaction,
     pub begun: bool,
     pub decision: Option<Outcome>,
+    #[serde(with = "participant_codec")]
     pub participant: Option<Participant>,
 }
 impl Entry {
@@ -161,11 +188,14 @@ pub fn acknowledge(record: &Record, entry: &Entry) -> Result<()> {
     }
     let matches = match record {
         Record::Begin(_) => entry.begun,
-        Record::Prepare { rows, receipt, .. } => entry.participant.as_ref().is_some_and(|p| {
-            p.rows.as_ref() == Some(rows)
-                && p.receipt == *receipt
-                && p.outcome != Some(Outcome::Abort)
-        }),
+        Record::Prepare { rows, .. } | Record::PrepareWriter { rows, .. } => {
+            entry.participant.as_ref().is_some_and(|p| {
+                p.rows.as_ref() == Some(rows)
+                    && p.receipt.as_ref() == record.receipt()
+                    && p.writer.as_ref() == record.writer()
+                    && p.outcome != Some(Outcome::Abort)
+            })
+        }
         Record::Decide { outcome, .. } => entry.decision == Some(*outcome),
         Record::Complete { outcome, .. } => {
             entry.participant.as_ref().and_then(|p| p.outcome) == Some(*outcome)
@@ -232,7 +262,8 @@ pub fn transition(
             }
             entry.begun = true;
         }
-        Record::Prepare { rows, receipt, .. } => {
+        Record::Prepare { rows, .. } | Record::PrepareWriter { rows, .. } => {
+            let receipt = record.receipt();
             if let Some(receipt) = receipt {
                 receipt.validate()?;
                 if transaction.members.len() != 1
@@ -260,7 +291,10 @@ pub fn transition(
                 }
             }
             if let Some(participant) = &entry.participant {
-                if participant.rows.as_ref() != Some(rows) || participant.receipt != *receipt {
+                if participant.rows.as_ref() != Some(rows)
+                    || participant.receipt.as_ref() != receipt
+                    || participant.writer.as_ref() != record.writer()
+                {
                     return Err(conflict(
                         "prepared intent changed or transaction was aborted",
                     ));
@@ -275,7 +309,8 @@ pub fn transition(
                 entry.participant = Some(Participant {
                     rows: Some(rows.clone()),
                     outcome: None,
-                    receipt: receipt.clone(),
+                    receipt: receipt.cloned(),
+                    writer: record.writer().cloned(),
                 });
             }
         }
@@ -302,6 +337,7 @@ pub fn transition(
                 rows: None,
                 outcome: None,
                 receipt: None,
+                writer: None,
             });
             if let Some(saved) = participant.outcome {
                 if saved != *outcome {

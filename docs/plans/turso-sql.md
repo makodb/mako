@@ -408,9 +408,18 @@ negative controls. The full upper gate passes 101 stages. It specifies shared
 and reserved claims, prefix overlap, exact origins, frozen prepare/uncertainty,
 partial acquisition and recovery. It is not yet connected to native admission.
 
-Next, add durable claim metadata without changing existing record/checkpoint
-encodings, then bind the registry to native participants and shared KV. Enable
-BEGIN IMMEDIATE only after native qualification. An explicit reservation must conflict with already
+[Durable claim metadata](../testing/turso-sql/writer-journal.md) now persists one
+claim with prepared redo. Old record and checkpoint encodings remain readable;
+older readers reject the new tags. Bounded format tests, Rocks checkpoint/reopen
+histories, MemoryLog/LocalLog/Raft contracts and the existing native SQL/KV gates
+pass. The registry is still not connected to native writer admission.
+
+Next, bind the registry to native participants and shared KV. Enforce scope on
+direct mutations as well as staged admission. Preserve claims across authority
+recovery, freeze before durable prepare, and release only after physical
+completion. Use mode-aware successor creation to avoid exposing a partial
+promotion of an already admitted writer. Enable BEGIN IMMEDIATE only after
+native qualification. An explicit reservation must conflict with already
 admitted ordinary writers and prevent later writer admission before private
 effects. Ordinary deferred writers must retain their existing concurrent OCC
 behavior when no explicit reservation is held. Scope reservations to a SQL
