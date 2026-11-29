@@ -41,6 +41,9 @@ case "${1:-core}" in
     core)
         run core turso cargo test --locked -p turso_core --lib
         ;;
+    model)
+        run model turso cargo test --locked -p core_tester --test integration_tests logical_storage -- --nocapture
+        ;;
     conformance)
         run runner-build turso cargo build --locked -p sqltest-sqlite --bin sqltest
         run conformance conformance "$CARGO_TARGET_DIR/debug/sqltest" run \
@@ -54,6 +57,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {core|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

@@ -253,8 +253,13 @@ Checkpoints:
 
 - 1a complete: optional pager capability for logical cursors, with native core
   and SQL regressions passing. See [evidence](../testing/turso-sql/cursor-capability.md).
-- 1b next: backend-owned sessions, catalog metadata and transaction lifecycle;
-  route ordinary table/index SQL to an instrumented model backend.
+- 1b complete: backend-owned sessions, catalog metadata and transaction
+  lifecycle route ordinary table/index SQL to an instrumented model backend.
+  See [evidence](../testing/turso-sql/logical-backend.md).
+- 1c next: named savepoints, active statement lifetime and cancellation, with
+  model regressions for schema/counter restoration and resumed operations.
+- 1d: audit and close remaining persistent dispatch paths, including attachment,
+  maintenance and extension entry points; consolidate native backend dispatch.
 
 ### Phase 2 Shared Mako client contract and SQL transaction semantics
 
@@ -390,7 +395,7 @@ architecture target rather than making them silently.
 | --- | --- | --- |
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
-| 1 Turso separation | In progress | 1a passed; session/catalog backend and model SQL still required |
+| 1 Turso separation | In progress | 1b passed; named savepoints, statement lifetime and dispatch audit remain |
 | 2 Shared transaction contract | Not started | Read, cursor, savepoint, outcome histories |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
@@ -430,9 +435,11 @@ reproducers, failure schedules, compatibility results, and benchmark settings.
 Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
-The next development checkpoint is phase 1b: add backend selection for
-transactions, catalog access and ordinary table/index operations. Logical
-cursors can now operate without a pager, and native regressions pass.
+The next development checkpoint is phase 1c: named savepoints, active statement
+lifetime and cancellation. The model now executes ordinary table/index SQL
+through backend sessions and catalog metadata. Phase 1 remains open until
+all persistent entry points dispatch through the selected backend or reject
+unimplemented operations explicitly.
 Source preparation and SQL checks are available through
 `scripts/sql/prepare_turso.py` and `ci/sql.sh`.
 
