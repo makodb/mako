@@ -781,7 +781,11 @@ impl Effects for NativeEffects<'_> {
                 outcome,
             },
         )? {
-            TransactionValue::Completed(saved) if saved == outcome => Ok(()),
+            TransactionValue::Completed(saved) if saved == outcome => {
+                #[cfg(feature = "test-hooks")]
+                completion_pause::after(transaction.id, self.owners[member], outcome)?;
+                Ok(())
+            }
             _ => Err(Error::new(
                 ErrorCode::Unknown,
                 "missing participant completion acknowledgement",
@@ -792,5 +796,107 @@ impl Effects for NativeEffects<'_> {
         self.remotes
             .call(self.owners[member], Action::Abort)
             .map(|_| ())
+    }
+}
+
+
+/// Controlled native completion schedules. Absent from production builds.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod completion_pause {
+    use super::{journal::TransactionId, Error, ErrorCode, Outcome, Result};
+    use std::{
+        sync::{mpsc, Mutex},
+        time::Duration,
+    };
+
+    struct Hook {
+        id: TransactionId,
+        owner: u32,
+        reached: mpsc::SyncSender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+
+    pub struct Pause {
+        id: TransactionId,
+        owner: u32,
+        reached: mpsc::Receiver<()>,
+        release: mpsc::SyncSender<()>,
+    }
+    /// Pause this exact attempt after the owner's saved Commit is installed and
+    /// acknowledged. Other participants have prepared, but need not be complete.
+    pub fn arm(id: TransactionId, owner: u32) -> Result<Pause> {
+        let mut slot = HOOK.lock().expect("completion test hook");
+        if slot.is_some() {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "completion test hook already armed",
+            ));
+        }
+        let (reached_tx, reached_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        *slot = Some(Hook {
+            id,
+            owner,
+            reached: reached_tx,
+            release: release_rx,
+        });
+        Ok(Pause {
+            id,
+            owner,
+            reached: reached_rx,
+            release: release_tx,
+        })
+    }
+    impl Pause {
+        pub fn wait(&self, timeout: Duration) -> Result<()> {
+            self.reached
+                .recv_timeout(timeout)
+                .map_err(|e| Error::new(ErrorCode::Transport, format!("completion pause: {e}")))
+        }
+        pub fn resume(self) {
+            drop(self);
+        }
+    }
+    impl Drop for Pause {
+        fn drop(&mut self) {
+            let mut slot = HOOK.lock().expect("completion test hook");
+            if slot
+                .as_ref()
+                .is_some_and(|hook| hook.id == self.id && hook.owner == self.owner)
+            {
+                slot.take();
+            }
+            // Also release on test unwind, before the scope joins its writer.
+            let _ = self.release.try_send(());
+        }
+    }
+    pub(super) fn after(id: TransactionId, owner: u32, outcome: Outcome) -> Result<()> {
+        if outcome != Outcome::Commit {
+            return Ok(());
+        }
+        let hook = {
+            let mut slot = HOOK.lock().expect("completion test hook");
+            if slot
+                .as_ref()
+                .is_some_and(|hook| hook.id == id && hook.owner == owner)
+            {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(hook) = hook {
+            if hook.reached.send(()).is_err() {
+                return Ok(());
+            }
+            hook.release
+                .recv_timeout(Duration::from_secs(20))
+                .map_err(|e| {
+                    Error::new(ErrorCode::Unknown, format!("completion pause expired: {e}"))
+                })?;
+        }
+        Ok(())
     }
 }

@@ -306,10 +306,14 @@ Phase 2 checkpoints:
   conformance tests. The distributed path now captures all configured owners,
   keeps idle views alive and completes read-only views through saved decisions.
   Two-shard native histories pass, including stale upgrades and lost commit
-  replies. Runtime, engine regression, production binary and bounded upper gates
-  passed. Next qualify partial installation, authority changes and migration.
-  Masstree still refuses this optional
-  capability. Do not expose SQL rows on commit-time certification alone.
+  replies. Native schedules now also cover partial installation, participant
+  restart, remote Raft leader loss and migration with an open view. Runtime,
+  engine regression and production binary gates passed; the failure-schedule
+  checkpoint passed all 78 bounded upper stages in 203.938 seconds. Masstree still refuses this
+  optional capability and must gain it before the phase 4 two-engine exit.
+  Continue phase 2c against the qualified Rocks path. This keeps the initial
+  engine order already specified in phase 4 and does not remove Masstree work.
+  Do not expose SQL rows on commit-time certification alone.
 - 2c: add savepoint-aware staged effects, bounded cursors and resumable command
   completion, then qualify cancellation, uncertain outcomes and dropped sessions.
 - 2d: map SQL transaction modes and errors, including overlapping statement
@@ -472,8 +476,11 @@ Use history/invariant checks for concurrency. Sequential SQL-result agreement
 alone does not establish transaction correctness.
 
 Phase 2b now has explicit retained views over Rocks participants, with native
-histories and runtime gates passing. The next checkpoint qualifies controlled
-partial installation, authority changes, migration and Masstree snapshots.
+histories for controlled partial installation, authority loss and migration.
+The next implementation checkpoint adds staged effects and savepoints over
+that retained view. Reclaiming an unprepared attempt whose participant lease
+was lost remains explicit cleanup work in phase 2c. Masstree snapshots remain
+required for the phase 4 two-engine integration exit.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

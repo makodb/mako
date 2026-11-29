@@ -255,3 +255,71 @@ fn lost_read_only_commit_reply_resolves_the_saved_commit_without_replaying_reads
     assert_eq!(fresh.get(2, b"b").unwrap(), Some(b"new".to_vec()));
     fresh.commit().unwrap();
 }
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn capture_refuses_a_native_partial_install_after_the_first_owner_released_its_locks() {
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"0").unwrap();
+    seed.put(2, b"b", b"0").unwrap();
+    seed.commit().unwrap();
+    let mut writer = cluster.backend.begin().unwrap();
+    writer.put(1, b"a", b"1").unwrap();
+    writer.put(2, b"b", b"1").unwrap();
+    std::thread::scope(|scope| {
+        let pause = mako_runtime::client::completion_pause::arm(writer.id(), 0).unwrap();
+        let commit = scope.spawn(move || writer.commit());
+        pause.wait(std::time::Duration::from_secs(10)).unwrap();
+        // Owner 0 has applied Commit and released its locks; owner 1 still
+        // retains its prepared locks and old rows. Capture must publish no view.
+        let mut reader = cluster.backend.begin().unwrap();
+        assert_eq!(
+            reader.capture_read_view().unwrap_err().kind(),
+            ErrorKind::Busy
+        );
+        assert!(reader.get(1, b"a").is_err());
+        assert!(reader.get(2, b"b").is_err());
+        reader.rollback().unwrap();
+        pause.resume();
+        commit.join().unwrap().unwrap();
+    });
+    let mut fresh = cluster.backend.begin().unwrap();
+    fresh.capture_read_view().unwrap();
+    assert_eq!(fresh.get(1, b"a").unwrap(), Some(b"1".to_vec()));
+    assert_eq!(fresh.get(2, b"b").unwrap(), Some(b"1".to_vec()));
+    fresh.commit().unwrap();
+}
+
+#[test]
+fn restarted_participant_cannot_silently_replace_a_lost_snapshot() {
+    let mut cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(2, b"b", b"old").unwrap();
+    seed.commit().unwrap();
+    let mut reader = cluster.backend.begin().unwrap();
+    reader.capture_read_view().unwrap();
+    assert_eq!(reader.get(2, b"b").unwrap(), Some(b"old".to_vec()));
+    cluster.restart_peer();
+    assert!(
+        reader.get(2, b"b").is_err(),
+        "the old participant lease must be lost"
+    );
+    assert!(
+        reader.capture_read_view().is_err(),
+        "failed attempts cannot refresh their view"
+    );
+    // The old lease cannot acknowledge cleanup after restart. Keep that stream
+    // fenced rather than inventing a successful terminal acknowledgement.
+    assert_eq!(
+        reader.rollback().unwrap_err().kind(),
+        ErrorKind::UnknownCommit
+    );
+    let mut writer = cluster.backend.begin().unwrap();
+    writer.put(2, b"b", b"new").unwrap();
+    writer.commit().unwrap();
+    let mut fresh = cluster.backend.begin().unwrap();
+    fresh.capture_read_view().unwrap();
+    assert_eq!(fresh.get(2, b"b").unwrap(), Some(b"new".to_vec()));
+    fresh.commit().unwrap();
+}

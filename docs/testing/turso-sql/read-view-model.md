@@ -201,8 +201,69 @@ followed `cmake/RocksdbRuntime.cmake`. Logs and the upper report are retained in
 These retained-view results cover Rocks participants. Masstree still explicitly refuses the
 optional read-view capability. Capture is eager and costs one retained attempt
 plus two requests per configured owner, including owners a query never reads.
-An unavailable owner can therefore prevent capture. Partial installations are
-covered by the finite history model and native pending-writer facts; a fully
-controlled multi-process partial-install schedule, authority changes and live
-migration still need qualification. SQL result delivery, savepoints and
+An unavailable owner can therefore prevent capture. At this checkpoint partial
+installations were covered by the finite history model and native pending-writer
+facts. The next section adds controlled native failure and migration schedules.
+SQL result delivery, savepoints and
 resumable frontend I/O remain later plan checkpoints.
+
+## Native failure schedules
+
+The next checkpoint extends the real Rocks histories beyond the finite model.
+A test-only coordinator hook pauses one exact transaction after owner zero's
+Complete reply. That owner has installed the saved Commit and released its
+locks. Owner one is still prepared with old data and its writer reservation.
+A new capture returns Busy and exposes no rows. Resuming completion lets a
+fresh capture read both new values. The hook is excluded unless the explicit
+runtime `test-hooks` feature is enabled. Its release also runs on test unwind,
+and its wait is bounded below the participant idle timeout.
+
+A second case kills and restarts an owned participant process against its saved
+data. The original reader fails and cannot capture a replacement view. A new
+transaction can write and a fresh reader sees its result. Another case removes
+the remote leader from a real three-replica Raft group while its coordinator
+survives. The successor retains committed data and serves fresh views, while
+the old view refuses further reads. Neither case treats endpoint rediscovery
+as permission to replace an existing snapshot.
+
+Both authority-loss cases leave the old coordinator stream fenced when its
+lost lease cannot acknowledge Abort. The error is UnknownCommit. An unprepared
+attempt has no durable coordinator Begin entry, so ordinary decision resolution
+cannot yet reclaim this abandoned session. The tests establish refusal and
+continued service on other streams, not bounded reclamation. Phase 2c must
+address that resource lifetime without inventing a terminal acknowledgement.
+
+The live migration case opens a retained view, requests movement of a range,
+and waits until fresh source admission is observably frozen. The migration is
+still pending. The existing view reads its original bytes and commits read-only.
+Migration then finishes, routing names the destination, and a new retained view
+scans both the stationary and moved rows. No arbitrary delay stands in for the
+source admission or migration completion checks.
+
+All 14 KV history cases passed in fresh processes. Both new shared-runtime
+cases passed separately. Strict Clippy passed for the KV package and its test
+hooks. The first migration build failed on a test assertion that addressed
+`RoutedGrant.owner` instead of `RoutedGrant.grant.owner`; its log is retained.
+
+Commands in the pinned build container:
+
+```sh
+export CARGO_TARGET_DIR=/build/mako-target CARGO_BUILD_JOBS=8
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-kv --features rocksdb-engine,test-hooks --test read_histories
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-rocksdb --features native-fixtures --test native \
+  --case shared_runtime::retained_kv_view_holds_migration_until_read_only_completion \
+  --case shared_runtime::retained_kv_view_refuses_to_follow_a_new_raft_leader
+cargo clippy --locked --manifest-path crates/Cargo.toml -p mako-kv \
+  --features rocksdb-engine,test-hooks --all-targets --no-deps -- -D warnings
+BUILD_DIR=/build/mako-upper bash ci/upper.sh --cpus 8
+```
+
+The bounded upper gate passed all 78 stages in 203.938 seconds under its
+unchanged 300-second deadline, including 187 distributed STO, 16 workspace and
+29 sharding tests. It retained all 53 protocol proof obligations and semantic
+controls. All 313 source fingerprints match. The report is
+`/var/tmp/mako-turso-sql-build/mako-upper/upper/runs/20261129T075509-gcr59hhg/report.json`.
+Logs and that report are recorded in
+[read-view-failure-logs.sha256](read-view-failure-logs.sha256).

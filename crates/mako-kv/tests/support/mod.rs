@@ -14,10 +14,13 @@ use std::{
 pub struct Cluster {
     // Drop the embedded runtime and child before their data directory.
     pub backend: RuntimeBackend,
-    _peer: Peer,
+    peer: Peer,
     _directory: Directory,
 }
 impl Cluster {
+    pub fn restart_peer(&mut self) {
+        self.peer.restart();
+    }
     pub fn new() -> Self {
         let directory = Directory::new();
         let peers = addresses();
@@ -27,7 +30,7 @@ impl Cluster {
         peer.wait_ready();
         Self {
             backend,
-            _peer: peer,
+            peer,
             _directory: directory,
         }
     }
@@ -114,13 +117,20 @@ fn config(root: &Path, owner: u32, peers: &BTreeMap<u32, String>) -> Config {
 struct Peer {
     child: Child,
     ready: PathBuf,
+    config: Config,
+    root: PathBuf,
+    generation: u32,
+    stopped: bool,
 }
 impl Peer {
     fn spawn(config: Config, root: &Path) -> Self {
-        let file = root.join("peer.json");
-        let ready = root.join("peer.ready");
+        Self::spawn_generation(config, root, 0)
+    }
+    fn spawn_generation(config: Config, root: &Path, generation: u32) -> Self {
+        let file = root.join(format!("peer-{generation}.json"));
+        let ready = root.join(format!("peer-{generation}.ready"));
         std::fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
-        let log = std::fs::File::create(root.join("peer.log")).unwrap();
+        let log = std::fs::File::create(root.join(format!("peer-{generation}.log"))).unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["child_node", "--exact", "--nocapture"])
             .env("MAKO_KV_HISTORY_CONFIG", file)
@@ -130,7 +140,24 @@ impl Peer {
             .stderr(log)
             .spawn()
             .unwrap();
-        Self { child, ready }
+        Self {
+            child,
+            ready,
+            config,
+            root: root.to_owned(),
+            generation,
+            stopped: false,
+        }
+    }
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        self.stopped = true;
+        let mut config = self.config.clone();
+        config.persistence.as_mut().unwrap().create = false;
+        let mut next = Self::spawn_generation(config, &self.root, self.generation + 1);
+        next.wait_ready();
+        *self = next;
     }
     fn wait_ready(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -146,6 +173,9 @@ impl Peer {
 }
 impl Drop for Peer {
     fn drop(&mut self) {
+        if self.stopped {
+            return;
+        }
         if std::thread::panicking() {
             let _ = self.child.kill();
             let _ = self.child.wait();

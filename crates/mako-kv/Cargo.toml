@@ -11,7 +11,7 @@ default = []
 rocksdb-engine = ["dep:mako-runtime", "dep:mako-storage-api", "mako-runtime/rocksdb-engine", "mako-runtime/logging"]
 masstree-engine = ["rocksdb-engine", "mako-runtime/masstree-engine"]
 # Failure injection is inert without the runtime feature and never enabled by default.
-test-hooks = []
+test-hooks = ["mako-runtime?/test-hooks"]
 
 [dependencies]
 sto-core = { path = "../sto-core", features = ["protocol"] }
