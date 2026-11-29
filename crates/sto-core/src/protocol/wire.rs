@@ -258,6 +258,16 @@ pub enum Action {
     CancelWriter {
         id: crate::protocol::write_reservations::Id,
     },
+    PromoteWriter {
+        owner: u32,
+        claim: crate::protocol::write_reservations::Claim,
+    },
+    ConfirmWriterPromotion {
+        id: crate::protocol::write_reservations::Id,
+    },
+    RevertWriterPromotion {
+        id: crate::protocol::write_reservations::Id,
+    },
 }
 impl Action {
     pub fn valid(&self) -> bool {

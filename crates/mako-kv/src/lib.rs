@@ -113,9 +113,9 @@ pub trait Session: Send {
     fn admit_write(&mut self) -> Result<bool> {
         self.read_view_is_current()
     }
-    /// Typed refusal preserves the original reader. Ordinary writes following
-    /// Reserved keep that stronger mode. An exposed Shared writer cannot be
-    /// promoted; create a fresh candidate with its final mode instead.
+    /// Typed refusal preserves the original reader, private writes and mode.
+    /// SQL providers can promote Shared to Reserved in the same attempt.
+    /// Ordinary writes following Reserved keep that stronger mode.
     fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
         match mode {
             WriteMode::Shared => self.admit_write().map(|admitted| {

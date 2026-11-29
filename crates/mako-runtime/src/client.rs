@@ -370,15 +370,15 @@ impl Transaction<'_, '_> {
     }
     /// Initial writer admission over an opaque table/prefix on every captured
     /// owner. Refusals keep the original reader; errors poison the attempt.
-    /// The scope/mode cannot change after admission. Use a fresh candidate for
-    /// a stronger mode instead of promoting an already exposed ordinary writer.
+    /// A Shared writer can promote within the same scope, preserving private
+    /// effects on a typed refusal. Confirm every owner before exposing Reserved.
     /// Success must arrive within half the native idle lease, including reply
     /// delivery. A late reply poisons the attempt and requires ordinary abort.
     pub fn admit_scoped_write(
         &mut self,
         claim: sto_core::protocol::write_reservations::Claim,
     ) -> Result<sto_core::protocol::write_reservations::Admission> {
-        use sto_core::protocol::write_reservations::{Acquisition, Admission};
+        use sto_core::protocol::write_reservations::{Acquisition, Admission, Mode};
         self.attempt(|this| {
             let started = Instant::now();
             let admission = (|| {
@@ -386,14 +386,19 @@ impl Transaction<'_, '_> {
                 // only traffic must renew leases just like data access does.
                 this.maintain_read_view()?;
                 if let Some(prior) = &this.writer_claim {
-                    return if *prior == claim {
-                        Ok(Admission::Admitted)
-                    } else {
-                        Err(Error::new(
-                            ErrorCode::Invalid,
-                            "admitted writer scope or mode cannot change",
-                        ))
-                    };
+                    if *prior == claim {
+                        return Ok(Admission::Admitted);
+                    }
+                    if prior.scope == claim.scope
+                        && prior.mode == Mode::Shared
+                        && claim.mode == Mode::Reserved
+                    {
+                        return this.promote_writer_claims(claim);
+                    }
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "admitted writer cannot change scope or weaken its mode",
+                    ));
                 }
                 if this.writer_admitted || this.writes {
                     return Err(Error::new(
@@ -464,14 +469,120 @@ impl Transaction<'_, '_> {
             Ok(admission)
         })
     }
-    fn retract_writer_claims(&mut self, acquired: &[sto_core::protocol::write_reservations::Id]) -> Result<()> {
+    fn retract_writer_claims(
+        &mut self,
+        acquired: &[sto_core::protocol::write_reservations::Id],
+    ) -> Result<()> {
         let mut failure = None;
         for &id in acquired {
-            let result = self.remotes.call(id.owner, Action::CancelWriter { id }).and_then(|reply| {
-                if reply == Value::Done { Ok(()) }
-                else { Err(Error::new(ErrorCode::Transport, "missing writer claim cancellation")) }
-            });
-            if let Err(error) = result { failure.get_or_insert(error); }
+            let result = self
+                .remotes
+                .call(id.owner, Action::CancelWriter { id })
+                .and_then(|reply| {
+                    if reply == Value::Done {
+                        Ok(())
+                    } else {
+                        Err(Error::new(
+                            ErrorCode::Transport,
+                            "missing writer claim cancellation",
+                        ))
+                    }
+                });
+            if let Err(error) = result {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+    fn promote_writer_claims(
+        &mut self,
+        claim: sto_core::protocol::write_reservations::Claim,
+    ) -> Result<sto_core::protocol::write_reservations::Admission> {
+        use sto_core::protocol::write_reservations::{Acquisition, Admission};
+        let owners = self.read_view.clone().ok_or_else(|| {
+            Error::new(
+                ErrorCode::Invalid,
+                "writer promotion requires its original captured owners",
+            )
+        })?;
+        if owners != self.remotes.owners() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "writer promotion owner set changed",
+            ));
+        }
+        let mut promoted = Vec::new();
+        for owner in owners {
+            let Value::WriterClaim(result) = self.remotes.call(
+                owner,
+                Action::PromoteWriter {
+                    owner,
+                    claim: claim.clone(),
+                },
+            )?
+            else {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "missing writer promotion result",
+                ));
+            };
+            match result {
+                Acquisition::Granted(id) => {
+                    if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
+                        return Err(Error::new(
+                            ErrorCode::Transport,
+                            "invalid writer promotion identity",
+                        ));
+                    }
+                    promoted.push(id);
+                }
+                Acquisition::Conflict | Acquisition::Capacity => {
+                    self.revert_writer_promotions(&promoted)?;
+                    return Ok(if result == Acquisition::Conflict {
+                        Admission::WriterBusy
+                    } else {
+                        Admission::Capacity
+                    });
+                }
+            }
+        }
+        for &id in &promoted {
+            if self
+                .remotes
+                .call(id.owner, Action::ConfirmWriterPromotion { id })?
+                != Value::Done
+            {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "missing writer promotion confirmation",
+                ));
+            }
+        }
+        self.writer_claim = Some(claim);
+        Ok(Admission::Admitted)
+    }
+    fn revert_writer_promotions(
+        &mut self,
+        promoted: &[sto_core::protocol::write_reservations::Id],
+    ) -> Result<()> {
+        let mut failure = None;
+        for &id in promoted {
+            let result = self
+                .remotes
+                .call(id.owner, Action::RevertWriterPromotion { id })
+                .and_then(|reply| {
+                    if reply == Value::Done {
+                        Ok(())
+                    } else {
+                        Err(Error::new(
+                            ErrorCode::Transport,
+                            "missing writer promotion reversal",
+                        ))
+                    }
+                });
+            if let Err(error) = result {
+                failure.get_or_insert(error);
+            }
         }
         failure.map_or(Ok(()), Err)
     }

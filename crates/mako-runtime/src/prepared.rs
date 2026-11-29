@@ -157,6 +157,7 @@ impl NativeEngine {
         }
         self.protection.as_ref().expect("executing epoch").check()?;
         if let Some(held) = &self.writer_claim {
+            if held.promotion_pending { return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before locking")); }
             store.writer_claims.renew(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
@@ -542,6 +543,9 @@ impl ParticipantEngine for NativeEngine {
                     store.writer_claims.renew(held, origin, self.protection.as_ref().expect("executing epoch"))?;
                 }
                 if let Action::Stage { writes } = &request.action {
+                    if held.promotion_pending {
+                        return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before mutation"));
+                    }
                     if writes.iter().any(|write| write.access.table.table != held.claim.scope.table()
                         || write.access.table.warehouse != 0 || !write.key.starts_with(held.claim.scope.prefix()))
                     {
@@ -576,12 +580,40 @@ impl ParticipantEngine for NativeEngine {
             } else {
                 store.writer_claims.acquire(origin, claim, protection).and_then(|acquisition| {
                     if let sto_core::protocol::write_reservations::Acquisition::Granted(id) = acquisition {
-                        self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone() });
+                        self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false });
                     }
                     protection.check()?;
                     Ok(Value::WriterClaim(acquisition))
                 })
             }
+        } else if let Action::PromoteWriter { owner, claim } = &request.action {
+            if *owner != store.owner || !self.captured_view
+                || claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
+            {
+                Err(Error::new(ErrorCode::Invalid, "promotion requires its captured owner and Reserved mode"))
+            } else if let Some(held) = &mut self.writer_claim {
+                if held.claim.scope != claim.scope {
+                    Err(Error::new(ErrorCode::Invalid, "writer promotion scope changed"))
+                } else {
+                    store.writer_claims.promote(held, origin, protection).and_then(|acquisition| {
+                        protection.check()?;
+                        Ok(Value::WriterClaim(acquisition))
+                    })
+                }
+            } else {
+                Err(Error::new(ErrorCode::Invalid, "writer promotion requires existing Shared ownership"))
+            }
+        } else if let Action::ConfirmWriterPromotion { id } | Action::RevertWriterPromotion { id } = &request.action {
+            if let Some(held) = &mut self.writer_claim {
+                if held.id != *id {
+                    Err(Error::new(ErrorCode::Conflict, "writer promotion identity changed"))
+                } else {
+                    let result = if matches!(request.action, Action::ConfirmWriterPromotion { .. }) {
+                        store.writer_claims.confirm_promotion(held, origin, protection)
+                    } else { store.writer_claims.revert_promotion(held, origin, protection) };
+                    result.and_then(|()| { protection.check()?; Ok(Value::Done) })
+                }
+            } else { Err(Error::new(ErrorCode::Conflict, "writer claim is missing")) }
         } else if let Action::CancelWriter { id } = &request.action {
             if let Some(held) = &self.writer_claim {
                 if held.id != *id {
@@ -964,7 +996,9 @@ fn execute(
         }
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
-        Action::AcquireWriter { .. } | Action::CancelWriter { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),
+        Action::AcquireWriter { .. } | Action::CancelWriter { .. }
+        | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }
+        | Action::RevertWriterPromotion { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),
         Action::Timestamp | Action::Validate | Action::Install { .. } => Err(Error::new(
             ErrorCode::Invalid,
             "use the OCC prepare/decision protocol",

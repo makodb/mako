@@ -433,8 +433,7 @@ reads capture their view before data access; direct mutations acquire claims,
 including absent deletes. Staging preserves typed refusals and Reserved ownership
 through savepoint rollback. Mode-aware successors acquire their final mode before
 exposure. Legacy whole-table SQL sessions take overlapping claims. Ordinary
-writers retain concurrent OCC behavior. The current API refuses promotion of an
-already admitted Shared writer.
+writers retain concurrent OCC behavior.
 
 The [bounded promotion contract](../testing/turso-sql/writer-promotion-contract.md)
 now supports provisional strengthening, exact-token confirmation and reversal
@@ -442,38 +441,39 @@ that restores Shared ownership. Each new promotion replaces the claim serial;
 old confirmation or reversal tokens cannot affect a later attempt. Provisional
 claims cannot prepare or be restored as final durable ownership. Eight registry
 histories, exhaustive decision checks, three semantic negative controls and the
-complete 106-stage upper gate pass. The native API does not call these methods yet.
+complete 106-stage upper gate pass.
 
-Next, bind that contract to native participant requests and typed KV promotion.
-SQLite 3.50.4
-probes show that BEGIN IMMEDIATE over an unfinished autocommit INSERT RETURNING
-succeeds while keeping the original writer. A nested BEGIN IMMEDIATE can also
-acquire writer ownership before reporting the nesting error. Initial Reserved
-admission and fresh successors alone cannot implement those cases. A partially
-acquired promotion must restore every original Shared claim on typed refusal,
-without discarding private effects. Use exact, nonreused promotion identities so
-a delayed rollback cannot undo a later successful reservation. Unknown promotion
-or rollback acknowledgements retain the original attempt's cleanup identity;
-prepared and uncertain claims cannot change mode.
+The [native and public KV binding](../testing/turso-sql/native-promotion.md) now
+promotes the original captured participants, reverts partial acquisition before
+returning typed refusal, and confirms every owner before exposing Reserved.
+Participants retain replacement IDs before replies, and unknown promotion or
+cleanup keeps the original attempt's resolution identity. Private writes and
+savepoints survive refusal; savepoint undo retains a successful reservation.
+Pending promotion cannot mutate or lock. The delayed final-confirmation history
+also enforces the existing lease budget. All 80 native runtime/claim tests,
+24 recovery tests and the complete upper gate pass. The full KV, Rocks, SQL,
+SQLite differential and CLI regressions pass as recorded in that checkpoint.
 
-After promotion passes its bounded and native histories, add the explicit Turso
-transaction-mode hook and scope the SQL adapter to its catalog namespace. A fresh
+Next, add the explicit Turso transaction-mode hook and scope the SQL adapter to
+its catalog namespace. A fresh
 failed BEGIN must clean up its candidate, while refusal over an existing reader
 must preserve that reader and distinguish BUSY from BUSY_SNAPSHOT. Keep ordinary
 writers concurrent and preserve raw KV/Rocks behavior. Enable BEGIN IMMEDIATE
 only after these lifecycle cases pass against the pinned SQLite oracle.
+SQLite 3.50.4 probes require BEGIN IMMEDIATE over an unfinished autocommit INSERT
+RETURNING to preserve its writer. Nested BEGIN IMMEDIATE can acquire ownership
+before reporting the nesting error, and contention takes precedence over that
+error. The same prepared fresh BEGIN can retry after BUSY without reset. These
+cases are drafted for the next native SQL checkpoint.
 
-Tie each reservation to the original transaction, participant lease, owner and
-authority epoch. Decide its routing and recovery representation before adding
-SQL syntax support. Prepare must retain ownership durably; a known terminal
+Reservations now use the original transaction, participant lease, captured owners
+and authority epoch. Prepare retains the final mode durably; a known terminal
 releases it only after required physical acknowledgements. Unknown completion
 keeps it fenced for exact-ID resolution. Lease expiry, restart, migration and
 leader changes must not admit a conflicting writer while an older prepared
 transaction can still publish.
 
-Start with a bounded model and proof of the ownership/conflict rules, then
-native two-owner histories and recovery schedules. Add the Turso transaction
-mode hook only after these pass. Keep failed BEGIN in its prior autocommit state
+For frontend qualification, keep failed BEGIN in its prior autocommit state
 and preserve an existing reader on retryable refusal. Test empty transactions,
 zero-row writes, savepoint rollback, retained-source upgrades, cancellation and
 lost replies.

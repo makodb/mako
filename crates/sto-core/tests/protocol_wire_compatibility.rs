@@ -55,6 +55,18 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
             13,
         ),
         (Action::CancelWriter { id }, 14),
+        (
+            Action::PromoteWriter {
+                owner: 3,
+                claim: Claim {
+                    scope: Scope::new(1, vec![0, 0xff]).unwrap(),
+                    mode: Mode::Reserved,
+                },
+            },
+            15,
+        ),
+        (Action::ConfirmWriterPromotion { id }, 16),
+        (Action::RevertWriterPromotion { id }, 17),
     ] {
         let bytes = wire::encode(&action).unwrap();
         assert_eq!(&bytes[4..8], &tag.to_le_bytes());
@@ -71,8 +83,10 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
         assert_eq!(wire::decode::<Value>(&bytes).unwrap(), value);
     }
     for (prefix, mode) in [(vec![], 2u8), (vec![0u8; wire::MAX_KEY + 1], 0)] {
-        let bytes = wire::encode(&(13u32, 3u32, 1u64, prefix, mode)).unwrap();
-        assert!(wire::decode::<Action>(&bytes).is_err());
+        for tag in [13u32, 15] {
+            let bytes = wire::encode(&(tag, 3u32, 1u64, &prefix, mode)).unwrap();
+            assert!(wire::decode::<Action>(&bytes).is_err());
+        }
     }
 }
 

@@ -309,7 +309,7 @@ fn staged_reservations_survive_savepoint_rollback_and_transfer_only_at_completio
 }
 
 #[test]
-fn scoped_shared_writers_keep_occ_concurrency_and_cannot_promote_after_private_effects() {
+fn scoped_shared_writers_keep_occ_concurrency_after_a_refused_promotion() {
     use mako_kv::staged::{Limits, StagedSession};
     let cluster = Cluster::new_sql();
     let mut a = StagedSession::begin_sql_scoped(&cluster.backend, scope(b"db/"), Limits::default())
@@ -320,7 +320,7 @@ fn scoped_shared_writers_keep_occ_concurrency_and_cannot_promote_after_private_e
     b.put(1, b"db/b", b"b").unwrap();
     assert_eq!(
         a.admit_write_mode(WriteMode::Reserved).unwrap_err().kind(),
-        ErrorKind::InvalidArgument
+        ErrorKind::TryAgain
     );
     assert_eq!(a.get(1, b"db/a").unwrap(), Some(b"a".to_vec()));
     let mut old = cluster.backend.begin_sql_scoped(scope(b"db/")).unwrap();
@@ -340,5 +340,48 @@ fn scoped_shared_writers_keep_occ_concurrency_and_cannot_promote_after_private_e
     let mut check = cluster.backend.begin_sql_scoped(scope(b"db/")).unwrap();
     assert_eq!(check.get(1, b"db/a").unwrap(), Some(b"a".to_vec()));
     assert_eq!(check.get(1, b"db/b").unwrap(), Some(b"b".to_vec()));
+    check.rollback().unwrap();
+}
+
+#[test]
+fn scoped_promotion_preserves_private_writes_and_reservation_survives_savepoint_undo() {
+    use mako_kv::staged::{Limits, StagedSession};
+    let cluster = Cluster::new_sql();
+    let mut a = StagedSession::begin_sql_scoped(&cluster.backend, scope(b"db/"), Limits::default())
+        .unwrap();
+    let mut b = cluster.backend.begin_sql_scoped(scope(b"db/")).unwrap();
+    let mark = a.savepoint().unwrap();
+    a.put(1, b"db/a", b"private").unwrap();
+    b.put(1, b"db/b", b"foreign").unwrap();
+    let id = a.id();
+    let error = a.admit_write_mode(WriteMode::Reserved).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::TryAgain);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(a.get(1, b"db/a").unwrap(), Some(b"private".to_vec()));
+    // An already admitted writer keeps its original OCC dependencies when a
+    // disjoint writer publishes. Promotion must not require a fresh snapshot.
+    b.commit().unwrap();
+    a.admit_write_mode(WriteMode::Reserved).unwrap();
+    assert_eq!(a.id(), id);
+    assert_eq!(a.get(1, b"db/a").unwrap(), Some(b"private".to_vec()));
+    a.rollback_to(mark).unwrap();
+    a.release(mark).unwrap();
+    let mut other = cluster.backend.begin_sql_scoped(scope(b"db/")).unwrap();
+    assert_eq!(
+        other.admit_write_mode(WriteMode::Shared).unwrap(),
+        WriteAdmission::WriterBusy
+    );
+    assert_eq!(other.get(1, b"db/a").unwrap(), None);
+    a.put(1, b"db/final", b"saved").unwrap();
+    a.commit().unwrap();
+    assert_eq!(
+        other.admit_write_mode(WriteMode::Reserved).unwrap(),
+        WriteAdmission::SnapshotChanged
+    );
+    other.rollback().unwrap();
+    let mut check = cluster.backend.begin_sql_scoped(scope(b"db/")).unwrap();
+    assert_eq!(check.get(1, b"db/a").unwrap(), None);
+    assert_eq!(check.get(1, b"db/b").unwrap(), Some(b"foreign".to_vec()));
+    assert_eq!(check.get(1, b"db/final").unwrap(), Some(b"saved".to_vec()));
     check.rollback().unwrap();
 }

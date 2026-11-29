@@ -159,17 +159,15 @@ impl StagedSession {
     pub fn admit_write(&mut self) -> Result<()> {
         self.admit_write_mode(WriteMode::Shared)
     }
-    /// Acquire the final mode before private effects. A typed refusal leaves
-    /// this reader healthy, and savepoint rollback retains admitted ownership.
+    /// Acquire or promote writer ownership. A typed refusal keeps the original
+    /// reader, overlay and mode; savepoint rollback retains admitted ownership.
     pub fn admit_write_mode(&mut self, mode: WriteMode) -> Result<()> {
         self.healthy()?;
-        if let Some(prior) = self.write_mode {
-            return if prior == mode || prior == WriteMode::Reserved {
-                Ok(())
-            } else {
-                Err(Error::invalid("an admitted writer cannot change mode")
-                    .with_transaction(self.id))
-            };
+        if self
+            .write_mode
+            .is_some_and(|prior| prior == mode || prior == WriteMode::Reserved)
+        {
+            return Ok(());
         }
         let admission = self.call(|inner| inner.admit_write_mode(mode))?;
         crate::scope::admission_result(admission).map_err(|e| e.with_transaction(self.id))?;

@@ -139,7 +139,8 @@ the candidate; cleanup uncertainty keeps that candidate's identity.
 Typed writer contention and capacity refusal leave the captured reader healthy.
 They map to TryAgain, while a changed snapshot maps to Busy. Mode-aware successors
 must acquire their final mode and prove equivalence with the completed source
-before exposure. They cannot promote an exposed Shared writer. Native histories
+before exposure. Active Shared writers can instead promote in their original
+attempt, preserving private effects and read dependencies. Native histories
 exercise these contracts and idle renewal; the source audit maps the calls to
 the bounded reservation rules. Prefix checks and the native adapter remain
 trusted Rust code, rather than new verified protocol decisions.
@@ -151,8 +152,17 @@ reversal restores Shared ownership and cannot release the original claim. A new
 promotion allocates another serial. Provisional ownership cannot prepare or be
 restored as a final durable claim. The verified decisions check mode, promotion
 state, exact lease identity, lifetime and authority. The registry composes these
-decisions with its bounded map and monotonic allocation. Native promotion and
-partial-response cleanup still need their adapter histories before SQL uses it.
+decisions with its bounded map and monotonic allocation.
+
+Native promotion visits the original captured owners, reverts every provisional
+success on typed refusal, then confirms all owners before exposing Reserved.
+The participant records its replacement claim ID before replying. Unknown
+promotion, reversal or confirmation poisons the original attempt; cleanup and
+resolution never replay its rows. Pending promotion rejects new mutation and
+locking. The existing admission elapsed-time budget includes confirmation reply
+delivery, and ordinary maintenance renews the current claim ID. Final mode uses
+the existing durable writer-claim record. Public KV staging changes its cached
+mode only after success, preserving overlays and savepoints on typed refusal.
 
 ## Journal and authority contract
 

@@ -106,6 +106,70 @@ fn claim(mode: Mode) -> Claim {
 }
 
 #[test]
+fn a_shared_writer_preserves_private_effects_on_refused_promotion_then_can_reserve() {
+    let fixture = Fixture::new();
+    let mut left = client(0);
+    let mut right = client(1);
+    let mut lw = fixture.store.database.worker().unwrap();
+    let mut rw = fixture.store.database.worker().unwrap();
+    let mut a = left.begin(fixture.store.clone(), &mut lw).unwrap();
+    let mut b = right.begin(fixture.store.clone(), &mut rw).unwrap();
+    a.capture_read_view().unwrap();
+    b.capture_read_view().unwrap();
+    assert_eq!(
+        a.admit_scoped_write(claim(Mode::Shared)).unwrap(),
+        Admission::Admitted
+    );
+    assert_eq!(
+        b.admit_scoped_write(claim(Mode::Shared)).unwrap(),
+        Admission::Admitted
+    );
+    let id = a.id();
+    a.mutate(&target(), Mutation::Put, b"db/a", b"own").unwrap();
+    b.mutate(&target(), Mutation::Put, b"db/b", b"discard")
+        .unwrap();
+    assert_eq!(
+        a.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+        Admission::WriterBusy
+    );
+    assert_eq!(a.id(), id);
+    assert_eq!(a.get(&target(), b"db/a").unwrap(), Some(b"own".to_vec()));
+    assert_eq!(a.get(&target(), b"db/b").unwrap(), None);
+    b.abort().unwrap();
+    assert_eq!(
+        a.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+        Admission::Admitted
+    );
+    assert_eq!(a.id(), id);
+    let mut b = right.begin(fixture.store.clone(), &mut rw).unwrap();
+    b.capture_read_view().unwrap();
+    assert_eq!(
+        b.admit_scoped_write(claim(Mode::Shared)).unwrap(),
+        Admission::WriterBusy
+    );
+    assert_eq!(b.get(&target(), b"db/a").unwrap(), Some(b"base".to_vec()));
+    b.abort().unwrap();
+    a.commit().unwrap();
+    let p = fixture
+        .store
+        .journal
+        .lookup(id)
+        .unwrap()
+        .unwrap()
+        .participant
+        .unwrap();
+    assert_eq!(p.writer, Some(claim(Mode::Reserved)));
+    assert_eq!(p.rows.unwrap().len(), 1);
+    let mut check = right.begin(fixture.store.clone(), &mut rw).unwrap();
+    assert_eq!(
+        check.get(&target(), b"db/a").unwrap(),
+        Some(b"own".to_vec())
+    );
+    assert_eq!(check.get(&target(), b"db/b").unwrap(), None);
+    check.abort().unwrap();
+}
+
+#[test]
 fn repeated_reservation_admission_renews_participants_without_data_access() {
     let fixture = Fixture::new();
     let mut left = client(0);

@@ -630,12 +630,13 @@ impl Session for NativeSession {
                 .with_transaction(self.id)),
             };
         };
-        if self.admitted == Some(WriteMode::Shared) && mode == WriteMode::Reserved {
-            return Err(
-                Error::invalid("an admitted writer cannot change mode").with_transaction(self.id)
-            );
-        }
-        let mode = self.admitted.unwrap_or(mode);
+        // Ordinary writes keep a previously acquired reservation. Promotion
+        // uses the original native attempt, including its private effects.
+        let mode = if self.admitted == Some(WriteMode::Reserved) {
+            WriteMode::Reserved
+        } else {
+            mode
+        };
         let Response::Admission(admission) = self.call(Command::AdmitScoped(scope.claim(mode)))?
         else {
             unreachable!()

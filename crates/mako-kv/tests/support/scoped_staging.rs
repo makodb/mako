@@ -152,10 +152,7 @@ fn invalid_scope_is_rejected_before_admission_or_provider_access_including_empty
         assert_eq!(state.staged, 0);
     }
     tx.put(1, b"db/row", b"own").unwrap();
-    assert_eq!(
-        tx.admit_write_mode(WriteMode::Reserved).unwrap_err().kind(),
-        ErrorKind::InvalidArgument
-    );
+    tx.admit_write_mode(WriteMode::Reserved).unwrap();
     assert_eq!(tx.get(1, b"db/row").unwrap(), Some(b"own".to_vec()));
     let completion = tx.commit_retaining();
     completion.result.unwrap();
@@ -171,4 +168,41 @@ fn invalid_scope_is_rejected_before_admission_or_provider_access_including_empty
         ErrorKind::InvalidArgument
     );
     assert_eq!(old.get(1, b"db/row").unwrap(), Some(b"own".to_vec()));
+}
+
+#[test]
+fn promotion_refusals_preserve_overlay_marks_and_original_identity() {
+    let model = model();
+    let mut tx = session(&model);
+    let id = tx.id();
+    tx.put(1, b"db/row", b"first").unwrap();
+    let mark = tx.savepoint().unwrap();
+    tx.put(1, b"db/row", b"second").unwrap();
+    model.0.lock().unwrap().admissions.extend([
+        WriteAdmission::WriterBusy,
+        WriteAdmission::Capacity,
+        WriteAdmission::Admitted,
+    ]);
+    for _ in 0..2 {
+        let error = tx.admit_write_mode(WriteMode::Reserved).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TryAgain);
+        assert_eq!(error.transaction_id(), Some(id));
+        assert_eq!(tx.get(1, b"db/row").unwrap(), Some(b"second".to_vec()));
+        tx.admit_write().unwrap();
+    }
+    tx.admit_write_mode(WriteMode::Reserved).unwrap();
+    tx.rollback_to(mark).unwrap();
+    tx.release(mark).unwrap();
+    assert_eq!(tx.get(1, b"db/row").unwrap(), Some(b"first".to_vec()));
+    tx.admit_write().unwrap();
+    assert_eq!(
+        model.0.lock().unwrap().admitted_modes,
+        vec![
+            WriteMode::Shared,
+            WriteMode::Reserved,
+            WriteMode::Reserved,
+            WriteMode::Reserved
+        ]
+    );
+    tx.commit().unwrap();
 }

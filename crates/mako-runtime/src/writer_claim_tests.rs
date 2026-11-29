@@ -21,6 +21,9 @@ use sto_core::protocol::{
     write_reservations::{Admission, Mode},
 };
 
+#[path = "writer_promotion_tests.rs"]
+mod promotion;
+
 struct Disk(PathBuf);
 impl Disk {
     fn new() -> Self {
@@ -730,6 +733,10 @@ fn restored_empty_claim_blocks_writers_until_confirmed_physical_completion() {
 
 #[test]
 fn lost_prepare_and_unavailable_abort_keep_the_claim_until_original_resolution() {
+    lost_prepare_claim(false);
+}
+
+fn lost_prepare_claim(promote: bool) {
     let disks = [Disk::new(), Disk::new()];
     let nodes = [
         Node::open(&disks[0].0, 0, true),
@@ -755,9 +762,31 @@ fn lost_prepare_and_unavailable_abort_keep_the_claim_until_original_resolution()
     let mut tx = source.begin(nodes[0].store.clone(), &mut worker).unwrap();
     tx.capture_read_view().unwrap();
     assert_eq!(
-        tx.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+        tx.admit_scoped_write(claim(if promote {
+            Mode::Shared
+        } else {
+            Mode::Reserved
+        }))
+        .unwrap(),
         Admission::Admitted
     );
+    if promote {
+        tx.mutate(
+            &Target {
+                owner: 1,
+                log_id: 1,
+                access: access(),
+            },
+            Mutation::Put,
+            b"db/promoted",
+            b"original",
+        )
+        .unwrap();
+        assert_eq!(
+            tx.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+            Admission::Admitted
+        );
+    }
     let id = tx.id();
     assert_eq!(tx.commit().unwrap_err().code, ErrorCode::Unknown);
     assert!(source.is_fenced());
@@ -775,6 +804,46 @@ fn lost_prepare_and_unavailable_abort_keep_the_claim_until_original_resolution()
     );
     let mut other = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
     let mut next = other.begin(nodes[0].store.clone(), &mut worker).unwrap();
+    if promote {
+        // Prepared row locks also exclude creation of a newer snapshot.
+        assert_eq!(next.capture_read_view().unwrap_err().code, ErrorCode::Busy);
+        next.abort().unwrap();
+        unavailable.store(false, Ordering::Release);
+        assert_eq!(
+            crate::client::resolve_transaction(
+                nodes[0].network.clone(),
+                nodes[0].store.clone(),
+                id,
+                Duration::from_secs(5)
+            )
+            .unwrap(),
+            Outcome::Abort
+        );
+        for node in &nodes {
+            assert!(node.store.writer_claims.registry.lock().is_empty());
+        }
+        let mut next = other.begin(nodes[0].store.clone(), &mut worker).unwrap();
+        next.capture_read_view().unwrap();
+        assert_eq!(
+            next.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+            Admission::Admitted
+        );
+        assert_eq!(
+            next.get(
+                &Target {
+                    owner: 1,
+                    log_id: 1,
+                    access: access()
+                },
+                b"db/promoted"
+            )
+            .unwrap(),
+            None
+        );
+        next.abort().unwrap();
+        proxy.shutdown();
+        return;
+    }
     next.capture_read_view().unwrap();
     assert_eq!(
         next.admit_scoped_write(claim(Mode::Shared)).unwrap(),
@@ -997,6 +1066,10 @@ fn partially_completed_empty_reservation_still_blocks_distributed_admission() {
 
 #[test]
 fn unknown_reserved_commit_keeps_original_identity_and_resolution_never_replays_rows() {
+    unknown_reserved_claim(false);
+}
+
+fn unknown_reserved_claim(promote: bool) {
     let disks = [Disk::new(), Disk::new()];
     let nodes = [
         Node::open(&disks[0].0, 0, true),
@@ -1017,7 +1090,12 @@ fn unknown_reserved_commit_keeps_original_identity_and_resolution_never_replays_
     let mut tx = source.begin(nodes[0].store.clone(), &mut worker).unwrap();
     tx.capture_read_view().unwrap();
     assert_eq!(
-        tx.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+        tx.admit_scoped_write(claim(if promote {
+            Mode::Shared
+        } else {
+            Mode::Reserved
+        }))
+        .unwrap(),
         Admission::Admitted
     );
     for owner in 0..2 {
@@ -1032,6 +1110,23 @@ fn unknown_reserved_commit_keeps_original_identity_and_resolution_never_replays_
             b"saved",
         )
         .unwrap();
+    }
+    if promote {
+        tx.mutate(
+            &Target {
+                owner: 1,
+                log_id: 1,
+                access: access(),
+            },
+            Mutation::Put,
+            b"db/promoted",
+            b"original",
+        )
+        .unwrap();
+        assert_eq!(
+            tx.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
+            Admission::Admitted
+        );
     }
     let id = tx.id();
     assert_eq!(tx.commit().unwrap_err().code, ErrorCode::Unknown);
