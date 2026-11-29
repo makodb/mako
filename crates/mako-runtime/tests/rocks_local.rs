@@ -8,6 +8,8 @@ use mako_runtime::{
     wire::*,
 };
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+#[path = "support/unprepared_cleanup.rs"]
+mod unprepared_cleanup;
 fn target() -> Target {
     Target {
         owner: 0,

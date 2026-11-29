@@ -93,7 +93,7 @@ pub struct Store {
     pub(crate) endpoint: RwLock<Option<String>>,
     fault: Arc<RwLock<Option<Error>>>,
     tables: RwLock<BTreeMap<TableKey, Table>>,
-    quarantine: parking_lot::Mutex<Vec<Protection>>,
+    quarantine: parking_lot::Mutex<BTreeMap<Option<TransactionId>, Vec<Protection>>>,
     materializer: RwLock<Option<Arc<Materializer>>>,
 }
 type Materializer = dyn Fn(TableKey) -> Result<Table> + Send + Sync;
@@ -129,7 +129,7 @@ impl Store {
             fault: Arc::new(RwLock::new(None)),
             log,
             tables: RwLock::new(BTreeMap::new()),
-            quarantine: parking_lot::Mutex::new(Vec::new()),
+            quarantine: parking_lot::Mutex::new(BTreeMap::new()),
             materializer: RwLock::new(None),
         }))
     }
@@ -189,7 +189,16 @@ impl Store {
         Ok(())
     }
     pub(crate) fn quarantine(&self, pin: Protection) {
-        self.quarantine.lock().push(pin);
+        self.quarantine.lock().entry(None).or_default().push(pin);
+    }
+    pub(crate) fn quarantine_transaction(&self, id: TransactionId, pin: Protection) {
+        self.quarantine.lock().entry(Some(id)).or_default().push(pin);
+    }
+    /// Only after every frozen member confirms the saved terminal outcome.
+    /// Panic/fault quarantines without an identity remain fenced separately.
+    pub(crate) fn release_quarantine(&self, id: TransactionId) {
+        let pins = self.quarantine.lock().remove(&Some(id));
+        drop(pins);
     }
     pub fn tables(&self) -> Vec<(TableKey, Table)> {
         self.tables

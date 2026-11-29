@@ -219,7 +219,9 @@ impl NativeEngine {
                 "completion has no matching saved decision",
             ));
         }
-        let current = self.id == Some(transaction.id);
+        let current = self.id == Some(transaction.id)
+            && self.lease == transaction.member(store.owner).map(|member| member.lease)
+            && self.term == Some(transaction.time_term % 10);
         let saved = store.journal.lookup(transaction.id)?;
         if saved
             .as_ref()
@@ -412,20 +414,28 @@ impl ParticipantEngine for NativeEngine {
         self.protection.take();
     }
     fn retain_uncertain(&mut self) {}
-    fn execute(&mut self, request: &Request, begin: bool) -> Result<Value> {
+    fn execute(&mut self, request: &Request, id: TransactionId, begin: bool) -> Result<Value> {
         if begin && request.action != Action::Abort && self.store()?.membership.get().is_some_and(|m|!m.origin(request.stream.node)) {
             return Err(Error::new(ErrorCode::RouteChanged,"coordinator is not active in the registry"));
         }
         let store = self.store()?;
         store.health()?;
         if begin {
+            // A saved Abort may have arrived before the first data request.
+            // Its tombstone must also fence late execution, not only Prepare.
+            if store.journal.lookup(id)?.is_some_and(|entry| {
+                entry.decision.is_some()
+                    || entry.participant.as_ref().is_some_and(|p| p.outcome.is_some())
+            }) {
+                return Err(Error::new(ErrorCode::Conflict, "attempt already has a saved outcome"));
+            }
             if self.retained {
                 self.abort_unprepared()?;
             }
             self.protection.take();
-            self.id = None;
-            self.lease = None;
-            self.term = None;
+            self.id = Some(id);
+            self.lease = Some(request.identity.incarnation);
+            self.term = Some(request.identity.term);
             self.transaction = None;
             self.proposal = None;
             self.prepared_rows = None;

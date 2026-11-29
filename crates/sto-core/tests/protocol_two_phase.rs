@@ -39,6 +39,34 @@ fn failed() -> Error {
     Error::new(ErrorCode::Transport, "injected lost acknowledgement")
 }
 
+#[test]
+fn cancellation_without_prepare_has_no_rows_and_fences_late_prepare_or_commit() {
+    for completed in 0..=3 {
+        let mut world = World::new();
+        world.transaction.time_term = 10;
+        let transaction = world.transaction.clone();
+        world.apply(0, Record::Begin(transaction.clone())).unwrap();
+        world.apply(0, Record::Decide { transaction: transaction.clone(), outcome: Outcome::Abort }).unwrap();
+        for owner in 0..completed {
+            world.complete(owner, &transaction, Outcome::Abort).unwrap();
+        }
+        // Restart and redelivery complete the same abort, including members
+        // which never prepared or saw the original body.
+        assert_eq!(world.recover(), Outcome::Abort);
+        for owner in 0..3 {
+            assert_eq!(world.entry(owner).unwrap().participant.unwrap().rows, None);
+            assert!(world.rows[owner].is_empty());
+            assert!(world.apply(owner, Record::Prepare {
+                transaction: transaction.clone(), rows: Vec::new(), receipt: None,
+            }).is_err());
+            assert!(world.apply(owner, Record::Complete {
+                transaction: transaction.clone(), outcome: Outcome::Commit,
+            }).is_err());
+        }
+        assert!(world.apply(0, Record::Decide { transaction, outcome: Outcome::Commit }).is_err());
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Fault {
     step: &'static str,

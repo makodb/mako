@@ -300,6 +300,7 @@ fn restarted_participant_cannot_silently_replace_a_lost_snapshot() {
     let mut reader = cluster.backend.begin().unwrap();
     reader.capture_read_view().unwrap();
     assert_eq!(reader.get(2, b"b").unwrap(), Some(b"old".to_vec()));
+    let reader_id = reader.id();
     cluster.restart_peer();
     assert!(
         reader.get(2, b"b").is_err(),
@@ -309,18 +310,129 @@ fn restarted_participant_cannot_silently_replace_a_lost_snapshot() {
         reader.capture_read_view().is_err(),
         "failed attempts cannot refresh their view"
     );
-    // The old lease cannot acknowledge cleanup after restart. Keep that stream
-    // fenced rather than inventing a successful terminal acknowledgement.
-    assert_eq!(
-        reader.rollback().unwrap_err().kind(),
-        ErrorKind::UnknownCommit
-    );
+    // Recovery saves Abort and obtains terminal acknowledgements from every
+    // original owner. Restart alone does not authorize lane reuse.
+    reader.rollback().unwrap();
     let mut writer = cluster.backend.begin().unwrap();
+    assert_eq!(writer.id().worker, reader_id.worker);
     writer.put(2, b"b", b"new").unwrap();
     writer.commit().unwrap();
     let mut fresh = cluster.backend.begin().unwrap();
     fresh.capture_read_view().unwrap();
     assert_eq!(fresh.get(2, b"b").unwrap(), Some(b"new".to_vec()));
+    fresh.commit().unwrap();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn unavailable_owner_retains_cleanup_pins_until_saved_abort_is_fully_acknowledged() {
+    let mut cluster = Cluster::new();
+    let epochs = cluster.backend.test_epoch_domain();
+    let mut reader = cluster.backend.begin().unwrap();
+    reader.capture_read_view().unwrap();
+    reader.put(1, b"private", b"local").unwrap();
+    reader.put(2, b"private", b"remote").unwrap();
+    let id = reader.id();
+    let cut = epochs.cut().unwrap();
+    assert!(!epochs.drained(cut).unwrap());
+    cluster.stop_peer();
+    let error = reader.rollback().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert!(
+        !epochs.drained(cut).unwrap(),
+        "unconfirmed cleanup lost its pin"
+    );
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap_err().kind(),
+        ErrorKind::UnknownCommit
+    );
+    assert!(!epochs.drained(cut).unwrap());
+    // Reserve the other lanes to prove that this particular lane stays fenced.
+    let others: Vec<_> = (0..3).map(|_| cluster.backend.begin().unwrap()).collect();
+    assert!(matches!(cluster.backend.begin(), Err(e) if e.kind() == ErrorKind::Busy));
+    cluster.restart_peer();
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Abort
+    );
+    assert!(
+        epochs.drained(cut).unwrap(),
+        "confirmed cleanup leaked its old pin"
+    );
+    let mut fresh = cluster.backend.begin().unwrap();
+    assert_eq!(fresh.id().worker, id.worker);
+    fresh.capture_read_view().unwrap();
+    assert_eq!(fresh.get(1, b"private").unwrap(), None);
+    assert_eq!(fresh.get(2, b"private").unwrap(), None);
+    fresh.put(2, b"new", b"survives").unwrap();
+    fresh.commit().unwrap();
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Abort
+    );
+    for other in others {
+        other.rollback().unwrap();
+    }
+    let mut check = cluster.backend.begin().unwrap();
+    assert_eq!(check.get(2, b"new").unwrap(), Some(b"survives".to_vec()));
+    check.commit().unwrap();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn commit_before_prepare_recovers_a_lost_participant_without_replaying_writes() {
+    let mut cluster = Cluster::new();
+    for unavailable in [false, true] {
+        let mut tx = cluster.backend.begin().unwrap();
+        tx.capture_read_view().unwrap();
+        tx.put(1, b"private", b"local").unwrap();
+        tx.put(2, b"private", b"remote").unwrap();
+        let id = tx.id();
+        if unavailable {
+            cluster.stop_peer();
+        } else {
+            cluster.restart_peer();
+        }
+        let error = tx.commit().unwrap_err();
+        if unavailable {
+            assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+            assert_eq!(error.transaction_id(), Some(id));
+            cluster.restart_peer();
+        } else {
+            assert_eq!(error.kind(), ErrorKind::Busy);
+        }
+        assert_eq!(
+            cluster.backend.resolve(id).unwrap(),
+            mako_kv::Outcome::Abort
+        );
+        let mut fresh = cluster.backend.begin().unwrap();
+        assert_eq!(fresh.id().worker, id.worker);
+        assert_eq!(fresh.get(1, b"private").unwrap(), None);
+        assert_eq!(fresh.get(2, b"private").unwrap(), None);
+        fresh.commit().unwrap();
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn lost_registration_reply_cancels_the_original_descriptor_without_prepare() {
+    let cluster = Cluster::new();
+    let mut tx = cluster.backend.begin().unwrap();
+    tx.capture_read_view().unwrap();
+    tx.put(1, b"private", b"local").unwrap();
+    tx.put(2, b"private", b"remote").unwrap();
+    let id = tx.id();
+    let _fault = mako_runtime::client::registration_reply::lose_once(id).unwrap();
+    assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::Busy);
+    assert_eq!(
+        cluster.backend.resolve(id).unwrap(),
+        mako_kv::Outcome::Abort
+    );
+    let mut fresh = cluster.backend.begin().unwrap();
+    assert_eq!(fresh.id().worker, id.worker);
+    assert_eq!(fresh.get(1, b"private").unwrap(), None);
+    assert_eq!(fresh.get(2, b"private").unwrap(), None);
     fresh.commit().unwrap();
 }
 

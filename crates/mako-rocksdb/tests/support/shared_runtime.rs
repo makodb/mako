@@ -273,6 +273,7 @@ fn retained_kv_view_refuses_to_follow_a_new_raft_leader() {
     let mut reader = backend.begin().unwrap();
     reader.capture_read_view().unwrap();
     assert_eq!(reader.get(2, b"b").unwrap(), Some(b"old".to_vec()));
+    let reader_id = reader.id();
 
     // The coordinator survives. Its remote view belonged to this exact leader,
     // and must not be rebound to the successor's newly opened storage snapshot.
@@ -281,12 +282,10 @@ fn retained_kv_view_refuses_to_follow_a_new_raft_leader() {
     assert_ne!(first, next);
     assert!(reader.get(2, b"b").is_err());
     assert!(reader.capture_read_view().is_err());
-    assert_eq!(
-        reader.rollback().unwrap_err().kind(),
-        ErrorKind::UnknownCommit
-    );
+    reader.rollback().unwrap();
 
     let mut writer = backend.begin().unwrap();
+    assert_eq!(writer.id().worker, reader_id.worker);
     assert_eq!(writer.get(2, b"b").unwrap(), Some(b"old".to_vec()));
     writer.put(2, b"b", b"new").unwrap();
     writer.commit().unwrap();

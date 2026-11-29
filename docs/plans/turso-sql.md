@@ -323,10 +323,12 @@ Phase 2 checkpoints:
   That follow-up passed all 79 upper stages in 210.467 seconds. The
   [queued command checkpoint](../testing/turso-sql/queued-sessions.md) now passes
   twenty shared-session model cases and three new native cases. Its bounded
-  gate passed all 79 stages in 202.980 seconds. Abandoned-session reclamation
-  follows.
-  Cancellation, abandoned-session reclamation and SQL
-  transaction-state mapping remain required.
+  gate passed all 79 stages in 202.980 seconds. The
+  [saved-abort cleanup checkpoint](../testing/turso-sql/unprepared-cleanup.md)
+  now qualifies lost participant leases, pending pin release, delayed execution,
+  coordinator restart and lost registration replies. Its final bounded gate
+  passed all 79 stages in 205.076 seconds. Automatic retries for abandoned
+  sessions and SQL transaction-state mapping remain required.
 - 2d: map SQL transaction modes and errors, including overlapping statement
   commit timing and cursor invalidation. Verify the contract with a real adapter.
 
@@ -447,7 +449,7 @@ architecture target rather than making them silently.
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
-| 2 Shared transaction contract | In progress | 2a shared runtime passed; 2b read histories and consistency follow |
+| 2 Shared transaction contract | In progress | Rocks views, staged effects, queued commands and saved-abort cleanup passed; automatic cleanup and SQL state mapping follow |
 | 3 SQL storage | Not started | Catalog, comparison, and index invariant tests |
 | 4 Single shard | Not started | Durable SQL integration and concurrent writers |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
@@ -490,8 +492,9 @@ Phase 2b now has explicit retained views over Rocks participants, with native
 histories for controlled partial installation, authority loss and migration.
 Staged effects, savepoints and bounded continuation now pass model and native
 checks over that view. Queued commands now pass model and native checks as well.
-Reclaiming an unprepared attempt whose participant lease
-was lost remains explicit cleanup work in phase 2c. Masstree snapshots remain
+Unprepared attempts whose participant leases were lost now save Abort and can
+resolve after authority returns. Automatic cleanup retries remain phase 2c work.
+Masstree snapshots remain
 required for the phase 4 two-engine integration exit.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks

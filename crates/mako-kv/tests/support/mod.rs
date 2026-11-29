@@ -18,6 +18,10 @@ pub struct Cluster {
     _directory: Directory,
 }
 impl Cluster {
+    #[cfg(feature = "test-hooks")]
+    pub fn stop_peer(&mut self) {
+        self.peer.stop();
+    }
     pub fn restart_peer(&mut self) {
         self.peer.restart();
     }
@@ -150,14 +154,20 @@ impl Peer {
         }
     }
     fn restart(&mut self) {
-        self.child.kill().unwrap();
-        self.child.wait().unwrap();
-        self.stopped = true;
+        self.stop();
         let mut config = self.config.clone();
         config.persistence.as_mut().unwrap().create = false;
         let mut next = Self::spawn_generation(config, &self.root, self.generation + 1);
         next.wait_ready();
         *self = next;
+    }
+    fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        self.stopped = true;
     }
     fn wait_ready(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(30);

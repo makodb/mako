@@ -172,7 +172,10 @@ impl Client {
             accessed: false,
             writes: false,
             read_view: None,
+            read_view_requested: false,
             last_read_view_heartbeat: Instant::now(),
+            network: self.network.clone(),
+            timeout: self.timeout,
         })
     }
     /// A body error runs cleanup before returning. Unknown outcomes and failed
@@ -275,6 +278,7 @@ pub fn resolve_transaction(
             format!("saved {outcome:?}; completion pending: {error}"),
         ));
     }
+    store.release_quarantine(id);
     Ok(outcome)
 }
 
@@ -292,7 +296,10 @@ pub struct Transaction<'client, 'worker> {
     accessed: bool,
     writes: bool,
     read_view: Option<Vec<u32>>,
+    read_view_requested: bool,
     last_read_view_heartbeat: Instant,
+    network: Arc<Network>,
+    timeout: Duration,
 }
 impl Transaction<'_, '_> {
     /// Capture every owner in this transaction's fixed endpoint/replica map,
@@ -310,6 +317,7 @@ impl Transaction<'_, '_> {
                     "read view must precede data access",
                 ));
             }
+            this.read_view_requested = true;
             this.read_view = Some(this.remotes.capture_read_view()?);
             this.last_read_view_heartbeat = Instant::now();
             Ok(())
@@ -633,9 +641,10 @@ impl Transaction<'_, '_> {
             durable: None,
             receipt: self.receipt.take(),
             registered: false,
+            registration: None,
             read_only_view: self.read_view.is_some() && !self.writes,
         };
-        let result = match commit::coordinate(&mut effects) {
+        let mut result = match commit::coordinate(&mut effects) {
             Ok(completion) if completion.outcome == Outcome::Commit && completion.acknowledged => {
                 Ok(())
             }
@@ -666,8 +675,20 @@ impl Transaction<'_, '_> {
         };
         if matches!(&result, Err(error) if !matches!(error.code, ErrorCode::Conflict | ErrorCode::RouteChanged | ErrorCode::Busy | ErrorCode::Capacity | ErrorCode::Invalid))
         {
+            let registered = effects.registered;
+            let registration = effects.registration.take();
+            // No Prepare can have been sent if registration did not return.
+            // Keep its exact descriptor if its acknowledgement was lost.
+            if !registered && self.read_view_requested
+                && self.cancel_unprepared(registration).is_ok()
+            {
+                return Err(Error::new(ErrorCode::Conflict, "unprepared transaction was durably aborted"));
+            }
             *self.client_fenced = true;
-            self.retain_snapshot = !effects.registered;
+            self.retain_snapshot = !registered;
+            if !registered {
+                result = result.map_err(|error| Error::new(ErrorCode::Unknown, error.to_string()));
+            }
         }
         result
     }
@@ -679,7 +700,13 @@ impl Transaction<'_, '_> {
             return Ok(());
         }
         self.finished = true;
-        self.remotes.abort().map_err(|error| {
+        let result = self.remotes.abort();
+        let result = if result.is_err() && self.read_view_requested {
+            self.cancel_unprepared(None)
+        } else {
+            result
+        };
+        result.map_err(|error| {
             *self.client_fenced = true;
             self.retain_snapshot = true;
             Error::new(
@@ -688,13 +715,44 @@ impl Transaction<'_, '_> {
             )
         })
     }
+
+    /// This path is reachable only before any Prepare was sent. Ordinary Abort
+    /// can lose an old lease after restart. A saved Abort lets every original
+    /// authority confirm cleanup without opening a replacement read view.
+    fn cancel_unprepared(&mut self, registration: Option<journal::Transaction>) -> Result<()> {
+        use sto_core::clock::distributed::{DistributedTerm, DistributedTimeTerm, DistributedTimestamp};
+        let transaction = if let Some(transaction) = registration {
+            transaction
+        } else {
+            let term = DistributedTerm::new(self.remotes.identity().term)
+                .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
+            journal::Transaction {
+                version: journal::VERSION,
+                id: self.remotes.transaction_id(),
+                // Abort publishes no rows and needs no commit timestamp. This
+                // valid descriptor is never used to send Lock or Prepare.
+                time_term: DistributedTimeTerm::new(DistributedTimestamp::MIN, term).encode_legacy(),
+                durable: self.store.journal.durable(),
+                members: self.remotes.members(),
+            }
+        };
+        transaction.validate()?;
+        self.store.journal.apply(&Record::Begin(transaction.clone()))?;
+        if crate::prepared::local_decision(&self.store, &transaction, true)? != Some(Outcome::Abort) {
+            return Err(Error::new(ErrorCode::Unknown, "cancellation has no saved Abort"));
+        }
+        match resolve_transaction(self.network.clone(), self.store.clone(), transaction.id, self.timeout)? {
+            Outcome::Abort => Ok(()),
+            Outcome::Commit => Err(Error::new(ErrorCode::Unknown, "cancellation resolved as Commit")),
+        }
+    }
 }
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
         let _ = self.abort_inner();
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {
-                self.store.quarantine(protection);
+                self.store.quarantine_transaction(self.remotes.transaction_id(), protection);
             }
         }
     }
@@ -708,6 +766,7 @@ struct NativeEffects<'a> {
     durable: Option<bool>,
     receipt: Option<GatewayReceipt>,
     registered: bool,
+    registration: Option<journal::Transaction>,
     read_only_view: bool,
 }
 impl Effects for NativeEffects<'_> {
@@ -755,9 +814,12 @@ impl Effects for NativeEffects<'_> {
             members: self.remotes.members(),
         };
         transaction.validate()?;
+        self.registration = Some(transaction.clone());
         self.store
             .journal
             .apply(&Record::Begin(transaction.clone()))?;
+        #[cfg(feature = "test-hooks")]
+        registration_reply::after(transaction.id)?;
         self.registered = true;
         Ok(transaction)
     }
@@ -825,6 +887,41 @@ impl Effects for NativeEffects<'_> {
     }
 }
 
+
+/// Drop a saved registration's acknowledgement for one exact attempt.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod registration_reply {
+    use super::{journal::TransactionId, Error, ErrorCode, Result};
+    use std::sync::Mutex;
+
+    static LOST: Mutex<Option<TransactionId>> = Mutex::new(None);
+    pub struct Guard(TransactionId);
+    pub fn lose_once(id: TransactionId) -> Result<Guard> {
+        let mut lost = LOST.lock().expect("registration reply injection");
+        if lost.is_some() {
+            return Err(Error::new(ErrorCode::Busy, "registration reply injection occupied"));
+        }
+        *lost = Some(id);
+        Ok(Guard(id))
+    }
+    pub(super) fn after(id: TransactionId) -> Result<()> {
+        let mut lost = LOST.lock().expect("registration reply injection");
+        if *lost == Some(id) {
+            lost.take();
+            return Err(Error::new(ErrorCode::Transport, "injected lost registration acknowledgement"));
+        }
+        Ok(())
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut lost = LOST.lock().expect("registration reply injection");
+            if *lost == Some(self.0) {
+                lost.take();
+            }
+        }
+    }
+}
 
 /// Controlled native completion schedules. Absent from production builds.
 #[cfg(feature = "test-hooks")]

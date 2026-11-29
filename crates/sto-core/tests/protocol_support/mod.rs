@@ -18,6 +18,7 @@ pub struct Data {
     pub installed: usize,
     pub calls: usize,
     pub quarantine: Vec<Pin>,
+    pub attempts: Vec<sto_core::protocol::journal::TransactionId>,
 }
 pub struct Engine {
     pub data: Arc<Mutex<Data>>,
@@ -45,9 +46,10 @@ impl ParticipantEngine for Engine {
     fn minimum_term(&self) -> u32 {
         self.term
     }
-    fn execute(&mut self, request: &Request, begin: bool) -> Result<Value> {
+    fn execute(&mut self, request: &Request, id: sto_core::protocol::journal::TransactionId, begin: bool) -> Result<Value> {
         self.data.lock().unwrap().calls += 1;
         if begin {
+            self.data.lock().unwrap().attempts.push(id);
             self.pending.clear();
             self.pin = Some(self.epochs.enter());
         }

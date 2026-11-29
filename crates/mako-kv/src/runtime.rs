@@ -19,6 +19,13 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 impl RuntimeBackend {
+    /// Observe pin release in controlled failure histories; never compiled into
+    /// normal builds. Cutting this domain does not change routing or authority.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn test_epoch_domain(&self) -> Arc<mako_runtime::epoch::EpochDomain> {
+        self.0.node.store.epochs.clone()
+    }
     /// Start one durable raw-KV shard. The configured tables need not include a
     /// RocksDB default column family. This returns after listener startup; use
     /// wait_ready after starting the other configured shards.

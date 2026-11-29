@@ -51,8 +51,12 @@ the identity and use `resolve` for an uncertain completion.
 
 Construct the queued transaction at first storage access. The SQL layer still
 needs to defer this construction across BEGIN DEFERRED and empty savepoints.
-Abandoned-session reclamation and SQL transaction modes remain under
-development. SQL result
-delivery is not enabled yet.
+If a retained view loses a participant lease before Prepare, failed ordinary
+cleanup saves an authoritative Abort and obtains terminal acknowledgements from
+the original owners. An unavailable owner leaves UnknownCommit and keeps the
+slot and snapshot pin fenced. `resolve` releases them after all required
+acknowledgements arrive. Delayed requests cannot reopen the aborted attempt.
+Automatic cleanup retries and SQL transaction modes remain under development.
+SQL result delivery is not enabled yet.
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).
