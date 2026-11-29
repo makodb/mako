@@ -144,6 +144,16 @@ exercise these contracts and idle renewal; the source audit maps the calls to
 the bounded reservation rules. Prefix checks and the native adapter remain
 trusted Rust code, rather than new verified protocol decisions.
 
+The bounded writer registry also supports provisional Shared-to-Reserved
+promotion. It keeps one capacity slot, replaces the claim serial and preserves
+the original origin and scope. Exact-token confirmation makes reversal invalid;
+reversal restores Shared ownership and cannot release the original claim. A new
+promotion allocates another serial. Provisional ownership cannot prepare or be
+restored as a final durable claim. The verified decisions check mode, promotion
+state, exact lease identity, lifetime and authority. The registry composes these
+decisions with its bounded map and monotonic allocation. Native promotion and
+partial-response cleanup still need their adapter histories before SQL uses it.
+
 ## Journal and authority contract
 
 `journal::Journal` provides atomic transitions, authoritative lookup and an

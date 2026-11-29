@@ -436,7 +436,16 @@ exposure. Legacy whole-table SQL sessions take overlapping claims. Ordinary
 writers retain concurrent OCC behavior. The current API refuses promotion of an
 already admitted Shared writer.
 
-Next, extend that last restriction with safe distributed promotion. SQLite 3.50.4
+The [bounded promotion contract](../testing/turso-sql/writer-promotion-contract.md)
+now supports provisional strengthening, exact-token confirmation and reversal
+that restores Shared ownership. Each new promotion replaces the claim serial;
+old confirmation or reversal tokens cannot affect a later attempt. Provisional
+claims cannot prepare or be restored as final durable ownership. Eight registry
+histories, exhaustive decision checks, three semantic negative controls and the
+complete 106-stage upper gate pass. The native API does not call these methods yet.
+
+Next, bind that contract to native participant requests and typed KV promotion.
+SQLite 3.50.4
 probes show that BEGIN IMMEDIATE over an unfinished autocommit INSERT RETURNING
 succeeds while keeping the original writer. A nested BEGIN IMMEDIATE can also
 acquire writer ownership before reporting the nesting error. Initial Reserved

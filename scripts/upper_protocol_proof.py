@@ -21,7 +21,7 @@ RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
 ADAPTERS = {
     'crates/sto-core/src/protocol/journal.rs': ['mod participant_codec;', '#[serde(with = "participant_codec")]', 'Record::PrepareWriter { rows, .. }', 'p.writer.as_ref() == record.writer()', 'participant.writer.as_ref() != record.writer()', 'writer: record.writer().cloned()', 'writer: None', 'core::finish(', 'core::retains_protection('],
     'crates/sto-core/src/protocol/journal/participant_codec.rs': ['serializer.serialize_tuple(1)?', 'tuple.serialize_element(&0u8)?', 'if p.writer.is_some() { 2u8 } else { 1u8 }', 'tuple.serialize_element(writer)?', 'p.rows.is_none() || p.receipt.is_some()', 'deserializer.deserialize_tuple(3, Decode)', '0 => Ok(None)', '1 | 2 =>', 'if tag == 2', 'unknown participant tag'],
-    'crates/sto-core/src/protocol/write_reservations.rs': ['core::overlaps(', 'core::compatible(', 'core::stronger(', 'core::may_change(', 'core::prepare(', 'core::renew(', 'core::uncertain(', 'core::may_cancel(', 'core::may_expire(', 'core::may_finish(', 'allocate(self.next, self.entries.len(), self.capacity)', 'Recovery::Loading', 'pub fn begin_recovery(', 'entry.lease.phase != Phase::Active', 'self.recovery = Recovery::Failed', 'if !self.is_ready()', 'entry.origin != origin', 'id.owner != self.owner', 'self.entries.insert('],
+    'crates/sto-core/src/protocol/write_reservations.rs': ['core::overlaps(', 'core::compatible(', 'core::stronger(', 'core::may_change(', 'core::may_promote(', 'core::may_confirm_promotion(', 'core::may_revert_promotion(', 'core::promotion_is_final(', 'allocate(self.next, self.entries.len() - 1, self.capacity)', 'self.entries.remove(&id.serial)', 'entry.promotion = Promotion::Pending', 'entry.promotion = Promotion::Confirmed', 'entry.promotion = Promotion::Reverted', 'core::prepare(', 'core::renew(', 'core::uncertain(', 'core::may_cancel(', 'core::may_expire(', 'core::may_finish(', 'allocate(self.next, self.entries.len(), self.capacity)', 'Recovery::Loading', 'pub fn begin_recovery(', 'entry.lease.phase != Phase::Active', 'self.recovery = Recovery::Failed', 'if !self.is_ready()', 'entry.origin != origin', 'id.owner != self.owner', 'self.entries.insert('],
     'crates/mako-runtime/src/writer_claims.rs': ['Registry::new(', 'crate::receiver::fresh_lease()', 'crate::prepared::IDLE_MILLIS', 'self.registry.lock()', 'self.started.elapsed()', 'protection.check()', 'r.acquire(', 'r.renew(', 'r.prepare(', 'cancel_before_effects(', 'finish(held.id, origin, true)', 'begin_recovery()', 'finish_recovery()', '.restore(origin, claim.scope.clone(), claim.mode)'],
     'crates/mako-kv/src/scope.rs': ['write_reservations::Scope::new(', 'key.starts_with(self.prefix())', 'self.end().as_ref() == Some(key)', 'WriteAdmission::WriterBusy', 'WriteAdmission::SnapshotChanged', 'WriteAdmission::Capacity'],
     'crates/mako-kv/src/staged.rs': ['inner.sql_scope() != expected', 'inner.rollback().err().unwrap_or(error).with_transaction(id)', 'scope.check_point(table, key)', 'scope.check_range(table, lower, upper)', 'inner.admit_write_mode(mode)', 'crate::scope::admission_result(admission)', 'self.write_mode = Some(mode)'],
@@ -172,6 +172,16 @@ def audit():
 
 # name, source, unique executable mutation, replacement, module, function.
 CONTROLS = [
+    ('writer promotion reverts confirmed ownership', 'write_reservation.rs',
+     '(Mode::Reserved, Promotion::Pending) | (Mode::Shared, Promotion::Reverted))',
+     '(Mode::Reserved, Promotion::Pending | Promotion::Confirmed) | (Mode::Shared, Promotion::Reverted))',
+     'write_reservation', 'may_revert_promotion'),
+    ('writer promotion prepares provisional ownership', 'write_reservation.rs',
+     '!matches!(promotion, Promotion::Pending)\n}', 'true\n}',
+     'write_reservation', 'promotion_is_final'),
+    ('writer promotion ignores expired or frozen ownership', 'write_reservation.rs',
+     'let live = may_change(l, incarnation, serial, now, healthy);',
+     'let live = true;', 'write_reservation', 'may_promote'),
     ('writer reservation ignores different key bytes', 'write_reservation.rs',
      'if prefix[i] != key[i] { return false; }',
      'if prefix[i] != key[i] { return true; }', 'write_reservation', 'is_prefix'),

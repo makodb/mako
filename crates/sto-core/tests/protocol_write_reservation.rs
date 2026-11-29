@@ -2,6 +2,83 @@
 use sto_core::protocol::verified::write_reservation::{self as core, Lease, Mode, Phase};
 
 #[test]
+fn promotion_decisions_require_live_exact_ownership_and_cannot_undo_confirmation() {
+    use core::Promotion;
+    for phase in [Phase::Active, Phase::Prepared, Phase::Uncertain] {
+        for mode in [Mode::Shared, Mode::Reserved] {
+            for promotion in [
+                Promotion::None,
+                Promotion::Pending,
+                Promotion::Confirmed,
+                Promotion::Reverted,
+            ] {
+                let lease = Lease {
+                    incarnation: 7,
+                    serial: 11,
+                    deadline: 100,
+                    phase,
+                };
+                assert_eq!(
+                    core::promotion_is_final(promotion),
+                    promotion != Promotion::Pending
+                );
+                for (incarnation, serial) in [(7, 11), (8, 11), (7, 12), (0, 11), (7, 0)] {
+                    for now in [99, 100, u64::MAX] {
+                        for healthy in [false, true] {
+                            let live = incarnation == 7
+                                && serial == 11
+                                && phase == Phase::Active
+                                && now < 100
+                                && healthy;
+                            let shared = mode == Mode::Shared;
+                            let pending = promotion == Promotion::Pending;
+                            let reverted = promotion == Promotion::Reverted;
+                            assert_eq!(
+                                core::may_promote(
+                                    lease,
+                                    incarnation,
+                                    serial,
+                                    mode,
+                                    promotion,
+                                    now,
+                                    healthy
+                                ),
+                                live && ((shared && (promotion == Promotion::None || reverted))
+                                    || (!shared && pending))
+                            );
+                            assert_eq!(
+                                core::may_confirm_promotion(
+                                    lease,
+                                    incarnation,
+                                    serial,
+                                    mode,
+                                    promotion,
+                                    now,
+                                    healthy
+                                ),
+                                live && !shared && (pending || promotion == Promotion::Confirmed)
+                            );
+                            assert_eq!(
+                                core::may_revert_promotion(
+                                    lease,
+                                    incarnation,
+                                    serial,
+                                    mode,
+                                    promotion,
+                                    now,
+                                    healthy
+                                ),
+                                live && ((!shared && pending) || (shared && reverted))
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn binary_prefix_scopes_overlap_exactly_within_the_same_table() {
     let mut keys = vec![vec![]];
     for a in [0, 1, 127, 255] {

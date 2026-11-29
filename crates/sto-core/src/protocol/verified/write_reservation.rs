@@ -10,6 +10,11 @@ pub enum Mode { Shared, Reserved }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase { Active, Prepared, Uncertain }
 
+/// A promotion is reversible only until its owner confirms it. Repetition
+/// remembers the previous result, while a new promotion uses a fresh serial.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Promotion { None, Pending, Confirmed, Reverted }
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lease {
     pub incarnation: u64,
@@ -72,6 +77,46 @@ pub fn may_change(l: Lease, incarnation: u64, serial: u64, now: u64, healthy: bo
 {
     incarnation != 0 && serial != 0 && l.incarnation == incarnation && l.serial == serial
         && healthy && matches!(l.phase, Phase::Active) && now < l.deadline
+}
+
+pub fn may_promote(l: Lease, incarnation: u64, serial: u64, mode: Mode,
+    promotion: Promotion, now: u64, healthy: bool) -> (yes: bool)
+    ensures yes == (matches(l, incarnation, serial) && healthy
+        && l.phase == Phase::Active && now < l.deadline
+        && ((mode == Mode::Shared && (promotion == Promotion::None || promotion == Promotion::Reverted))
+            || (mode == Mode::Reserved && promotion == Promotion::Pending))),
+{
+    let live = may_change(l, incarnation, serial, now, healthy);
+    live && matches!((mode, promotion),
+        (Mode::Shared, Promotion::None | Promotion::Reverted) | (Mode::Reserved, Promotion::Pending))
+}
+
+pub fn may_confirm_promotion(l: Lease, incarnation: u64, serial: u64, mode: Mode,
+    promotion: Promotion, now: u64, healthy: bool) -> (yes: bool)
+    ensures yes == (matches(l, incarnation, serial) && healthy
+        && l.phase == Phase::Active && now < l.deadline && mode == Mode::Reserved
+        && (promotion == Promotion::Pending || promotion == Promotion::Confirmed)),
+{
+    may_change(l, incarnation, serial, now, healthy) && matches!(mode, Mode::Reserved)
+        && matches!(promotion, Promotion::Pending | Promotion::Confirmed)
+}
+
+pub fn may_revert_promotion(l: Lease, incarnation: u64, serial: u64, mode: Mode,
+    promotion: Promotion, now: u64, healthy: bool) -> (yes: bool)
+    ensures yes == (matches(l, incarnation, serial) && healthy
+        && l.phase == Phase::Active && now < l.deadline
+        && ((mode == Mode::Reserved && promotion == Promotion::Pending)
+            || (mode == Mode::Shared && promotion == Promotion::Reverted))),
+{
+    may_change(l, incarnation, serial, now, healthy)
+        && matches!((mode, promotion),
+            (Mode::Reserved, Promotion::Pending) | (Mode::Shared, Promotion::Reverted))
+}
+
+pub fn promotion_is_final(promotion: Promotion) -> (yes: bool)
+    ensures yes == (promotion != Promotion::Pending),
+{
+    !matches!(promotion, Promotion::Pending)
 }
 
 pub fn prepare(l: Lease, incarnation: u64, serial: u64, now: u64, healthy: bool) -> (out: Option<Lease>)

@@ -10,7 +10,7 @@ use super::{
     verified::{read_lease::allocate, write_reservation as core},
     wire::{Error, ErrorCode, Result},
 };
-use core::{Lease, Phase};
+use core::{Lease, Phase, Promotion};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -120,6 +120,7 @@ struct Entry {
     scope: Scope,
     mode: Mode,
     lease: Lease,
+    promotion: Promotion,
 }
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Recovery {
@@ -207,7 +208,10 @@ impl Registry {
             .iter()
             .find(|(_, entry)| entry.origin == origin && entry.scope == scope)
         {
-            return if entry.mode == mode && entry.lease.phase != Phase::Active {
+            return if entry.mode == mode
+                && entry.lease.phase != Phase::Active
+                && core::promotion_is_final(entry.promotion)
+            {
                 Ok(self.id(serial))
             } else {
                 Err(invalid(
@@ -249,8 +253,11 @@ impl Registry {
             .entries
             .iter()
             .find(|(_, entry)| entry.origin == origin && entry.scope == scope)
-            .map(|(&serial, entry)| (serial, entry.mode, entry.lease));
-        let effective = if let Some((serial, current, lease)) = prior {
+            .map(|(&serial, entry)| (serial, entry.mode, entry.lease, entry.promotion));
+        let effective = if let Some((serial, current, lease, promotion)) = prior {
+            if !core::promotion_is_final(promotion) {
+                return Err(conflict("writer promotion is not confirmed"));
+            }
             if !core::may_change(lease, self.incarnation, serial, now, healthy) {
                 return Err(conflict("writer claim expired or is frozen"));
             }
@@ -261,7 +268,7 @@ impl Registry {
         if !self.compatible(origin, &scope, effective) {
             return Ok(Acquisition::Conflict);
         }
-        if let Some((serial, _, lease)) = prior {
+        if let Some((serial, current, lease, _)) = prior {
             let updated = core::renew(
                 lease,
                 self.incarnation,
@@ -272,6 +279,11 @@ impl Registry {
             )
             .expect("checked active claim");
             let entry = self.entries.get_mut(&serial).expect("existing claim");
+            if effective != current {
+                // The original single-owner acquire upgrades directly. It must
+                // invalidate any token left by an earlier reverted promotion.
+                entry.promotion = Promotion::None;
+            }
             entry.mode = effective;
             entry.lease = updated;
             return Ok(Acquisition::Granted(self.id(serial)));
@@ -306,11 +318,144 @@ impl Registry {
         Ok(())
     }
 
+    /// Provisionally strengthen an existing Shared claim without releasing its
+    /// ownership. The returned fresh ID replaces the old claim ID and identifies
+    /// this promotion. Confirm on every owner before exposing Reserved admission;
+    /// on typed refusal, revert every provisional success to Shared instead.
+    pub fn promote(
+        &mut self,
+        id: Id,
+        origin: Origin,
+        now: u64,
+        ttl: u64,
+        healthy: bool,
+    ) -> Result<Acquisition> {
+        self.tick(now)?;
+        self.promotion_ready()?;
+        let until = deadline(now, ttl)?;
+        let entry = self.entry(id, origin)?;
+        if !core::may_promote(
+            entry.lease,
+            id.incarnation,
+            id.serial,
+            entry.mode,
+            entry.promotion,
+            now,
+            healthy,
+        ) {
+            return Err(conflict("writer claim cannot promote"));
+        }
+        let scope = entry.scope.clone();
+        let lease = core::renew(
+            entry.lease,
+            id.incarnation,
+            id.serial,
+            now,
+            until.max(entry.lease.deadline),
+            healthy,
+        )
+        .expect("checked active promotion");
+        let repeated = entry.promotion == Promotion::Pending;
+        if !self.compatible(origin, &scope, Mode::Reserved) {
+            return Ok(Acquisition::Conflict);
+        }
+        if repeated {
+            self.entry(id, origin)?.lease = lease;
+            return Ok(Acquisition::Granted(id));
+        }
+        // Replacement uses one occupied slot, including at full capacity. The
+        // serial still advances, so an old revert cannot target a later attempt.
+        let Some(next) = allocate(self.next, self.entries.len() - 1, self.capacity) else {
+            return Ok(Acquisition::Capacity);
+        };
+        let promoted = self.id(self.next);
+        let mut entry = self.entries.remove(&id.serial).expect("original claim");
+        entry.lease = Lease {
+            serial: promoted.serial,
+            ..lease
+        };
+        entry.mode = Mode::Reserved;
+        entry.promotion = Promotion::Pending;
+        self.entries.insert(promoted.serial, entry);
+        self.next = next;
+        Ok(Acquisition::Granted(promoted))
+    }
+    /// After confirmation, only physical completion can release Reserved
+    /// ownership. A lost confirmation response must fence the original attempt;
+    /// it cannot be treated as a healthy promotion refusal.
+    pub fn confirm_promotion(
+        &mut self,
+        id: Id,
+        origin: Origin,
+        now: u64,
+        healthy: bool,
+    ) -> Result<()> {
+        self.tick(now)?;
+        self.promotion_ready()?;
+        let entry = self.entry(id, origin)?;
+        if !core::may_confirm_promotion(
+            entry.lease,
+            id.incarnation,
+            id.serial,
+            entry.mode,
+            entry.promotion,
+            now,
+            healthy,
+        ) {
+            return Err(conflict("writer promotion cannot confirm"));
+        }
+        entry.promotion = Promotion::Confirmed;
+        Ok(())
+    }
+    /// Restore Shared ownership without discarding private effects or releasing
+    /// the claim. Exact repetition is allowed; confirmation or a later promotion
+    /// permanently invalidates this rollback operation.
+    pub fn revert_promotion(
+        &mut self,
+        id: Id,
+        origin: Origin,
+        now: u64,
+        healthy: bool,
+    ) -> Result<()> {
+        self.tick(now)?;
+        self.promotion_ready()?;
+        let entry = self.entry(id, origin)?;
+        if !core::may_revert_promotion(
+            entry.lease,
+            id.incarnation,
+            id.serial,
+            entry.mode,
+            entry.promotion,
+            now,
+            healthy,
+        ) {
+            return Err(conflict("writer promotion cannot revert"));
+        }
+        entry.mode = Mode::Shared;
+        entry.promotion = Promotion::Reverted;
+        Ok(())
+    }
+    fn promotion_ready(&self) -> Result<()> {
+        if self.is_ready() {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorCode::Busy,
+                "writer reservation recovery is incomplete",
+            ))
+        }
+    }
+
     /// The caller must persist the frozen claim before acknowledging prepare.
     /// Persistence uncertainty freezes the claim through uncertain().
     pub fn prepare(&mut self, id: Id, origin: Origin, now: u64, healthy: bool) -> Result<()> {
         self.tick(now)?;
         let entry = self.entry(id, origin)?;
+        if !core::promotion_is_final(entry.promotion) {
+            return Err(conflict(
+                "writer promotion must be confirmed before prepare",
+            ));
+        }
         if entry.lease.phase == Phase::Prepared && healthy {
             return Ok(());
         }
@@ -334,6 +479,14 @@ impl Registry {
         origin: Origin,
         before_effects: bool,
     ) -> Result<bool> {
+        self.check_id(id)?;
+        if self.entries.contains_key(&id.serial)
+            && self.entry(id, origin)?.promotion != Promotion::None
+        {
+            // Promotion inherited an admitted Shared owner. Refusal must restore
+            // that owner, not use initial-admission cancellation to remove it.
+            return Ok(false);
+        }
         self.remove_if(id, origin, |lease| {
             core::may_cancel(lease, id.incarnation, id.serial, before_effects)
         })
@@ -429,6 +582,7 @@ impl Registry {
                 scope,
                 mode,
                 lease,
+                promotion: Promotion::None,
             },
         );
         self.next = next;
