@@ -5,3 +5,4 @@
 0004-reject-unmapped-native-storage-for-logical-connections.patch
 0005-retain-logical-read-views-across-writer-commit.patch
 0006-defer-logical-savepoints-and-preserve-readers-on-abort.patch
+0007-preserve-logical-snapshots-during-reprepare.patch

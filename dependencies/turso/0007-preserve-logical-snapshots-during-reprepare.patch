@@ -1,0 +1,75 @@
+diff --git a/core/statement.rs b/core/statement.rs
+index 18a93400e..2869fc439 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1113,7 +1113,13 @@ impl Statement {
+             || conn.next_attached_mv_tx().is_some()
+             || attached_leaked
+             || self.state.auto_txn_cleanup != vdbe::TxnCleanup::None;
+-        if conn.get_auto_commit() && has_implicit_txn_state {
++        // A stale prepared statement may join a logical view that a sibling
++        // already exposed. Reprepare against that view's schema; ending it here
++        // would make both cursors observe a newer snapshot midway through use.
++        let shared_logical_view = conn.logical_session.is_some()
++            && conn.n_active_read_statements.load(Ordering::SeqCst)
++                > i32::from(self.state.is_active_read);
++        if conn.get_auto_commit() && has_implicit_txn_state && !shared_logical_view {
+             conn.rollback_current_txn_state(&main_pager, true);
+             self.state.auto_txn_cleanup = vdbe::TxnCleanup::None;
+         }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 8476823dc..7bbe6ced2 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1440,3 +1440,51 @@ fn logical_transaction_state_abandoned_writer_keeps_reader_and_prior_commit() {
+         vec![vec![rusqlite::types::Value::Integer(21)]]
+     );
+ }
++
++#[test]
++fn logical_transaction_state_reprepare_keeps_sibling_snapshot() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10),(2,20)")
++        .unwrap();
++    let observer = model.open();
++    let mut old = conn.prepare("SELECT * FROM items ORDER BY id").unwrap();
++    observer
++        .execute("ALTER TABLE items ADD COLUMN extra INTEGER DEFAULT 7")
++        .unwrap();
++    let mut reader = conn.prepare("SELECT * FROM items ORDER BY id").unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    observer
++        .execute("UPDATE items SET value=21 WHERE id=2")
++        .unwrap();
++    assert!(matches!(old.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(old.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(
++        old.row().unwrap().get_values().cloned().collect::<Vec<_>>(),
++        vec![Value::from_i64(2), Value::from_i64(20), Value::from_i64(7)]
++    );
++    drop(old);
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(
++        reader
++            .row()
++            .unwrap()
++            .get_values()
++            .cloned()
++            .collect::<Vec<_>>(),
++        vec![Value::from_i64(2), Value::from_i64(20), Value::from_i64(7)]
++    );
++    drop(reader);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(21)]]
++    );
++}

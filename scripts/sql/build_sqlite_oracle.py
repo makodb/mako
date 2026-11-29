@@ -44,11 +44,21 @@ def main():
         raise SystemExit("SQLite source does not match its published release hash")
     for name, data in files.items():
         (output / name).write_bytes(data)
+    # Compile the pinned engine once per invocation. The shell and every C
+    # oracle then test the same object and compile-time capabilities. Rebuild
+    # unconditionally so an old object is never accepted as a source cache.
+    engine = output / "sqlite3.o"
+    features = [
+        "-DSQLITE_ENABLE_MATH_FUNCTIONS", "-DSQLITE_ENABLE_FTS5",
+        "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_COLUMN_METADATA",
+        "-DSQLITE_ENABLE_DBSTAT_VTAB",
+    ]
+    subprocess.run([
+        "cc", "-O2", *features, "-c", "sqlite3.c", "-o", str(engine),
+    ], cwd=output, check=True)
     binary = output / "sqlite3"
     subprocess.run([
-        "cc", "-O2", "-DSQLITE_ENABLE_MATH_FUNCTIONS", "-DSQLITE_ENABLE_FTS5",
-        "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_COLUMN_METADATA",
-        "-DSQLITE_ENABLE_DBSTAT_VTAB", "shell.c", "sqlite3.c", "-lm", "-ldl",
+        "cc", "-O2", *features, "shell.c", str(engine), "-lm", "-ldl",
         "-lpthread", "-o", str(binary),
     ], cwd=output, check=True)
     identity = subprocess.check_output([str(binary), "--version"], text=True).strip()
@@ -61,7 +71,7 @@ def main():
         subprocess.run([
             "cc", "-O2", "-I", str(output),
             str(ROOT / "scripts/sql/oracles/returning_finalize.c"),
-            str(output / "sqlite3.c"), "-lm", "-ldl", "-lpthread",
+            str(engine), "-lm", "-ldl", "-lpthread",
             "-o", str(lifecycle),
         ], check=True)
         subprocess.run([str(lifecycle)], check=True)
@@ -70,7 +80,7 @@ def main():
         subprocess.run([
             "cc", "-O2", "-I", str(output),
             str(ROOT / "scripts/sql/oracles/read_view.c"),
-            str(output / "sqlite3.c"), "-lm", "-ldl", "-lpthread",
+            str(engine), "-lm", "-ldl", "-lpthread",
             "-o", str(read_view),
         ], check=True)
         fixture = Path(tempfile.mkdtemp(prefix="read-view-", dir=output))
@@ -82,7 +92,7 @@ def main():
         subprocess.run([
             "cc", "-O2", "-I", str(output),
             str(ROOT / "scripts/sql/oracles/transaction_state.c"),
-            str(output / "sqlite3.c"), "-lm", "-ldl", "-lpthread",
+            str(engine), "-lm", "-ldl", "-lpthread",
             "-o", str(state),
         ], check=True)
         fixture = Path(tempfile.mkdtemp(prefix="transaction-state-", dir=output))

@@ -137,6 +137,23 @@ int main(int argc, char **argv) {
     assert(scalar(a, "SELECT v FROM prepared_schema") == 8);
     exec(a, "RELEASE before_prepare");
     puts("PASS prepare before first access does not fix snapshot or savepoint schema");
+
+    exec(a, "CREATE TABLE reprepare(k INTEGER PRIMARY KEY, v INTEGER); INSERT INTO reprepare VALUES(1,10),(2,20)");
+    sqlite3_stmt *old_prepared = prepare(a, "SELECT * FROM reprepare ORDER BY k");
+    exec(b, "ALTER TABLE reprepare ADD COLUMN extra INTEGER DEFAULT 7");
+    reader = prepare(a, "SELECT * FROM reprepare ORDER BY k");
+    assert(sqlite3_step(reader) == SQLITE_ROW);
+    exec(b, "UPDATE reprepare SET v=21 WHERE k=2");
+    assert(sqlite3_step(old_prepared) == SQLITE_ROW);
+    assert(sqlite3_column_count(old_prepared) == 3);
+    assert(sqlite3_step(old_prepared) == SQLITE_ROW);
+    assert(sqlite3_column_int(old_prepared, 1) == 20);
+    assert(sqlite3_finalize(old_prepared) == SQLITE_OK);
+    assert(sqlite3_step(reader) == SQLITE_ROW);
+    assert(sqlite3_column_int(reader, 1) == 20);
+    assert(sqlite3_finalize(reader) == SQLITE_OK);
+    assert(scalar(a, "SELECT v FROM reprepare WHERE k=2") == 21);
+    puts("PASS reprepare joins an existing reader without replacing its snapshot");
     assert(sqlite3_close(a) == SQLITE_OK);
     assert(sqlite3_close(b) == SQLITE_OK);
     printf("SQLite %s %s\n", sqlite3_libversion(), sqlite3_sourceid());
