@@ -1,2 +1,4 @@
 # Native publication followed by an upper hook failure must retain the uncertain frame.
 sto-masstree-api|lib|native::tests::post_install_failure_marks_runtime_indeterminate
+# Native replacement for the retired Rust registry's mixed local/ordered case.
+sto-masstree|local_versions_native|native_indeterminate_local_release_ignores_mixed_ordered_id

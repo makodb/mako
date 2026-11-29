@@ -80,6 +80,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
 
       # The pinned image predates the source-audit ripgrep dependency.
       - name: Container prerequisites

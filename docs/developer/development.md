@@ -91,6 +91,23 @@ compatibility target `rust_application_adapter_tests` delegates to this suite.
 
 ## Test selection
 
+Container CI runs `scripts/ci/prepare_checkout.sh` after checkout. It trusts
+only the resolved checkout path in Git's persistent job configuration and
+checks quarantine source references before compilation. Checkout actions can
+use temporary Git configuration that later container commands do not inherit.
+Storage tests configure before the component builds, so a removed source
+cannot first be discovered after a lengthy Rust build.
+
+Miri checks the native-free STO suites and the Masstree binding's pure Rust
+library tests. `scripts/run_rust_sto_miri.sh --inventory-only` compiles and
+checks the selected inventories without executing the test bodies. Both empty
+inventories and missing quarantine cases fail. Native transactional rows and
+their thin Rust adapter require the ASan/UBSan/TSan jobs; their disabled native
+libraries must not count as Miri coverage. The mixed local/ordered-version
+publication-failure case lives in `sto-masstree/tests/local_versions_native.rs`
+and retains its exact intentional-quarantine exception in the native inventory.
+Every other sanitizer test retains normal leak checking.
+
 For distributed transaction, sharding and migration work, use:
 
 ```sh

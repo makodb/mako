@@ -7,6 +7,7 @@ readonly rust_sanitizer_target="x86_64-unknown-linux-gnu"
 readonly rust_linker_environment="CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"
 readonly -a asan_native_quarantine_cases=(
     "native::tests::post_install_failure_marks_runtime_indeterminate"
+    "native_indeterminate_local_release_ignores_mixed_ordered_id"
 )
 
 usage() {
