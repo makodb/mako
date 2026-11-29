@@ -124,6 +124,19 @@ int main(int argc, char **argv) {
     assert(scalar(a, "SELECT v FROM lazy_schema") == 7);
     exec(a, "RELEASE before_schema");
     puts("PASS first read after savepoint observes newly committed schema");
+
+    exec(a, "CREATE TABLE prepared_schema(k INTEGER PRIMARY KEY); INSERT INTO prepared_schema VALUES(1); SAVEPOINT before_prepare");
+    reader = prepare(a, "SELECT * FROM prepared_schema");
+    assert(sqlite3_txn_state(a, "main") == SQLITE_TXN_NONE);
+    exec(b, "ALTER TABLE prepared_schema ADD COLUMN v INTEGER DEFAULT 8");
+    assert(sqlite3_step(reader) == SQLITE_ROW);
+    assert(sqlite3_column_count(reader) == 2);
+    assert(sqlite3_column_int(reader, 1) == 8);
+    assert(sqlite3_finalize(reader) == SQLITE_OK);
+    exec(a, "ROLLBACK TO before_prepare");
+    assert(scalar(a, "SELECT v FROM prepared_schema") == 8);
+    exec(a, "RELEASE before_prepare");
+    puts("PASS prepare before first access does not fix snapshot or savepoint schema");
     assert(sqlite3_close(a) == SQLITE_OK);
     assert(sqlite3_close(b) == SQLITE_OK);
     printf("SQLite %s %s\n", sqlite3_libversion(), sqlite3_sourceid());

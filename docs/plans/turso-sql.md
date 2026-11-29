@@ -335,9 +335,12 @@ Phase 2 checkpoints:
 - 2d in progress: the [first frontend checkpoint](../testing/turso-sql/transaction-state.md)
   adds SQLite transaction-state oracles and logical commit with retained readers.
   It covers writer visibility, explicit COMMIT with open readers, lazy pre-read
-  savepoints and readers closing during pending commit. Remaining work includes
-  failed writer cleanup, schema refresh after lazy savepoints, transaction modes,
-  cursor invalidation and verification with the real Mako adapter.
+  savepoints and readers closing during pending commit. The
+  [cleanup and schema follow-up](../testing/turso-sql/state-cleanup.md) preserves
+  readers on failed or abandoned writes and defers savepoint materialization
+  through schema preparation. Remaining work includes reprepare with siblings,
+  transaction modes, cursor invalidation, error mapping and verification with
+  the real Mako adapter.
 
 ### Phase 3 SQL catalog records and indexes
 
