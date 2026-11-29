@@ -14,8 +14,8 @@ destroying that list. The patch destroys the list first, then converts and frees
 the error string through the existing upstream helper. The success path and
 public API are unchanged.
 
-Mako's workspace, standalone sharding and standalone Raft manifests select this
-copy through `[patch.crates-io]`. This keeps ownership code in the upstream
+Mako's workspace, SQL workspace, standalone sharding and standalone Raft
+manifests select this copy through `[patch.crates-io]`. This keeps ownership code in the upstream
 wrapper; `mako-rocksdb-store` still forbids unsafe code. Remove the override when
 an upstream release includes the fix. This directory is external dependency
 code, excluded from Mako component LOC.

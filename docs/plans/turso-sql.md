@@ -501,6 +501,14 @@ them. Format, native, recovery, public KV, Rocks, SQL, CLI and upper qualificati
 pass. Production exclusion requests and exact completed-source transfer remain
 next.
 
+Mainline `2991e626d82d9723db8754462be891f95d588bc7` is merged after that
+checkpoint. The SQL workspace now also selects its patched RocksDB 0.25.0
+wrapper. Locked Linux dependency metadata confirms the local wrapper and the
+unchanged registry `librocksdb-sys` 0.19.0+11.8.1. All 17 byte-store tests pass,
+including repeated invalid column-family listings. The metadata and test logs
+are `logs/sql-rocks-listing-merge-metadata-02.{json,log}` and
+`logs/sql-rocks-listing-merge-store-01.log` under `/var/tmp/mako-turso-sql-build`.
+
 Rollback-style SQL policies remain disabled. The pinned SQLite probe distinguishes
 a fresh failed EXCLUSIVE, an established reader that keeps Pending after BUSY,
 and an existing writer that does not strengthen its reader lock. Explicit COMMIT
