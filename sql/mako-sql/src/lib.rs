@@ -1,0 +1,11 @@
+//! Experimental SQLite SQL processing over Mako transactional storage.
+//! The SQL frontend is pinned and patched Turso; Mako owns durable data and
+//! transaction decisions. No Turso database or WAL file stores user rows.
+#![forbid(unsafe_code)]
+
+mod cursor;
+mod kv;
+mod record;
+mod session;
+
+pub use session::{Connection, Database, OpenError};

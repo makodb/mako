@@ -377,9 +377,16 @@ page format, VFS or Turso WAL participates in durable SQL storage.
 
 The [first storage checkpoint](../testing/turso-sql/logical-trees.md) implements
 the generic tree/catalog algorithms and failure rollback. All 16 storage tests,
-strict Clippy and 89 upper stages passed. Next connect them to Mako sessions and
-Turso records, then qualify actual SQL ordering and concurrent schema/index
-behavior.
+strict Clippy and 89 upper stages passed. The native integration below connects
+these algorithms to Mako sessions and Turso records.
+
+The [first native SQL adapter](../testing/turso-sql/native-sql.md) now runs in the
+separate `sql` workspace. Ten SQL histories plus the child entry point pass over
+durable Rocks participants, including concurrent disjoint writers, retained
+readers, lost replies and SQLite ordering comparisons. Native integration also
+found and fixed explicit read-only rollback releasing a surviving cursor.
+Namespace ownership, further schema/index races, full lifecycle mapping and
+recovery remain open before these phases can close.
 
 - Implement logical databases/trees, record storage, catalog metadata, schema
   versions, rowid allocation, and index cursor semantics.
@@ -506,7 +513,7 @@ and phase 5's recovery exit checks.
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
 | 3 SQL storage | In progress | Logical tree/catalog implementation, then Turso comparison and native SQL integration |
-| 4 Single shard | Not started | Durable SQL integration and concurrent writers |
+| 4 Single shard | In progress | Initial Rocks SQL histories pass; namespace isolation, restart/recovery and Masstree remain |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |

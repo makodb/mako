@@ -129,6 +129,18 @@ impl StagedSession {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    /// Admit an explicit SQL write begin before its first private mutation.
+    /// This publishes no effects and does not reserve an exclusive writer lock.
+    pub fn admit_write(&mut self) -> Result<()> {
+        self.healthy()?;
+        if !self.writing && !self.call(|inner| inner.admit_write())? {
+            return Err(
+                Error::new(ErrorKind::Busy, "retained view is stale").with_transaction(self.id)
+            );
+        }
+        self.writing = true;
+        Ok(())
+    }
     fn healthy(&self) -> Result<()> {
         self.failed.clone().map_or(Ok(()), Err)
     }
@@ -188,12 +200,7 @@ impl StagedSession {
         {
             return Err(Error::invalid("staged effects exceed private state budget"));
         }
-        if !self.writing && !self.call(|inner| inner.admit_write())? {
-            // A refused upgrade must leave the old reader and savepoints usable.
-            return Err(
-                Error::new(ErrorKind::Busy, "retained view is stale").with_transaction(self.id)
-            );
-        }
+        self.admit_write()?;
         if !self.changes.contains_key(&key) {
             // Resolve routing, validate the table, and retain the original point
             // or absence dependency before accepting a private mutation.

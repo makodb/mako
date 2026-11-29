@@ -1,0 +1,50 @@
+# Experimental Mako SQL adapter
+
+This leaf workspace connects pinned Turso SQL processing to Mako's shared
+transactional KV API and `mako-sql-storage` logical trees. Tables, indexes,
+schema records and cookies belong to Mako transactions. Turso's memory database
+provides execution buffers and temporary processing; its database/WAL files do
+not store authoritative user data.
+
+Prepare the pinned frontend with `python3 scripts/sql/prepare_turso.py`. Build
+and test inside the Mako build container:
+
+```sh
+export CARGO_TARGET_DIR=/build/mako-target CARGO_BUILD_JOBS=8 SQL_BUILD_DIR=/build
+cargo build --locked --manifest-path sql/Cargo.toml -p mako-sql --features native
+bash ci/sql.sh adapter
+```
+
+`adapter` rebuilds and checks the pinned SQLite oracle, runs native SQL histories
+and the existing KV histories under this workspace's lockfile, then runs strict
+Clippy. It uses the established fresh-process runner. The root Mako workspace
+can still build without a Turso checkout. Full Turso model/core/conformance
+checks remain separate `ci/sql.sh` commands.
+
+An embedded caller supplies an `Arc<dyn mako_kv::Backend>`, a physical table ID,
+and a stable 16-byte database namespace to `mako_sql::Database::new`. The table
+must currently be dedicated to SQL. `initialize` creates metadata transactionally;
+`connect` opens a SQL connection without starting another Mako runtime. The
+connection exposes Turso's preparation, binding, execution and row APIs.
+
+Opening or initializing can fail before a connection exists. `OpenError.storage`
+keeps the original Mako error and transaction identity. A connected caller uses
+`last_storage_error` for that information. For `UnknownCommit`, resolve the saved
+identity with `Database::resolve`. Resolution never replays SQL, refreshes a lost
+view or reactivates an uncertain connection. Ordinary SQL operations currently
+wait synchronously for the shared KV command lane.
+
+This is an implementation checkpoint, not full SQLite compatibility. Current
+gaps include:
+
+- Enforcement of SQL namespace ownership against ordinary raw writers.
+- Write upgrade after an earlier transaction completes while readers remain open.
+- IMMEDIATE/EXCLUSIVE reservations and remaining rollback/cancellation cases.
+- Masstree retained snapshots and full native SQL recovery/failover histories.
+- Larger records, attachment/temp-database integration, storage-facing pragmas,
+  full compatibility coverage, C bindings and a command-line SQL program.
+
+The logical frontend rejects mapped-out storage operations such as IMMEDIATE,
+EXCLUSIVE, ATTACH, explicit TEMP tables, VACUUM and native page pragmas. The
+adapter refuses completed-view write upgrades before effects. The full target
+and remaining exit checks are in [the implementation plan](../docs/plans/turso-sql.md).

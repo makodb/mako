@@ -38,6 +38,17 @@ fi
 run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
 
 case "${1:-core}" in
+    adapter)
+        run oracle python3 scripts/sql/build_sqlite_oracle.py \
+            --output "$sql_build_dir/sqlite-oracle" --check-transaction-state
+        export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
+        run adapter python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql --features test-hooks --test native
+        run adapter-kv python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql --features test-hooks --test kv_contract
+        run adapter-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql --features test-hooks --all-targets --no-deps -- -D warnings
+        ;;
     storage)
         run storage cargo test --locked --manifest-path "$root/crates/Cargo.toml" -p mako-sql-storage
         run storage-clippy cargo clippy --locked --manifest-path "$root/crates/Cargo.toml" \
@@ -62,6 +73,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {storage|core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {adapter|storage|core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

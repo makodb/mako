@@ -13,6 +13,43 @@ mod queued;
 mod retained;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
+
+#[test]
+fn explicit_write_admission_has_no_effects_and_can_finish_as_an_old_reader() {
+    let model = Model::default();
+    model.seed(1, b"row", b"old");
+    let mut tx = model.session();
+    let generation = tx.generation();
+    tx.admit_write().unwrap();
+    assert_eq!(tx.generation(), generation);
+    assert_eq!(model.0.lock().unwrap().staged, 0);
+    model.seed(1, b"row", b"new");
+    tx.admit_write().unwrap();
+    assert_eq!(tx.get(1, b"row").unwrap().unwrap(), b"old");
+    let completion = tx.commit_retaining();
+    completion.result.unwrap();
+    assert_eq!(
+        completion.reader.unwrap().get(1, b"row").unwrap().unwrap(),
+        b"old"
+    );
+    assert_eq!(model.rows()[&(1, b"row".to_vec())], b"new");
+}
+
+#[test]
+fn stale_explicit_write_begin_keeps_the_original_reader_and_savepoint() {
+    let model = Model::default();
+    model.seed(1, b"row", b"old");
+    let mut tx = model.session();
+    let mark = tx.savepoint().unwrap();
+    model.seed(1, b"row", b"new");
+    assert_eq!(tx.admit_write().unwrap_err().kind(), ErrorKind::Busy);
+    assert_eq!(tx.get(1, b"row").unwrap().unwrap(), b"old");
+    tx.rollback_to(mark).unwrap();
+    tx.release(mark).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(model.0.lock().unwrap().staged, 0);
+}
+
 #[derive(Default)]
 struct State {
     rows: Rows,

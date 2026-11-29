@@ -7,3 +7,4 @@
 0006-defer-logical-savepoints-and-preserve-readers-on-abort.patch
 0007-preserve-logical-snapshots-during-reprepare.patch
 0008-preserve-logical-cleanup-failures-with-operation-errors.patch
+0009-keep-logical-readers-after-explicit-rollback.patch

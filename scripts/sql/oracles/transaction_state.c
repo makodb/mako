@@ -94,6 +94,20 @@ int main(int argc, char **argv) {
     puts("PASS commit with open read cursor retains that cursor's snapshot");
 
     exec(a, "BEGIN");
+    reader = prepare(a, "SELECT k,v FROM t ORDER BY k");
+    assert(sqlite3_step(reader) == SQLITE_ROW);
+    exec(a, "ROLLBACK");
+    assert(sqlite3_get_autocommit(a) == 1);
+    assert(sqlite3_txn_state(a, "main") == SQLITE_TXN_READ);
+    exec(b, "UPDATE t SET v=23 WHERE k=2");
+    assert(sqlite3_step(reader) == SQLITE_ROW);
+    assert(sqlite3_column_int(reader, 1) == 22);
+    assert(scalar(a, "SELECT v FROM t WHERE k=2") == 22);
+    assert(sqlite3_finalize(reader) == SQLITE_OK);
+    assert(scalar(a, "SELECT v FROM t WHERE k=2") == 23);
+    puts("PASS explicit read-only rollback retains active cursor and original view");
+
+    exec(a, "BEGIN");
     sqlite3_stmt *writer = prepare(a, "INSERT INTO t VALUES(4,40),(5,50) RETURNING k");
     assert(sqlite3_step(writer) == SQLITE_ROW);
     assert(sqlite3_exec(a, "COMMIT", NULL, NULL, NULL) == SQLITE_BUSY);

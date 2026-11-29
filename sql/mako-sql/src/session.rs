@@ -1,0 +1,453 @@
+use crate::cursor::Cursor;
+use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
+use mako_kv::staged::{Limits, Savepoint, StagedSession};
+use mako_kv::{Backend as KvBackend, Error, ErrorKind, Outcome, TransactionId};
+use mako_sql_storage::{Database as Catalog, Kind, Read, Rows};
+use std::sync::{Arc, Mutex};
+use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, Tree};
+use turso_core::{ConnectOpts, LimboError, Result};
+
+/// Opening can perform a schema read or metadata transaction before returning
+/// a connection. Keep its original outcome identity available even on failure.
+#[derive(Debug)]
+pub struct OpenError {
+    pub sql: LimboError,
+    pub storage: Option<Error>,
+}
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.sql.fmt(f)
+    }
+}
+impl std::error::Error for OpenError {}
+impl OpenError {
+    fn from_storage(error: mako_sql_storage::Error<Failure>) -> Self {
+        let mut state = State::default();
+        state.storage_error(&error);
+        Self {
+            sql: sql_error(error),
+            storage: state.last_error,
+        }
+    }
+}
+
+/// Experimental SQL binding. The supplied table must be dedicated to this SQL
+/// store. Raw-writer namespace enforcement and remaining compatibility modes
+/// must be qualified before this constructor becomes a supported public API.
+#[derive(Clone)]
+pub struct Database {
+    pub(crate) backend: Arc<dyn KvBackend>,
+    pub(crate) catalog: Catalog,
+    pub(crate) table: u64,
+}
+impl Database {
+    pub fn new(backend: Arc<dyn KvBackend>, table: u64, namespace: [u8; 16]) -> Self {
+        Self {
+            backend,
+            catalog: Catalog::new(namespace),
+            table,
+        }
+    }
+    /// Initialize only metadata in an ordinary Mako transaction. Errors retain
+    /// the original transaction identity. The caller must resolve an uncertain
+    /// outcome rather than repeat initialization blindly.
+    pub fn initialize(&self) -> std::result::Result<(), OpenError> {
+        self.initialize_storage().map_err(OpenError::from_storage)
+    }
+    fn initialize_storage(&self) -> mako_sql_storage::Result<(), Failure> {
+        use mako_sql_storage::Error as StorageError;
+        let backend_error = |e| StorageError::Backend(Failure::Kv(e));
+        let mut writer = Writer::new(
+            StagedSession::begin(self.backend.as_ref(), Limits::default())
+                .map_err(backend_error)?,
+            self.table,
+        );
+        let result = self.catalog.initialize(&mut writer).and_then(|()| {
+            // These defaults are properties of the SQLite dialect, not pages.
+            if self
+                .catalog
+                .read_cookie(&mut writer, Cookie::DatabaseFormat as u32)?
+                == 0
+            {
+                self.catalog
+                    .write_cookie(&mut writer, Cookie::DatabaseFormat as u32, 4)?;
+                self.catalog
+                    .write_cookie(&mut writer, Cookie::DatabaseTextEncoding as u32, 1)?;
+            }
+            Ok(())
+        });
+        if let Err(operation) = result {
+            return match writer.session.rollback() {
+                Ok(()) => Err(operation),
+                Err(cleanup) => Err(StorageError::Cleanup {
+                    operation: Box::new(operation),
+                    cleanup: Box::new(backend_error(cleanup)),
+                }),
+            };
+        }
+        writer.session.commit().map_err(backend_error)
+    }
+    pub fn connect(&self) -> std::result::Result<Connection, OpenError> {
+        let session = Arc::new(Session {
+            database: self.clone(),
+            state: Arc::new(Mutex::new(State::default())),
+        });
+        let db = turso_core::Database::open_logical(
+            Arc::new(Connector(session.clone())),
+            Arc::new(turso_sqlite::SqliteDialect),
+        )
+        .map_err(|sql| OpenError { sql, storage: None })?;
+        let frontend = db
+            .connect(ConnectOpts::new(turso_core::SessionRole::Superuser))
+            .map_err(|sql| OpenError {
+                sql,
+                storage: session
+                    .state
+                    .lock()
+                    .expect("SQL session")
+                    .last_error
+                    .clone(),
+            })?;
+        Ok(Connection { frontend, session })
+    }
+    pub fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
+        self.backend.resolve(id)
+    }
+}
+
+pub struct Connection {
+    frontend: Arc<turso_core::Connection>,
+    session: Arc<Session>,
+}
+impl Connection {
+    pub fn frontend(&self) -> &Arc<turso_core::Connection> {
+        &self.frontend
+    }
+    /// Includes the original identity for an uncertain completion. Resolving it
+    /// does not reactivate a lost read view or permit replay on this connection.
+    pub fn last_storage_error(&self) -> Option<Error> {
+        self.session
+            .state
+            .lock()
+            .expect("SQL session")
+            .last_error
+            .clone()
+    }
+}
+impl std::ops::Deref for Connection {
+    type Target = Arc<turso_core::Connection>;
+    fn deref(&self) -> &Self::Target {
+        &self.frontend
+    }
+}
+struct Connector(Arc<Session>);
+impl logical::Backend for Connector {
+    fn connect(&self) -> Result<Arc<dyn logical::Session>> {
+        Ok(self.0.clone())
+    }
+}
+
+#[derive(Default)]
+enum Source {
+    #[default]
+    Empty,
+    Active(Writer),
+    Retained(Reader),
+}
+#[derive(Default)]
+struct State {
+    begun: bool,
+    source: Source,
+    marks: Vec<(u64, Option<Savepoint>)>,
+    next_mark: u64,
+    generation: u64,
+    last_error: Option<Error>,
+    fenced: Option<Error>,
+}
+impl State {
+    fn healthy(&self) -> Result<()> {
+        self.fenced.clone().map_or(Ok(()), |e| Err(kv_error(e)))
+    }
+    fn advance(&mut self) -> Result<()> {
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| LimboError::InternalError("SQL write generation exhausted".into()))?;
+        Ok(())
+    }
+    fn error(&mut self, error: &Error) {
+        // A cleanup error must not replace a possibly committed operation's
+        // identity or turn a known commit into an ordinary retryable failure.
+        if self.fenced.is_some() {
+            return;
+        }
+        self.last_error = Some(error.clone());
+        if matches!(
+            error.kind(),
+            ErrorKind::UnknownCommit | ErrorKind::CommittedFailure
+        ) {
+            self.fenced = Some(error.clone());
+        }
+    }
+    fn storage_error(&mut self, error: &mako_sql_storage::Error<Failure>) {
+        match error {
+            mako_sql_storage::Error::Backend(Failure::Kv(error)) => self.error(error),
+            mako_sql_storage::Error::Cleanup { operation, cleanup } => {
+                self.storage_error(operation);
+                self.storage_error(cleanup);
+            }
+            _ => (),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Session {
+    database: Database,
+    state: Arc<Mutex<State>>,
+}
+pub(crate) enum View<'a> {
+    Active(&'a mut Writer),
+    Retained(&'a mut Reader),
+}
+impl Read for View<'_> {
+    type Error = Failure;
+    fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Failure> {
+        match self {
+            Self::Active(s) => s.get(key),
+            Self::Retained(s) => s.get(key),
+        }
+    }
+    fn scan_prefix(&mut self, prefix: &[u8], limit: usize) -> std::result::Result<Rows, Failure> {
+        match self {
+            Self::Active(s) => s.scan_prefix(prefix, limit),
+            Self::Retained(s) => s.scan_prefix(prefix, limit),
+        }
+    }
+}
+impl Session {
+    fn capture(&self, state: &mut State) -> Result<()> {
+        state.healthy()?;
+        if !state.begun {
+            return Err(LimboError::InternalError(
+                "logical transaction has not begun".into(),
+            ));
+        }
+        if matches!(state.source, Source::Empty) {
+            let tx = match StagedSession::begin(self.database.backend.as_ref(), Limits::default()) {
+                Ok(tx) => tx,
+                Err(e) => {
+                    state.error(&e);
+                    return Err(kv_error(e));
+                }
+            };
+            state.source = Source::Active(Writer::new(tx, self.database.table));
+            if let Source::Active(writer) = &mut state.source {
+                for (_, mark) in &mut state.marks {
+                    *mark = Some(writer.session.savepoint().map_err(kv_error)?);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn read<T>(
+        &self,
+        f: impl FnOnce(&mut View<'_>, Catalog) -> mako_sql_storage::Result<T, Failure>,
+    ) -> Result<T> {
+        let mut state = self.state.lock().expect("SQL session");
+        self.capture(&mut state)?;
+        let result = match &mut state.source {
+            Source::Active(s) => f(&mut View::Active(s), self.database.catalog),
+            Source::Retained(s) => f(&mut View::Retained(s), self.database.catalog),
+            Source::Empty => unreachable!("captured view"),
+        };
+        result.map_err(|e| {
+            state.storage_error(&e);
+            sql_error(e)
+        })
+    }
+    pub fn write<T>(
+        &self,
+        f: impl FnOnce(&mut Writer, Catalog) -> mako_sql_storage::Result<T, Failure>,
+    ) -> Result<T> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.advance()?;
+        self.capture(&mut state)?;
+        let Source::Active(s) = &mut state.source else {
+            return Err(completed_upgrade());
+        };
+        let result = f(s, self.database.catalog);
+        result.map_err(|e| {
+            state.storage_error(&e);
+            sql_error(e)
+        })
+    }
+    fn finish(&self, commit: bool, keep: bool) -> Result<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        if !commit {
+            state.advance()?;
+        }
+        let source = std::mem::take(&mut state.source);
+        let result = match source {
+            Source::Empty => Ok(()),
+            Source::Retained(reader) => {
+                if keep {
+                    state.source = Source::Retained(reader);
+                }
+                Ok(())
+            }
+            Source::Active(writer) if keep => {
+                let completed = if commit {
+                    writer.session.commit_retaining()
+                } else {
+                    writer.session.rollback_retaining()
+                };
+                if let Some(session) = completed.reader {
+                    state.source = Source::Retained(Reader {
+                        session,
+                        table: self.database.table,
+                    });
+                }
+                completed.result
+            }
+            Source::Active(writer) => {
+                if commit {
+                    writer.session.commit()
+                } else {
+                    writer.session.rollback()
+                }
+            }
+        };
+        state.marks.clear();
+        state.begun = keep && !matches!(state.source, Source::Empty);
+        result.map_err(|e| {
+            state.error(&e);
+            kv_error(e)
+        })
+    }
+}
+fn completed_upgrade() -> LimboError {
+    LimboError::IoBackendUnavailable(
+        "write upgrade after retained completion is not implemented".into(),
+    )
+}
+impl logical::Session for Session {
+    fn begin(&self, write: bool) -> IOResultOr<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        state.begun = true;
+        if write {
+            self.capture(&mut state)?;
+            let result = match &mut state.source {
+                Source::Active(s) => s.session.admit_write(),
+                Source::Retained(_) => return Err(completed_upgrade().into()),
+                Source::Empty => unreachable!(),
+            };
+            if let Err(e) = result {
+                state.error(&e);
+                return Err(if e.kind() == ErrorKind::Busy {
+                    LimboError::BusySnapshot
+                } else {
+                    kv_error(e)
+                }
+                .into());
+            }
+        }
+        Ok(IOResult::Done(()))
+    }
+    fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn logical::CursorTrait>> {
+        let expected = match kind {
+            Tree::Table { .. } => Kind::Table,
+            Tree::Index { .. } => Kind::Index,
+        };
+        let stored = self.read(|s, catalog| catalog.tree(tree).kind(s))?;
+        if stored != expected {
+            return Err(LimboError::Corrupt("SQL tree kind mismatch".into()).into());
+        }
+        Ok(IOResult::Done(Box::new(Cursor::new(
+            Arc::new(self.clone()),
+            tree,
+            kind,
+        ))))
+    }
+    fn create_tree(&self, index: bool) -> IOResultOr<i64> {
+        Ok(IOResult::Done(self.write(|s, db| {
+            db.create_tree(s, if index { Kind::Index } else { Kind::Table })
+                .map(|t| t.id())
+        })?))
+    }
+    fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
+        Ok(IOResult::Done(
+            self.write(|s, db| db.tree(tree).destroy(s))?,
+        ))
+    }
+    fn clear_tree(&self, tree: i64) -> IOResultOr<u64> {
+        Ok(IOResult::Done(self.write(|s, db| db.tree(tree).clear(s))?))
+    }
+    fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
+        Ok(IOResult::Done(
+            self.read(|s, db| db.read_cookie(s, cookie as u32))?,
+        ))
+    }
+    fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()> {
+        Ok(IOResult::Done(
+            self.write(|s, db| db.write_cookie(s, cookie as u32, value))?,
+        ))
+    }
+    fn write_generation(&self) -> u64 {
+        self.state.lock().expect("SQL session").generation
+    }
+    fn savepoint(&self) -> Result<u64> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        state.next_mark = state
+            .next_mark
+            .checked_add(1)
+            .ok_or_else(|| LimboError::InternalError("SQL marks exhausted".into()))?;
+        let id = state.next_mark;
+        let mark = match &mut state.source {
+            Source::Active(s) => Some(s.session.savepoint().map_err(kv_error)?),
+            _ => None,
+        };
+        state.marks.push((id, mark));
+        Ok(id)
+    }
+    fn release(&self, mark: u64) -> Result<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        let i = state
+            .marks
+            .iter()
+            .position(|(id, _)| *id == mark)
+            .ok_or_else(|| LimboError::InternalError("SQL savepoint missing".into()))?;
+        let token = state.marks[i].1;
+        if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
+            s.session.release(token).map_err(kv_error)?;
+        }
+        state.marks.truncate(i);
+        Ok(())
+    }
+    fn rollback_to(&self, mark: u64) -> Result<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        state.advance()?;
+        let i = state
+            .marks
+            .iter()
+            .position(|(id, _)| *id == mark)
+            .ok_or_else(|| LimboError::InternalError("SQL savepoint missing".into()))?;
+        let token = state.marks[i].1;
+        if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
+            s.session.rollback_to(token).map_err(kv_error)?;
+        }
+        state.marks.truncate(i + 1);
+        Ok(())
+    }
+    fn commit(&self, keep_read_view: bool) -> IOResultOr<()> {
+        Ok(IOResult::Done(self.finish(true, keep_read_view)?))
+    }
+    fn rollback(&self, keep_read_view: bool) -> Result<()> {
+        self.finish(false, keep_read_view)
+    }
+}
