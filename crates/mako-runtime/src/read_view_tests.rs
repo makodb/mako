@@ -9,6 +9,8 @@ use sto_core::protocol::journal::{self, Member, Record, Transaction, Transaction
 
 #[path = "scoped_read_view_tests.rs"]
 mod scoped;
+#[path = "connection_lease_tests.rs"]
+mod connections;
 
 #[test]
 fn historical_wire_requests_cannot_join_a_certified_participant() {
@@ -88,10 +90,13 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_log(Arc::new(MemoryLog::new(0)))
+    }
+    fn with_log(log: Arc<dyn crate::storage::CommitLog>) -> Self {
         let path = tempfile::tempdir().unwrap().keep();
         eprintln!("owned read RPC fixture: {}", path.display());
         let database = mako_storage_rocksdb::database(&path, 0, true).unwrap();
-        let store = Store::with_engine(0, false, Arc::new(MemoryLog::new(0)), database).unwrap();
+        let store = Store::with_engine(0, false, log, database).unwrap();
         let mut worker = store.database.worker().unwrap();
         let table = store.open(&mut worker, access().table, 1).unwrap();
         let mut seed = worker.begin().unwrap();

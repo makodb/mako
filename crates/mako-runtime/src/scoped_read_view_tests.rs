@@ -24,7 +24,7 @@ fn completed(f: &Fixture) -> Id {
     assert_eq!(f.store.writer_claims.reader_count(), 1);
     id
 }
-fn raw(f: &Fixture, lease: u64, sequence: u64, action: Action) -> Result<Value> {
+pub(super) fn raw(f: &Fixture, lease: u64, sequence: u64, action: Action) -> Result<Value> {
     let Reply::Participant(reply) = f.call(Message::Participant(Request {
         stream: stream(),
         identity: Identity {

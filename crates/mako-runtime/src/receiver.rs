@@ -97,6 +97,7 @@ impl ParticipantService {
                 while !stopped.load(Ordering::Acquire) {
                     if let Some(store) = weak.upgrade().and_then(|service| service.store.upgrade()) {
                         if let Err(error) = store.read_views.sweep() { store.fence(error); }
+                        if let Err(error) = store.connections.sweep() { store.fence(error); }
                     }
                     let work = match receive.recv_timeout(Duration::from_millis(100)) {
                         Ok(work) => work,
@@ -115,6 +116,11 @@ impl ParticipantService {
                     if matches!(&work.message, Some(Message::ReadView(_))) {
                         let Some(Message::ReadView(request)) = work.message else { unreachable!() };
                         (work.respond)(Reply::ReadView(crate::read_view::process(&store, request)));
+                        continue;
+                    }
+                    if matches!(&work.message, Some(Message::ConnectionLease(_))) {
+                        let Some(Message::ConnectionLease(request)) = work.message else { unreachable!() };
+                        (work.respond)(Reply::ConnectionLease(crate::connection_lease::process(&store, request)));
                         continue;
                     }
                     let result = (|| {
@@ -307,6 +313,9 @@ impl ParticipantService {
     }
     fn restore(&self, store: &Store) -> Result<()> {
         store.writer_claims.begin_recovery()?;
+        // Never hold the Claims mutex while clearing leases. A last payload
+        // reference releases its membership under that same admission mutex.
+        store.connections.clear();
         let entries = store.journal.entries()?;
         let mut streams = BTreeMap::new();
         // Restore every unresolved write lock before any foreground request.

@@ -10,6 +10,8 @@ mod reader_exclusion;
 mod successor;
 #[path = "support/writer_scopes.rs"]
 mod writer_scopes;
+#[path = "support/connection_leases.rs"]
+mod connection_leases;
 
 #[test]
 fn child_node() {

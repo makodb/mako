@@ -1,6 +1,6 @@
 //! Affine coordinator lanes. Only owned commands and results cross threads.
 use crate::{
-    Backend, Bound, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, SqlScope,
+    Backend, Bound, ConnectionLease, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, SqlScope,
     TransactionId, WriteAdmission, WriteMode,
 };
 mod readers;
@@ -14,7 +14,7 @@ use mako_runtime::{
     node::RunningNode,
     storage, wire as w,
 };
-use readers::{NativeReadView, ReadMaintenance};
+use readers::{NativeConnection, NativeReadView, ReadMaintenance};
 use std::{
     sync::{
         mpsc::{self, Receiver, SyncSender},
@@ -487,6 +487,7 @@ fn begin_access(
             readers: readers.clone(),
             _cleanup: cleanup.clone(),
             exported: None,
+            connection: None,
             access,
             captured: false,
             admitted: None,
@@ -520,6 +521,7 @@ enum Command {
     BindExclusionSource(Arc<mako_runtime::retained_client::RetainedReadView>),
     ExcludeReaders,
     ExportReadView,
+    ExportConnection,
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
     Delete(u64, Vec<u8>),
@@ -535,6 +537,7 @@ enum Response {
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
     ReadView(Arc<mako_runtime::retained_client::RetainedReadView>),
+    Connection(Arc<mako_runtime::retained_connection::RetainedConnection>),
 }
 type Work = (Command, SyncSender<Result<Response>>);
 struct NativeSession {
@@ -546,6 +549,7 @@ struct NativeSession {
     readers: Arc<ReadMaintenance>,
     _cleanup: Arc<Cleanup>,
     exported: Option<Arc<NativeReadView>>,
+    connection: Option<Arc<NativeConnection>>,
     access: TableScope,
     captured: bool,
     admitted: Option<WriteMode>,
@@ -584,7 +588,7 @@ impl NativeSession {
             if thread.join().is_err() {
                 self.shared.lanes.lock().expect("coordinator lanes")[self.index] =
                     Lane::Pending(self.id);
-                self.invalidate_reader();
+                self.invalidate_exports();
                 return Err(self.disconnected());
             }
         }
@@ -597,11 +601,15 @@ impl NativeSession {
             Lane::Free
         };
         if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit) {
-            self.invalidate_reader();
+            self.invalidate_exports();
         }
         result
     }
-    fn invalidate_reader(&self) {
+    fn invalidate_exports(&self) {
+        if let Some(connection) = &self.connection {
+            connection.inner.invalidate(w::Error::new(w::ErrorCode::Unknown,
+                "owned completion reply was lost; connection cannot be restored"));
+        }
         if let Some(view) = &self.exported {
             view.inner.invalidate(w::Error::new(
                 w::ErrorCode::Unknown,
@@ -702,6 +710,24 @@ impl Session for NativeSession {
         self.exported = Some(view.clone());
         Ok(view)
     }
+    fn export_connection(&mut self) -> Result<Arc<dyn ConnectionLease>> {
+        if !matches!(self.access, TableScope::Sql(_)) {
+            return Err(Error::unsupported("connection membership requires a SQL scope").with_transaction(self.id));
+        }
+        self.ensure_sql_read_view()?;
+        if let Some(connection) = &self.connection { return Ok(connection.clone()); }
+        let Response::Connection(inner) = self.call(Command::ExportConnection)? else { unreachable!() };
+        self.readers.register_connection(&inner)?;
+        let connection = Arc::new(NativeConnection {
+            inner,
+            _shared: self.shared.clone(),
+            _maintenance: self.readers.clone(),
+            _cleanup: self._cleanup.clone(),
+            id: self.id,
+        });
+        self.connection = Some(connection.clone());
+        Ok(connection)
+    }
     fn capture_read_view(&mut self) -> Result<()> {
         let scope = self
             .sql_scope()
@@ -764,7 +790,7 @@ impl Session for NativeSession {
 impl Drop for NativeSession {
     fn drop(&mut self) {
         if self.thread.is_some() {
-            self.invalidate_reader();
+            self.invalidate_exports();
             let _ = self.finish(Command::Abort);
         }
     }
@@ -961,6 +987,7 @@ fn serve(
             Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit),
             Command::ExcludeReaders => tx.exclude_readers().map(Response::Exclusion),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
+            Command::ExportConnection => tx.export_connection().map(Response::Connection),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)
                 .map(Response::Value),

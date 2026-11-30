@@ -1,16 +1,16 @@
-//! HLC protocol envelopes reject the retired scalar format.
+//! Connection-aware envelopes preserve tags and reject older protocol versions.
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
-fn v4_envelopes_preserve_tags_and_reject_old_scalar_versions() {
-    let status = [4, 0, 0, 0, 1, 0, 0, 0];
+fn v5_envelopes_preserve_tags_and_reject_older_versions() {
+    let status = [5, 0, 0, 0, 1, 0, 0, 0];
     assert!(matches!(
         wire::decode::<Message>(&status).unwrap(),
         Message::ReplicaStatus
     ));
     assert_eq!(wire::encode(&Message::ReplicaStatus).unwrap(), status);
     let open = [
-        4, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
+        5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert!(matches!(
         wire::decode::<Message>(&open).unwrap(),
@@ -28,9 +28,9 @@ fn v4_envelopes_preserve_tags_and_reject_old_scalar_versions() {
         open
     );
     let mut future = status;
-    future[0] = 5;
+    future[0] = 6;
     let mut old = status;
-    for version in [2, 3] {
+    for version in [2, 3, 4] {
         old[0] = version;
         assert!(wire::decode::<Message>(&old).is_err());
     }
@@ -108,17 +108,17 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
 fn retained_view_variants_append_without_retagging_existing_transaction_operations() {
     use wire::{Action, TransactionAction, Value};
     for (action, tag) in [(Action::Abort, 7), (Action::Begin, 8)] {
-        let bytes = [4, 0, 0, 0, tag, 0, 0, 0];
+        let bytes = [5, 0, 0, 0, tag, 0, 0, 0];
         assert_eq!(wire::encode(&action).unwrap(), bytes);
         assert_eq!(wire::decode::<Action>(&bytes).unwrap(), action);
     }
     assert_eq!(
         wire::encode(&TransactionAction::Lock).unwrap(),
-        [4, 0, 0, 0, 0, 0, 0, 0]
+        [5, 0, 0, 0, 0, 0, 0, 0]
     );
     let timestamp = sto_core::clock::MakoTimestamp::new(10, 11, 12).unwrap();
     let encoded = wire::encode(&Value::Timestamp(timestamp)).unwrap();
-    assert_eq!(&encoded[..8], &[4, 0, 0, 0, 4, 0, 0, 0]);
+    assert_eq!(&encoded[..8], &[5, 0, 0, 0, 4, 0, 0, 0]);
     assert_eq!(&encoded[8..], &timestamp.to_be_bytes());
     assert_eq!(
         wire::decode::<Value>(&encoded).unwrap(),
@@ -172,7 +172,7 @@ fn owned_view_envelopes_append_tags_and_bound_their_requests() {
     };
     assert_eq!(
         wire::encode(&Action::Heartbeat { owner: 5 }).unwrap(),
-        [4, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
+        [5, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
     );
     let export = Action::ExportReadView { owner: 3 };
     let bytes = wire::encode(&export).unwrap();
@@ -257,7 +257,7 @@ fn completed_view_facts_append_tags_without_retagging_old_reads() {
     assert_eq!(wire::decode::<ReadViewValue>(&bytes).unwrap(), value);
     assert_eq!(
         wire::encode(&ReadViewValue::Done).unwrap(),
-        [4, 0, 0, 0, 0, 0, 0, 0]
+        [5, 0, 0, 0, 0, 0, 0, 0]
     );
 }
 
@@ -372,4 +372,46 @@ fn historical_requests_and_owned_views_preserve_full_hlc_metadata() {
     };
     let encoded = wire::encode(&value).unwrap();
     assert_eq!(wire::decode::<ReadViewValue>(&encoded).unwrap(), value);
+}
+
+#[test]
+fn connection_capabilities_append_tags_and_have_no_data_access_actions() {
+    use wire::{
+        Action, ConnectionLeaseAction, ConnectionLeaseId, ConnectionLeaseRequest,
+        ConnectionLeaseResponse, Reply, Value,
+    };
+    let id = ConnectionLeaseId {
+        owner: 3,
+        incarnation: 7,
+        serial: 11,
+    };
+    let action = Action::ExportConnectionLease { owner: 3 };
+    let encoded = wire::encode(&action).unwrap();
+    assert_eq!(&encoded[4..8], &22u32.to_le_bytes());
+    assert_eq!(wire::decode::<Action>(&encoded).unwrap(), action);
+    let value = Value::ConnectionLease(id);
+    let encoded = wire::encode(&value).unwrap();
+    assert_eq!(&encoded[4..8], &9u32.to_le_bytes());
+    assert_eq!(wire::decode::<Value>(&encoded).unwrap(), value);
+    for action in [
+        ConnectionLeaseAction::Check,
+        ConnectionLeaseAction::Renew,
+        ConnectionLeaseAction::Close,
+    ] {
+        let request = ConnectionLeaseRequest { id, action };
+        let encoded = wire::encode(&Message::ConnectionLease(request.clone())).unwrap();
+        assert_eq!(&encoded[4..8], &13u32.to_le_bytes());
+        let Message::ConnectionLease(decoded) = wire::decode::<Message>(&encoded).unwrap() else {
+            panic!("connection request")
+        };
+        assert_eq!(decoded, request);
+    }
+    let response = ConnectionLeaseResponse { id, result: Ok(()) };
+    let encoded = wire::encode(&Reply::ConnectionLease(response.clone())).unwrap();
+    assert_eq!(&encoded[4..8], &11u32.to_le_bytes());
+    let Reply::ConnectionLease(decoded) = wire::decode::<Reply>(&encoded).unwrap() else {
+        panic!("connection response")
+    };
+    assert_eq!(decoded, response);
+    assert!(wire::decode::<ConnectionLeaseAction>(&wire::encode(&3u32).unwrap()).is_err());
 }

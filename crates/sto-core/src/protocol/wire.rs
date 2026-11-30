@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 // Mainline v3 assigned historical-read tags where the SQL branch had already
 // added certified-view operations. Reject both predecessors before decoding.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 pub const RPC_ID: i32 = 0x4d4b5201;
 /// Maximum encoded scan request; runtime asserts agreement with sharding.
 pub const SCAN_REQUEST_CAPACITY: usize = 3 * crate::limits::MAX_KEY + 4096;
@@ -292,6 +292,11 @@ pub enum Action {
         request: Vec<u8>,
         timestamp: MakoTimestamp,
     },
+    /// Export membership from an already captured SQL participant. This does
+    /// not export a physical read view or retain a coordinator lane.
+    ExportConnectionLease {
+        owner: u32,
+    },
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -406,6 +411,32 @@ pub enum Value {
     OwnedReadView(crate::protocol::read_lease::Id),
     WriterClaim(crate::protocol::write_reservations::Acquisition),
     ReaderExclusion(crate::protocol::reader_exclusion::Admission),
+    ConnectionLease(ConnectionLeaseId),
+}
+
+/// A distinct identity domain from retained data views. Servers use a separate
+/// registry incarnation and never interpret this capability as a row snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub struct ConnectionLeaseId {
+    pub owner: u32,
+    pub incarnation: u64,
+    pub serial: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ConnectionLeaseAction {
+    Check,
+    Renew,
+    Close,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionLeaseRequest {
+    pub id: ConnectionLeaseId,
+    pub action: ConnectionLeaseAction,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionLeaseResponse {
+    pub id: ConnectionLeaseId,
+    pub result: Result<()>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -532,6 +563,7 @@ pub enum Message {
         payload: Vec<u8>,
     },
     ReadView(ReadViewRequest),
+    ConnectionLease(ConnectionLeaseRequest),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -557,6 +589,7 @@ pub enum Reply {
         position: Result<(u64, u64)>,
     },
     ReadView(ReadViewResponse),
+    ConnectionLease(ConnectionLeaseResponse),
 }
 
 fn codec() -> impl Options {

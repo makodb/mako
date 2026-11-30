@@ -97,6 +97,7 @@ pub struct Store {
     quarantine: parking_lot::Mutex<BTreeMap<Option<TransactionId>, Vec<Protection>>>,
     materializer: RwLock<Option<Arc<Materializer>>>,
     pub(crate) read_views: crate::read_view::Views,
+    pub(crate) connections: crate::connection_lease::Connections,
     pub(crate) writer_claims: Arc<crate::writer_claims::Claims>,
 }
 type Materializer = dyn Fn(TableKey) -> Result<Table> + Send + Sync;
@@ -148,6 +149,7 @@ impl Store {
             quarantine: parking_lot::Mutex::new(BTreeMap::new()),
             materializer: RwLock::new(None),
             read_views: crate::read_view::Views::new(owner)?,
+            connections: crate::connection_lease::Connections::new(owner)?,
             writer_claims: Arc::new(crate::writer_claims::Claims::new(owner)?),
         }))
     }
@@ -277,6 +279,7 @@ impl Store {
     pub fn shutdown(&self) {
         self.fence(Error::new(ErrorCode::Closed, "shard shutdown"));
         self.read_views.clear();
+        self.connections.clear();
         if let Some(Ok(service)) = self.participants.get() {
             service.shutdown();
         }
@@ -286,6 +289,37 @@ impl Store {
             ErrorCode::Unknown,
             format!("shard requires recovery: {error}"),
         ));
+    }
+
+    /// Retain the original log authority without its admission counter, routing
+    /// view or epoch pin. A connection has no right to read rows through this.
+    pub(crate) fn connection_authority(&self, protection: &Protection) -> Result<ConnectionAuthority> {
+        protection.check()?;
+        self.health()?;
+        if protection.shared.owner != self.owner || !Arc::ptr_eq(&protection.shared.fault, &self.fault) {
+            return Err(Error::new(ErrorCode::Invalid, "connection protection belongs to another store"));
+        }
+        let status = self.log.replica_status(self.owner);
+        let term = protection.shared.permit.authority();
+        if status.owner != self.owner || !status.leader
+            || match term {
+                // LocalLog also binds a term, without a replicated group.
+                Some(term) => term != status.term,
+                None => status.group.is_some() || status.term != 0,
+            }
+        {
+            return Err(Error::new(ErrorCode::RouteChanged, "connection source authority changed"));
+        }
+        let authority = ConnectionAuthority {
+            fault: self.fault.clone(),
+            log: self.log.clone(),
+            owner: self.owner,
+            group: status.group,
+            term,
+        };
+        authority.check()?;
+        protection.check()?;
+        Ok(authority)
     }
     pub(crate) fn table_for_log(&self, id: u16) -> Result<Table> {
         self.tables
@@ -351,6 +385,30 @@ impl Drop for Store {
 #[derive(Clone)]
 pub struct Protection {
     shared: Arc<ProtectionState>,
+}
+pub(crate) struct ConnectionAuthority {
+    fault: Arc<RwLock<Option<Error>>>,
+    log: Arc<dyn CommitLog>,
+    owner: u32,
+    group: Option<u64>,
+    term: Option<u64>,
+}
+impl ConnectionAuthority {
+    pub(crate) fn check(&self) -> Result<()> {
+        if let Some(error) = self.fault.read().as_ref() {
+            return Err(error.clone());
+        }
+        // replica_status.healthy is a nonblocking discovery hint and can be
+        // false while the apply mutex is occupied. Use authoritative health.
+        self.log.health()?;
+        let status = self.log.replica_status(self.owner);
+        if status.owner != self.owner || !status.leader || status.group != self.group
+            || status.term != self.term.unwrap_or(0)
+        {
+            return Err(Error::new(ErrorCode::RouteChanged, "connection authority changed"));
+        }
+        Ok(())
+    }
 }
 struct ProtectionState {
     fault: Arc<RwLock<Option<Error>>>,

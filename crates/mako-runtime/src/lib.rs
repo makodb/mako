@@ -41,7 +41,11 @@ mod prepared;
 #[cfg(feature = "runtime-storage")]
 mod read_view;
 #[cfg(feature = "runtime-storage")]
+mod connection_lease;
+#[cfg(feature = "runtime-storage")]
 pub mod retained_client;
+#[cfg(feature = "runtime-storage")]
+pub mod retained_connection;
 #[cfg(feature = "runtime-storage")]
 pub mod process;
 #[cfg(feature = "runtime-storage")]

@@ -1,7 +1,9 @@
-//! Bounded ownership of exported immutable bases, independent of 2PC lanes.
-//! Callers provide monotone ticks and retain the snapshot plus routing/epoch
-//! protection in the payload. This registry never recaptures storage or decides
-//! a transaction. A new server must use a fresh, nonzero incarnation.
+//! Bounded ownership of exports, activated by their original participant's
+//! completion and independent of 2PC lanes. Callers provide monotone ticks and
+//! the payload's authority checks. Data views retain their snapshot and routing
+//! protection; connection membership uses a separate registry without data pins.
+//! This registry never recaptures storage or decides a transaction. Each server
+//! and export domain must use a fresh, nonzero incarnation.
 use super::{
     journal::{Outcome, TransactionId},
     verified::read_lease::{self as core, Lease, Phase},

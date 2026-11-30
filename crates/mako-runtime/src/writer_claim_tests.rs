@@ -32,6 +32,8 @@ mod exclusion;
 
 #[path = "exclusion_request_tests.rs"]
 mod exclusion_requests;
+#[path = "connection_request_tests.rs"]
+mod connections;
 
 struct Disk(PathBuf);
 impl Disk {

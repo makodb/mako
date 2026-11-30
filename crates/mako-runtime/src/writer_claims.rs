@@ -15,11 +15,16 @@ use sto_core::protocol::{
 #[path = "scoped_reader.rs"]
 mod scoped_reader;
 pub(crate) use scoped_reader::Reader;
+#[path = "scoped_connection.rs"]
+mod scoped_connection;
+pub(crate) use scoped_connection::ConnectionClaim;
 
 struct State {
     writers: Registry,
     readers: reader_exclusion::Registry,
     guards: BTreeMap<u64, Weak<Reader>>,
+    connections: reader_exclusion::Registry,
+    connection_guards: BTreeMap<u64, Weak<ConnectionClaim>>,
     failure: Option<Error>,
 }
 
@@ -49,6 +54,13 @@ impl Claims {
                     reader_exclusion::MAX_GATES,
                 )?,
                 guards: BTreeMap::new(),
+                connections: reader_exclusion::Registry::new(
+                    owner,
+                    crate::receiver::fresh_lease()?,
+                    reader_exclusion::MAX_READERS,
+                    reader_exclusion::MAX_GATES,
+                )?,
+                connection_guards: BTreeMap::new(),
                 failure: None,
             }),
         })
@@ -68,6 +80,7 @@ impl Claims {
     pub(crate) fn begin_recovery(&self) -> Result<()> {
         let mut state = self.registry.lock();
         state.writers.begin_recovery()?;
+        state.connections.begin_recovery()?;
         state.readers.begin_recovery()
     }
     pub(crate) fn finish_recovery(&self) -> Result<()> {
@@ -76,6 +89,7 @@ impl Claims {
             return Err(error.clone());
         }
         state.readers.finish_recovery()?;
+        state.connections.finish_recovery()?;
         state.writers.finish_recovery()
     }
     pub(crate) fn restore(
@@ -415,6 +429,85 @@ impl Claims {
             .readers
             .check_reader(id, origin, state.writers.is_ready())
             .map(|_| ())
+    }
+
+    pub(crate) fn capture_connection(
+        self: &Arc<Self>,
+        origin: Origin,
+        reader: &Reader,
+        protection: &Protection,
+    ) -> Result<Arc<ConnectionClaim>> {
+        protection.check()?;
+        self.with_state(|state, _| {
+            if reader.origin != origin {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "connection seed participant changed",
+                ));
+            }
+            state
+                .readers
+                .check_reader(reader.id, origin, state.writers.is_ready())?;
+            let id = match state
+                .connections
+                .acquire_reader(origin, reader.scope().clone(), true)?
+            {
+                ReadAdmission::Granted(id) => id,
+                ReadAdmission::Blocked => {
+                    return Err(Error::new(
+                        ErrorCode::Busy,
+                        "SQL scope excludes new connections",
+                    ))
+                }
+                ReadAdmission::Capacity => {
+                    return Err(Error::new(
+                        ErrorCode::Capacity,
+                        "SQL connection capacity exhausted",
+                    ))
+                }
+            };
+            if let Some(prior) = state.connection_guards.get(&id.serial) {
+                return prior.upgrade().ok_or_else(|| {
+                    Error::new(ErrorCode::Busy, "previous connection is finishing")
+                });
+            }
+            let claim = Arc::new(ConnectionClaim {
+                claims: self.clone(),
+                id,
+                origin,
+            });
+            state
+                .connection_guards
+                .insert(id.serial, Arc::downgrade(&claim));
+            Ok(claim)
+        })
+    }
+
+    fn check_connection(&self, id: ReaderId, origin: Origin) -> Result<()> {
+        self.with_state(|state, _| {
+            state
+                .connections
+                .check_reader(id, origin, state.writers.is_ready())
+                .map(|_| ())
+        })
+    }
+
+    fn release_connection(&self, id: ReaderId, origin: Origin) {
+        let mut state = self.registry.lock();
+        let result = state.connections.release_reader(id, origin, true);
+        state.connection_guards.remove(&id.serial);
+        if !matches!(result, Ok(true)) {
+            state.failure.get_or_insert_with(|| {
+                result.err().unwrap_or_else(|| {
+                    Error::new(ErrorCode::Fatal, "connection lost its admission claim")
+                })
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection_count(&self) -> usize {
+        self.registry.lock().connections.reader_count()
     }
 
     fn release_reader(&self, id: ReaderId, origin: Origin) {

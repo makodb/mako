@@ -1,6 +1,40 @@
 //! One owned maintenance worker for all exported readers of an embedded backend.
 use super::*;
 use mako_runtime::retained_client::RetainedReadView;
+use mako_runtime::retained_connection::RetainedConnection;
+
+pub(super) struct NativeConnection {
+    pub inner: Arc<RetainedConnection>,
+    pub _shared: Arc<Shared>,
+    pub _maintenance: Arc<ReadMaintenance>,
+    pub _cleanup: Arc<Cleanup>,
+    pub id: TransactionId,
+}
+impl ConnectionLease for NativeConnection {
+    fn check(&self) -> Result<()> {
+        self.inner
+            .check()
+            .map_err(|e| convert(e).with_transaction(self.id))
+    }
+    fn outcome(&self) -> Result<Outcome> {
+        self.inner
+            .outcome()
+            .map_err(|e| convert(e).with_transaction(self.id))
+    }
+}
+
+enum Maintained {
+    View(Arc<RetainedReadView>),
+    Connection(Arc<RetainedConnection>),
+}
+impl Maintained {
+    fn maintain(&self, deadline: Instant) -> w::Result<()> {
+        match self {
+            Self::View(view) => view.maintain(deadline),
+            Self::Connection(connection) => connection.maintain(deadline),
+        }
+    }
+}
 
 pub(super) struct NativeReadView {
     // Release the remote handles before dropping the last runtime owner.
@@ -64,7 +98,9 @@ impl ReadView for NativeReadView {
         };
         let checked = checked.and_then(|()| {
             if matches!(self.access, TableScope::Sql(_)) {
-                let Response::Unit = candidate.call(Command::BindExclusionSource(self.inner.clone()))? else {
+                let Response::Unit =
+                    candidate.call(Command::BindExclusionSource(self.inner.clone()))?
+                else {
                     unreachable!("source binding result")
                 };
             }
@@ -171,6 +207,7 @@ fn transient_admission(error: Error, id: TransactionId) -> Error {
 
 pub(super) struct ReadMaintenance {
     views: Arc<Mutex<Vec<Weak<RetainedReadView>>>>,
+    connections: Arc<Mutex<Vec<Weak<RetainedConnection>>>>,
     stop: SyncSender<()>,
     thread: Option<JoinHandle<()>>,
 }
@@ -178,6 +215,9 @@ impl ReadMaintenance {
     pub fn start() -> Result<Arc<Self>> {
         let views: Arc<Mutex<Vec<Weak<RetainedReadView>>>> = Arc::new(Mutex::new(Vec::new()));
         let retained = views.clone();
+        let connections: Arc<Mutex<Vec<Weak<RetainedConnection>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let retained_connections = connections.clone();
         let (stop, stopped) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("mako-kv-readers".into())
@@ -187,14 +227,26 @@ impl ReadMaintenance {
                     stopped.recv_timeout(Duration::from_secs(5)),
                     Err(mpsc::RecvTimeoutError::Timeout)
                 ) {
-                    let views = {
+                    let mut views = {
                         let mut registered = retained.lock().expect("retained readers");
                         registered.retain(|view| view.strong_count() != 0);
                         registered
                             .iter()
                             .filter_map(Weak::upgrade)
+                            .map(Maintained::View)
                             .collect::<Vec<_>>()
                     };
+                    {
+                        let mut registered =
+                            retained_connections.lock().expect("retained connections");
+                        registered.retain(|connection| connection.strong_count() != 0);
+                        views.extend(
+                            registered
+                                .iter()
+                                .filter_map(Weak::upgrade)
+                                .map(Maintained::Connection),
+                        );
+                    }
                     let deadline = Instant::now() + Duration::from_secs(5);
                     let count = views.len();
                     let start = cursor;
@@ -211,6 +263,7 @@ impl ReadMaintenance {
             .map_err(io_error)?;
         Ok(Arc::new(Self {
             views,
+            connections,
             stop,
             thread: Some(thread),
         }))
@@ -225,6 +278,18 @@ impl ReadMaintenance {
             ));
         }
         views.push(Arc::downgrade(view));
+        Ok(())
+    }
+    pub fn register_connection(&self, connection: &Arc<RetainedConnection>) -> Result<()> {
+        let mut connections = self.connections.lock().expect("retained connections");
+        connections.retain(|connection| connection.strong_count() != 0);
+        if connections.len() >= sto_core::protocol::read_lease::MAX_READ_LEASES {
+            return Err(Error::new(
+                ErrorKind::Busy,
+                "connection maintenance capacity reached",
+            ));
+        }
+        connections.push(Arc::downgrade(connection));
         Ok(())
     }
 }

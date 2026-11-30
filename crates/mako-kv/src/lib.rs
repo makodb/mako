@@ -59,6 +59,15 @@ pub trait ReadView: Send + Sync {
     ) -> Result<Vec<Row>>;
 }
 
+/// SQL connection membership between transactions. It holds no row snapshot,
+/// coordinator lane or migration pin. Pending handles refuse use; uncertain
+/// source completion and lost authority permanently fail the original handle.
+/// Runtime providers maintain finite server leases until the last Arc drops.
+pub trait ConnectionLease: Send + Sync {
+    fn check(&self) -> Result<()>;
+    fn outcome(&self) -> Result<Outcome>;
+}
+
 /// Shared coordinator resources. Connecting a client must not bypass the
 /// distributed transaction path or open a second engine transaction.
 pub trait Backend: Send + Sync {
@@ -147,6 +156,11 @@ pub trait Session: Send {
     /// terminal reply invalidates it even if later resolution finds Commit.
     fn export_read_view(&mut self) -> Result<std::sync::Arc<dyn ReadView>> {
         Err(Error::unsupported("owned read views are unsupported"))
+    }
+    /// Export from this certified SQL capture before native writes. Duplicate
+    /// calls share one owner. Only confirmed completion activates that owner.
+    fn export_connection(&mut self) -> Result<std::sync::Arc<dyn ConnectionLease>> {
+        Err(Error::unsupported("SQL connection membership is unsupported"))
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()>;

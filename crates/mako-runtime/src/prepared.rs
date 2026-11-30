@@ -37,6 +37,7 @@ pub(crate) struct NativeEngine {
     staged_bytes: usize,
     read_only_view: bool,
     exported_read_view: Option<sto_core::protocol::read_lease::Id>,
+    exported_connection: Option<ConnectionLeaseId>,
     writer_claim: Option<crate::writer_claims::Held>,
     reader_claim: Option<Arc<crate::writer_claims::Reader>>,
     captured_view: bool,
@@ -63,6 +64,7 @@ impl NativeEngine {
             staged_bytes: 0,
             read_only_view: false,
             exported_read_view: None,
+            exported_connection: None,
             writer_claim: None,
             reader_claim: None,
             captured_view: false,
@@ -85,7 +87,7 @@ impl NativeEngine {
         self.worker.abort().map_err(engine)?;
         self.retained = false;
         self.phase = Phase::Aborted;
-        self.confirm_read_view(Outcome::Abort);
+        self.confirm_exports(Outcome::Abort);
         self.finish_writer()?;
         self.reader_claim.take();
         self.protection.take();
@@ -112,7 +114,10 @@ impl NativeEngine {
         }
         Ok(())
     }
-    fn confirm_read_view(&self, outcome: Outcome) {
+    fn confirm_exports(&self, outcome: Outcome) {
+        if let (Some(connection), Ok(store)) = (self.exported_connection, self.store()) {
+            let _ = store.connections.complete(connection, self.writer_origin(), outcome);
+        }
         if let (Some(view), Some(transaction), Some(participant_lease), Some(term), Ok(store)) =
             (self.exported_read_view, self.id, self.lease, self.term, self.store())
         {
@@ -379,7 +384,7 @@ impl NativeEngine {
             // A Preparing state can resolve a saved Prepare whose reply was lost.
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
-            self.confirm_read_view(outcome);
+            self.confirm_exports(outcome);
             self.finish_writer()?;
             self.reader_claim.take();
             self.protection.take();
@@ -552,6 +557,7 @@ impl ParticipantEngine for NativeEngine {
             self.staged_bytes = 0;
             self.read_only_view = false;
             self.exported_read_view = None;
+            self.exported_connection = None;
             self.writer_claim = None;
             self.reader_claim = None;
             self.captured_view = false;
@@ -731,6 +737,20 @@ impl ParticipantEngine for NativeEngine {
             } else {
                 Err(Error::new(ErrorCode::Conflict, "writer claim is missing"))
             }
+        } else if let Action::ExportConnectionLease { owner } = &request.action {
+            if *owner != store.owner || !self.captured_view || self.reader_claim.is_none()
+                || !matches!(self.phase, Phase::Executing) || self.snapshot_only
+            {
+                Err(Error::new(ErrorCode::Invalid, "connection export requires its original scoped capture"))
+            } else if let Some(connection) = self.exported_connection {
+                store.connections.renew(connection).map(|()| Value::ConnectionLease(connection))
+            } else {
+                store.connections.export(&store, protection, origin, self.reader_claim.as_deref().unwrap()).map(|connection| {
+                    // Cache before any subsequent authority check or response.
+                    self.exported_connection = Some(connection);
+                    Value::ConnectionLease(connection)
+                })
+            }
         } else if let Action::ExportReadView { owner } = &request.action {
             if *owner != store.owner {
                 Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"))
@@ -751,6 +771,9 @@ impl ParticipantEngine for NativeEngine {
                     if matches!(request.action, Action::CaptureReadView { .. }) { self.captured_view = true; }
                     if let (Action::Heartbeat { .. }, Some(view)) = (&request.action, self.exported_read_view) {
                         store.read_views.renew(view)?;
+                    }
+                    if let (Action::Heartbeat { .. }, Some(connection)) = (&request.action, self.exported_connection) {
+                        store.connections.renew(connection)?;
                     }
                     Ok(value)
                 })
@@ -1149,6 +1172,7 @@ fn execute(
         }
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
+        Action::ExportConnectionLease { .. } => Err(Error::new(ErrorCode::Invalid, "connection export requires its owning participant")),
         Action::CaptureScopedReadView { .. } | Action::ExcludeReaders { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
         Action::AcquireWriter { .. } | Action::CancelWriter { .. }
         | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }

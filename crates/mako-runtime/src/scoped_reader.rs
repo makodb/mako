@@ -9,8 +9,8 @@ use sto_core::protocol::write_reservations::Scope;
 
 pub(crate) struct Reader {
     claims: Arc<Claims>,
-    id: ReaderId,
-    origin: Origin,
+    pub(super) id: ReaderId,
+    pub(super) origin: Origin,
     scope: Scope,
 }
 impl Reader {

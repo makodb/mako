@@ -149,6 +149,13 @@ impl StagedSession {
     pub fn id(&self) -> TransactionId {
         self.id
     }
+    pub fn export_connection(&mut self) -> Result<std::sync::Arc<dyn crate::ConnectionLease>> {
+        self.healthy()?;
+        if self.scope.is_none() {
+            return Err(Error::unsupported("connection membership requires a SQL scope").with_transaction(self.id));
+        }
+        self.call(|inner| inner.export_connection())
+    }
     /// Monotone across attempted writes and rollback, including rejected writes.
     /// Cursors can use this to detect that their private contents need reseeking.
     pub fn generation(&self) -> u64 {

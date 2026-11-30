@@ -544,7 +544,14 @@ match. The subsequent [MEMORY checkpoint](../testing/turso-sql/memory-policy.md)
 adds the connection-local MEMORY setting with the same rollback/exclusion rules.
 Both engines pass 68 SQL histories, six SQLite comparisons and CLI qualification.
 Runtime WAL/rollback switching and OFF remain disabled. Preserve WAL concurrency
-while implementing those policies.
+while implementing those policies. The [connection membership checkpoint](../testing/turso-sql/connection-leases.md)
+now exports a finite, maintained lease from the original scoped transaction.
+After known completion it retains no data snapshot, epoch pin, worker lane or
+active log permit. Both engines pass the 77-case KV and 78-case SQL inventories,
+and the pinned SQLite transition oracle asserts 68 reference histories. Next,
+implement exact-source connection exclusion and preserve it with reader
+exclusion in durable prepare/recovery. Runtime policy changes remain disabled
+until Turso's journal callback and schema probes use that ownership correctly.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes
@@ -786,12 +793,17 @@ CLI suites. Turso passes 68 logical model cases, 1,870 core cases and 23,360
 native corpus cases with 873 existing skips. The subsequent
 [row-bounds checkpoint](../testing/turso-sql/row-bounds.md) fixes unchecked column
 indices in the core Rust API, with 1,874 core cases, 68 model cases and four
-focused native histories on each engine. Next, promote the runtime
-policy-transition oracle into CI and bind connection ownership through the
-existing lease and exclusion contracts. Connection ownership must retain no
-storage snapshot, migration pin or active log permit after its seed completes;
-validate its captured log authority without reopening expired ownership. Full sanitizer coverage, distributed
-SQL recovery and the remaining phase 4 lifecycle checks stay open.
+focused native histories on each engine. The
+[connection membership checkpoint](../testing/turso-sql/connection-leases.md)
+then passes 116 runtime histories, the full 77-case KV and 78-case SQL inventories
+on both engines, six SQLite comparisons and each CLI suite. Its upper gate
+passes 114 stages in 210.577 seconds. The 68-history transition oracle is now in
+CI. Connection leases preserve original authority without retaining storage or
+log admission pins and fail permanently after uncertain completion or lease
+loss. Next, bind connection exclusion to durable prepare/recovery, then implement
+frontend runtime policy changes while distinguishing cached mode, durable policy
+and WAL membership. Full sanitizer coverage, distributed SQL recovery and the
+remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

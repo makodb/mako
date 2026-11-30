@@ -178,6 +178,7 @@ impl Client {
             exclusion_source: None,
             read_view_requested: false,
             exported_read_view: None,
+            exported_connection: None,
             last_read_view_heartbeat: Instant::now(),
             network: self.network.clone(),
             timeout: self.timeout,
@@ -318,11 +319,28 @@ pub struct Transaction<'client, 'worker> {
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
     exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
+    exported_connection: Option<Arc<crate::retained_connection::RetainedConnection>>,
     network: Arc<Network>,
     timeout: Duration,
     read_snapshot: Option<ReadSnapshot>,
 }
 impl Transaction<'_, '_> {
+    /// Export membership from the current certified SQL capture. Completion
+    /// releases the lane and all data/epoch pins while the connection remains.
+    pub fn export_connection(&mut self) -> Result<Arc<crate::retained_connection::RetainedConnection>> {
+        self.attempt(|this| {
+            if let Some(connection) = &this.exported_connection { return Ok(connection.clone()); }
+            if this.writes || this.read_scope.is_none() {
+                return Err(Error::new(ErrorCode::Invalid, "connection export requires captured SQL before native writes"));
+            }
+            let owners = this.read_view.as_ref().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection export requires a certified view"))?;
+            let authority = this.store.connection_authority(this.protection.as_ref().expect("transaction epoch"))?;
+            let remotes = this.remotes.export_connections(owners)?;
+            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout));
+            this.exported_connection = Some(connection.clone());
+            Ok(connection)
+        })
+    }
     /// Preserve this certified base beyond transaction completion. Export before
     /// staging native writes; staged SQL effects remain private until commit.
     /// Repeated exports share one owner and never open replacement snapshots.
@@ -1178,6 +1196,16 @@ impl Transaction<'_, '_> {
                 view.abandon_pending();
             }
         }
+        if let Some(connection) = &self.exported_connection {
+            if let Some(outcome) = acknowledged {
+                if let Err(error) = connection.activate(outcome) {
+                    if result.is_ok() {
+                        return Err(Error::new(ErrorCode::CommittedFailure,
+                            format!("transaction committed but its connection lease failed: {error}")));
+                    }
+                }
+            } else { connection.abandon_pending(); }
+        }
         result
     }
     pub fn abort(mut self) -> Result<()> {
@@ -1212,6 +1240,14 @@ impl Transaction<'_, '_> {
             } else {
                 view.abandon_pending();
             }
+        }
+        if let Some(connection) = &self.exported_connection {
+            if result.is_ok() {
+                if let Err(error) = connection.activate(Outcome::Abort) {
+                    return Err(Error::new(ErrorCode::Closed,
+                        format!("transaction aborted but its connection lease failed: {error}")));
+                }
+            } else { connection.abandon_pending(); }
         }
         result
     }
@@ -1250,6 +1286,7 @@ impl Transaction<'_, '_> {
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
         if let Some(view) = &self.exported_read_view { view.abandon_pending(); }
+        if let Some(connection) = &self.exported_connection { connection.abandon_pending(); }
         let _ = self.abort_inner();
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {

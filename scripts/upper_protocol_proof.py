@@ -58,11 +58,15 @@ ADAPTERS = {
         'mpsc::sync_channel::<Work>(128)', 'runtime.attach()', 'thread.join()',
         'snapshot_get(worker, &key, &cut)', '.snapshot_scan('],
     'crates/sto-masstree/src/rows/snapshots.rs': [
-        'state: Mutex<State>', 'state.installers != 0', 'state.pins.len() >= MAX_VIEWS',
+        'state: Mutex<State>', 'lane.installers.load(Ordering::SeqCst) != 0', 'state.pins.len() >= MAX_VIEWS',
         'self.clock.retain_from(*state.pins.values().min().unwrap())',
         'state.next_view.checked_add(1)', 'created <= self.catalog',
-        'self.registry.clock.publication()', 'self.registry.fence()',
-        'state.writers.checked_sub(1)', 'self.release()'],
+        'self.registry.clock.publication()', 'self.lane.gate.fence()',
+        'self.lane.writers.fetch_sub(1, Ordering::SeqCst)', 'self.release()',
+        'compare_exchange(0, CAPTURING, Ordering::SeqCst, Ordering::SeqCst)',
+        'increment(&self.lane.installers)?', 'self.lane.gate.0.load(Ordering::SeqCst)',
+        'self.lane.installers.fetch_sub(1, Ordering::SeqCst)',
+        'fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old| old.checked_add(1))'],
     'crates/sto-masstree/src/lib.rs': ['impl TObject for Adapter', 'cx.try_lock(', 'self.check_native(',
         '.install(', 'fn intents(', 'txn.visit_items('],
     'src/mako/storage/mtree_rows.cc': ['mako_row_read(', 'mako_row_check(', 'mako_row_lock(',
@@ -73,7 +77,7 @@ ADAPTERS = {
         'snapshot_floor == UINT64_MAX', 'node->publication <= snapshot_floor'],
     'crates/sto-masstree/src/rows.rs': ['mako_rows_abi()', 'mako_rows_lookup_read(', 'mako_rows_lookup_copy(', 'mako_row_read(',
         'mako_row_lock(', 'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock(',
-        'mako_row_read_at(', 'self.0.budget.writer()', 'self.store.arc().budget.writer()',
+        'mako_row_read_at(', 'self.0.budget.writer_for(owner)?', 'self.store.arc().budget.writer_for(owner)?',
         '.start_install()', '.finish(result.is_ok() && disposition != 2)',
         'publication.finish(false)', 'cut.check(self.store.arc())'],
     'crates/sto-core/src/protocol/admission.rs': [
@@ -122,6 +126,65 @@ ADAPTERS['crates/mako-runtime/src/prepared.rs'].extend([
     'self.staged_writes || self.captured_view',
     'if self.snapshot_only',
     'snapshot participant cannot prepare',
+])
+
+# Connection membership reuses the lease lifecycle and scoped admission core.
+# These are trusted adapter correspondence checks, not a proof of composition
+# or of the native log's non-pinning authority implementation.
+ADAPTERS.update({
+    'crates/mako-runtime/src/connection_lease.rs': [
+        'Mutex<Registry<Arc<Connection>>>', 'store.connection_authority(protection)?',
+        'store.writer_claims.capture_connection(origin, reader, protection)?',
+        'registry.reserve(origin, payload, now, LEASE_MILLIS)',
+        'registry.complete(raw(id), origin, outcome, now, true)',
+        'registry.get(raw(id), now, true)', 'registry.renew_with(',
+        'registry.close(raw(id), now)', 'connection.check()?',
+    ],
+    'crates/mako-runtime/src/scoped_connection.rs': [
+        'self.claims.check_connection(self.id, self.origin)',
+        'self.claims.release_connection(self.id, self.origin)',
+    ],
+    'crates/mako-runtime/src/retained_connection.rs': [
+        'Phase::Pending', 'Phase::Ready(outcome)', 'Phase::Failed(error.clone())',
+        'state.resources.take()', 'authority.check()',
+        'remotes.all(ConnectionLeaseAction::Check',
+        'remotes.all(ConnectionLeaseAction::Renew',
+        'state.try_lock()', 'Self::fail(state, error)',
+    ],
+    'crates/sto-core/src/protocol/remote_connection.rs': [
+        'owners != self.owners()', 'self.call(owner, Action::ExportConnectionLease { owner })?',
+        'id.owner != owner || id.incarnation == 0 || id.serial == 0',
+        'Reply::ConnectionLease(reply) if reply.id == *id',
+        'ConnectionLeaseAction::Close',
+    ],
+})
+ADAPTERS['crates/mako-runtime/src/storage.rs'].extend([
+    'protection.shared.permit.authority()', 'Arc::ptr_eq(&protection.shared.fault, &self.fault)',
+    'status.group != self.group', 'status.term != self.term.unwrap_or(0)',
+    'self.connections.clear()',
+])
+ADAPTERS['crates/mako-runtime/src/writer_claims.rs'].extend([
+    'reader.origin != origin', 'state.connections.acquire_reader(',
+    'state.connections.check_reader(', 'state.connections.release_reader(',
+    'state.connections.begin_recovery()?', 'state.connections.finish_recovery()?',
+])
+ADAPTERS['crates/mako-runtime/src/prepared.rs'].extend([
+    'exported_connection: Option<ConnectionLeaseId>',
+    'store.connections.complete(connection, self.writer_origin(), outcome)',
+    'self.exported_connection = Some(connection)', '!self.captured_view || self.reader_claim.is_none()',
+])
+ADAPTERS['crates/mako-runtime/src/receiver.rs'].append('store.connections.clear()')
+ADAPTERS['crates/mako-runtime/src/client.rs'].extend([
+    'this.remotes.export_connections(owners)?', 'connection.activate(outcome)',
+    'connection.activate(Outcome::Abort)', 'connection.abandon_pending()',
+])
+ADAPTERS['crates/mako-kv/src/runtime.rs'].extend([
+    'connection.inner.invalidate(', 'self.readers.register_connection(&inner)?',
+    'tx.export_connection().map(Response::Connection)',
+])
+ADAPTERS['crates/mako-kv/src/runtime/readers.rs'].extend([
+    'Weak<RetainedConnection>', 'ConnectionLease for NativeConnection',
+    'Maintained::Connection', 'connection.maintain(deadline)',
 ])
 
 def audit_file(path, source):

@@ -4,6 +4,9 @@ use crate::protocol::{
     wire::*,
 };
 use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
+#[path = "remote_connection.rs"]
+mod connections;
+pub use connections::RemoteConnections;
 
 struct Peer {
     incarnation: u64,
