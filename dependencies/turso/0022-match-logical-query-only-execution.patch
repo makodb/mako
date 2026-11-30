@@ -1,0 +1,931 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 05998ea6c..3f99e8504 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -3641,7 +3641,11 @@ impl Connection {
+
+     pub fn set_query_only(&self, value: bool) {
+         self.query_only.store(value, Ordering::SeqCst);
+-        self.bump_prepare_context_generation();
++        // Logical SQL emits Expire for the setter's execution. Preparing the
++        // setter alone must not recompile another prepared PRAGMA yet.
++        if self.logical_session.is_none() {
++            self.bump_prepare_context_generation();
++        }
+     }
+
+     pub fn is_tx_read_only(&self) -> bool {
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index c138d9507..16351633e 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -313,7 +313,7 @@ fn translate_statement(
+         bail_parse_error!("Cannot execute VACUUM in query_only mode")
+     }
+
+-    if is_write && connection.get_query_only() {
++    if is_write && connection.get_query_only() && connection.logical_session.is_none() {
+         bail_parse_error!("Cannot execute write statement in query_only mode")
+     }
+
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 660b54083..5362efabd 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -271,6 +271,7 @@ pub fn translate_pragma(
+         connection.require_native_storage("native journal controls")?;
+     }
+     let query_only = connection.get_query_only();
++    let logical_storage = connection.logical_session.is_some();
+
+     let mode = match body {
+         None => query_pragma(
+@@ -325,7 +326,7 @@ pub fn translate_pragma(
+             program.begin_read_operation()?;
+         }
+         TransactionMode::Write => {
+-            if query_only {
++            if query_only && !logical_storage {
+                 bail_parse_error!("Cannot execute write statement in query_only mode")
+             }
+             let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+@@ -568,9 +569,6 @@ fn update_pragma(
+         }
+         PragmaName::SchemaVersion if connection.logical_session.is_some() => {
+             let version = schema_pragma_integer(&value)?;
+-            if connection.get_query_only() {
+-                return Err(LimboError::ReadOnly);
+-            }
+             program.emit_insn(Insn::SetCookie {
+                 db: database_id,
+                 cookie: Cookie::SchemaVersion,
+@@ -1708,37 +1706,13 @@ fn query_pragma(
+         }
+         PragmaName::QueryOnly => {
+             if let Some(value_expr) = value {
+-                let is_query_only = match value_expr {
+-                    ast::Expr::Literal(Literal::Numeric(i)) => i
+-                        .parse::<i64>()
+-                        .map(|v| v != 0)
+-                        .or_else(|_| i.parse::<f64>().map(|v| v != 0.0))
+-                        .map_err(|_| {
+-                            LimboError::ParseError(format!(
+-                                "Invalid numeric value for PRAGMA query_only: {i}"
+-                            ))
+-                        })?,
+-                    ast::Expr::Literal(Literal::String(..) | Literal::Keyword(..))
+-                    | ast::Expr::Name(..) => {
+-                        let s = match &value_expr {
+-                            ast::Expr::Literal(Literal::String(s) | Literal::Keyword(s)) => {
+-                                s.as_bytes()
+-                            }
+-                            ast::Expr::Name(n) => n.as_str().as_bytes(),
+-                            _ => unreachable!(),
+-                        };
+-                        match_ignore_ascii_case!(match s {
+-                            b"1" | b"on" | b"true" => true,
+-                            _ => false,
+-                        })
+-                    }
+-                    _ => {
+-                        return Err(LimboError::ParseError(format!(
+-                            "Invalid value for PRAGMA query_only: {value_expr:?}"
+-                        )));
+-                    }
+-                };
++                let is_query_only = query_only_value(&value_expr)?;
+                 connection.set_query_only(is_query_only);
++                if connection.logical_session.is_some() {
++                    // SQLite changes the flag during prepare, but expires
++                    // compiled statements only when this statement executes.
++                    program.emit_insn(Insn::Expire);
++                }
+                 return Ok(TransactionMode::None);
+             };
+
+@@ -2168,28 +2142,42 @@ fn pragma_int_value(expr: &ast::Expr, data: &Value) -> Option<i32> {
+
+ // Header PRAGMAs parse token spelling, not SQL numeric expressions.
+ fn schema_pragma_integer(expr: &ast::Expr) -> crate::Result<i32> {
++    Ok(header_integer(&pragma_token(expr, "schema_version")?))
++}
++
++fn query_only_value(expr: &ast::Expr) -> crate::Result<bool> {
++    let value = pragma_token(expr, "query_only")?;
++    if value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
++        return Ok(header_integer(&value) as u8 != 0);
++    }
++    Ok(value.eq_ignore_ascii_case("on")
++        || value.eq_ignore_ascii_case("yes")
++        || value.eq_ignore_ascii_case("true"))
++}
++
++fn pragma_token<'a>(expr: &'a ast::Expr, pragma: &str) -> crate::Result<std::borrow::Cow<'a, str>> {
+     match expr {
+-        Expr::Name(name) | Expr::Id(name) => Ok(header_integer(name.as_str())),
++        Expr::Name(name) | Expr::Id(name) => Ok(name.as_str().into()),
+         Expr::Literal(Literal::String(value) | Literal::Keyword(value)) => {
+-            Ok(header_integer(value))
++            Ok(value.as_str().into())
+         }
+         Expr::Literal(Literal::Numeric(value)) => {
+             if value.contains('_') {
+-                bail_parse_error!("invalid numeric argument for PRAGMA schema_version");
++                bail_parse_error!("invalid numeric argument for PRAGMA {pragma}");
+             }
+-            Ok(header_integer(value))
++            Ok(value.as_str().into())
+         }
+-        Expr::Unary(ast::UnaryOperator::Positive, inner) => schema_pragma_integer(inner),
++        Expr::Unary(ast::UnaryOperator::Positive, inner) => pragma_token(inner, pragma),
+         Expr::Unary(ast::UnaryOperator::Negative, inner) => {
+             let Expr::Literal(Literal::Numeric(value)) = inner.as_ref() else {
+-                bail_parse_error!("invalid argument for PRAGMA schema_version");
++                bail_parse_error!("invalid argument for PRAGMA {pragma}");
+             };
+             if value.contains('_') {
+-                bail_parse_error!("invalid numeric argument for PRAGMA schema_version");
++                bail_parse_error!("invalid numeric argument for PRAGMA {pragma}");
+             }
+-            Ok(header_integer(&format!("-{value}")))
++            Ok(format!("-{value}").into())
+         }
+-        _ => bail_parse_error!("invalid argument for PRAGMA schema_version"),
++        _ => bail_parse_error!("invalid argument for PRAGMA {pragma}"),
+     }
+ }
+
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index fe9f63da8..2b0b445c4 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -4523,6 +4523,7 @@ pub fn op_row_security_violation(
+
+ #[derive(Debug, Clone, Copy)]
+ pub enum OpTransactionState {
++    CheckAccess,
+     Start,
+     AttachedBeginWriteTx,
+     BeginNamedSavepoints,
+@@ -4834,7 +4835,7 @@ pub fn op_transaction_inner(
+             "Transaction instruction should not be used in trigger subprograms"
+         );
+     }
+-    let write = matches!(
++    let requested_write = matches!(
+         tx_mode,
+         TransactionMode::Write | TransactionMode::Concurrent
+     );
+@@ -4851,7 +4852,7 @@ pub fn op_transaction_inner(
+         && connection.is_readonly(*db)
+         && program.logical_reservation.is_some()
+         && !statement_writes_db;
+-    let write = write && !readonly_reservation;
++    let write = requested_write && !readonly_reservation;
+     if *db == crate::TEMP_DB_ID {
+         // BEGIN IMMEDIATE / EXCLUSIVE / CONCURRENT emit a write Transaction for
+         // temp without touching it. Like SQLite (OP_Transaction is a no-op when
+@@ -4874,6 +4875,17 @@ pub fn op_transaction_inner(
+     let is_secondary_db = !is_main_db;
+     loop {
+         match *state.active_op_state.transaction() {
++            OpTransactionState::CheckAccess => {
++                if requested_write
++                    && connection.logical_session.is_some()
++                    && connection.get_query_only()
++                {
++                    return Err(LimboError::ReadOnly.into());
++                }
++                // Preserve admission across a pending begin. A later flag
++                // change applies to new statements, not an accepted operation.
++                *state.active_op_state.transaction() = OpTransactionState::Start;
++            }
+             OpTransactionState::Start => {
+                 let conn = connection.clone();
+                 let mut started_secondary_tx = false;
+@@ -16586,6 +16598,18 @@ pub fn op_or(
+     Ok(InsnFunctionStepResult::Step)
+ }
+
++pub fn op_expire(
++    _program: &Program,
++    state: &mut ProgramState,
++    _insn: &Insn,
++    connection: &Arc<Connection>,
++    _pager: &Arc<Pager>,
++) -> InsnResult {
++    connection.bump_prepare_context_generation();
++    state.pc += 1;
++    Ok(InsnFunctionStepResult::Step)
++}
++
+ pub fn op_noop(
+     _program: &Program,
+     state: &mut ProgramState,
+diff --git a/core/vdbe/explain.rs b/core/vdbe/explain.rs
+index db391c29b..3125a2f09 100644
+--- a/core/vdbe/explain.rs
++++ b/core/vdbe/explain.rs
+@@ -2334,6 +2334,7 @@ pub fn insn_to_row(
+                 format!("r[{dest}]=(r[{lhs}] || r[{rhs}])"),
+             ),
+             Insn::Noop => ("Noop", 0, 0, 0, Value::build_text(""), 0, String::new()),
++            Insn::Expire => ("Expire", 0, 0, 0, Value::build_text(""), 0, String::new()),
+             Insn::PageCount { db, dest } => (
+                 "Pagecount",
+                 *db as i64,
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index e77be65a9..2ba9445e4 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -2091,6 +2091,8 @@ pub enum Insn {
+     },
+     /// Do nothing. Continue downward to the next opcode.
+     Noop,
++    /// Recompile prepared statements before their next execution.
++    Expire,
+     /// Write the current number of pages in database P1 to memory cell P2.
+     PageCount {
+         db: usize,
+@@ -2651,6 +2653,7 @@ impl InsnVariants {
+             InsnVariants::And => execute::op_and,
+             InsnVariants::Or => execute::op_or,
+             InsnVariants::Noop => execute::op_noop,
++            InsnVariants::Expire => execute::op_expire,
+             InsnVariants::PageCount => execute::op_page_count,
+             InsnVariants::ReadCookie => execute::op_read_cookie,
+             InsnVariants::SetCookie => execute::op_set_cookie,
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 3ce62b19f..c3d738108 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -949,7 +949,7 @@ impl ActiveOpStateSlot {
+         transaction,
+         Transaction,
+         OpTransactionState,
+-        OpTransactionState::Start
++        OpTransactionState::CheckAccess
+     );
+     active_state_accessor!(attach, Attach, OpAttachState, OpAttachState::default());
+     active_state_accessor!(
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index e9e996692..12fe74eaa 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -450,6 +450,25 @@ PRAGMA query_only = 1;    -- enable read-only mode
+ PRAGMA query_only = 0;    -- disable read-only mode
+ ```
+
++The setter accepts `ON`, `YES` and `TRUE` without regard to case. Numeric
++arguments follow SQLite's token conversion. The leading signed 32-bit integer
++is truncated to one byte and tested for zero, provided the token starts with
++a digit. For example, `1.5` enables the flag, while `0.5`, `256` and `-1`
++disable it. An unquoted leading `+` is removed by the PRAGMA parser; a quoted
++`'+1'` disables the flag. Invalid or out-of-range text disables it.
++
++On logical storage, write statements can be prepared while this flag is enabled.
++Execution refuses a new write transaction with `SQLITE_READONLY`, including
++`BEGIN IMMEDIATE` and `BEGIN EXCLUSIVE` on a read-only connection. A refused
++statement preserves existing private writes and savepoints. An already running
++writer can finish after the flag is enabled.
++
++Like SQLite, preparing this setter changes the connection flag. Executing it
++expires prepared statements for their next execution. Preparing it alone does
++not change the result of an older prepared `PRAGMA query_only` query. These
++preparation and execution rules apply to logical storage; native storage retains
++its existing preparation checks.
++
+ ### full_column_names / short_column_names
+
+ Legacy SQLite naming pragmas, kept for compatibility. Each is a per-connection boolean.
+diff --git a/sqlite/conformance/sqlite-sqltests/pragma_query_only.sqltest b/sqlite/conformance/sqlite-sqltests/pragma_query_only.sqltest
+index 40b5c667d..9522d975c 100644
+--- a/sqlite/conformance/sqlite-sqltests/pragma_query_only.sqltest
++++ b/sqlite/conformance/sqlite-sqltests/pragma_query_only.sqltest
+@@ -1,7 +1,7 @@
+ @database :memory:
+
+ # Regression test for float literals in PRAGMA query_only assignment.
+-# Should not panic and should coerce non-zero to true, zero to false.
++# The leading integer prefix determines the SQLite boolean value.
+
+ test pragma-query-only-float-enable {
+     PRAGMA query_only = 0;
+diff --git a/sqlite/conformance/sqlite-sqltests/pragma_query_only_literals.sqltest b/sqlite/conformance/sqlite-sqltests/pragma_query_only_literals.sqltest
+new file mode 100644
+index 000000000..261f1d6d2
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/pragma_query_only_literals.sqltest
+@@ -0,0 +1,344 @@
++@database :memory:
++
++# SQLite boolean PRAGMAs parse tokens and truncate integers to one byte.
++
++test query-only-literal-00 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=0;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-01 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=1;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-02 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=2;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-03 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=255;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-04 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=256;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-05 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=257;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-06 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=-1;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-07 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=+1;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-08 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=0.5;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-09 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=1.5;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-10 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=256.5;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-11 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=0x1;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-12 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=0x100;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-13 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=+0x1;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-14 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=-0x1;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-15 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=2147483647;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-16 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=2147483648;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-17 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=4294967297;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-18 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=on;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-19 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=off;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-20 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=yes;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-21 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=no;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-22 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=true;
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-23 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=false;
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-24 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='257';
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-25 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='1x';
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-26 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=' 1';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-27 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='+1';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-28 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='-1';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-29 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='0x1';
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-30 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='0x100';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-31 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='YeS';
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-32 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='full';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-33 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='extra';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-34 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='1_000';
++    PRAGMA query_only;
++}
++expect {
++    1
++}
++
++test query-only-literal-35 {
++    PRAGMA query_only=0;
++    PRAGMA query_only=1_000;
++    PRAGMA query_only;
++}
++expect error {
++}
++
++test query-only-literal-36 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
++
++test query-only-literal-37 {
++    PRAGMA query_only=0;
++    PRAGMA query_only='abc';
++    PRAGMA query_only;
++}
++expect {
++    0
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 23618ee3f..bd42a0b4a 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -41,6 +41,7 @@ struct Model {
+     lose_commit: Arc<AtomicBool>,
+     busy_commit: Arc<AtomicBool>,
+     precommits: Arc<AtomicUsize>,
++    pause_begin: Arc<Mutex<Option<Completion>>>,
+     pause_insert: Arc<Mutex<Option<Completion>>>,
+     pause_commit: Arc<Mutex<Option<Completion>>>,
+     reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
+@@ -69,6 +70,7 @@ impl Model {
+             lose_commit: Arc::new(AtomicBool::new(false)),
+             busy_commit: Arc::new(AtomicBool::new(false)),
+             precommits: Arc::new(AtomicUsize::new(0)),
++            pause_begin: Arc::new(Mutex::new(None)),
+             pause_insert: Arc::new(Mutex::new(None)),
+             pause_commit: Arc::new(Mutex::new(None)),
+             reservation_calls: Arc::new(Mutex::new(None)),
+@@ -106,6 +108,7 @@ struct Local {
+     next_mark: u64,
+     generation: u64,
+     pending_create: Option<i64>,
++    pending_begin: bool,
+     pending_commit: Option<bool>,
+ }
+ #[derive(Clone)]
+@@ -231,6 +234,11 @@ impl Session for ModelSession {
+         if local.pending_commit.is_some() {
+             return Err(LimboError::Busy.into());
+         }
++        if local.pending_begin {
++            assert!(write);
++            local.pending_begin = false;
++            return Ok(IOResult::Done(()));
++        }
+         if !local.active {
+             self.model.store.lock().unwrap().events.push("begin");
+             local.active = true;
+@@ -242,6 +250,12 @@ impl Session for ModelSession {
+             }
+         }
+         local.write |= write;
++        if write {
++            if let Some(completion) = self.model.pause_begin.lock().unwrap().take() {
++                local.pending_begin = true;
++                return Ok(IOResult::IO(IOCompletions(completion)));
++            }
++        }
+         Ok(IOResult::Done(()))
+     }
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>> {
+@@ -3629,3 +3643,214 @@ fn schema_cookie_rows(conn: &Arc<Connection>, expected: i64) {
+         vec![vec![rusqlite::types::Value::Integer(expected)]]
+     );
+ }
++
++#[test]
++fn logical_query_only_flag_changes_during_prepare_and_expires_on_execution() {
++    let model = Model::new();
++    let conn = model.open();
++    let mut getter = conn.prepare("PRAGMA query_only").unwrap();
++    let mut on = conn.prepare("PRAGMA query_only=ON").unwrap();
++    assert!(conn.get_query_only());
++    assert!(matches!(
++        getter.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(getter.row().unwrap().get::<i64>(0).unwrap(), 0);
++    getter.reset().unwrap();
++    let mut off = conn.prepare("PRAGMA query_only=OFF").unwrap();
++    assert!(!conn.get_query_only());
++    assert!(matches!(on.step().unwrap(), turso_core::StepResult::Done));
++    assert!(!conn.get_query_only());
++    assert!(matches!(off.step().unwrap(), turso_core::StepResult::Done));
++    assert!(!conn.get_query_only());
++    on.reset().unwrap();
++    assert!(matches!(on.step().unwrap(), turso_core::StepResult::Done));
++    assert!(conn.get_query_only());
++}
++
++#[test]
++fn logical_query_only_prepares_writes_and_refuses_them_at_execution() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v INTEGER UNIQUE); INSERT INTO t VALUES(1); CREATE INDEX tv ON t(v); CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END; PRAGMA query_only=ON").unwrap();
++    for sql in [
++        "INSERT INTO t VALUES(2)",
++        "UPDATE t SET v=2",
++        "DELETE FROM t",
++        "CREATE TABLE u(v)",
++        "CREATE INDEX ui ON t(v)",
++        "DROP INDEX tv",
++        "ALTER TABLE t ADD COLUMN n",
++        "DROP TABLE t",
++        "DROP TRIGGER tr",
++        "PRAGMA user_version=7",
++        "PRAGMA application_id=7",
++        "PRAGMA schema_version=7",
++    ] {
++        let mut statement = conn
++            .prepare(sql)
++            .unwrap_or_else(|error| panic!("prepare {sql}: {error}"));
++        assert_eq!(
++            statement.step().unwrap_err().sqlite_extended_result_code(),
++            8,
++            "{sql}"
++        );
++        assert!(conn.get_auto_commit(), "{sql}");
++        assert_eq!(
++            conn.get_tx_state(),
++            turso_core::connection::TransactionState::None,
++            "{sql}"
++        );
++    }
++    let mut statement = conn.prepare("INSERT INTO t VALUES(2)").unwrap();
++    conn.execute("PRAGMA query_only=OFF").unwrap();
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM t ORDER BY v"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)]
++        ]
++    );
++}
++
++#[test]
++fn logical_query_only_execution_error_preserves_private_writes_and_savepoints() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(1); BEGIN; INSERT INTO t VALUES(2); SAVEPOINT s; PRAGMA query_only=ON").unwrap();
++    let mut blocked = conn.prepare("UPDATE t SET v=99").unwrap();
++    assert_eq!(blocked.step().unwrap_err().sqlite_extended_result_code(), 8);
++    assert!(!conn.get_auto_commit());
++    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t ORDER BY v"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)]
++        ]
++    );
++}
++
++#[test]
++fn logical_query_only_reserved_begin_refusal_precedes_readonly_downgrade() {
++    use turso_core::connection::TransactionState;
++    for readonly in [false, true] {
++        for mode in ["DEFERRED", "IMMEDIATE", "EXCLUSIVE"] {
++            let mut model = Model::new();
++            model.open().execute("CREATE TABLE t(v)").unwrap();
++            model.readonly = readonly;
++            *model.reservation_calls.lock().unwrap() = Some(Vec::new());
++            let conn = model.open();
++            conn.execute("PRAGMA query_only=ON").unwrap();
++            let mut begin = conn.prepare(format!("BEGIN {mode}")).unwrap();
++            if mode == "DEFERRED" {
++                assert!(matches!(
++                    begin.step().unwrap(),
++                    turso_core::StepResult::Done
++                ));
++                assert!(!conn.get_auto_commit());
++                assert_eq!(conn.get_tx_state(), TransactionState::None);
++                conn.execute("ROLLBACK").unwrap();
++            } else {
++                assert_eq!(begin.step().unwrap_err().sqlite_extended_result_code(), 8);
++                assert!(conn.get_auto_commit());
++                assert_eq!(conn.get_tx_state(), TransactionState::None);
++                begin.reset().unwrap();
++                conn.execute("PRAGMA query_only=OFF").unwrap();
++                assert!(matches!(
++                    begin.step().unwrap(),
++                    turso_core::StepResult::Done
++                ));
++                assert!(!conn.get_auto_commit());
++                assert_eq!(
++                    conn.get_tx_state(),
++                    if readonly {
++                        TransactionState::Read
++                    } else {
++                        TransactionState::Write {
++                            schema_did_change: false,
++                        }
++                    }
++                );
++                conn.execute("ROLLBACK").unwrap();
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_query_only_toggle_does_not_reject_an_already_running_writer() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v)").unwrap();
++    let mut writer = conn
++        .prepare("INSERT INTO t VALUES(1),(2) RETURNING v")
++        .unwrap();
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(writer.row().unwrap().get::<i64>(0).unwrap(), 1);
++    conn.execute("PRAGMA query_only=ON").unwrap();
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(writer.row().unwrap().get::<i64>(0).unwrap(), 2);
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    let mut blocked = conn.prepare("INSERT INTO t VALUES(3)").unwrap();
++    assert_eq!(blocked.step().unwrap_err().sqlite_extended_result_code(), 8);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t ORDER BY v"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)]
++        ]
++    );
++}
++
++#[test]
++fn logical_query_only_toggle_preserves_an_accepted_pending_begin() {
++    for explicit in [false, true] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(v)").unwrap();
++        if explicit {
++            conn.execute("BEGIN; INSERT INTO t VALUES(1); SAVEPOINT s")
++                .unwrap();
++        }
++        let mut writer = conn.prepare("INSERT INTO t VALUES(2)").unwrap();
++        let completion = Completion::new_wait();
++        *model.pause_begin.lock().unwrap() = Some(completion.clone());
++        assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++        conn.set_query_only(true);
++        assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++        completion.complete(0);
++        assert!(matches!(
++            writer.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        assert_eq!(conn.get_auto_commit(), !explicit);
++        if explicit {
++            conn.execute("RELEASE s; COMMIT").unwrap();
++        }
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT sum(v) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(if explicit {
++                3
++            } else {
++                2
++            })]]
++        );
++        let mut blocked = conn.prepare("INSERT INTO t VALUES(3)").unwrap();
++        assert_eq!(blocked.step().unwrap_err().sqlite_extended_result_code(), 8);
++        assert!(conn.get_auto_commit());
++    }
++}

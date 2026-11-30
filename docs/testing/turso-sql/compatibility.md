@@ -130,8 +130,11 @@ and its selected lifecycle histories also pass. Use `ci/sql.sh mako-corpus` for
 the Mako backend. The [schema-version checkpoint](schema-version.md) adds
 transactional cookie assignments, signed wraparound and fixture imports with
 arbitrary cookies. Both engines pass 117 native cases, seven differential cases,
-the recovery and CLI suites, and the same 158-case corpus slice. `query_only`
-prepare/step behavior and literal conversion, unsupported fixture forms, TEMP,
+the recovery and CLI suites, and the same 158-case corpus slice. The
+[query-only checkpoint](query-only.md) matches prepare/step ordering, write
+refusal and boolean literals. Both engines pass 121 native cases, eight
+differential cases, CLI checks and an expanded 196-case slice. Unsupported
+fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
 applicable corpus remain open.
 Snapshot-only tests are excluded by the upstream testing guide's

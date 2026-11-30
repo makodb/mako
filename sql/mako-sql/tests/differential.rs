@@ -393,3 +393,84 @@ fn schema_cookie_literals_ddl_and_rollback_match_sqlite() {
     );
     compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
 }
+
+#[test]
+fn query_only_literals_write_errors_and_transaction_state_match_sqlite() {
+    let mut steps = vec!["CREATE TABLE t(v INTEGER UNIQUE)".to_owned()];
+    for literal in [
+        "0",
+        "1",
+        "2",
+        "255",
+        "256",
+        "257",
+        "-1",
+        "+1",
+        "0.5",
+        "1.5",
+        "256.5",
+        "0x1",
+        "0x100",
+        "+0x1",
+        "-0x1",
+        "2147483647",
+        "2147483648",
+        "4294967297",
+        "on",
+        "off",
+        "yes",
+        "no",
+        "true",
+        "false",
+        "'257'",
+        "'1x'",
+        "' 1'",
+        "'+1'",
+        "'-1'",
+        "'0x1'",
+        "'0x100'",
+        "'YeS'",
+        "'full'",
+        "'extra'",
+        "'1_000'",
+        "1_000",
+        "''",
+        "'abc'",
+    ] {
+        steps.push("PRAGMA query_only=0".to_owned());
+        steps.push(format!("PRAGMA query_only={literal}"));
+        steps.push("PRAGMA query_only".to_owned());
+    }
+    steps.extend(
+        [
+            "INSERT INTO t VALUES(1)",
+            "PRAGMA query_only=ON",
+            "INSERT INTO t VALUES(2)",
+            "UPDATE t SET v=3",
+            "DELETE FROM t",
+            "CREATE TABLE u(v)",
+            "PRAGMA user_version=7",
+            "PRAGMA application_id=7",
+            "PRAGMA schema_version=7",
+            "PRAGMA schema_version",
+            "BEGIN IMMEDIATE",
+            "BEGIN EXCLUSIVE",
+            "BEGIN DEFERRED",
+            "INSERT INTO t VALUES(2)",
+            "COMMIT",
+            "PRAGMA query_only=OFF",
+            "BEGIN",
+            "INSERT INTO t VALUES(2)",
+            "SAVEPOINT s",
+            "PRAGMA query_only=ON",
+            "UPDATE t SET v=99",
+            "ROLLBACK TO s",
+            "RELEASE s",
+            "COMMIT",
+            "SELECT v FROM t ORDER BY v",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}

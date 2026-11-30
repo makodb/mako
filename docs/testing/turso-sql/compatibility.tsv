@@ -93,7 +93,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA page_size	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA parser_trace	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA pragma_list	✅ Yes		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA query_only	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA query_only	✅ Yes		partial	query-only.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA quick_check	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA read_uncommitted	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA recursive_triggers	❌ No		unqualified	

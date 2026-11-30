@@ -747,7 +747,7 @@ and phase 5's recovery exit checks.
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
 | 5 Distributed recovery | In progress | Prepared participant loss, pre-prepare crashes, interrupted SQL migration and active cursor failures |
-| 6 Compatibility | In progress | Full Mako corpus, query_only prepare/step and literal semantics, unsupported fixture forms and remaining SQL/application API gaps |
+| 6 Compatibility | In progress | Full Mako corpus, unsupported fixture forms and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
 ## Validation and evidence
@@ -891,9 +891,15 @@ adds transactional assignments, signed wraparound, cache refresh from each
 connection's certified view and fixture imports with arbitrary schema cookies.
 Both engines pass 117 native SQL cases, seven differential cases, replica and
 multi-owner recovery, CLI checks and the 158-case corpus slice. The 79-case
-logical model and 1,874-case core suite also pass. Next, match SQLite's
-`query_only` preparation, execution and literal conversion, then continue through
-the full applicable corpus, preserving failures as compatibility work.
+logical model and 1,874-case core suite also pass. The
+[query-only checkpoint](../testing/turso-sql/query-only.md) then matches
+preparation, execution and literal conversion, preserving accepted I/O and
+existing private transactions. Both engines pass 121 native SQL cases, eight
+differential cases, CLI checks and an expanded 196-case corpus slice. The
+85-case logical model and the core suite pass. Next, run the full applicable
+Mako corpus and address its first actual failure, preserving the SQL and storage
+artifacts. Keep physical-file tests, frontend gaps and Mako storage failures
+distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.
 Shared transaction

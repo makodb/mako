@@ -88,7 +88,8 @@ A remaining prepare-time difference is recorded by a separate SQLite probe.
 SQLite can prepare the setter while `query_only` is active and refuses it only
 when stepped. The current logical frontend returns READONLY during preparation.
 A statement prepared before enabling `query_only` is covered by the passing
-execution checks. Matching the prepare-time behavior is the next API fix.
+execution checks. The subsequent [query-only checkpoint](query-only.md)
+resolves that prepare-time difference.
 
 This patch changes logical Turso behavior and fixture tooling. Native Turso still
 ignores schema-version assignments. A complete defensive configuration API remains

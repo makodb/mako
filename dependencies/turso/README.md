@@ -71,6 +71,12 @@ zero. Logical connections use their own certified schema view instead of the
 shared cache's numeric version ordering. Native schema-version assignments remain
 ignored. The model covers private DDL, rollback, active cursors, read-only access,
 shared caches and reopening at zero.
+The twenty-second checks logical query_only write refusal during execution,
+before transaction access. Accepted operations keep their admission across I/O
+suspension. Preparing the flag setter changes its value; executing it expires
+prepared statements, as in SQLite. Boolean token conversion now matches SQLite,
+including fractional prefixes, signed arguments, hexadecimal values and byte
+truncation. Native storage retains its existing preparation checks.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

@@ -97,6 +97,15 @@ read-only and `query_only` connections reject assignments with READONLY. A new
 connection loads the catalog even when its stored cookie is zero. Defensive
 connection configuration remains open.
 
+`PRAGMA query_only` changes a connection flag. Writes can be prepared while the
+flag is enabled and fail with READONLY when executed. The failure preserves
+existing private writes and savepoints; a running writer can finish. IMMEDIATE
+and EXCLUSIVE also fail under `query_only`, including on a fixed read-only
+handle. Preparing the flag setter applies its value, and stepping it expires
+prepared statements, following SQLite's PRAGMA timing. Literal conversion uses
+SQLite's boolean rules, so `YES` enables it while `0.5`, `256` and `-1` disable it.
+Journal-mode transitions remain allowed, as in SQLite.
+
 `Row::get` returns an argument error when a column index is outside the row.
 `Row::get_value` panics on an invalid index. Both check before accessing row
 memory, and a rejected index does not advance the statement. See the
