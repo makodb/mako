@@ -60,8 +60,9 @@ no logical session timeout. This negotiation does not claim full API support.
   checksum validation, message limits, and bounded nesting.
 - `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
-  and `_id` uniqueness. Int32 and Int64 identifiers share equality while the
-  stored document retains its original BSON type. Exact 16 MiB documents with
+  and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use
+  exact numeric equality while the stored document retains its original BSON
+  type. Exact 16 MiB documents with
   small identifiers pass storage, restart, and driver tests.
 - `find` with an empty filter or literal `_id` equality, collection scan cursors,
   document and byte batch limits, query limits, `getMore`, and `killCursors`.
@@ -69,8 +70,8 @@ no logical session timeout. This negotiation does not claim full API support.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. Numeric Decimal128/Double
-and object-valued identifiers, updates, secondary indexes, aggregation, sessions,
+Unsupported query shapes and options return errors. Object-valued, Symbol, and
+JavaScript identifiers, updates, secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Large identifiers still meet STO's
 1 MiB key limit; they need a different index representation. Read preferences
@@ -90,6 +91,12 @@ document bytes and examine one candidate row at a time, leaving an unreturned
 row for the next batch. Command BSON permits 32 KiB of envelope overhead.
 Raft transport limits are separate and still need work before distributed
 full-size document support can be claimed.
+
+Numeric equality keys preserve integer precision and normalize signed zero,
+infinities, NaN, and equivalent decimal representations. They retain the original
+Int64 key format for exactly representable integers. Other numbers use an exact
+coefficient and powers of two and five. This encoding supports equality only;
+ordered index keys remain a separate task.
 
 Each accepted connection owns its STO worker. The listener limits active
 connections; idle sockets have a timeout. Server shutdown closes live sockets

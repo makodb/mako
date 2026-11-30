@@ -3,6 +3,7 @@
 //! and concurrent certification are tracked separately in the project plan.
 use crate::{
     error::{Error, Result},
+    key::encode_id,
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
@@ -328,16 +329,4 @@ fn document_key(namespace: &[u8; 12], id: &[u8]) -> Vec<u8> {
 fn decode_document(value: Vec<u8>) -> Result<Document> {
     bson::from_slice(&value)
         .map_err(|error| Error::new(1, "InternalError", format!("invalid stored BSON: {error}")))
-}
-
-/// Initial identifier subset. Complex numeric/object equality needs a canonical
-/// index encoding and is rejected explicitly until that implementation lands.
-fn encode_id(id: &Bson) -> Result<Vec<u8>> {
-    let normalized = match id {
-        Bson::Int32(value) => Bson::Int64(i64::from(*value)),
-        Bson::Int64(_) | Bson::String(_) | Bson::ObjectId(_) | Bson::Null | Bson::Boolean(_) | Bson::DateTime(_) | Bson::Timestamp(_) | Bson::Binary(_) | Bson::MinKey | Bson::MaxKey => id.clone(),
-        Bson::Array(_) | Bson::RegularExpression(_) | Bson::Undefined => return Err(Error::bad_value("_id cannot be an array, regular expression or undefined")),
-        _ => return Err(Error::unsupported("this _id BSON type requires the canonical index encoding, which is not implemented yet")),
-    };
-    bson::to_vec(&doc! { "": normalized }).map_err(|error| Error::bad_value(error.to_string()))
 }

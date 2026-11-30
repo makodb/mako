@@ -107,6 +107,7 @@ Mako operation has actually completed.
 - [MongoDB 8.0 limits](https://www.mongodb.com/docs/v8.0/reference/limits/)
 - [MongoDB driver specifications](https://github.com/mongodb/specifications)
 - [MongoDB 8.0 BSON envelope limits](https://github.com/mongodb/mongo/blob/v8.0/src/mongo/bson/util/builder.h)
+- [MongoDB 8.0 BSON comparison rules](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/)
 - [MongoDB 8.0 releases](https://www.mongodb.com/docs/manual/release-notes/8.0/)
 
 ## Progress
@@ -132,9 +133,13 @@ Mako operation has actually completed.
   across batches. The local full-size document also survives a durable reopen.
 - The container suite now includes STO's 15 codec/behavior tests because the
   shared command allowance changed. Package formatting and Clippy checks pass.
-- The MongoDB crate now passes 18 Rust tests, including full-size storage and
-  bounded command-envelope cases. The differential suite has two additional
-  boundary scenarios, one for each endpoint.
-- Current next work: expand BSON identifier equality and index key size support,
-  add collection lifecycle commands, then predicates, projection and updates.
+- Added exact numeric `_id` equality for Int32, Int64, Double, and Decimal128.
+  A 43-value differential matrix checks inserts, duplicate errors, reads, and
+  deletes around precision boundaries, signed zero, infinities, NaN, and tiny
+  values. Numeric identifiers retain their BSON types after storage and reopen.
+- The MongoDB crate now passes 21 Rust tests. The Python differential suite
+  passes protocol, document, byte-boundary, and numeric identifier scenarios;
+  all four Node driver scenarios also pass.
+- Current next work: add complex BSON identifiers and index key size support,
+  collection lifecycle commands, then predicates, projection and updates.
   Keep extending differential cases alongside each change.

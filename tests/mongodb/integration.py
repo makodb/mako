@@ -195,6 +195,45 @@ def boundary_cases(addresses):
     return len(summaries)
 
 
+def numeric_identifier_cases(addresses):
+    candidates = [
+        0, Int64(0), -0.0, Decimal128("-0E-6176"), Decimal128("0E+6111"),
+        1, Int64(1), 1.0, Decimal128("1.00"), True, False,
+        1.5, Decimal128("1.500"), -1.5, Decimal128("-1.500"),
+        1.1, Decimal128("1.1"), Decimal128("1.100000000000000088817841970012523"),
+        Int64(2**53), float(2**53), Decimal128(str(2**53)),
+        Int64(2**53 + 1), float(2**53 + 1), Decimal128(str(2**53 + 1)),
+        Int64(-(2**63)), float(-(2**63)), Decimal128(str(-(2**63))),
+        Int64(2**63 - 1), float(2**63 - 1), Decimal128(str(2**63 - 1)),
+        Decimal128(str(2**63)), Decimal128("1E-6176"), Decimal128("1E+6111"),
+        float.fromhex("0x0.0000000000001p-1022"), Decimal128("5E-324"),
+        float("inf"), Decimal128("Infinity"), float("-inf"), Decimal128("-Infinity"),
+        float("nan"), float("-nan"), Decimal128("NaN"), Decimal128("sNaN"),
+    ]
+    summaries = []
+    for address in reversed(addresses):
+        with client(address) as connection:
+            collection = connection.numeric_identifiers.values
+            inserted, matches, deleted = [], [], []
+            for index, identifier in enumerate(candidates):
+                try:
+                    collection.insert_one({"_id": identifier, "marker": index})
+                    inserted.append(True)
+                except DuplicateKeyError:
+                    inserted.append(False)
+            # Compare stable markers because NaN does not equal itself in Python.
+            for identifier in candidates:
+                found = collection.find_one({"_id": identifier})
+                assert found is not None
+                matches.append(found["marker"])
+            for identifier in candidates:
+                deleted.append(collection.delete_one({"_id": identifier}).deleted_count)
+            assert list(collection.find({})) == []
+            summaries.append({"inserted": inserted, "matches": matches, "deleted": deleted})
+    assert summaries[0] == summaries[1], summaries
+    return len(candidates)
+
+
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("integration tests require a container")
@@ -227,14 +266,16 @@ def main():
                     cases = protocol_cases(addresses)
                     document_checks = document_cases(addresses)
                     boundary_checks = boundary_cases(addresses)
+                    numeric_identifiers = numeric_identifier_cases(addresses)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
                               "python_protocol_cases": cases, "python_document_scenarios": document_checks,
                               "python_boundary_scenarios": boundary_checks,
+                              "python_numeric_identifiers": numeric_identifiers,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors and document/batch byte boundaries"}
+                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors, document/batch byte boundaries and numeric identifiers"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

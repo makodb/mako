@@ -5,6 +5,7 @@
 pub mod command;
 pub mod document;
 pub mod error;
+mod key;
 pub mod server;
 pub mod storage;
 pub mod wire;

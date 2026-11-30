@@ -1,5 +1,6 @@
-use bson::{doc, Bson};
+use bson::{doc, Bson, Decimal128};
 use mako_mongodb::{error::Error, storage::Store, MAX_BSON_BYTES};
+use std::str::FromStr;
 
 fn sized_document(id: i32, bytes: usize) -> bson::Document {
     let mut document = doc! { "_id": id, "payload": "" };
@@ -183,4 +184,46 @@ fn cursor_byte_limit_is_inclusive_and_continuation_does_not_skip_a_document() {
         .unwrap();
     assert_eq!(limited.rows.len(), 1);
     assert!(limited.has_more);
+}
+
+#[test]
+fn numeric_identifier_equality_and_precision_survive_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let fraction = Decimal128::from_str("1.2500").unwrap();
+    let exact = (1i64 << 53) + 1;
+    {
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for document in [
+            doc! { "_id": fraction, "marker": "fraction" },
+            doc! { "_id": Decimal128::from_str(&exact.to_string()).unwrap(), "marker": "exact" },
+            doc! { "_id": exact as f64, "marker": "rounded" },
+        ] {
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "numbers", &document))
+                .unwrap();
+        }
+    }
+    let store = Store::open(directory.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    for (identifier, marker) in [
+        (Bson::Double(1.25), "fraction"),
+        (Bson::Int64(exact), "exact"),
+        (Bson::Int64(exact - 1), "rounded"),
+    ] {
+        let document = store
+            .transaction(&mut worker, |tx| tx.get("test", "numbers", &identifier))
+            .unwrap()
+            .unwrap();
+        assert_eq!(document.get_str("marker").unwrap(), marker);
+        if marker == "fraction" {
+            assert_eq!(document.get("_id"), Some(&Bson::Decimal128(fraction)));
+        }
+        let error = store
+            .transaction(&mut worker, |tx| {
+                tx.insert("test", "numbers", &doc! { "_id": identifier })
+            })
+            .unwrap_err();
+        assert_eq!(error.code, 11000);
+    }
 }
