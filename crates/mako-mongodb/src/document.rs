@@ -7,6 +7,7 @@ use crate::projection::Projection;
 use crate::query::Query;
 use crate::sort::{natural_direction, Sort, Sorted, Sorter};
 use crate::storage::{DocumentTransaction, Store};
+use crate::update::Update;
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
 use std::collections::HashMap;
@@ -253,6 +254,7 @@ impl Context {
                 Ok(doc! { "ok": 1.0 })
             }
             "insert" => self.insert(command),
+            "update" => self.update(command),
             "find" => self.find(command),
             "getMore" => self.get_more(command),
             "killCursors" => self.kill_cursors(command),
@@ -410,6 +412,164 @@ impl Context {
         Ok(write_response(inserted, errors))
     }
 
+    fn update(&mut self, command: &Document) -> Result<Document> {
+        validate_fields(
+            command,
+            &[
+                "update",
+                "updates",
+                "ordered",
+                "writeConcern",
+                "bypassDocumentValidation",
+            ],
+        )?;
+        write_concern(command)?;
+        if boolean(command, "bypassDocumentValidation", false)? {
+            return Err(Error::unsupported(
+                "document validation bypass is not implemented",
+            ));
+        }
+        let ordered = boolean(command, "ordered", true)?;
+        let database = string(command, "$db")?;
+        let collection = string(command, "update")?;
+        if !command.contains_key("updates") {
+            return Err(Error::new(
+                40414,
+                "IDLFailedToParse",
+                "update requires updates",
+            ));
+        }
+        if command
+            .get_array("updates")
+            .is_ok_and(|values| values.is_empty() || values.len() > MAX_WRITE_BATCH_SIZE)
+        {
+            return Err(Error::new(
+                16,
+                "InvalidLength",
+                "invalid update batch length",
+            ));
+        }
+        let updates = document_batch(command, "updates")?;
+        // Validate the entire statement envelope before any writes. Query and
+        // update semantics are parsed per statement and reported as writeErrors.
+        for statement in &updates {
+            for name in statement.keys() {
+                if !matches!(
+                    name.as_str(),
+                    "q" | "u"
+                        | "multi"
+                        | "upsert"
+                        | "collation"
+                        | "arrayFilters"
+                        | "hint"
+                        | "sort"
+                        | "c"
+                ) {
+                    return Err(Error::new(
+                        40415,
+                        "IDLUnknownField",
+                        format!("unknown update statement field {name}"),
+                    ));
+                }
+            }
+            for name in ["q", "u"] {
+                if !statement.contains_key(name) {
+                    return Err(Error::new(
+                        40414,
+                        "IDLFailedToParse",
+                        format!("update statement requires {name}"),
+                    ));
+                }
+            }
+            statement
+                .get_document("q")
+                .map_err(|_| type_error("q", "object"))?;
+            if !matches!(statement["u"], Bson::Document(_) | Bson::Array(_)) {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "update must be a document or pipeline",
+                ));
+            }
+            update_flag(statement, "multi")?;
+            update_flag(statement, "upsert")?;
+        }
+        let mut count = 0;
+        let mut modified = 0i64;
+        let mut errors = Vec::new();
+        let mut inserted = Vec::new();
+        for (index, statement) in updates.into_iter().enumerate() {
+            let operation = (|| {
+                for name in ["collation", "arrayFilters", "hint", "sort", "c"] {
+                    if statement.contains_key(name) {
+                        return Err(Error::unsupported(format!(
+                            "update option {name} is not implemented"
+                        )));
+                    }
+                }
+                let multi = update_flag(statement, "multi")?;
+                let upsert = update_flag(statement, "upsert")?;
+                let mut query = Query::parse(statement.get_document("q").unwrap())?;
+                query.normalize();
+                let update = Update::parse(&statement["u"], multi)?;
+                let mut continuation = None;
+                let mut matched = 0i64;
+                let mut changed = 0i64;
+                loop {
+                    let result = self.engine.store.transaction(&mut self.worker, |tx| {
+                        tx.update_next(
+                            database,
+                            collection,
+                            continuation.as_ref(),
+                            &query,
+                            &update,
+                            upsert && matched == 0,
+                        )
+                    })?;
+                    let Some(step) = result else {
+                        break;
+                    };
+                    if let Some(id) = step.inserted {
+                        return Ok((1, 0, Some(id)));
+                    }
+                    matched += 1;
+                    changed += i64::from(step.modified);
+                    continuation = step.continuation;
+                    if !multi {
+                        break;
+                    }
+                }
+                Ok((matched, changed, None))
+            })();
+            match operation {
+                Ok((matched, changed, id)) => {
+                    count += matched;
+                    modified += changed;
+                    if let Some(id) = id {
+                        inserted.push(doc! { "index": index as i32, "_id": id });
+                    }
+                }
+                Err(error) => {
+                    errors.push(write_error(index, error));
+                    if ordered {
+                        break;
+                    }
+                }
+            }
+        }
+        let mut response = write_response(count, errors);
+        response.insert(
+            "nModified",
+            i32::try_from(modified)
+                .map(Bson::Int32)
+                .unwrap_or(Bson::Int64(modified)),
+        );
+        if !inserted.is_empty() {
+            response.insert("upserted", inserted);
+        }
+        Ok(response)
+    }
+
     fn delete(&mut self, command: &Document) -> Result<Document> {
         validate_fields(command, &["delete", "deletes", "ordered", "writeConcern"])?;
         write_concern(command)?;
@@ -541,7 +701,7 @@ impl Context {
             _ => return Err(type_error("projection", "object")),
         };
         if projection.needs_position() {
-            query.prepare_positions();
+            query.normalize();
         }
         // The reference's literal _id fast path does not evaluate a sort.
         // Explicit $eq and a nonzero skip still use the ordinary sort plan.
@@ -804,6 +964,13 @@ fn boolean(document: &Document, field: &str, default: bool) -> Result<bool> {
         Some(Bson::Boolean(value)) => Ok(*value),
         _ => Err(type_error(field, "boolean")),
     }
+}
+
+fn update_flag(document: &Document, field: &str) -> Result<bool> {
+    if matches!(document.get(field), Some(Bson::Null | Bson::Undefined)) {
+        return Ok(false);
+    }
+    boolean(document, field, false)
 }
 
 fn integer(document: &Document, field: &str, default: Option<i64>) -> Result<i64> {

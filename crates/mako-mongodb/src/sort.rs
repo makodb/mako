@@ -641,7 +641,7 @@ mod tests {
             let sort = Sort::parse(&doc! { "_id": -1 }).unwrap().unwrap();
             let projection = crate::projection::Projection::parse(&doc! { "a.$": 1 }).unwrap();
             let mut query = crate::query::Query::parse(&doc! { "needle": 2 }).unwrap();
-            query.prepare_positions();
+            query.normalize();
             let mut sorter = Sorter::new(sort, true, None);
             sorter.memory_limit = memory_limit;
             for id in 0..6 {

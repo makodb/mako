@@ -11,7 +11,7 @@ def main():
     parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args()
     inventory = json.loads(Path(__file__).with_name("compatibility.json").read_text())
-    categories = ("commands", "query_operators", "projection_operators", "expressions")
+    categories = ("commands", "query_operators", "projection_operators", "expressions", "update_operators")
     statuses = {category: Counter(entry["status"] for entry in inventory[category].values())
                 for category in categories}
     allowed = {"pending", "partial", "verified", "out_of_scope"}

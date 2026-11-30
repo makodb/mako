@@ -89,9 +89,9 @@ impl Query {
         self.root.matches(document)
     }
 
-    /// Canonicalize the match tree only for consumers that need array offsets.
-    /// Ordinary filtering does not need this execution detail.
-    pub fn prepare_positions(&mut self) {
+    /// Normalize predicates for positional matching and upsert equality extraction.
+    /// Ordinary filtering does not need these rewrites.
+    pub fn normalize(&mut self) {
         self.root = std::mem::replace(&mut self.root, Expression::And(Vec::new())).normalize();
     }
 
@@ -99,6 +99,12 @@ impl Query {
         let mut position = None;
         self.root.record_position(document, &mut position)?;
         Ok(position)
+    }
+
+    pub fn equalities(&self) -> Vec<(&[String], &Bson)> {
+        let mut result = Vec::new();
+        self.root.equalities(&mut result);
+        result
     }
 
     pub fn point_id(&self) -> Option<&Bson> {
@@ -352,6 +358,20 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
 }
 
 impl Expression {
+    fn equalities<'a>(&'a self, output: &mut Vec<(&'a [String], &'a Bson)>) {
+        match self {
+            Self::And(children) => {
+                for child in children {
+                    child.equalities(output);
+                }
+            }
+            Self::Field(path, Condition::Compare(Comparison::Eq, value)) => {
+                output.push((path, value))
+            }
+            _ => (),
+        }
+    }
+
     fn normalize(self) -> Self {
         match self {
             Self::Field(path, Condition::And(conditions)) => Self::And(

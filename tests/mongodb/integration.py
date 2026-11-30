@@ -20,6 +20,7 @@ from catalog_cases import catalog_cases, database_drop_cases
 from query_cases import query_cases
 from projection_cases import projection_cases
 from positional_cases import positional_cases
+from update_cases import update_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -42,7 +43,7 @@ def process(arguments, **options):
 
 def client(address, **options):
     return pymongo.MongoClient(f"mongodb://{address}", directConnection=True, retryWrites=False,
-                              serverSelectionTimeoutMS=1000, socketTimeoutMS=5000, **options)
+                              serverSelectionTimeoutMS=1000, socketTimeoutMS=options.pop('socketTimeoutMS', 5000), **options)
 
 
 def wait_ready(address, child):
@@ -387,6 +388,7 @@ def main():
                     regexes = regex_cases(addresses, client)
                     projections = projection_cases(addresses, client)
                     positional = positional_cases(addresses, client)
+                    updates = update_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -405,6 +407,7 @@ def main():
                               "python_regex_cases": regexes,
                               "python_projection_cases": projections,
                               "python_positional_cases": positional,
+                              "python_update_cases": updates,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

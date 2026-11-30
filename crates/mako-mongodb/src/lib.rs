@@ -17,6 +17,7 @@ mod regex;
 pub mod server;
 mod sort;
 pub mod storage;
+mod update;
 pub mod wire;
 
 pub const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;

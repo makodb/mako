@@ -689,8 +689,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unshardcollection/"
     },
     "update": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
+      "gaps": [
+        "remaining update operators and pipeline updates",
+        "arrayFilters, collation, hints, sort, let, c and remaining command options",
+        "complete parser, BSON, immutable-field and path-error audit",
+        "upsert equality extraction after remaining query optimizer rewrites",
+        "schema validation and bypassDocumentValidation",
+        "sessions, retryable writes, transactions and replicated write concerns"
+      ],
+      "evidence": [
+        "tests/mongodb/update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "updateRole": {
       "status": "pending",
@@ -1077,10 +1090,136 @@
       ]
     }
   },
+  "update_operators": {
+    "$currentDate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/currentdate/"
+    },
+    "$inc": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/inc/"
+    },
+    "$min": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/min/"
+    },
+    "$max": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/max/"
+    },
+    "$mul": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/mul/"
+    },
+    "$rename": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/rename/"
+    },
+    "$set": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/set/",
+      "gaps": [
+        "full BSON, path validation, error ordering and resource audit",
+        "remaining update operators, array filters, collation and index plans"
+      ],
+      "evidence": [
+        "tests/mongodb/update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
+    },
+    "$setOnInsert": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/setoninsert/",
+      "gaps": [
+        "full BSON, path validation, error ordering and resource audit",
+        "remaining update operators, array filters, collation and index plans"
+      ],
+      "evidence": [
+        "tests/mongodb/update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
+    },
+    "$unset": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/unset/",
+      "gaps": [
+        "full BSON, path validation, error ordering and resource audit",
+        "remaining update operators, array filters, collation and index plans"
+      ],
+      "evidence": [
+        "tests/mongodb/update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
+    },
+    "$": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional/",
+      "gaps": [
+        "full BSON, path validation, error ordering and resource audit",
+        "remaining update operators, array filters, collation and index plans"
+      ],
+      "evidence": [
+        "tests/mongodb/update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
+    },
+    "$[]": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-all/"
+    },
+    "$[identifier]": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-filtered/"
+    },
+    "$addToSet": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/addtoset/"
+    },
+    "$pop": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/pop/"
+    },
+    "$pull": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/pull/"
+    },
+    "$push": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/push/"
+    },
+    "$pullAll": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/pullall/"
+    },
+    "$each": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/each/"
+    },
+    "$position": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/position/"
+    },
+    "$slice": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/slice/"
+    },
+    "$sort": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/sort/"
+    },
+    "$bit": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/bit/"
+    }
+  },
   "remaining_inventories": [
     "per-command options",
     "query operator completeness and parser limits",
-    "update operators",
+    "update operator and modifier inventory audit",
     "projection operator completeness",
     "aggregation stages and full expression inventory",
     "BSON comparison and indexing",

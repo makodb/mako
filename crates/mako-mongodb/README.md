@@ -6,7 +6,8 @@ server is a local development deployment without authentication or replication.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
-lists 160 command reference entries and 31 query operators/modifiers, and explicitly marks incomplete support.
+lists 160 command reference entries, 31 query operators/modifiers and 22 update
+operators/modifiers, and explicitly marks incomplete support.
 Command options and operator inventories still need a full audit.
 
 ## Run the tests
@@ -100,6 +101,12 @@ no logical session timeout. This negotiation does not claim full API support.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Each document deletion commits
   separately; generation checks prevent resuming in a recreated collection.
+- `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, dotted
+  object and array paths, positional `$`, and upserts. Replies report matched
+  and modified counts, inserted identifiers and indexed statement errors.
+  Each document change commits atomically. Earlier successful documents remain
+  committed if a later document in a multi-update fails. Ordered batches stop
+  at the failed statement; unordered batches continue.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
   databases. Listings use the query matcher over catalog metadata and preserve
@@ -109,8 +116,9 @@ no logical session timeout. This negotiation does not claim full API support.
   durability claims.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
-projection metadata, remaining expressions, metadata sorts, index hints, updates,
-secondary indexes, aggregation, sessions, transactions spanning requests,
+projection metadata, remaining expressions, metadata sorts, index hints,
+remaining update operators, pipeline updates, secondary indexes, aggregation,
+sessions, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and

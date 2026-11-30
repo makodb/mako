@@ -55,6 +55,24 @@ for (const address of addresses) {
         { _id: 'first', items: [{ score: 3 }] },
         { _id: 'second', items: [{ score: 4 }] },
       ]);
+      const changed = await collection.updateOne({ _id: 'first', 'items.score': 3 },
+        { $set: { 'items.$.score': 5 } });
+      assert.equal(changed.matchedCount, 1);
+      assert.equal(changed.modifiedCount, 1);
+      const noop = await collection.updateOne({ _id: 'first' }, { $set: { _id: 'first' } });
+      assert.equal(noop.matchedCount, 1);
+      assert.equal(noop.modifiedCount, 0);
+      const upserted = await collection.updateOne({ _id: 'upserted' },
+        { $set: { value: 1 }, $setOnInsert: { initial: true } }, { upsert: true });
+      assert.equal(upserted.upsertedId, 'upserted');
+      assert.equal((await collection.replaceOne({ _id: 'upserted' }, { value: 2 })).modifiedCount, 1);
+      assert.deepEqual(await collection.findOne({ _id: 'upserted' }), { _id: 'upserted', value: 2 });
+      const bulk = await collection.bulkWrite([
+        { updateOne: { filter: { _id: 'upserted' }, update: { $unset: { value: '' } } } },
+        { replaceOne: { filter: { _id: 'bulk' }, replacement: { value: 3 }, upsert: true } },
+      ]);
+      assert.equal(bulk.modifiedCount, 1);
+      assert.equal(bulk.upsertedCount, 1);
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });

@@ -7,6 +7,7 @@ use crate::{
     key::{encode_id, validate_id},
     projection::Projection,
     query::Query,
+    update::Update,
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
@@ -17,6 +18,12 @@ use sto_rocksdb::{Command, Database, Position, RequestId, Transaction, Worker, M
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
+
+pub(crate) struct UpdateStep {
+    pub continuation: Option<([u8; 12], Vec<u8>)>,
+    pub modified: bool,
+    pub inserted: Option<Bson>,
+}
 
 pub struct Store {
     database: Arc<Database>,
@@ -620,6 +627,87 @@ impl DocumentTransaction<'_> {
         Ok(collector.batch)
     }
 
+    pub(crate) fn update_next(
+        &mut self,
+        database: &str,
+        collection: &str,
+        continuation: Option<&([u8; 12], Vec<u8>)>,
+        query: &Query,
+        update: &Update,
+        upsert: bool,
+    ) -> Result<Option<UpdateStep>> {
+        let metadata = self.metadata(database, collection, false)?;
+        if let Some((generation, _)) = continuation {
+            if metadata.as_ref().map(|metadata| metadata.generation) != Some(*generation) {
+                return Err(Error::new(
+                    175,
+                    "QueryPlanKilled",
+                    "collection was dropped or renamed during update",
+                ));
+            }
+        }
+        let mut candidate = None;
+        if let Some(metadata) = &metadata {
+            if let Some(id) = query.point_id() {
+                if continuation.is_none() {
+                    let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
+                    candidate = value.map(|value| (key, value));
+                }
+            } else {
+                let (start, upper) =
+                    scan_range(&metadata.id, continuation.map(|(_, key)| key.as_slice()))?;
+                let mut scan_error = None;
+                self.inner.visit_read_only(
+                    self.table,
+                    &start,
+                    Some(&upper),
+                    false,
+                    |key, value| match crate::codec::decode(value)
+                        .and_then(|document| query.matches(&document))
+                    {
+                        Ok(true) => {
+                            candidate = Some((key.to_vec(), value.to_vec()));
+                            false
+                        }
+                        Ok(false) => true,
+                        Err(error) => {
+                            scan_error = Some(error);
+                            false
+                        }
+                    },
+                )?;
+                if let Some(error) = scan_error {
+                    return Err(error);
+                }
+            }
+        }
+        if let Some((key, previous)) = candidate {
+            let old = decode_document(&previous)?;
+            let new = update.apply(&old, query, false)?;
+            let encoded = crate::codec::encode(&new)?;
+            let modified = encoded != previous;
+            if modified {
+                self.inner.put(self.table, &key, &encoded)?;
+            }
+            return Ok(Some(UpdateStep {
+                continuation: Some((metadata.unwrap().generation, key)),
+                modified,
+                inserted: None,
+            }));
+        }
+        if upsert {
+            let seed = update.seed(query)?;
+            let document = update.apply(&seed, query, true)?;
+            let id = self.insert(database, collection, &document)?;
+            return Ok(Some(UpdateStep {
+                continuation: None,
+                modified: false,
+                inserted: Some(id),
+            }));
+        }
+        Ok(None)
+    }
+
     pub(crate) fn delete_next(
         &mut self,
         database: &str,
@@ -776,6 +864,130 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_rollback_reopen_and_reject_recreated_collection() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("test", "rows", &doc! { "_id": 1, "value": 0 })?;
+                    tx.insert("test", "rows", &doc! { "_id": 2, "value": 0 })?;
+                    Ok(())
+                })
+                .unwrap();
+            let mut query = Query::parse(&doc! { "value": 0 }).unwrap();
+            query.normalize();
+            let update =
+                Update::parse(&Bson::Document(doc! { "$set": { "value": 1 } }), true).unwrap();
+            let failed: Result<()> = store.transaction(&mut worker, |tx| {
+                assert!(
+                    tx.update_next("test", "rows", None, &query, &update, false)?
+                        .unwrap()
+                        .modified
+                );
+                Err(Error::bad_value("abort after document update"))
+            });
+            assert!(failed.is_err());
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+                    .unwrap()
+                    .unwrap()["value"],
+                Bson::Int32(0)
+            );
+            let step = store
+                .transaction(&mut worker, |tx| {
+                    tx.update_next("test", "rows", None, &query, &update, false)
+                })
+                .unwrap()
+                .unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.drop_collection("test", "rows")?;
+                    tx.insert("test", "rows", &doc! { "_id": 3, "value": 0 })?;
+                    Ok(())
+                })
+                .unwrap();
+            let error = store
+                .transaction(&mut worker, |tx| {
+                    tx.update_next(
+                        "test",
+                        "rows",
+                        step.continuation.as_ref(),
+                        &query,
+                        &update,
+                        false,
+                    )
+                })
+                .err()
+                .unwrap();
+            assert_eq!(error.code, 175);
+            assert!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(3)))
+                .unwrap()
+                .unwrap()["value"],
+            Bson::Int32(1)
+        );
+    }
+
+    #[test]
+    fn concurrent_upserts_match_and_insert_in_one_transaction() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let inserted = std::thread::scope(|scope| {
+            let workers = (0..16)
+                .map(|value| {
+                    let store = store.clone();
+                    scope.spawn(move || {
+                        let mut worker = store.attach_worker().unwrap();
+                        let mut query = Query::parse(&doc! { "key": 42 }).unwrap();
+                        query.normalize();
+                        let update = Update::parse(
+                            &Bson::Document(doc! { "$setOnInsert": { "value": value } }),
+                            false,
+                        )
+                        .unwrap();
+                        store
+                            .transaction(&mut worker, |tx| {
+                                tx.update_next("test", "rows", None, &query, &update, true)
+                            })
+                            .unwrap()
+                            .unwrap()
+                            .inserted
+                            .is_some()
+                    })
+                })
+                .collect::<Vec<_>>();
+            workers
+                .into_iter()
+                .map(|worker| usize::from(worker.join().unwrap()))
+                .sum::<usize>()
+        });
+        assert_eq!(inserted, 1);
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.scan("test", "rows", None, 100))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 
     #[test]
     fn filtered_deletion_rolls_back_and_cannot_resume_in_a_recreated_collection() {

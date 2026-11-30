@@ -47,7 +47,7 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting and pagination pass; remaining options, operators and mutations pending |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Pending |
@@ -320,8 +320,37 @@ Mako operation has actually completed.
   The container suite passes 36 MongoDB-crate tests and 16 STO tests, the
   existing matrices and four Node driver scenarios with plain and Stable API
   clients. Full compatibility remains incomplete.
-- Current next work: updates, starting with replacement and field mutations,
-  immutable identifiers, matched/modified counts, upserts and atomic failures.
+- Added the `update` command with replacements, `$set`, `$unset`, `$setOnInsert`
+  and positional `$` paths. Statement envelopes are validated before writes;
+  semantic failures are indexed write errors. Replies include matched and
+  modified counts and upserted identifiers, including no-op updates.
+- Each document update builds and validates its result before writing through
+  STO. Multi-updates preserve earlier committed documents if a later document
+  fails, while discarding that failed statement's response counts. Continuation
+  checks the collection generation. Upsert matching and insertion share one
+  transaction, including collection creation and duplicate-key validation.
+- Upserts extract query equalities and reject conflicting inferred paths.
+  Replacements inherit an omitted `_id`; modifier updates reject changes to an
+  existing `_id` even when numeric values compare equal but BSON types differ.
+  Dotted paths create objects or extend existing arrays with bounded padding.
+  Tests compare stored BSON bytes to preserve field order and numeric types.
+- Storage tests cover rollback after a staged update, persistence after reopening,
+  collection recreation and concurrent upserts. Driver cases cover replacements,
+  positional mutation, no-op counts, upserts and collection bulk writes.
+  Boundary cases exercise large hashed identifiers and exact-size output.
+- Added 22 update operators and modifiers to the compatibility inventory and
+  completeness gate. Four now have partial support. Remaining query optimizer
+  rewrites affect upsert equality extraction; parser, DBRef, depth, path alias,
+  combined error ordering and resource audits remain open. An oracle probe with
+  both `a.01` and `a.1` against an array terminated the pinned reference process;
+  this alias combination needs separate investigation, outside the normal suite.
+- The update matrix passes 879 reference comparisons. The full container suite
+  passes 38 MongoDB-crate tests, 16 STO tests, all existing differential matrices
+  and four Node driver scenarios with plain and Stable API clients. Formatting
+  and Clippy pass. The compatibility gate continues to report incomplete.
+- Current next work: remaining field updates, starting with numeric arithmetic,
+  minimum/maximum, rename and current-date operators, followed by array mutations.
+  Continue array filters, update pipelines and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
