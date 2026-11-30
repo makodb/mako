@@ -101,8 +101,9 @@ after possible commit must preserve outcome resolution and fencing.
 
 ### Read consistency and transaction outcomes
 
-The Rocks facade documents OCC validation and does not promise an MVCC
-snapshot. Determine what the current runtime guarantees on every read, across
+The Rocks facade provides OCC transactions and relaxed historical HLC reads.
+SQL needs a certified fixed view before returning rows. Determine what the
+runtime guarantees on every read, across
 shards, and across successive scan pages. Certification at final commit alone
 does not prove that rows already returned by `sqlite3_step` form a consistent
 view. A transaction-local cache alone does not establish that guarantee either.
@@ -176,9 +177,11 @@ Range placement must avoid putting every SQL record on a single shard.
 
 ### Bounds and compatibility
 
-The current Rocks facade materializes bounded iterators and has no savepoint
-API. Its keys are limited to 1,024 bytes, values to 16 MiB, and batches to 4,096
-operations and 32 MiB. Durable prepare records have a separate encoded limit.
+The Rocks facade has no savepoint API. Direct RocksDB keys are limited to
+1 MiB; optional Masstree retains its 1,024-byte native key limit. Values are
+limited to 16 MiB and batches to 4,096 operations and 32 MiB. Historical
+iterators page within their HLC boundary; ordinary scan collections remain
+bounded. Durable prepare records have a separate encoded limit.
 See the [current API contract](../mako-book.md#rust-rocksdb-compatibility).
 
 SQL scans must page without silently ending at an API collection limit.
@@ -756,10 +759,12 @@ and adapter cases, 66 SQL histories and six SQLite differential cases. This
 the shared KV distinct-key insertion history fails, and a writer diagnostic
 shows substantial contention in snapshot bookkeeping. The upper gate timed out
 near its final controls; broad sanitizer qualification was interrupted for the
-mainline integration. Next, merge `d056dccf8` and adapt the SQL branch to its
-full-width HLC metadata while retaining SQL's stronger certified views. Resolve
-the absence conflict and writer cost, then complete both-engine recovery and
-regression checks before closing phase 4.
+mainline integration. The [HLC integration](../testing/turso-sql/hlc-mainline.md)
+now carries mainline `d056dccf8` through the SQL contracts while keeping certified
+views separate from relaxed historical reads. Its native, runtime, SQL, KV and
+CLI regressions, dependency/lint audits and bounded upper gate pass. The gate
+finishes all 114 stages in 202.204 seconds on 32 logical CPUs. Resolve the absence conflict and writer cost, then complete
+both-engine recovery and regression checks before closing phase 4.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

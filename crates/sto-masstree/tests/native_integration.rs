@@ -4,14 +4,12 @@ use sto_core::{AbortReason, CommitOutcome, Conflict, Runtime, RuntimeConfig};
 use sto_masstree::{ScanBound, ScanDirection, ScanRequest, Table, TableConfig, Value};
 #[test]
 fn native_distributed_history_replay_and_retained_participant() {
-    use sto_core::clock::distributed::{
-        DistributedTerm, DistributedTimeTerm, DistributedTimestamp,
-    };
+    use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
     use sto_masstree::ReadVisibility;
 
     let decision = |base, term| {
-        DistributedTimeTerm::new(
-            DistributedTimestamp::new(base).unwrap(),
+        CommitTime::new(
+            MakoTimestamp::new(base as u64, 0, 1).unwrap(),
             DistributedTerm::new(term).unwrap(),
         )
     };
@@ -55,7 +53,10 @@ fn native_distributed_history_replay_and_retained_participant() {
             .with_transaction(|txn| {
                 // The fused native read sees a locked row. The existing STO
                 // intent must still provide read-your-writes for both APIs.
-                assert_eq!(table.get(txn, &native_worker, b"key")?.unwrap().as_ref(), b"first");
+                assert_eq!(
+                    table.get(txn, &native_worker, b"key")?.unwrap().as_ref(),
+                    b"first"
+                );
                 let mut buffer = Vec::new();
                 assert!(table.get_into(txn, &native_worker, b"key", &mut buffer)?);
                 assert_eq!(buffer, b"first");
@@ -91,7 +92,7 @@ fn native_distributed_history_replay_and_retained_participant() {
         ));
 
         let mut policy = ReadVisibility::latest(decision(1, 1).term());
-        policy.stable_through[0] = Some(10);
+        policy.stable_through[0] = Some(decision(10, 0).timestamp());
         let mut scan = owner.begin().unwrap();
         let rows = table
             .scan_versioned(
@@ -110,7 +111,7 @@ fn native_distributed_history_replay_and_retained_participant() {
             CommitOutcome::Committed(_)
         ));
 
-        policy.stable_through[0] = Some(20);
+        policy.stable_through[0] = Some(decision(20, 0).timestamp());
         let mut read = owner.begin().unwrap();
         let selected = table
             .get_versioned(&mut read, &native_worker, b"key", policy)
@@ -163,7 +164,7 @@ fn native_distributed_history_replay_and_retained_participant() {
             read.commit().unwrap(),
             CommitOutcome::Committed(_)
         ));
-        policy.stable_through[0] = Some(10);
+        policy.stable_through[0] = Some(decision(10, 0).timestamp());
         let mut discarded = owner.begin().unwrap();
         assert!(table
             .get_versioned(&mut discarded, &native_worker, b"key", policy)

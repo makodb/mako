@@ -8,6 +8,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 use sto_core::{
     AcquireContext, AcquireError, Active, CapacityError, CheckError, CleanupContext,
     CleanupDisposition, CleanupItem, CommitVersionRequirement, Conflict, ExecutionCheckContext,
@@ -567,7 +569,7 @@ impl<'worker> Transaction<'worker> {
             .map_err(core)
     }
     /// Logical time comes from the same snapshot as the STO observation.
-    pub fn distributed_time(&mut self, table: u64, key: &[u8]) -> Result<u32> {
+    pub fn distributed_time(&mut self, table: u64, key: &[u8]) -> Result<CommitTime> {
         self.db.ensure_distributed()?;
         self.ensure_row(table, key)?;
         crate::distributed::decode_time(
@@ -581,7 +583,7 @@ impl<'worker> Transaction<'worker> {
         table: u64,
         start: &[u8],
         end: Option<&[u8]>,
-    ) -> Result<u32> {
+    ) -> Result<MakoTimestamp> {
         self.db.ensure_distributed()?;
         self.range(true, false)?;
         let start = crate::distributed::time_key(table, start);
@@ -594,12 +596,12 @@ impl<'worker> Transaction<'worker> {
                     crate::distributed::time_key(table + 1, b"")
                 }
             });
-        let mut dependency = 0;
+        let mut dependency = MakoTimestamp::ZERO;
         let mut failure = None;
         self.snapshot
             .scan(&start, Some(&end), false, usize::MAX, &mut |_, value| {
                 match crate::distributed::decode_time(Some(value.to_vec())) {
-                    Ok(time) => dependency = dependency.max(time / 10),
+                    Ok(time) => dependency = dependency.max(time.timestamp()),
                     Err(error) => {
                         failure = Some(error);
                         return Ok(false);
@@ -701,7 +703,9 @@ impl<'worker> Transaction<'worker> {
         if self.failed {
             return Err(Error::InvalidState("poisoned transaction"));
         }
-        if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
+        // Inclusive upper and exclusive lower bounds normalize to key + NUL.
+        // That sentinel may be one byte longer than a valid stored key.
+        if start.len() > MAX_KEY_BYTES + 1 || end.is_some_and(|end| end.len() > MAX_KEY_BYTES + 1) {
             return Err(Error::TooLarge);
         }
         if self.snapshot.get(&table_key(table))?.is_none() {
@@ -918,7 +922,7 @@ impl Prepared<'_> {
     }
     /// Finish a certified distributed write after the caller atomically applied
     /// the authoritative decision. This checks installation, never recertifies.
-    pub fn complete_distributed(&mut self, time_term: u32) -> Result<()> {
+    pub fn complete_distributed(&mut self, commit_time: CommitTime) -> Result<()> {
         self.db.ensure_distributed()?;
         if !self.certified || self.read_only {
             return Err(Error::InvalidState("not a certified distributed write"));
@@ -936,7 +940,7 @@ impl Prepared<'_> {
                             if rocks.get(&data_key(*table, key))? != *value
                                 || crate::distributed::decode_time(
                                     rocks.get(&crate::distributed::time_key(*table, key))?,
-                                )? != time_term
+                                )? != commit_time
                                 || optional_u64(
                                     rocks.get(&version_key(*table, key))?,
                                     "installed generation",

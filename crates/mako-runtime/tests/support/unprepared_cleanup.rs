@@ -63,7 +63,10 @@ impl Peer {
                 incarnation: self.nonce,
                 attempt: 1,
             },
-            time_term: 10,
+            commit_time: sto_core::clock::distributed::CommitTime::new(
+                sto_core::clock::MakoTimestamp::new((1 << 48) + 1, 123, 1).unwrap(),
+                sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+            ),
             durable: true,
             members: vec![Member {
                 owner: 0,
@@ -244,7 +247,10 @@ fn coordinator_restart_resolves_registration_without_prepare_as_abort() {
             incarnation: 641,
             attempt: 1,
         },
-        time_term: 10,
+        commit_time: sto_core::clock::distributed::CommitTime::new(
+            sto_core::clock::MakoTimestamp::new((1 << 48) + 1, 123, 1).unwrap(),
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: vec![Member {
             owner: 0,

@@ -42,7 +42,7 @@ pub open spec fn same_stream(a: Header, b: Header) -> bool {
     a.node == b.node && a.worker == b.worker
 }
 pub open spec fn valid_header(h: Header) -> bool {
-    h.incarnation != 0 && h.attempt != 0 && h.sequence != 0 && h.term < 10
+    h.incarnation != 0 && h.attempt != 0 && h.sequence != 0
 }
 pub open spec fn current(lease: Option<u64>, h: Header, minimum_term: u32, valid: bool) -> bool {
     lease == Some(h.incarnation) && valid_header(h) && valid && h.term >= minimum_term
@@ -103,7 +103,7 @@ pub fn admit(phase: Phase, lease: Option<u64>, last: Option<Header>, request: He
 {
     if !matches!(lease, Some(value) if value == request.incarnation) { return Decision::Reject(Refusal::Lease); }
     if request.incarnation == 0 || request.attempt == 0 || request.sequence == 0
-        || request.term >= 10 || !valid || request.term < minimum_term {
+        || !valid || request.term < minimum_term {
         return Decision::Reject(Refusal::Invalid);
     }
     if let Some(prior) = last {

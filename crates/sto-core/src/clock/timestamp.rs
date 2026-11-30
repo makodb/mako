@@ -6,18 +6,47 @@ use std::num::NonZeroU32;
 /// Mako's 16-byte hybrid logical transaction timestamp.
 ///
 /// Timestamp order is the unsigned tuple `(physical_us, logical, origin)`.
-/// It is distinct from the cache commit sequence, consensus position, and any
-/// engine-internal record-version clock. The local allocator currently emits
-/// millisecond-aligned physical values, while the durable representation keeps
-/// microsecond precision for a future clock source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// It is distinct from consensus positions and engine-internal OCC versions.
+/// The distributed allocator uses physical microseconds. The local OCC allocator
+/// expands its private compact stamp into this same public representation.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MakoTimestamp {
     physical_us: u64,
     logical: u32,
-    origin: NonZeroU32,
+    origin: u32,
 }
 
 impl MakoTimestamp {
+    /// Reserved for adopted/bootstrap rows and an absent read dependency.
+    pub const ZERO: Self = Self {
+        physical_us: 0,
+        logical: 0,
+        origin: 0,
+    };
+    pub const MAX: Self = Self {
+        physical_us: u64::MAX,
+        logical: u32::MAX,
+        origin: u32::MAX,
+    };
+    pub const fn is_zero(self) -> bool {
+        self.physical_us == 0 && self.logical == 0 && self.origin == 0
+    }
+    pub const fn is_valid(self) -> bool {
+        self.origin != 0
+    }
+    pub fn with_origin(self, origin: u32) -> Option<Self> {
+        Self::new(self.physical_us, self.logical, origin)
+    }
+
+    /// Next representable HLC for the supplied allocator, carrying logical overflow.
+    pub fn checked_successor(self, origin: u32) -> Option<Self> {
+        if let Some(logical) = self.logical.checked_add(1) {
+            Self::new(self.physical_us, logical, origin)
+        } else {
+            Self::new(self.physical_us.checked_add(1)?, 0, origin)
+        }
+    }
     /// Number of logical-counter bits in the private 63-bit local stamp.
     pub const HOT_LOGICAL_BITS: u32 = 19;
     /// Mask selecting the logical counter of a private local stamp.
@@ -34,7 +63,7 @@ impl MakoTimestamp {
             Some(origin) => Some(Self {
                 physical_us,
                 logical,
-                origin,
+                origin: origin.get(),
             }),
             None => None,
         }
@@ -52,12 +81,12 @@ impl MakoTimestamp {
 
     /// Nonzero identity of the allocator which minted this timestamp.
     pub const fn origin(self) -> u32 {
-        self.origin.get()
+        self.origin
     }
 
     /// Nonzero allocator origin as its checked type.
     pub const fn origin_nonzero(self) -> NonZeroU32 {
-        self.origin
+        NonZeroU32::new(self.origin).expect("bootstrap timestamp has no origin")
     }
 
     /// Encode the canonical 16-byte wire and disk representation.
@@ -65,12 +94,15 @@ impl MakoTimestamp {
         let mut encoded = [0u8; 16];
         encoded[..8].copy_from_slice(&self.physical_us.to_be_bytes());
         encoded[8..12].copy_from_slice(&self.logical.to_be_bytes());
-        encoded[12..].copy_from_slice(&self.origin.get().to_be_bytes());
+        encoded[12..].copy_from_slice(&self.origin.to_be_bytes());
         encoded
     }
 
     /// Decode the canonical 16-byte wire and disk representation.
     pub fn from_be_bytes(encoded: [u8; 16]) -> Option<Self> {
+        if encoded == [0; 16] {
+            return Some(Self::ZERO);
+        }
         let physical_us = u64::from_be_bytes(encoded[..8].try_into().ok()?);
         let logical = u32::from_be_bytes(encoded[8..12].try_into().ok()?);
         let origin = u32::from_be_bytes(encoded[12..].try_into().ok()?);
@@ -96,7 +128,7 @@ impl MakoTimestamp {
         Some(Self {
             physical_us,
             logical,
-            origin,
+            origin: origin.get(),
         })
     }
 
@@ -140,6 +172,21 @@ impl MakoTimestamp {
 impl fmt::Display for MakoTimestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}:{}", self.physical_us, self.logical, self.origin)
+    }
+}
+
+// Fixed-width canonical bytes on every serde wire path too.
+#[cfg(feature = "protocol")]
+impl serde::Serialize for MakoTimestamp {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.to_be_bytes(), s)
+    }
+}
+#[cfg(feature = "protocol")]
+impl<'de> serde::Deserialize<'de> for MakoTimestamp {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let bytes = <[u8; 16] as serde::Deserialize>::deserialize(d)?;
+        Self::from_be_bytes(bytes).ok_or_else(|| serde::de::Error::custom("invalid HLC origin"))
     }
 }
 

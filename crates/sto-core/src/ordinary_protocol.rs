@@ -3,7 +3,7 @@
 
 use super::*;
 #[cfg(feature = "distributed")]
-use crate::clock::distributed::DistributedTimeTerm;
+use crate::clock::distributed::CommitTime;
 
 pub(super) type DriverStep = Result<(), Result<CommitOutcome, CommitFailure>>;
 
@@ -195,7 +195,7 @@ impl CommitDriver<'_, '_> {
 
     pub(super) fn install_ordinary(
         &mut self,
-        #[cfg(feature = "distributed")] decision: Option<DistributedTimeTerm>,
+        #[cfg(feature = "distributed")] decision: Option<CommitTime>,
         retain_locks: bool,
     ) -> DriverStep {
         // No fallible metadata allocation or abort is permitted beyond here.

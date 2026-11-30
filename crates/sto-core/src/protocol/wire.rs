@@ -1,10 +1,12 @@
 use bincode::Options;
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 2;
+// Mainline v3 assigned historical-read tags where the SQL branch had already
+// added certified-view operations. Reject both predecessors before decoding.
+pub const VERSION: u32 = 4;
 pub const RPC_ID: i32 = 0x4d4b5201;
 /// Maximum encoded scan request; runtime asserts agreement with sharding.
-pub const SCAN_REQUEST_CAPACITY: usize = 4096;
+pub const SCAN_REQUEST_CAPACITY: usize = 3 * crate::limits::MAX_KEY + 4096;
 pub use crate::limits::{MAX_KEY, MAX_MESSAGE_BYTES as MAX_BYTES, MAX_VALUE};
 /// Manager/configuration traffic keeps its smaller independent bound.
 pub const MAX_CONTROL_BYTES: usize = 4 * 1024 * 1024;
@@ -22,6 +24,7 @@ pub enum ErrorCode {
     Unknown,
     CommittedFailure,
     Fatal,
+    Corruption,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Error {
@@ -53,7 +56,7 @@ pub struct Identity {
 }
 impl Identity {
     pub fn valid(self) -> bool {
-        self.incarnation != 0 && self.attempt != 0 && self.sequence != 0 && self.term < 10
+        self.incarnation != 0 && self.attempt != 0 && self.sequence != 0
     }
     pub fn same_attempt(self, other: Self) -> bool {
         self.incarnation == other.incarnation
@@ -232,7 +235,7 @@ pub enum Action {
     Timestamp,
     Validate,
     Install {
-        timestamp: u32,
+        timestamp: MakoTimestamp,
     },
     Abort,
     /// Start an empty participant, including the coordinator's local shard.
@@ -277,10 +280,34 @@ pub enum Action {
         scope: crate::protocol::write_reservations::Scope,
         source: Option<crate::protocol::read_lease::Id>,
     },
+    SnapshotGet {
+        access: Access,
+        #[serde(with = "serde_bytes")]
+        key: Vec<u8>,
+        timestamp: MakoTimestamp,
+    },
+    SnapshotScanPage {
+        access: Access,
+        #[serde(with = "serde_bytes")]
+        request: Vec<u8>,
+        timestamp: MakoTimestamp,
+    },
+}
+/// A database-bound relaxed snapshot. Routing generation changes invalidate it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadSnapshot {
+    pub timestamp: MakoTimestamp,
+    pub routing_version: Option<u64>,
 }
 impl Action {
     pub fn valid(&self) -> bool {
         match self {
+            Self::SnapshotGet { key, timestamp, .. } => {
+                key.len() <= MAX_KEY && timestamp.is_valid()
+            }
+            Self::SnapshotScanPage {
+                request, timestamp, ..
+            } => request.len() <= SCAN_REQUEST_CAPACITY && timestamp.is_valid(),
             Self::ScanPage { request, .. } => request.len() <= SCAN_REQUEST_CAPACITY,
             Self::Get { key, .. } => key.len() <= MAX_KEY,
             Self::Scan {
@@ -296,7 +323,7 @@ impl Action {
                         .iter()
                         .all(|w| w.key.len() <= MAX_KEY && w.value.len() <= MAX_VALUE)
             }
-            Self::Install { timestamp } => *timestamp > 0,
+            Self::Install { timestamp } => timestamp.is_valid(),
             Self::ExcludeReaders { owner, source, .. } => source.is_none_or(|source|
                 source.owner == *owner && source.incarnation != 0 && source.serial != 0),
             _ => true,
@@ -335,7 +362,10 @@ pub struct TransactionRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum TransactionValue {
-    Locked { timestamp: u32, durable: bool },
+    Locked {
+        timestamp: MakoTimestamp,
+        durable: bool,
+    },
     Prepared,
     Completed(crate::protocol::journal::Outcome),
 }
@@ -352,26 +382,26 @@ pub struct Row {
     pub key: Vec<u8>,
     #[serde(with = "serde_bytes")]
     pub value: Vec<u8>,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Page {
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
-        read_dependency: u32,
+        read_dependency: MakoTimestamp,
     },
     Done,
     Point {
         #[serde(with = "serde_bytes")]
         value: Option<Vec<u8>>,
-        time_term: u32,
+        commit_time: CommitTime,
     },
     Scan {
         rows: Vec<Row>,
-        read_dependency: u32,
+        read_dependency: MakoTimestamp,
     },
-    Timestamp(u32),
+    Timestamp(MakoTimestamp),
     ReadView(ReadViewCheck),
     OwnedReadView(crate::protocol::read_lease::Id),
     WriterClaim(crate::protocol::write_reservations::Acquisition),
@@ -405,7 +435,7 @@ pub struct ReadViewRequest {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ReadViewValue {
     Done,
-    Point { #[serde(with = "serde_bytes")] value: Option<Vec<u8>>, time_term: u32 },
+    Point { #[serde(with = "serde_bytes")] value: Option<Vec<u8>>, commit_time: CommitTime },
     Rows(Vec<Row>),
     /// own_mutations is attested by the source participant after completion.
     Successor { check: ReadViewCheck, own_mutations: u64 },
@@ -562,3 +592,7 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T> {
     }
     Ok(value)
 }
+
+use crate::clock::distributed::CommitTime;
+
+use crate::clock::MakoTimestamp;

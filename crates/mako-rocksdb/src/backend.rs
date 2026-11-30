@@ -9,6 +9,14 @@ pub trait Backend: Send + Sync {
     fn ready(&self) -> bool {
         true
     }
+    /// Capture a relaxed HLC and routing generation without retaining a lane.
+    /// A later read must recheck authority and reject a changed generation.
+    fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+        Err(crate::Error::unsupported("snapshots unavailable"))
+    }
+    fn property_int_value(&self, _name: &str) -> Result<Option<u64>> {
+        Err(crate::Error::unsupported("storage properties unavailable"))
+    }
     fn column_families(&self) -> Vec<(String, u64)>;
     fn validate_write(&self, options: &WriteOptions) -> Result<()>;
     /// Either return one exclusively owned attempt or fail without starting work.

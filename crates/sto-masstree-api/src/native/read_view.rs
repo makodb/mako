@@ -174,7 +174,7 @@ impl OwnedReadView {
             let row = table.snapshot_get(worker, &key, &cut).map_err(access)?;
             Ok(VersionedValue {
                 value: row.value.map(|v| v.as_ref().to_vec()),
-                time_term: row.metadata.map_or(0, DistributedTimeTerm::encode_legacy),
+                commit_time: row.metadata.unwrap_or_default(),
             })
         })?;
         self.check_lifetime()?;
@@ -226,7 +226,7 @@ impl OwnedReadView {
                         .map(|row| VersionedRow {
                             key: row.key,
                             value: row.value.as_ref().to_vec(),
-                            time_term: row.metadata.map_or(0, DistributedTimeTerm::encode_legacy),
+                            commit_time: row.metadata.unwrap_or_default(),
                         })
                         .collect()
                 })

@@ -1,20 +1,19 @@
 //! Same-source request, cursor, page-admission and decoded-order contracts.
 //! This module is called by the production ABI adapter, not a test model.
-use vstd::prelude::*;
-use crate::types::{Status, TxnId, Grant};
-use crate::bytes::{compare, copy_bytes};
 #[cfg(verus_keep_ghost)]
 use crate::bytes::cmp_spec;
+use crate::bytes::{compare, copy_bytes};
 use crate::routing_codec::Reader;
 #[cfg(verus_keep_ghost)]
 use crate::routing_codec_proofs::{blob, word32, word64};
+use crate::types::{Grant, Status, TxnId};
+use vstd::prelude::*;
 verus! {
-// Two normalized 1,024-byte key bounds, the exact continuation key, and
-// identity/coordinate metadata must fit together in one request.
-pub const REQUEST_CAPACITY: usize = 4096;
+// Three maximum-length key bounds plus identity and HLC metadata.
+pub const REQUEST_CAPACITY: usize = 3 * 1024 * 1024 + 4096;
 // One 16 MiB native value, its key/version and the checked page envelope.
 // Runtime asserts this independent component's contract against STO limits.
-pub const PAGE_CAPACITY: usize = 16 * 1024 * 1024 + 2048;
+pub const PAGE_CAPACITY: usize = 17 * 1024 * 1024 + 2048;
 pub const PAGE_ROWS: usize = 64;
 pub const REQUEST_TAG: u32 = 0x3351534d;
 pub const PAGE_TAG: u32 = 0x3250534d;

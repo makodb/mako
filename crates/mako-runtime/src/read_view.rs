@@ -100,7 +100,7 @@ pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewRespon
                         }
                         ReadViewValue::Point {
                             value: row.value,
-                            time_term: row.time_term,
+                            commit_time: row.commit_time,
                         }
                     }
                     ReadViewAction::Scan {
@@ -130,7 +130,7 @@ pub(crate) fn process(store: &Store, request: ReadViewRequest) -> ReadViewRespon
                                 Ok(Row {
                                     key: row.key,
                                     value: row.value,
-                                    time_term: row.time_term,
+                                    commit_time: row.commit_time,
                                 })
                             })
                             .collect::<Result<Vec<_>>>()?;

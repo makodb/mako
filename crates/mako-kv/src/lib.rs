@@ -89,6 +89,11 @@ pub trait Backend: Send + Sync {
 /// snapshot through the same durable decision protocol. A failed/uncertain
 /// cleanup retains protection and prevents stream reuse.
 pub trait Session: Send {
+    /// Select relaxed committed history at an HLC boundary. This is distinct
+    /// from a certified read view, rejects writes and finishes with rollback.
+    fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {
+        Err(Error::unsupported("historical reads are unsupported"))
+    }
     fn id(&self) -> TransactionId;
     /// Immutable SQL ownership, including an empty prefix for a whole table.
     /// Wrappers must forward this metadata so private overlays can enforce it.
@@ -156,6 +161,16 @@ pub trait Session: Send {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>>;
+    /// One bounded historical page; a short nonempty page does not imply EOF.
+    fn scan_page(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        self.scan(table, lower, upper, reverse, 64)
+    }
     /// Ok confirms Commit. CommittedFailure also confirms Commit but loses a
     /// requested reader. UnknownCommit requires resolution; every other error
     /// confirms Abort. Never classify a possibly applied write as a definite abort.

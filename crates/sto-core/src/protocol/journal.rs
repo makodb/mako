@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 mod participant_codec;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_VOLATILE_PREPARE_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -37,7 +37,7 @@ pub struct Member {
 pub struct Transaction {
     pub version: u32,
     pub id: TransactionId,
-    pub time_term: u32,
+    pub commit_time: CommitTime,
     pub durable: bool,
     /// Frozen in ascending owner order before the lock barrier begins.
     pub members: Vec<Member>,
@@ -49,8 +49,7 @@ impl Transaction {
             || self.id.attempt == 0
             || self.members.is_empty()
             || self.members.len() > 256
-            || crate::clock::distributed::DistributedTimeTerm::decode_legacy(self.time_term)
-                .is_err()
+            || !self.commit_time.is_valid()
         {
             return Err(invalid("invalid transaction descriptor"));
         }
@@ -312,7 +311,7 @@ pub fn transition(
             let mut keys = BTreeMap::new();
             for row in rows {
                 row.validate()?;
-                if row.time_term != transaction.time_term
+                if row.commit_time != transaction.commit_time
                     || keys.insert((row.table, &row.key), ()).is_some()
                 {
                     return Err(invalid(
@@ -452,7 +451,9 @@ impl Journal for MemoryLog {
 }
 
 impl crate::protocol::contracts::CommitLog for MemoryLog {
-    fn append(&self, _: &[u8], _: u32) -> Result<()> {
+    fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         Ok(())
     }
 }
+
+use crate::clock::distributed::CommitTime;

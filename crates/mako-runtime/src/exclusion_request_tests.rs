@@ -289,7 +289,10 @@ fn granted_rpc_exclusion_is_prepared_with_redo_and_released_only_after_physical_
         let transaction = Transaction {
             version: journal::VERSION,
             id: writer.id(),
-            time_term: timestamp * 10,
+            commit_time: sto_core::clock::distributed::CommitTime::new(
+                timestamp,
+                sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+            ),
             durable,
             members: vec![Member {
                 owner: 0,

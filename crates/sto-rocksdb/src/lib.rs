@@ -50,7 +50,11 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 impl From<mako_rocksdb_store::BlobError> for Error {
     fn from(error: mako_rocksdb_store::BlobError) -> Self {
-        Self::Storage(error.0)
+        if error.is_corruption() {
+            Self::Corruption(error.0)
+        } else {
+            Self::Storage(error.0)
+        }
     }
 }
 impl From<std::io::Error> for Error {
@@ -64,3 +68,5 @@ pub(crate) fn core(error: impl std::fmt::Display) -> Error {
 pub(crate) fn mutex<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+mod history;

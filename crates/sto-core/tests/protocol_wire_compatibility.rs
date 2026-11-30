@@ -1,16 +1,16 @@
-//! Captured v2 control envelopes remain readable after appending 2PC variants.
+//! HLC protocol envelopes reject the retired scalar format.
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
-fn existing_v2_control_envelopes_keep_their_wire_tags() {
-    let status = [2, 0, 0, 0, 1, 0, 0, 0];
+fn v4_envelopes_preserve_tags_and_reject_old_scalar_versions() {
+    let status = [4, 0, 0, 0, 1, 0, 0, 0];
     assert!(matches!(
         wire::decode::<Message>(&status).unwrap(),
         Message::ReplicaStatus
     ));
     assert_eq!(wire::encode(&Message::ReplicaStatus).unwrap(), status);
     let open = [
-        2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
+        4, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert!(matches!(
         wire::decode::<Message>(&open).unwrap(),
@@ -28,7 +28,12 @@ fn existing_v2_control_envelopes_keep_their_wire_tags() {
         open
     );
     let mut future = status;
-    future[0] = 3;
+    future[0] = 5;
+    let mut old = status;
+    for version in [2, 3] {
+        old[0] = version;
+        assert!(wire::decode::<Message>(&old).is_err());
+    }
     assert!(wire::decode::<Message>(&future).is_err());
     assert!(wire::decode::<Message>(&[status.as_slice(), &[0]].concat()).is_err());
 }
@@ -103,17 +108,21 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
 fn retained_view_variants_append_without_retagging_existing_transaction_operations() {
     use wire::{Action, TransactionAction, Value};
     for (action, tag) in [(Action::Abort, 7), (Action::Begin, 8)] {
-        let bytes = [2, 0, 0, 0, tag, 0, 0, 0];
+        let bytes = [4, 0, 0, 0, tag, 0, 0, 0];
         assert_eq!(wire::encode(&action).unwrap(), bytes);
         assert_eq!(wire::decode::<Action>(&bytes).unwrap(), action);
     }
     assert_eq!(
         wire::encode(&TransactionAction::Lock).unwrap(),
-        [2, 0, 0, 0, 0, 0, 0, 0]
+        [4, 0, 0, 0, 0, 0, 0, 0]
     );
+    let timestamp = sto_core::clock::MakoTimestamp::new(10, 11, 12).unwrap();
+    let encoded = wire::encode(&Value::Timestamp(timestamp)).unwrap();
+    assert_eq!(&encoded[..8], &[4, 0, 0, 0, 4, 0, 0, 0]);
+    assert_eq!(&encoded[8..], &timestamp.to_be_bytes());
     assert_eq!(
-        wire::encode(&Value::Timestamp(10)).unwrap(),
-        [2, 0, 0, 0, 4, 0, 0, 0, 10, 0, 0, 0]
+        wire::decode::<Value>(&encoded).unwrap(),
+        Value::Timestamp(timestamp)
     );
     for action in [
         Action::CaptureReadView { owner: 3 },
@@ -163,7 +172,7 @@ fn owned_view_envelopes_append_tags_and_bound_their_requests() {
     };
     assert_eq!(
         wire::encode(&Action::Heartbeat { owner: 5 }).unwrap(),
-        [2, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
+        [4, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
     );
     let export = Action::ExportReadView { owner: 3 };
     let bytes = wire::encode(&export).unwrap();
@@ -248,6 +257,119 @@ fn completed_view_facts_append_tags_without_retagging_old_reads() {
     assert_eq!(wire::decode::<ReadViewValue>(&bytes).unwrap(), value);
     assert_eq!(
         wire::encode(&ReadViewValue::Done).unwrap(),
-        [2, 0, 0, 0, 0, 0, 0, 0]
+        [4, 0, 0, 0, 0, 0, 0, 0]
     );
+}
+
+#[test]
+fn hlc_and_epoch_survive_wire_and_journal_without_truncation() {
+    use sto_core::clock::{
+        distributed::{CommitTime, DistributedTerm},
+        MakoTimestamp,
+    };
+    use sto_core::protocol::{
+        journal::{self, Member, Record, Transaction, TransactionId},
+        redo::Row,
+    };
+    let timestamp = MakoTimestamp::new((1u64 << 60) + 7, u32::MAX - 11, 129).unwrap();
+    let time = CommitTime::new(timestamp, DistributedTerm::new(u32::MAX).unwrap());
+    let bytes = wire::encode(&time).unwrap();
+    assert_eq!(bytes.len(), 4 + CommitTime::ENCODED_LEN);
+    assert_eq!(&bytes[4..20], &timestamp.to_be_bytes());
+    assert_eq!(wire::decode::<CommitTime>(&bytes).unwrap(), time);
+    let mut malformed = bytes.clone();
+    malformed[16..20].fill(0);
+    assert!(wire::decode::<CommitTime>(&malformed).is_err());
+    assert!(wire::decode::<CommitTime>(&bytes[..8]).is_err());
+    let transaction = Transaction {
+        version: journal::VERSION,
+        id: TransactionId {
+            coordinator: 0,
+            worker: 1,
+            incarnation: 2,
+            attempt: 3,
+        },
+        commit_time: time,
+        durable: true,
+        members: vec![Member {
+            owner: 0,
+            endpoints: vec!["local".into()],
+            lease: 1,
+        }],
+    };
+    let row = Row {
+        table: 1,
+        key: b"key".to_vec(),
+        value: Some(b"value".to_vec()),
+        commit_time: time,
+    };
+    let record = Record::Prepare {
+        transaction: transaction.clone(),
+        rows: vec![row.clone()],
+        receipt: None,
+    };
+    let decoded: Record = wire::decode(&wire::encode(&record).unwrap()).unwrap();
+    assert_eq!(decoded, record);
+    assert!(journal::transition(0, true, None, &decoded).is_ok());
+    let mut old = transaction.clone();
+    old.version -= 1;
+    assert!(journal::transition(0, true, None, &Record::Begin(old)).is_err());
+    let mut mismatch = row;
+    mismatch.commit_time = CommitTime::new(timestamp.with_origin(130).unwrap(), time.term());
+    assert!(journal::transition(
+        0,
+        true,
+        None,
+        &Record::Prepare {
+            transaction,
+            rows: vec![mismatch],
+            receipt: None
+        }
+    )
+    .is_err());
+}
+
+#[test]
+fn historical_requests_and_owned_views_preserve_full_hlc_metadata() {
+    use sto_core::clock::{
+        distributed::{CommitTime, DistributedTerm},
+        MakoTimestamp,
+    };
+    use wire::{Access, Action, ReadViewValue, TableKey};
+    let timestamp = MakoTimestamp::new((1 << 60) + 7, u32::MAX - 11, 129).unwrap();
+    let access = Access {
+        table: TableKey {
+            table: 1,
+            warehouse: 0,
+        },
+        route: None,
+    };
+    for (action, tag) in [
+        (
+            Action::SnapshotGet {
+                access: access.clone(),
+                key: vec![0, 255],
+                timestamp,
+            },
+            20u32,
+        ),
+        (
+            Action::SnapshotScanPage {
+                access,
+                request: vec![255, 0],
+                timestamp,
+            },
+            21,
+        ),
+    ] {
+        let bytes = wire::encode(&action).unwrap();
+        assert_eq!(&bytes[4..8], &tag.to_le_bytes());
+        assert_eq!(wire::decode::<Action>(&bytes).unwrap(), action);
+    }
+    let value = ReadViewValue::Point {
+        value: None,
+        commit_time: CommitTime::new(timestamp, DistributedTerm::new(u32::MAX).unwrap()),
+    };
+    let encoded = wire::encode(&value).unwrap();
+    assert_eq!(wire::decode::<ReadViewValue>(&encoded).unwrap(), value);
 }

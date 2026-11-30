@@ -13,8 +13,49 @@ fn external(p: sto::Position) -> api::LogPosition {
     }
 }
 impl api::PersistentApplication for Application {
-    fn initial_state_id(&self) -> api::Result<[u8;32]> { self.0.initial_state_id().map_err(error) }
-    fn complete_bootstrap(&self) -> api::Result<()> { self.0.complete_bootstrap().map_err(error) }
+    fn property_int_value(&self, name: &str) -> api::Result<Option<u64>> {
+        self.0.property_int_value(name).map_err(error)
+    }
+    fn snapshot_get(
+        &self,
+        table: u16,
+        key: &[u8],
+        at: MakoTimestamp,
+    ) -> api::Result<api::VersionedValue> {
+        let row = self.0.snapshot_get(table.into(), key, at).map_err(error)?;
+        Ok(api::VersionedValue {
+            value: row.value,
+            commit_time: row.commit_time,
+        })
+    }
+    fn snapshot_scan(
+        &self,
+        table: u16,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+        at: MakoTimestamp,
+    ) -> api::Result<Vec<api::VersionedRow>> {
+        Ok(self
+            .0
+            .snapshot_scan(table.into(), lower, upper, reverse, limit, at)
+            .map_err(error)?
+            .into_iter()
+            .map(|row| api::VersionedRow {
+                key: row.key,
+                value: row.value.expect("live history scan"),
+                commit_time: row.commit_time,
+            })
+            .collect())
+    }
+
+    fn initial_state_id(&self) -> api::Result<[u8; 32]> {
+        self.0.initial_state_id().map_err(error)
+    }
+    fn complete_bootstrap(&self) -> api::Result<()> {
+        self.0.complete_bootstrap().map_err(error)
+    }
     fn durable(&self) -> bool {
         self.0.distributed_durable()
     }
@@ -52,7 +93,7 @@ impl api::PersistentApplication for Application {
                 .map(|r| api::CheckpointRow {
                     key: r.key,
                     value: r.value,
-                    time_term: r.time_term,
+                    commit_time: r.commit_time,
                 })
                 .collect(),
             end,
@@ -110,7 +151,7 @@ impl api::PersistentApplication for Application {
                 table: u64::from(row.table),
                 key: row.key.clone(),
                 value: row.value.clone(),
-                time_term: row.time_term,
+                commit_time: row.commit_time,
             })
             .collect::<Vec<_>>();
         self.0
@@ -148,6 +189,6 @@ fn native_row(row: &api::RedoRow) -> sto::distributed::Row {
         table: row.table.into(),
         key: row.key.clone(),
         value: row.value.clone(),
-        time_term: row.time_term,
+        commit_time: row.commit_time,
     }
 }

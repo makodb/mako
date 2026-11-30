@@ -2,7 +2,7 @@
 //!
 //! A packed atomic word contains the HLC stamp and general gate. Timestamp
 //! allocation preserves monotonicity, detects exhaustion and respects the gate.
-//! Distributed transaction bases and decimal terms use a separate authority.
+//! Distributed decisions use the same public HLC format, with epochs separate.
 
 #![forbid(unsafe_code)]
 

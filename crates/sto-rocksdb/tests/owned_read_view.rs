@@ -11,14 +11,14 @@ fn fixture() -> (std::path::PathBuf, Arc<Database>) {
     db.distributed_table(1).unwrap();
     (path, db)
 }
-fn put(db: &Database, key: &[u8], value: Option<&[u8]>, time_term: u32) {
+fn put(db: &Database, key: &[u8], value: Option<&[u8]>, physical: u64) {
     db.apply_distributed(
         None,
         &[Row {
             table: 1,
             key: key.to_vec(),
             value: value.map(Vec::from),
-            time_term,
+            commit_time: commit(physical),
         }],
         &Vec::new(),
     )
@@ -84,10 +84,10 @@ fn owned_snapshot_keeps_root_and_rows_after_worker_and_database_handles_drop() {
             scope.spawn(|| {
                 let row = view.get(1, b"key").unwrap();
                 assert_eq!(row.value.as_deref(), Some(b"before".as_slice()));
-                assert_eq!(row.time_term, 10);
+                assert_eq!(row.commit_time, commit(10));
                 let deleted = view.get(1, b"deleted").unwrap();
                 assert_eq!(deleted.value, None);
-                assert_eq!(deleted.time_term, 20);
+                assert_eq!(deleted.commit_time, commit(20));
                 assert_eq!(
                     view.scan(1, Unbounded, Unbounded, false, 8).unwrap(),
                     vec![row]
@@ -239,13 +239,13 @@ fn owned_view_rejects_storage_replacement_even_when_mutation_generation_decrease
                     table: 1,
                     key: b"one".to_vec(),
                     value: Some(b"new".to_vec()),
-                    time_term: 10,
+                    commit_time: commit(10),
                 },
                 Row {
                     table: 1,
                     key: b"two".to_vec(),
                     value: Some(b"new".to_vec()),
-                    time_term: 10,
+                    commit_time: commit(10),
                 },
             ],
             &Vec::new(),
@@ -293,19 +293,19 @@ fn owned_view_facts_observe_pending_and_finishing_writers_without_refreshing() {
                         table: 1,
                         key: b"a".to_vec(),
                         value: Some(b"new-a".to_vec()),
-                        time_term: 20,
+                        commit_time: commit(20),
                     },
                     Row {
                         table: 1,
                         key: b"b".to_vec(),
                         value: Some(b"new-b".to_vec()),
-                        time_term: 20,
+                        commit_time: commit(20),
                     },
                 ],
                 &Vec::new(),
             )
             .unwrap();
-            prepared.complete_distributed(20).unwrap();
+            prepared.complete_distributed(commit(20)).unwrap();
         };
         let after = if pending_before_sample {
             let prepared = prepare_view_publication(&mut worker);
@@ -347,4 +347,53 @@ fn prepare_view_publication(worker: &mut sto_rocksdb::Worker) -> sto_rocksdb::Pr
         .unwrap();
     prepared.certify().unwrap();
     prepared
+}
+
+fn commit(physical: u64) -> sto_core::clock::distributed::CommitTime {
+    sto_core::clock::distributed::CommitTime::new(
+        sto_core::clock::MakoTimestamp::new((1 << 48) + physical, 123, 1).unwrap(),
+        sto_core::clock::distributed::DistributedTerm::new(12345).unwrap(),
+    )
+}
+
+#[test]
+fn transaction_scans_accept_successor_bounds_for_maximum_keys() {
+    let (path, db) = fixture();
+    let a = vec![0; MAX_KEY_BYTES];
+    let mut b = a.clone();
+    *b.last_mut().unwrap() = 1;
+    put(&db, &a, Some(b"a"), 10);
+    put(&db, &b, Some(b"b"), 20);
+    let mut after_a = a.clone();
+    after_a.push(0);
+    let mut after_b = b.clone();
+    after_b.push(0);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let expected = vec![(a.clone(), b"a".to_vec()), (b.clone(), b"b".to_vec())];
+    assert_eq!(tx.scan(1, &a, Some(&after_b), 8).unwrap(), expected);
+    assert_eq!(
+        tx.reverse_scan(1, &a, Some(&after_b), 8).unwrap(),
+        expected.into_iter().rev().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        tx.scan(1, &after_a, Some(&after_b), 8).unwrap(),
+        vec![(b, b"b".to_vec())]
+    );
+    assert!(tx.scan(1, &after_b, None, 8).unwrap().is_empty());
+    tx.rollback();
+    for (start, end) in [
+        (vec![0; MAX_KEY_BYTES + 2], None),
+        (Vec::new(), Some(vec![0; MAX_KEY_BYTES + 2])),
+    ] {
+        let mut tx = worker.begin().unwrap();
+        assert!(matches!(
+            tx.scan(1, &start, end.as_deref(), 8),
+            Err(Error::TooLarge)
+        ));
+        tx.rollback();
+    }
+    drop(worker);
+    drop(db);
+    std::fs::remove_dir_all(path).unwrap();
 }

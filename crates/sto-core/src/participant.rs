@@ -1,7 +1,7 @@
 //! A retained distributed participant using the ordinary transaction frame.
 
 use super::*;
-use crate::clock::distributed::DistributedTimeTerm;
+use crate::clock::distributed::CommitTime;
 
 /// Execution is mutable only before final certification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,8 +137,11 @@ impl<'worker> Participant<'worker> {
     /// Adopts the external decision, without allocating a distributed timestamp.
     /// Physical locks remain retained until finish, including early-publishing
     /// datatypes that would release their exclusive lock in a local commit.
-    pub fn install(&mut self, decision: DistributedTimeTerm) -> Result<(), ParticipantError> {
+    pub fn install(&mut self, decision: CommitTime) -> Result<(), ParticipantError> {
         self.require_phase(ParticipantPhase::Validated)?;
+        if !decision.is_valid() {
+            return Err(ParticipantError::InvalidUse(InvalidUse::IllegalItemState));
+        }
         self.run_phase(|driver| driver.install_ordinary(Some(decision), true))?;
         self.phase = ParticipantPhase::Installed;
         Ok(())

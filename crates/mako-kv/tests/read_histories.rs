@@ -4,12 +4,12 @@ use mako_kv::{Backend, Bound, ErrorKind};
 
 mod support;
 use support::Cluster;
+#[path = "support/reader_exclusion.rs"]
+mod reader_exclusion;
 #[path = "support/successor.rs"]
 mod successor;
 #[path = "support/writer_scopes.rs"]
 mod writer_scopes;
-#[path = "support/reader_exclusion.rs"]
-mod reader_exclusion;
 
 #[test]
 fn child_node() {
@@ -1144,27 +1144,43 @@ fn busy_retained_reader_keeps_unread_participants_alive() {
 }
 
 #[test]
-fn retained_scans_cover_maximum_native_keys_across_wire_pages() {
+fn retained_scans_cover_engine_maximum_keys_across_wire_pages() {
     let cluster = Cluster::new();
-    let keys: Vec<_> = (0..70)
+    // The protocol's 1 MiB key limit applies to RocksDB. Optional Masstree
+    // retains its native 1 KiB limit. Both fixtures must cross wire pages;
+    // larger keys also exercise the expanded request bounds and continuation.
+    let masstree = matches!(
+        cluster.reopen_config().engine,
+        mako_runtime::node::EngineConfig::RocksDb { masstree: true, .. }
+    );
+    let (key_bytes, count) = if masstree {
+        (1024, 70)
+    } else {
+        (sto_core::limits::MAX_KEY, 20)
+    };
+    let keys: Vec<_> = (0..count)
         .map(|suffix| {
-            let mut key = vec![b'a'; sto_core::limits::MAX_KEY];
+            let mut key = vec![b'a'; key_bytes];
             *key.last_mut().unwrap() = suffix;
             key
         })
         .collect();
-    let mut seed = cluster.backend.begin().unwrap();
-    for key in &keys {
-        seed.put(1, key, b"value").unwrap();
+    // Seed below the unchanged 32 MiB encoded transaction budget. A complete
+    // scan also stays below its collection budget, even for 1 MiB keys.
+    for batch in keys.chunks(8) {
+        let mut seed = cluster.backend.begin().unwrap();
+        for key in batch {
+            seed.put(1, key, b"value").unwrap();
+        }
+        seed.commit().unwrap();
     }
-    seed.commit().unwrap();
     let mut reader = cluster.backend.begin().unwrap();
     reader.capture_read_view().unwrap();
     let forward = reader
         .scan(
             1,
             Bound::Included(keys[0].clone()),
-            Bound::Included(keys[69].clone()),
+            Bound::Included(keys[keys.len() - 1].clone()),
             false,
             100,
         )
@@ -1174,7 +1190,7 @@ fn retained_scans_cover_maximum_native_keys_across_wire_pages() {
         .scan(
             1,
             Bound::Included(keys[0].clone()),
-            Bound::Included(keys[69].clone()),
+            Bound::Included(keys[keys.len() - 1].clone()),
             true,
             100,
         )
@@ -1186,15 +1202,15 @@ fn retained_scans_cover_maximum_native_keys_across_wire_pages() {
     let tail = reader
         .scan(
             1,
-            Bound::Excluded(keys[68].clone()),
-            Bound::Included(keys[69].clone()),
+            Bound::Excluded(keys[keys.len() - 2].clone()),
+            Bound::Included(keys[keys.len() - 1].clone()),
             false,
             2,
         )
         .unwrap();
     assert_eq!(
         tail.into_iter().map(|r| r.key).collect::<Vec<_>>(),
-        vec![keys[69].clone()]
+        vec![keys[keys.len() - 1].clone()]
     );
     reader.commit().unwrap();
 }

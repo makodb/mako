@@ -208,6 +208,13 @@ impl DB {
 
 struct Native(Arc<RuntimeBackend>);
 impl Backend for Native {
+    fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.0.property_int_value(name)
+    }
+    fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+        self.0.read_snapshot()
+    }
+
     fn ready(&self) -> bool {
         self.0.ready()
     }

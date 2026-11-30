@@ -1,11 +1,14 @@
+use std::collections::BTreeMap;
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::verified::two_phase::{self as core, Coordinator, Decision, Phase};
 use sto_core::protocol::{
     commit::{self, Effects},
     journal::{self, Entry, Member, Outcome, Record, Transaction, TransactionId},
     redo::Row,
     wire::{self, Error, ErrorCode, Result},
 };
-use sto_core::protocol::verified::two_phase::{self as core, Coordinator, Decision, Phase};
-use std::collections::BTreeMap;
 
 fn transaction() -> Transaction {
     Transaction {
@@ -16,7 +19,10 @@ fn transaction() -> Transaction {
             incarnation: 10,
             attempt: 1,
         },
-        time_term: 500,
+        commit_time: CommitTime::new(
+            MakoTimestamp::new(50, 0, 1).unwrap(),
+            DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: (0..3)
             .map(|owner| Member {
@@ -32,7 +38,10 @@ fn row(owner: usize) -> Row {
         table: 1,
         key: vec![owner as u8],
         value: Some(vec![42]),
-        time_term: 500,
+        commit_time: CommitTime::new(
+            MakoTimestamp::new(50, 0, 1).unwrap(),
+            DistributedTerm::new(0).unwrap(),
+        ),
     }
 }
 fn failed() -> Error {
@@ -43,10 +52,21 @@ fn failed() -> Error {
 fn cancellation_without_prepare_has_no_rows_and_fences_late_prepare_or_commit() {
     for completed in 0..=3 {
         let mut world = World::new();
-        world.transaction.time_term = 10;
+        world.transaction.commit_time = sto_core::clock::distributed::CommitTime::new(
+            sto_core::clock::MakoTimestamp::new(1, 0, 1).unwrap(),
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        );
         let transaction = world.transaction.clone();
         world.apply(0, Record::Begin(transaction.clone())).unwrap();
-        world.apply(0, Record::Decide { transaction: transaction.clone(), outcome: Outcome::Abort }).unwrap();
+        world
+            .apply(
+                0,
+                Record::Decide {
+                    transaction: transaction.clone(),
+                    outcome: Outcome::Abort,
+                },
+            )
+            .unwrap();
         for owner in 0..completed {
             world.complete(owner, &transaction, Outcome::Abort).unwrap();
         }
@@ -56,14 +76,35 @@ fn cancellation_without_prepare_has_no_rows_and_fences_late_prepare_or_commit() 
         for owner in 0..3 {
             assert_eq!(world.entry(owner).unwrap().participant.unwrap().rows, None);
             assert!(world.rows[owner].is_empty());
-            assert!(world.apply(owner, Record::Prepare {
-                transaction: transaction.clone(), rows: Vec::new(), receipt: None,
-            }).is_err());
-            assert!(world.apply(owner, Record::Complete {
-                transaction: transaction.clone(), outcome: Outcome::Commit,
-            }).is_err());
+            assert!(world
+                .apply(
+                    owner,
+                    Record::Prepare {
+                        transaction: transaction.clone(),
+                        rows: Vec::new(),
+                        receipt: None,
+                    }
+                )
+                .is_err());
+            assert!(world
+                .apply(
+                    owner,
+                    Record::Complete {
+                        transaction: transaction.clone(),
+                        outcome: Outcome::Commit,
+                    }
+                )
+                .is_err());
         }
-        assert!(world.apply(0, Record::Decide { transaction, outcome: Outcome::Commit }).is_err());
+        assert!(world
+            .apply(
+                0,
+                Record::Decide {
+                    transaction,
+                    outcome: Outcome::Commit
+                }
+            )
+            .is_err());
     }
 }
 
@@ -506,7 +547,7 @@ fn volatile_aggregate_intents_do_not_expand_rpc_or_durable_frame_limits() {
             table: 1,
             key: key.to_be_bytes().to_vec(),
             value: Some(vec![7; 256 * 1024]),
-            time_term: transaction.time_term,
+            commit_time: transaction.commit_time,
         })
         .collect();
     let record = Record::Prepare {

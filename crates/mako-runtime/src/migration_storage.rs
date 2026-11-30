@@ -5,11 +5,12 @@ use crate::{
     storage::{engine, CommitPermit, Store},
     wire::{Error, ErrorCode, Result, TableKey},
 };
+use mako_storage_api as api;
+use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::{
     commit::{self, Effects},
     journal::{self, Member, Outcome, Record, Transaction, TransactionId},
 };
-use mako_storage_api as api;
 const _: () = assert!(mako_sharding::wire::COPY_FRAME_BYTES + 256 < crate::wire::MAX_BYTES);
 use std::{
     io::Read,
@@ -311,15 +312,20 @@ impl Effects for One<'_, '_> {
             self.store.endpoint.read().clone().ok_or_else(|| {
                 Error::new(ErrorCode::Invalid, "migration storage endpoint missing")
             })?;
+        let origin = self
+            .store
+            .owner
+            .checked_add(1)
+            .ok_or_else(|| Error::new(ErrorCode::Capacity, "timestamp origin exhausted"))?;
+        let timestamp = timestamp
+            .with_origin(origin)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid timestamp origin"))?;
+        let term = sto_core::clock::distributed::DistributedTerm::new(self.term)
+            .map_err(|e| Error::new(ErrorCode::Invalid, e.to_string()))?;
         let transaction = Transaction {
             version: journal::VERSION,
             id: self.id,
-            time_term: timestamp
-                .checked_mul(10)
-                .and_then(|t| t.checked_add(self.term))
-                .ok_or_else(|| {
-                    Error::new(ErrorCode::Capacity, "migration logical time overflow")
-                })?,
+            commit_time: CommitTime::new(timestamp, term),
             durable: self.store.journal.durable(),
             members: vec![Member {
                 owner: self.store.owner,
@@ -335,7 +341,7 @@ impl Effects for One<'_, '_> {
         let participant = self.participant.as_mut().unwrap();
         participant.validate().map_err(engine)?;
         let rows = participant
-            .prepared_rows(transaction.time_term)
+            .prepared_rows(transaction.commit_time)
             .map_err(engine)?;
         self.apply(&Record::Prepare {
             transaction: transaction.clone(),
@@ -369,7 +375,7 @@ impl Effects for One<'_, '_> {
             })?;
             if outcome == Outcome::Commit {
                 participant
-                    .install(transaction.time_term / 10)
+                    .install(transaction.commit_time.timestamp())
                     .map_err(engine)?;
             }
             participant

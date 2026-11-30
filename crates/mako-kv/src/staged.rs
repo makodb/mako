@@ -426,7 +426,7 @@ impl StagedSession {
     }
 
     /// Merge private mutations with the retained ordered view. Tombstones do
-    /// not consume the requested row limit. Private rows carry time_term zero.
+    /// not consume the requested row limit. Private rows carry zero commit metadata.
     /// Native reads use one row of lookahead, so a collection-budget failure
     /// cannot poison the underlying attempt before the caller narrows a scan.
     pub fn scan(
@@ -478,7 +478,7 @@ impl StagedSession {
                     value.as_ref().map(|value| Row {
                         key: key.clone(),
                         value: value.clone(),
-                        time_term: 0,
+                        commit_time: sto_core::clock::distributed::CommitTime::ZERO,
                     }),
                 )
             } else if let Some(row) = base.take() {

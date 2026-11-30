@@ -1,209 +1,173 @@
-//! Distributed transaction authority, independent of local OCC and the HLC.
+//! HLC transaction authority and separately represented epochs.
 //!
-//! INSTALL carries an unencoded base. Legacy rows/logs carry `base * 10 + term`.
-//! Zero denotes bootstrap/absence at boundaries, not a valid decision. Allocation
-//! is unique within this process authority, not a cluster-wide transaction ID.
-//! Observe the selected decision before publication, and recovered bases before
-//! admitting foreground work. Observing the final valid base succeeds even though
-//! no later allocation can succeed. There is deliberately no reset operation.
+//! A coordinator binds the selected HLC to its permanent logical-shard origin.
+//! Participants advance beyond read dependencies; recovery observes committed
+//! timestamps before admission. A timestamp does not certify global completion.
+pub use super::MakoTimestamp;
+use std::{
+    fmt,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-use std::fmt;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-/// Largest base encodable with every supported decimal term.
-pub const MAX_BASE: u32 = (u32::MAX - 9) / 10;
-const EXHAUSTED: u32 = MAX_BASE + 1;
-
-/// Checked boundary or allocation failure in the distributed namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DistributedClockError {
-    /// Zero or a base outside the legacy decimal encoding domain.
     InvalidTimestamp,
-    /// The term does not fit one decimal digit.
-    InvalidTerm,
-    /// This authority cannot reserve another base; exhaustion is permanent.
     Exhausted,
 }
-
 impl fmt::Display for DistributedClockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidTimestamp => "invalid distributed timestamp",
-            Self::InvalidTerm => "distributed term must be in 0..=9",
-            Self::Exhausted => "distributed timestamp authority exhausted",
+            Self::InvalidTimestamp => "invalid HLC timestamp",
+            Self::Exhausted => "HLC timestamp exhausted",
         })
     }
 }
-
 impl std::error::Error for DistributedClockError {}
 
-/// Nonzero, checked distributed base (never an OCC generation or HLC stamp).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DistributedTimestamp(u32);
-
-impl DistributedTimestamp {
-    pub const MIN: Self = Self(1);
-    pub const MAX: Self = Self(MAX_BASE);
-
-    pub const fn new(base: u32) -> Result<Self, DistributedClockError> {
-        if base == 0 || base > MAX_BASE {
-            Err(DistributedClockError::InvalidTimestamp)
-        } else {
-            Ok(Self(base))
-        }
+/// Protocol epoch. It never participates in timestamp ordering or packing.
+#[repr(transparent)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "protocol", derive(serde::Serialize, serde::Deserialize))]
+pub struct DistributedTerm(u32);
+impl DistributedTerm {
+    pub const fn new(term: u32) -> Result<Self, DistributedClockError> {
+        Ok(Self(term))
     }
-
     pub const fn get(self) -> u32 {
         self.0
     }
 }
 
-/// Checked decimal term. The wide constructor rejects rather than truncates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DistributedTerm(u8);
-
-impl DistributedTerm {
-    pub const fn new(term: u32) -> Result<Self, DistributedClockError> {
-        if term > 9 {
-            Err(DistributedClockError::InvalidTerm)
-        } else {
-            Ok(Self(term as u8))
-        }
-    }
-
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
-
-/// Coherent selected decision metadata belonging to one payload version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DistributedTimeTerm {
-    timestamp: DistributedTimestamp,
+/// Version timestamp plus independent epoch. Disk encoding is exactly 20 bytes;
+/// native ABI padding is never serialized.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "protocol", derive(serde::Serialize, serde::Deserialize))]
+pub struct CommitTime {
+    timestamp: MakoTimestamp,
     term: DistributedTerm,
 }
-
-impl DistributedTimeTerm {
-    pub const fn new(timestamp: DistributedTimestamp, term: DistributedTerm) -> Self {
+impl CommitTime {
+    pub const ZERO: Self = Self {
+        timestamp: MakoTimestamp::ZERO,
+        term: DistributedTerm(0),
+    };
+    pub const ENCODED_LEN: usize = 20;
+    pub const fn new(timestamp: MakoTimestamp, term: DistributedTerm) -> Self {
         Self { timestamp, term }
     }
-
-    pub const fn timestamp(self) -> DistributedTimestamp {
+    pub const fn timestamp(self) -> MakoTimestamp {
         self.timestamp
     }
-
     pub const fn term(self) -> DistributedTerm {
         self.term
     }
-
-    pub const fn encode_legacy(self) -> u32 {
-        self.timestamp.0 * 10 + self.term.0 as u32
+    pub const fn is_zero(self) -> bool {
+        self.timestamp.is_zero() && self.term.0 == 0
     }
-
-    pub const fn decode_legacy(encoded: u32) -> Result<Self, DistributedClockError> {
-        let timestamp = match DistributedTimestamp::new(encoded / 10) {
-            Ok(timestamp) => timestamp,
-            Err(error) => return Err(error),
-        };
-        // Remainder is provably a single digit, not a truncation of a wire term.
-        Ok(Self::new(timestamp, DistributedTerm((encoded % 10) as u8)))
+    pub const fn is_valid(self) -> bool {
+        self.timestamp.is_valid()
+    }
+    pub fn to_be_bytes(self) -> [u8; 20] {
+        let mut bytes = [0; 20];
+        bytes[..16].copy_from_slice(&self.timestamp.to_be_bytes());
+        bytes[16..].copy_from_slice(&self.term.0.to_be_bytes());
+        bytes
+    }
+    pub fn from_be_bytes(bytes: [u8; 20]) -> Option<Self> {
+        let timestamp = MakoTimestamp::from_be_bytes(bytes[..16].try_into().ok()?)?;
+        let term = DistributedTerm(u32::from_be_bytes(bytes[16..].try_into().ok()?));
+        if timestamp.is_zero() && term.0 != 0 {
+            return None;
+        }
+        Some(Self::new(timestamp, term))
     }
 }
 
-/// Atomic next-to-return base with a permanent exhausted sentinel.
+/// One process-wide allocator. Its complete HLC floor is protected together;
+/// no physical, logical or origin bits are truncated into a narrow counter.
 #[derive(Debug)]
 pub struct DistributedClock {
-    next: AtomicU32,
+    last: Mutex<MakoTimestamp>,
 }
-
 impl Default for DistributedClock {
     fn default() -> Self {
         Self::new()
     }
 }
-
 impl DistributedClock {
     pub const fn new() -> Self {
         Self {
-            next: AtomicU32::new(1),
+            last: Mutex::new(MakoTimestamp::ZERO),
         }
     }
-
-    pub fn reserve(&self) -> Result<DistributedTimestamp, DistributedClockError> {
-        self.reserve_at_least(1)
+    pub fn reserve(&self) -> Result<MakoTimestamp, DistributedClockError> {
+        self.reserve_after(MakoTimestamp::ZERO)
     }
-
-    /// Reserve atomically above the dependency, including concurrent callers.
-    /// A terminal dependency permanently saturates the authority.
     pub fn reserve_after(
         &self,
-        lower_bound: DistributedTimestamp,
-    ) -> Result<DistributedTimestamp, DistributedClockError> {
-        self.reserve_at_least(lower_bound.0 + 1)
+        lower: MakoTimestamp,
+    ) -> Result<MakoTimestamp, DistributedClockError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| DistributedClockError::InvalidTimestamp)?
+            .as_micros();
+        let now = u64::try_from(now).map_err(|_| DistributedClockError::Exhausted)?;
+        self.reserve_at(now, lower)
     }
-
-    fn reserve_at_least(
+    fn reserve_at(
         &self,
-        minimum: u32,
-    ) -> Result<DistributedTimestamp, DistributedClockError> {
-        let mut current = self.next.load(Ordering::Acquire);
-        loop {
-            let candidate = current.max(minimum);
-            let next = if candidate >= EXHAUSTED {
-                EXHAUSTED
-            } else {
-                candidate + 1
-            };
-            match self.next.compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) if candidate < EXHAUSTED => return Ok(DistributedTimestamp(candidate)),
-                Ok(_) => return Err(DistributedClockError::Exhausted),
-                Err(observed) => current = observed,
-            }
-        }
+        now: u64,
+        lower: MakoTimestamp,
+    ) -> Result<MakoTimestamp, DistributedClockError> {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        *last = (*last).max(lower);
+        let mut physical = now.max(last.physical_us());
+        let logical = if physical > last.physical_us() {
+            0
+        } else if let Some(next) = last.logical().checked_add(1) {
+            next
+        } else {
+            physical = physical
+                .checked_add(1)
+                .ok_or(DistributedClockError::Exhausted)?;
+            0
+        };
+        let next = MakoTimestamp::new(physical, logical, 1).expect("nonzero proposal origin");
+        debug_assert!(next > *last);
+        *last = next;
+        Ok(next)
     }
-
-    /// Adopt a valid decision/recovery floor without allocating a new base.
-    /// MAX is valid: adoption succeeds, while subsequent reserves fail.
-    pub fn observe(&self, timestamp: DistributedTimestamp) {
-        self.next.fetch_max(timestamp.0 + 1, Ordering::AcqRel);
+    pub fn observe(&self, timestamp: MakoTimestamp) {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        *last = (*last).max(timestamp);
     }
-
     pub fn is_exhausted(&self) -> bool {
-        self.next.load(Ordering::Acquire) == EXHAUSTED
+        let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        last.physical_us() == u64::MAX && last.logical() == u32::MAX
     }
 }
-
 static GLOBAL_DISTRIBUTED: DistributedClock = DistributedClock::new();
-
-/// The single native process authority for coordinator, participant and replay.
 pub fn global_distributed() -> &'static DistributedClock {
     &GLOBAL_DISTRIBUTED
 }
 
-/// Maximum selected-payload read base; absence remains explicit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DistributedDependencies {
-    max_read: Option<DistributedTimestamp>,
+    max_read: Option<MakoTimestamp>,
 }
-
 impl DistributedDependencies {
     pub const fn new() -> Self {
         Self { max_read: None }
     }
-
-    pub fn observe_read(&mut self, decision: DistributedTimeTerm) {
+    pub fn observe_read(&mut self, decision: CommitTime) {
         self.max_read = Some(
             self.max_read
                 .map_or(decision.timestamp, |old| old.max(decision.timestamp)),
         );
     }
-
-    pub const fn max_read_timestamp(&self) -> Option<DistributedTimestamp> {
+    pub const fn max_read_timestamp(&self) -> Option<MakoTimestamp> {
         self.max_read
     }
 }
@@ -211,154 +175,83 @@ impl DistributedDependencies {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Barrier;
-    use std::thread;
-
-    fn base(value: u32) -> DistributedTimestamp {
-        DistributedTimestamp::new(value).unwrap()
+    fn ts(p: u64, l: u32, o: u32) -> MakoTimestamp {
+        MakoTimestamp::new(p, l, o).unwrap()
     }
-
     #[test]
-    fn checked_decimal_boundaries_round_trip() {
-        for value in [1, 2, MAX_BASE - 1, MAX_BASE] {
-            for term in 0..=9 {
-                let decision =
-                    DistributedTimeTerm::new(base(value), DistributedTerm::new(term).unwrap());
-                assert_eq!(decision.encode_legacy(), value * 10 + term);
-                assert_eq!(
-                    DistributedTimeTerm::decode_legacy(decision.encode_legacy()),
-                    Ok(decision)
-                );
-            }
-        }
-        for invalid in [0, MAX_BASE + 1, u32::MAX] {
-            assert_eq!(
-                DistributedTimestamp::new(invalid),
-                Err(DistributedClockError::InvalidTimestamp)
-            );
-        }
-        for invalid in [10, 255, 256, u32::MAX] {
-            assert_eq!(
-                DistributedTerm::new(invalid),
-                Err(DistributedClockError::InvalidTerm)
-            );
-        }
-        let clock = DistributedClock::new();
-        for invalid in (0..10).chain((MAX_BASE * 10 + 10)..=u32::MAX) {
-            assert_eq!(
-                DistributedTimeTerm::decode_legacy(invalid),
-                Err(DistributedClockError::InvalidTimestamp)
-            );
-        }
-        assert_eq!(clock.reserve(), Ok(DistributedTimestamp::MIN));
+    fn canonical_time_keeps_all_bits_and_epoch_separate() {
+        let timestamp = ts((1u64 << 60) + 19, u32::MAX - 3, u32::MAX - 1);
+        let time = CommitTime::new(timestamp, DistributedTerm::new(u32::MAX).unwrap());
+        assert_eq!(CommitTime::from_be_bytes(time.to_be_bytes()), Some(time));
+        assert_eq!(&time.to_be_bytes()[..16], &timestamp.to_be_bytes());
+        assert_eq!(time.to_be_bytes().len(), 20);
+        assert_eq!(CommitTime::from_be_bytes([0; 20]), Some(CommitTime::ZERO));
+        let mut malformed = time.to_be_bytes();
+        malformed[12..16].fill(0);
+        assert!(CommitTime::from_be_bytes(malformed).is_none());
+        assert_eq!(std::mem::size_of::<MakoTimestamp>(), 16);
     }
-
     #[test]
-    fn floors_never_lower_and_last_reservation_saturates() {
-        let clock = DistributedClock::new();
-        assert_eq!(clock.reserve(), Ok(base(1)));
-        clock.observe(base(100));
-        clock.observe(base(2));
-        assert_eq!(clock.reserve(), Ok(base(101)));
-        assert_eq!(clock.reserve_after(base(50)), Ok(base(102)));
+    fn physical_rollback_remote_observation_and_logical_carry_preserve_order() {
+        let c = DistributedClock::new();
+        let a = c.reserve_at(100, MakoTimestamp::ZERO).unwrap();
+        let b = c.reserve_at(90, MakoTimestamp::ZERO).unwrap();
+        assert!(b > a);
+        let remote = ts(200, u32::MAX, 9);
+        c.observe(remote);
+        let d = c.reserve_at(90, MakoTimestamp::ZERO).unwrap();
+        assert_eq!(d, ts(201, 0, 1));
+        c.observe(a);
+        assert!(c.reserve_at(10, MakoTimestamp::ZERO).unwrap() > d);
+    }
+    #[test]
+    fn recovery_floor_and_terminal_exhaustion_never_reset() {
+        let c = DistributedClock::new();
+        c.observe(ts(1u64 << 55, 17, 23));
+        assert!(c.reserve_at(1, MakoTimestamp::ZERO).unwrap() > ts(1u64 << 55, 17, 23));
+        c.observe(MakoTimestamp::MAX);
+        assert!(c.is_exhausted());
+        c.observe(ts(1, 0, 1));
+        assert_eq!(c.reserve(), Err(DistributedClockError::Exhausted));
         assert_eq!(
-            clock.reserve_after(base(MAX_BASE - 1)),
-            Ok(DistributedTimestamp::MAX)
-        );
-        assert!(clock.is_exhausted());
-        clock.observe(base(1));
-        assert_eq!(clock.reserve(), Err(DistributedClockError::Exhausted));
-        assert_eq!(
-            clock.reserve_after(base(1)),
+            c.reserve_after(ts(1, 0, 1)),
             Err(DistributedClockError::Exhausted)
         );
     }
-
     #[test]
-    fn terminal_decision_adoption_succeeds_without_allocation() {
-        let clock = DistributedClock::new();
-        let decision =
-            DistributedTimeTerm::new(DistributedTimestamp::MAX, DistributedTerm::new(9).unwrap());
-        clock.observe(decision.timestamp());
-        clock.observe(decision.timestamp());
-        assert!(clock.is_exhausted());
-        assert_eq!(clock.reserve(), Err(DistributedClockError::Exhausted));
-        let clock = DistributedClock::new();
-        assert_eq!(
-            clock.reserve_after(DistributedTimestamp::MAX),
-            Err(DistributedClockError::Exhausted)
-        );
-        assert!(clock.is_exhausted());
-        assert_eq!(clock.reserve(), Err(DistributedClockError::Exhausted));
-    }
-
-    #[test]
-    fn concurrent_reservations_above_one_dependency_are_unique() {
-        let clock = DistributedClock::new();
-        let barrier = Barrier::new(8);
-        let mut values = thread::scope(|scope| {
-            let handles: Vec<_> = (0..8)
+    fn concurrent_reservations_are_unique_and_above_dependencies() {
+        let c = DistributedClock::new();
+        let floor = ts(1000, 7, 9);
+        let mut values = std::thread::scope(|s| {
+            let jobs = (0..8)
                 .map(|_| {
-                    scope.spawn(|| {
-                        barrier.wait();
+                    s.spawn(|| {
                         (0..128)
-                            .map(|_| clock.reserve_after(base(1000)).unwrap().get())
+                            .map(|_| c.reserve_at(10, floor).unwrap())
                             .collect::<Vec<_>>()
                     })
                 })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap())
                 .collect::<Vec<_>>()
         });
-        values.sort_unstable();
-        assert_eq!(values, (1001..2025).collect::<Vec<_>>());
+        assert!(values.iter().all(|v| *v > floor));
+        values.sort();
+        values.dedup();
+        assert_eq!(values.len(), 1024);
     }
-
     #[test]
-    fn concurrent_final_reservation_has_one_winner_and_observe_cannot_revive() {
-        let clock = DistributedClock::new();
-        clock.observe(base(MAX_BASE - 1));
-        let barrier = Barrier::new(8);
-        let successes = thread::scope(|scope| {
-            let handles: Vec<_> = (0..8)
-                .map(|_| {
-                    scope.spawn(|| {
-                        barrier.wait();
-                        clock.observe(base(1));
-                        match clock.reserve() {
-                            Ok(value) => {
-                                assert_eq!(value, DistributedTimestamp::MAX);
-                                1
-                            }
-                            Err(error) => {
-                                assert_eq!(error, DistributedClockError::Exhausted);
-                                0
-                            }
-                        }
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .sum::<usize>()
-        });
-        assert_eq!(successes, 1);
-        assert!(clock.is_exhausted());
-    }
-
-    #[test]
-    fn dependency_maximum_uses_base_not_term() {
-        let mut dependencies = DistributedDependencies::new();
-        assert_eq!(dependencies.max_read_timestamp(), None);
-        for (value, term) in [(20, 0), (19, 9), (20, 8), (1, 9)] {
-            dependencies.observe_read(DistributedTimeTerm::new(
-                base(value),
-                DistributedTerm::new(term).unwrap(),
-            ));
-        }
-        assert_eq!(dependencies.max_read_timestamp(), Some(base(20)));
+    fn dependency_order_uses_hlc_without_epoch() {
+        let mut d = DistributedDependencies::new();
+        d.observe_read(CommitTime::new(
+            ts(20, 0, 1),
+            DistributedTerm::new(0).unwrap(),
+        ));
+        d.observe_read(CommitTime::new(
+            ts(19, 0, 1),
+            DistributedTerm::new(u32::MAX).unwrap(),
+        ));
+        assert_eq!(d.max_read_timestamp(), Some(ts(20, 0, 1)));
     }
 }

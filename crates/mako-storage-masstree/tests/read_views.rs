@@ -1,13 +1,14 @@
 use mako_storage_api::{self as api, Mutation};
 use std::ops::Bound::*;
+use sto_core::clock::distributed::{CommitTime, DistributedTerm};
 
-fn commit(mut tx: api::Participant<'_>) -> u32 {
+fn commit(mut tx: api::Participant<'_>) -> CommitTime {
     tx.lock().unwrap();
     let time = tx.timestamp().unwrap();
     tx.validate().unwrap();
     tx.install(time).unwrap();
     tx.finish(true).unwrap();
-    time * 10
+    CommitTime::new(time, DistributedTerm::new(0).unwrap())
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn exported_views_survive_completion_worker_reuse_and_concurrent_callers() {
             scope.spawn(|| {
                 let row = original.get(&first, b"a").unwrap();
                 assert_eq!(
-                    (row.value, row.time_term),
+                    (row.value, row.commit_time),
                     (Some(b"a".to_vec()), original_time)
                 );
                 assert_eq!(
@@ -203,7 +204,7 @@ fn live_pages_and_exported_scans_keep_deleted_rows_across_later_splits() {
     assert_eq!(rows.len(), keys.len());
     for (row, key) in rows.iter().zip(&keys) {
         assert_eq!(
-            (&row.key[..], &row.value[..], row.time_term),
+            (&row.key[..], &row.value[..], row.commit_time),
             (&key[..], &key[..], time)
         );
     }

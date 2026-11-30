@@ -1,11 +1,13 @@
 use super::*;
 use backend::{Backend, Session};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use sto_core::clock::distributed::CommitTime;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 #[derive(Default)]
 struct StateStore {
     rows: Rows,
+    history: BTreeMap<u64, Rows>,
     version: u64,
     outcomes: BTreeMap<TransactionId, Outcome>,
     calls: Vec<&'static str>,
@@ -17,8 +19,27 @@ struct Model {
     unknown_commit: Arc<AtomicBool>,
     unknown_abort: Arc<AtomicBool>,
     fail_scan: Arc<AtomicBool>,
+    fail_snapshot: Arc<AtomicBool>,
 }
 impl Backend for Model {
+    fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+        if self.fail_snapshot.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::TryAgain,
+                "snapshot admission unavailable",
+            ));
+        }
+        Ok(sto_core::protocol::wire::ReadSnapshot {
+            timestamp: sto_core::clock::MakoTimestamp::new(
+                self.state.lock().unwrap().version,
+                0,
+                1,
+            )
+            .unwrap(),
+            routing_version: None,
+        })
+    }
+
     fn column_families(&self) -> Vec<(String, u64)> {
         vec![("default".into(), 1), ("other".into(), 2)]
     }
@@ -39,6 +60,7 @@ impl Backend for Model {
             rows: state.rows.clone(),
             version: state.version,
             changed: false,
+            snapshot: None,
         }))
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
@@ -59,13 +81,40 @@ struct Attempt {
     rows: Rows,
     version: u64,
     changed: bool,
+    snapshot: Option<sto_core::protocol::wire::ReadSnapshot>,
+}
+impl Attempt {
+    fn visible(&self) -> Rows {
+        self.snapshot.map_or_else(
+            || self.rows.clone(),
+            |snapshot| {
+                self.model
+                    .state
+                    .lock()
+                    .unwrap()
+                    .history
+                    .range(..=snapshot.timestamp.physical_us())
+                    .next_back()
+                    .map_or_else(BTreeMap::new, |(_, rows)| rows.clone())
+            },
+        )
+    }
 }
 impl Session for Attempt {
+    fn set_read_snapshot(
+        &mut self,
+        snapshot: sto_core::protocol::wire::ReadSnapshot,
+    ) -> Result<()> {
+        assert!(!self.changed);
+        self.snapshot = Some(snapshot);
+        Ok(())
+    }
+
     fn id(&self) -> TransactionId {
         self.id
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
-        Ok(self.rows.get(&(table, key.to_vec())).cloned())
+        Ok(self.visible().get(&(table, key.to_vec())).cloned())
     }
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
         self.rows.insert((table, key.to_vec()), value.to_vec());
@@ -88,8 +137,8 @@ impl Session for Attempt {
         if self.model.fail_scan.load(Ordering::Relaxed) {
             return Err(Error::new(ErrorKind::TryAgain, "route changed"));
         }
-        let rows: Vec<_> = self
-            .rows
+        let visible = self.visible();
+        let rows: Vec<_> = visible
             .iter()
             .filter(|((t, k), _)| {
                 *t == table
@@ -107,7 +156,7 @@ impl Session for Attempt {
             .map(|((_, k), v)| Row {
                 key: k.clone(),
                 value: v.clone(),
-                time_term: 0,
+                commit_time: CommitTime::ZERO,
             })
             .collect();
         Ok(if reverse {
@@ -125,6 +174,9 @@ impl Session for Attempt {
         if self.changed {
             state.version += 1;
             state.rows = self.rows;
+            let version = state.version;
+            let rows = state.rows.clone();
+            state.history.insert(version, rows);
         }
         state.outcomes.insert(self.id, Outcome::Commit);
         if self.model.unknown_commit.swap(false, Ordering::Relaxed) {
@@ -413,4 +465,166 @@ fn uncertain_rollback_cannot_be_cleared_by_repeating_rollback() {
     assert_eq!(db.resolve(id).unwrap(), Outcome::Abort);
     drop(tx);
     assert_eq!(model.sequence.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn snapshot_gets_cf_options_and_raw_seek_keep_earlier_versions() {
+    let (model, db) = fixture();
+    let cf = db.cf_handle("other").unwrap();
+    db.put(b"", b"empty").unwrap();
+    db.put(b"a\0", b"old").unwrap();
+    db.put(b"z", b"last").unwrap();
+    db.put_cf(cf, b"a\0", b"other-old").unwrap();
+    let snapshot = db.snapshot();
+    db.put(b"a\0", b"new").unwrap();
+    db.delete(b"z").unwrap();
+    db.put(b"new", b"insert").unwrap();
+    db.delete_cf(cf, b"a\0").unwrap();
+    assert_eq!(
+        snapshot.get(b"a\0").unwrap().as_deref(),
+        Some(b"old".as_slice())
+    );
+    assert_eq!(snapshot.get(b"new").unwrap(), None);
+    assert_eq!(
+        snapshot.get_cf(cf, b"a\0").unwrap().as_deref(),
+        Some(b"other-old".as_slice())
+    );
+    assert_eq!(
+        snapshot.multi_get([b"z".as_slice(), b"missing"]),
+        vec![Ok(Some(b"last".to_vec())), Ok(None)]
+    );
+    let mut options = ReadOptions::default();
+    options.set_snapshot(&snapshot);
+    drop(snapshot);
+    assert_eq!(
+        db.get_opt(b"z", &options).unwrap().as_deref(),
+        Some(b"last".as_slice())
+    );
+    let mut raw = db.raw_iterator_opt(options.clone());
+    assert!(!raw.valid());
+    raw.seek_to_last();
+    assert_eq!(raw.key(), Some(b"z".as_slice()));
+    raw.prev();
+    assert_eq!(raw.item(), Some((b"a\0".as_slice(), b"old".as_slice())));
+    raw.seek_for_prev(b"b");
+    assert_eq!(raw.key(), Some(b"a\0".as_slice()));
+    raw.seek(b"");
+    assert_eq!(raw.key(), Some(b"".as_slice()));
+    raw.next();
+    raw.next();
+    raw.next();
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    assert!(
+        model
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| **c == "abort")
+            .count()
+            >= 5
+    );
+    let (_, foreign) = fixture();
+    assert_eq!(
+        foreign.get_opt(b"z", &options).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    let tx = db.transaction();
+    assert_eq!(
+        tx.get_opt(b"z", &options).unwrap_err().kind(),
+        ErrorKind::NotSupported
+    );
+    assert!(tx.commit().is_err());
+}
+#[test]
+fn raw_snapshot_iterator_retains_errors_and_intersects_bounds() {
+    let (model, db) = fixture();
+    for k in [b"a", b"b", b"c"] {
+        db.put(k, k).unwrap();
+    }
+    let snapshot = db.snapshot();
+    let mut options = ReadOptions::default();
+    options.set_iterate_lower_bound(b"b".to_vec());
+    options.set_iterate_upper_bound(b"c".to_vec());
+    let mut raw = snapshot.raw_iterator_opt(options);
+    raw.seek_to_first();
+    assert_eq!(raw.key(), Some(b"b".as_slice()));
+    raw.next();
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    model.fail_scan.store(true, Ordering::Relaxed);
+    let mut raw = snapshot.raw_iterator();
+    raw.seek_to_first();
+    assert!(!raw.valid());
+    assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::TryAgain);
+}
+
+#[test]
+fn snapshot_admission_and_uncertain_cleanup_errors_are_preserved() {
+    let (model, db) = fixture();
+    model.fail_snapshot.store(true, Ordering::Relaxed);
+    let failed = db.snapshot();
+    model.fail_snapshot.store(false, Ordering::Relaxed);
+    assert_eq!(failed.timestamp().unwrap_err().kind(), ErrorKind::TryAgain);
+    assert_eq!(failed.get(b"key").unwrap_err().kind(), ErrorKind::TryAgain);
+    assert_eq!(
+        failed.raw_iterator().status().unwrap_err().kind(),
+        ErrorKind::TryAgain
+    );
+    assert!(model.state.lock().unwrap().calls.is_empty());
+    let snapshot = db.snapshot();
+    model.unknown_abort.store(true, Ordering::Relaxed);
+    let error = snapshot.get(b"key").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    let id = error.transaction_id().unwrap();
+    assert_eq!(db.pending_transactions(), [id]);
+    assert_eq!(db.resolve(id).unwrap(), Outcome::Abort);
+    assert!(db.pending_transactions().is_empty());
+    assert_eq!(snapshot.get(b"key").unwrap(), None);
+}
+
+#[test]
+fn paged_raw_iterator_walks_large_ranges_and_preserves_page_errors() {
+    let (model, db) = fixture();
+    let mut batch = WriteBatch::default();
+    for n in 0u32..10_000 {
+        batch.put(n.to_be_bytes(), n.to_be_bytes());
+    }
+    db.write(batch).unwrap();
+    let calls = model.state.lock().unwrap().calls.len();
+    let mut raw = db.raw_iterator();
+    assert_eq!(
+        model.state.lock().unwrap().calls.len(),
+        calls,
+        "creation holds no lane"
+    );
+    raw.seek_to_first();
+    for n in 0u32..10_000 {
+        assert_eq!(raw.key(), Some(n.to_be_bytes().as_slice()));
+        raw.next();
+    }
+    assert!(!raw.valid());
+    raw.status().unwrap();
+    raw.seek_for_prev(10_000u32.to_be_bytes());
+    for n in (0u32..10_000).rev() {
+        assert_eq!(raw.key(), Some(n.to_be_bytes().as_slice()));
+        raw.prev();
+    }
+    raw.status().unwrap();
+    raw.seek(63u32.to_be_bytes());
+    raw.prev();
+    assert_eq!(raw.key(), Some(62u32.to_be_bytes().as_slice()));
+    raw.next();
+    assert_eq!(raw.key(), Some(63u32.to_be_bytes().as_slice()));
+    raw.seek_to_first();
+    model.fail_scan.store(true, Ordering::Relaxed);
+    for _ in 0..64 {
+        raw.next();
+    }
+    assert!(!raw.valid());
+    assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::TryAgain);
+    raw.seek_to_first();
+    assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::TryAgain);
 }

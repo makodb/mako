@@ -17,9 +17,10 @@ use std::{
     },
     time::Duration,
 };
+use sto_core::clock::distributed::CommitTime;
 
-use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 use parking_lot::Mutex;
+use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
 struct Log {
     entries: Mutex<BTreeMap<TransactionId, Entry>>,
@@ -27,7 +28,7 @@ struct Log {
     fail: bool,
 }
 impl CommitLog for Log {
-    fn append(&self, _: &[u8], _: u32) -> Result<()> {
+    fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         panic!("obsolete post-install logging")
     }
 }

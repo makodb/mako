@@ -27,6 +27,14 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 impl RuntimeBackend {
+    /// Native store property, when supported by the configured engine.
+    pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.shared.node.store.log.storage_property(name).map_err(convert)
+    }
+    /// Capture a relaxed HLC boundary and routing generation for raw KV reads.
+    pub fn read_snapshot(&self) -> Result<w::ReadSnapshot> {
+        self.shared.node.store.read_snapshot().map_err(convert)
+    }
     /// Observe pin release in controlled failure histories; never compiled into
     /// normal builds. Cutting this domain does not change routing or authority.
     #[cfg(feature = "test-hooks")]
@@ -503,6 +511,8 @@ fn begin_access(
 }
 
 enum Command {
+    Snapshot(w::ReadSnapshot),
+    ScanPage(u64, Bound, Bound, bool),
     CaptureReadView(Option<sto_core::protocol::write_reservations::Scope>),
     CheckReadView,
     AdmitWrite,
@@ -601,6 +611,19 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn set_read_snapshot(&mut self, snapshot: w::ReadSnapshot) -> Result<()> {
+        if !matches!(self.access, TableScope::Raw) {
+            return Err(Error::unsupported("SQL sessions require certified read views"));
+        }
+        self.call(Command::Snapshot(snapshot)).map(|_| ())
+    }
+    fn scan_page(&mut self, table: u64, lower: Bound, upper: Bound, reverse: bool) -> Result<Vec<Row>> {
+        self.access.range(&self.shared, table, &lower, &upper, self.id)?;
+        match self.call(Command::ScanPage(table, lower, upper, reverse))? {
+            Response::Rows(rows) => Ok(rows),
+            _ => unreachable!(),
+        }
+    }
     fn sql_scope(&self) -> Option<SqlScope> {
         match &self.access {
             TableScope::Raw => None,
@@ -914,12 +937,16 @@ fn serve(
                 continue;
             }
         };
-        let scanning = matches!(&command, Command::Scan(..));
+        let scanning = matches!(&command, Command::Scan(..) | Command::ScanPage(..));
         let table = |table| w::TableKey {
             table,
             warehouse: 0,
         };
         let result = match command {
+            Command::Snapshot(snapshot) => tx.set_read_snapshot(snapshot).map(|()| Response::Unit),
+            Command::ScanPage(t, l, u, r) => tx
+                .scan_routed_page(&shared.node.schema, table(t), l, u, r)
+                .map(Response::Rows),
             Command::CaptureReadView(scope) => match scope {
                 Some(scope) => tx.capture_scoped_read_view(scope),
                 None => tx.capture_read_view(),
@@ -992,6 +1019,7 @@ fn convert(error: w::Error) -> Error {
         w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
         w::ErrorCode::Unknown => ErrorKind::UnknownCommit,
         w::ErrorCode::CommittedFailure => ErrorKind::CommittedFailure,
+        w::ErrorCode::Corruption => ErrorKind::Corruption,
         _ => ErrorKind::IOError,
     };
     Error::new(kind, error.to_string())
@@ -1009,4 +1037,22 @@ static DROP_COMMIT_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 #[cfg(feature = "test-hooks")]
 pub fn drop_next_commit_reply() {
     DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod storage_error_tests {
+    use super::*;
+    #[test]
+    fn storage_corruption_survives_the_runtime_boundary() {
+        let error = storage::engine(mako_storage_api::Error {
+            kind: mako_storage_api::ErrorKind::Corruption,
+            message: "damaged block".into(),
+        });
+        assert_eq!(convert(error).kind(), ErrorKind::Corruption);
+        let error = storage::engine(mako_storage_api::Error {
+            kind: mako_storage_api::ErrorKind::Fatal,
+            message: "ordinary I/O failure".into(),
+        });
+        assert_eq!(convert(error).kind(), ErrorKind::IOError);
+    }
 }

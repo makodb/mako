@@ -68,7 +68,7 @@ impl OptimisticTransactionOptions {
     pub(crate) fn validate(&self) -> Result<()> {
         if self.snapshot {
             return Err(Error::unsupported(
-                "MVCC snapshots are not supported; Mako certifies reads at prepare",
+                "transaction snapshots are not supported; use read-only db.snapshot()",
             ));
         }
         Ok(())
@@ -78,10 +78,15 @@ impl OptimisticTransactionOptions {
 /// Bytewise range bounds. Iterators include lower and exclude upper.
 #[derive(Clone, Debug, Default)]
 pub struct ReadOptions {
+    pub(crate) snapshot: Option<std::sync::Arc<crate::snapshot::SnapshotToken>>,
     pub(crate) lower: Option<Vec<u8>>,
     pub(crate) upper: Option<Vec<u8>>,
 }
 impl ReadOptions {
+    pub fn set_snapshot(&mut self, snapshot: &crate::SnapshotWithThreadMode<'_, crate::DB>) {
+        self.snapshot = Some(snapshot.token.clone());
+    }
+
     pub fn set_iterate_lower_bound<K: Into<Vec<u8>>>(&mut self, key: K) {
         self.lower = Some(key.into());
     }

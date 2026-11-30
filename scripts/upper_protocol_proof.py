@@ -106,6 +106,24 @@ ADAPTERS = {
     'crates/mako-runtime/src/gateway_client.rs': ['crate::gateway_protocol::GatewayClient'],
 }
 
+# Certified SQL views cannot be replaced by relaxed historical reads. These
+# checks bind the tested guards to their owners; they do not prove HLC history.
+ADAPTERS['crates/mako-kv/src/runtime.rs'].extend([
+    'if !matches!(self.access, TableScope::Raw)',
+    'SQL sessions require certified read views',
+    'tx.set_read_snapshot(snapshot)',
+])
+ADAPTERS['crates/mako-runtime/src/client.rs'].extend([
+    '|| self.read_view_requested',
+    'if this.read_snapshot.is_some()',
+    'historical reads cannot capture a certified view',
+])
+ADAPTERS['crates/mako-runtime/src/prepared.rs'].extend([
+    'self.staged_writes || self.captured_view',
+    'if self.snapshot_only',
+    'snapshot participant cannot prepare',
+])
+
 def audit_file(path, source):
     code = host.core_code(source)
     host.audit_core_tokens(path.with_name('lib.rs') if path.name == 'mod.rs' else path, code)

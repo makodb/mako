@@ -38,7 +38,7 @@ impl api::OwnedReadViewBackend for View {
         let row = self.view.get(self.table(table)?, key).map_err(error)?;
         Ok(api::VersionedValue {
             value: row.value,
-            time_term: row.time_term,
+            commit_time: row.commit_time,
         })
     }
 
@@ -61,7 +61,7 @@ impl api::OwnedReadViewBackend for View {
                     value: row
                         .value
                         .ok_or_else(|| api::Error::invalid("snapshot scan returned a tombstone"))?,
-                    time_term: row.time_term,
+                    commit_time: row.commit_time,
                 })
             })
             .collect()
@@ -73,13 +73,16 @@ mod tests {
     use super::*;
     use std::ops::Bound::*;
 
-    fn commit(mut p: api::Participant<'_>) -> u32 {
+    fn commit(mut p: api::Participant<'_>) -> sto_core::clock::distributed::CommitTime {
         p.lock().unwrap();
         let time = p.timestamp().unwrap();
         p.validate().unwrap();
         p.install(time).unwrap();
         p.finish(true).unwrap();
-        time * 10
+        sto_core::clock::distributed::CommitTime::new(
+            time,
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        )
     }
 
     #[test]
@@ -130,7 +133,7 @@ mod tests {
                 scope.spawn(|| {
                     let row = view.get(&first, b"a").unwrap();
                     assert_eq!(row.value.as_deref(), Some(b"a".as_slice()));
-                    assert_eq!(row.time_term, original_time);
+                    assert_eq!(row.commit_time, original_time);
                     assert_eq!(view.get(&first, b"b").unwrap().value, Some(b"b".to_vec()));
                     assert_eq!(view.get(&second, b"unread").unwrap().value, None);
                     let forward = view

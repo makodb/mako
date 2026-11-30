@@ -8,6 +8,7 @@ use mako_runtime::{
     wire::*,
 };
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use sto_core::clock::distributed::CommitTime;
 fn target() -> Target {
     Target {
         owner: 0,
@@ -97,7 +98,7 @@ fn local_checkpoint_replays_suffix_and_tombstones_from_rocks_base() {
     let root = tempfile::tempdir().unwrap();
     let (log, store) = start(root.path(), true);
     assert_eq!(
-        store.log.append(&[], 0).unwrap_err().code,
+        store.log.append(&[], CommitTime::ZERO).unwrap_err().code,
         ErrorCode::Invalid
     );
     assert_eq!(
@@ -153,7 +154,10 @@ impl sto_core::protocol::journal::Journal for InterruptedInstall {
     fn durable(&self) -> bool {
         self.log.durable()
     }
-    fn apply(&self, r: &sto_core::protocol::journal::Record) -> Result<sto_core::protocol::journal::Entry> {
+    fn apply(
+        &self,
+        r: &sto_core::protocol::journal::Record,
+    ) -> Result<sto_core::protocol::journal::Entry> {
         self.log.apply(r)
     }
     fn lookup(
@@ -179,7 +183,7 @@ impl sto_core::protocol::contracts::CommitLog for InterruptedInstall {
     fn admit(&self) -> Result<Box<dyn sto_core::protocol::contracts::CommitPermit>> {
         self.log.admit()
     }
-    fn append(&self, bytes: &[u8], time: u32) -> Result<()> {
+    fn append(&self, bytes: &[u8], time: CommitTime) -> Result<()> {
         self.log.append(bytes, time)
     }
     fn publish(

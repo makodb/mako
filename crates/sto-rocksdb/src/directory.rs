@@ -275,7 +275,9 @@ fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
             false,
             usize::MAX,
             &mut |key, value| {
-                if key.len() > sto_core::limits::MAX_KEY || value.len() > sto_core::limits::MAX_VALUE {
+                if key.len() > sto_core::limits::MAX_KEY
+                    || value.len() > sto_core::limits::MAX_VALUE
+                {
                     return Err(mako_rocksdb_store::BlobError(
                         "existing row exceeds Mako protocol limits".into(),
                     ));
@@ -315,7 +317,7 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
         let mut count = 0u64;
         let flush = |keys: &mut Vec<Vec<u8>>| -> Result<(), mako_rocksdb_store::BlobError> {
             let version = 1u64.to_be_bytes();
-            let time = 0u32.to_be_bytes();
+            let time = sto_core::clock::distributed::CommitTime::ZERO.to_be_bytes();
             let ops = keys
                 .iter()
                 .map(|key| {
@@ -340,7 +342,9 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
             false,
             usize::MAX,
             &mut |key, value| {
-                if key.len() > sto_core::limits::MAX_KEY || value.len() > sto_core::limits::MAX_VALUE {
+                if key.len() > sto_core::limits::MAX_KEY
+                    || value.len() > sto_core::limits::MAX_VALUE
+                {
                     return Err(mako_rocksdb_store::BlobError(
                         "existing row exceeds Mako protocol limits".into(),
                     ));

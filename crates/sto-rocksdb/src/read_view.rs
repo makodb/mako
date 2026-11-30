@@ -123,12 +123,12 @@ impl OwnedReadView {
                 "live row has no durable generation".into(),
             ));
         }
-        let time_term = decode_time(self.snapshot.get(&time_key(table, &key))?)?;
+        let commit_time = decode_time(self.snapshot.get(&time_key(table, &key))?)?;
         Ok(Row {
             table,
             key,
             value,
-            time_term,
+            commit_time,
         })
     }
 

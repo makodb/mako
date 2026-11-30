@@ -11,6 +11,44 @@ use sto_core::protocol::journal::{self, Member, Record, Transaction, Transaction
 mod scoped;
 
 #[test]
+fn historical_wire_requests_cannot_join_a_certified_participant() {
+    for capture in [
+        Action::CaptureReadView { owner: 0 },
+        Action::CaptureScopedReadView {
+            owner: 0,
+            scope: sto_core::protocol::write_reservations::Scope::new(1, b"a".to_vec()).unwrap(),
+        },
+    ] {
+        let fixture = Fixture::new();
+        let lease = fixture.open(47);
+        fixture.op(lease, 1, capture);
+        let Reply::Participant(reply) = fixture.call(Message::Participant(Request {
+            stream: stream(),
+            identity: Identity {
+                incarnation: lease,
+                attempt: 1,
+                sequence: 2,
+                term: 0,
+            },
+            action: Action::SnapshotGet {
+                access: access(),
+                key: b"a".to_vec(),
+                timestamp: sto_core::clock::MakoTimestamp::new(1 << 60, 0, 1).unwrap(),
+            },
+        })) else {
+            panic!("participant response")
+        };
+        let error = reply.result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Invalid);
+        // The participant must refuse before reaching the log's unsupported
+        // history reader, and must release any scoped reader claim on abort.
+        assert_eq!(error.message, "snapshot participant is read-only");
+        assert_eq!(fixture.store.writer_claims.reader_count(), 0);
+        fixture.cleanup();
+    }
+}
+
+#[test]
 fn scoped_capture_refuses_foreign_keys_before_access() {
     let fixture = Fixture::new();
     let lease = fixture.open(47);
@@ -157,7 +195,10 @@ impl Fixture {
         let transaction = Transaction {
             version: journal::VERSION,
             id,
-            time_term: timestamp * 10,
+            commit_time: sto_core::clock::distributed::CommitTime::new(
+                timestamp,
+                sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+            ),
             durable,
             members: vec![Member {
                 owner: 0,

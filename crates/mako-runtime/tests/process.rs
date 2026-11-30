@@ -18,18 +18,14 @@ use std::{
 #[path = "support/node_process.rs"]
 mod node_process;
 use node_process::Process;
-#[path="support/manager_process.rs"]mod manager_process;
+#[path = "support/manager_process.rs"]
+mod manager_process;
 
 #[test]
-#[cfg(feature="logging")]
+#[cfg(feature = "logging")]
 fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
-    use mako_sharding::{
-        types::TxnId,
-        wire as control,
-    };
-    let sockets: Vec<_> = (0..2)
-        .map(|_| manager_process::listener())
-        .collect();
+    use mako_sharding::{types::TxnId, wire as control};
+    let sockets: Vec<_> = (0..2).map(|_| manager_process::listener()).collect();
     let peers: BTreeMap<_, _> = sockets
         .iter()
         .enumerate()
@@ -53,8 +49,15 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
             initial_owner: 0,
         },
     ];
-    let manager=manager_process::Manager::start(mako_runtime::manager::Manifest {workers:1,nodes:2,tables:tables.clone(),warehouses_per_shard:1,
-        peers:peers.clone(),replica_groups:BTreeMap::new(),durable_shards:false});
+    let manager = manager_process::Manager::start(mako_runtime::manager::Manifest {
+        workers: 1,
+        nodes: 2,
+        tables: tables.clone(),
+        warehouses_per_shard: 1,
+        peers: peers.clone(),
+        replica_groups: BTreeMap::new(),
+        durable_shards: false,
+    });
     let mut children = Vec::new();
     for (owner, socket) in sockets.into_iter().enumerate() {
         drop(socket);
@@ -100,7 +103,15 @@ fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
         child.wait_ready();
     }
     let network = Network::default();
-    let admin=|operation,payload:Vec<u8>|control::decode_outcome(&manager.connection.call(&network,operation,&payload).unwrap()).unwrap();
+    let admin = |operation, payload: Vec<u8>| {
+        control::decode_outcome(
+            &manager
+                .connection
+                .call(&network, operation, &payload)
+                .unwrap(),
+        )
+        .unwrap()
+    };
     let mut gateway = GatewayClient::connect(peers[&0].clone(), Duration::from_secs(5)).unwrap();
     for (table, warehouse, name, value) in [
         (1, 0, "raw", b"raw data".as_slice()),
@@ -278,7 +289,7 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
             )?;
             tx.mutate(&target(0), Mutation::Put, b"local", b"committed")?;
             tx.mutate(&target(1), Mutation::Put, b"remote", b"committed")?;
-            Ok(ahead[0].time_term)
+            Ok(ahead[0].commit_time)
         })
         .unwrap();
     client
@@ -293,9 +304,9 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
             )?;
             assert_eq!(local[0].value, b"committed");
             assert_eq!(remote[0].value, b"committed");
-            assert_eq!(local[0].time_term, remote[0].time_term);
+            assert_eq!(local[0].commit_time, remote[0].commit_time);
             assert!(
-                local[0].time_term > previous,
+                local[0].commit_time.timestamp() > previous.timestamp(),
                 "remote clock must participate in timestamp selection"
             );
             Ok(())

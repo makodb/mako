@@ -21,7 +21,10 @@ fn transaction() -> Transaction {
             incarnation: 7,
             attempt: 1,
         },
-        time_term: 500,
+        commit_time: sto_core::clock::distributed::CommitTime::new(
+            sto_core::clock::MakoTimestamp::new((1 << 48) + 50, 123, 1).unwrap(),
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: (0..2)
             .map(|owner| Member {
@@ -66,7 +69,10 @@ fn rows() -> Vec<Row> {
         table: 1,
         key: b"db/a".to_vec(),
         value: Some(b"v".to_vec()),
-        time_term: 500,
+        commit_time: sto_core::clock::distributed::CommitTime::new(
+            sto_core::clock::MakoTimestamp::new((1 << 48) + 50, 123, 1).unwrap(),
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ),
     }]
 }
 fn prepared(mode: Mode, empty: bool) -> Entry {
@@ -410,7 +416,14 @@ fn writer_prepare_budget_includes_claim_metadata_and_preserves_row_validation() 
         for duplicate in [false, true] {
             let mut invalid = rows()[0].clone();
             if !duplicate {
-                invalid.time_term += 10;
+                invalid.commit_time = sto_core::clock::distributed::CommitTime::new(
+                    invalid
+                        .commit_time
+                        .timestamp()
+                        .checked_successor(1)
+                        .unwrap(),
+                    invalid.commit_time.term(),
+                );
             }
             let record = Record::PrepareWriter {
                 transaction: transaction(),
@@ -462,7 +475,7 @@ fn saved_claim_restores_original_identity_and_blocks_until_physical_confirmation
         let origin = Origin {
             transaction: entry.transaction.id,
             participant_lease: entry.transaction.member(1).unwrap().lease,
-            term: entry.transaction.time_term % 10,
+            term: entry.transaction.commit_time.term().get(),
         };
         let saved = entry.participant.unwrap().writer.unwrap();
         let id = registry.restore(origin, saved.scope, saved.mode).unwrap();

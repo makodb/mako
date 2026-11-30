@@ -90,7 +90,10 @@ impl ReadView for ModelView {
             .map(|((_, key), value)| Row {
                 key: key.clone(),
                 value: value.clone(),
-                time_term: 7,
+                commit_time: sto_core::clock::distributed::CommitTime::new(
+                    sto_core::clock::MakoTimestamp::new(1 << 48, 123, 1).unwrap(),
+                    sto_core::clock::distributed::DistributedTerm::new(7).unwrap(),
+                ),
             })
             .collect::<Vec<_>>();
         if reverse {

@@ -220,8 +220,14 @@ fn partial_admission(capacity: bool) {
             Admission::WriterBusy
         }
     );
-    assert_eq!(nodes[0].store.writer_claims.registry.lock().writers.len(), 0);
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
+    assert_eq!(
+        nodes[0].store.writer_claims.registry.lock().writers.len(),
+        0
+    );
+    assert_eq!(
+        nodes[1].store.writer_claims.registry.lock().writers.len(),
+        1
+    );
     for owner in 0..2 {
         assert_eq!(
             tx.get(
@@ -444,8 +450,17 @@ fn lost_partial_cancellation_reply_requires_abort_and_keeps_the_original_identit
     );
     assert_eq!(tx.id(), id);
     assert_eq!(tx.heartbeat().unwrap_err().code, ErrorCode::Transport);
-    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
+    assert!(nodes[0]
+        .store
+        .writer_claims
+        .registry
+        .lock()
+        .writers
+        .is_empty());
+    assert_eq!(
+        nodes[1].store.writer_claims.registry.lock().writers.len(),
+        1
+    );
     tx.abort().unwrap();
     nodes[1].op(stream, lease, 3, Action::Abort).unwrap();
     let mut next = client.begin(nodes[1].store.clone(), &mut worker).unwrap();
@@ -655,7 +670,10 @@ fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
             incarnation: 99,
             attempt: 1,
         },
-        time_term: 500,
+        commit_time: sto_core::clock::distributed::CommitTime::new(
+            sto_core::clock::MakoTimestamp::new((1 << 48) + 50, 123, 1).unwrap(),
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: vec![
             Member {
@@ -1161,8 +1179,17 @@ fn partially_completed_empty_reservation_still_blocks_distributed_admission() {
     let (message, respond) = held
         .recv_timeout(Duration::from_secs(10))
         .expect("remote completion did not reach hold");
-    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
-    assert_eq!(nodes[1].store.writer_claims.registry.lock().writers.len(), 1);
+    assert!(nodes[0]
+        .store
+        .writer_claims
+        .registry
+        .lock()
+        .writers
+        .is_empty());
+    assert_eq!(
+        nodes[1].store.writer_claims.registry.lock().writers.len(),
+        1
+    );
     let mut client = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
     let mut worker = nodes[0].store.database.worker().unwrap();
     let mut next = client.begin(nodes[0].store.clone(), &mut worker).unwrap();
@@ -1171,7 +1198,13 @@ fn partially_completed_empty_reservation_still_blocks_distributed_admission() {
         next.admit_scoped_write(claim(Mode::Shared)).unwrap(),
         Admission::WriterBusy
     );
-    assert!(nodes[0].store.writer_claims.registry.lock().writers.is_empty());
+    assert!(nodes[0]
+        .store
+        .writer_claims
+        .registry
+        .lock()
+        .writers
+        .is_empty());
     nodes[1].service.dispatch(message, respond);
     result
         .recv_timeout(Duration::from_secs(10))

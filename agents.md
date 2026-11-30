@@ -14,25 +14,26 @@ or LOC subtotal alone does not establish a component boundary. Cross-component
 integration tests are additional coverage, not the component's only test suite.
 The tests/models/tooling row is a shared accounting group, not a component.
 
-The table now has eleven implementation components and one shared support
+The table now has twelve implementation components and one shared support
 group. Distributed STO owns reusable transaction behavior, and the node runtime
 owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,063 | 35,088 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 16,638 | 27,382 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,426 | 4,650 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,435 | 8,552 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families and iterators | 1,518 | 2,860 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,043 | 33,224 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 24,741 | 41,746 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 23,119 | 43,781 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,991 | 6,049 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,520 | 10,083 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, iterators and read-only HLC snapshots | 1,400 | 3,690 |
+| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 2,688 | 6,542 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,346 | 33,527 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
-| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,987 |
-| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 603 | 1,165 |
-| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,653 |
-| **Total** | | 152,159 | 300,266 |
+| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,989 |
+| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
+| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 72,609 |
+| **Total** | | 165,931 | 336,001 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -44,8 +45,8 @@ their own leaf component; the executable entry point remains Aux. The
 ## RocksDB-compatible API boundary
 
 The facade's owned production dependencies are `sto-core`, `mako-runtime`
-and `mako-storage-api`. STO supplies wire/journal contracts, and runtime
-supplies transaction services.
+and `mako-kv`. STO supplies wire/journal contracts. Shared KV sessions delegate
+to the runtime's transaction services.
 Routing goes through the transaction layer's routed point and scan methods.
 Keep `mako-sharding` as a development dependency for the migration integration
 test that sends control requests. Do not turn that test dependency into a
@@ -54,13 +55,34 @@ The optional `native-fixtures` feature enables upstream RocksDB only for native
 file-format integration tests. Keep it out of the engine-free upper gate and
 enable it in native test, quality and sanitizer targets.
 
+## SQL and shared KV boundary
+
+`mako-kv` owns shared session, staged-write and retained-reader contracts plus
+runtime connection ownership. It belongs to the node runtime and is consumed
+by both API interfaces. Keep SQL independent of the RocksDB facade. Historical
+HLC reads are relaxed raw-KV reads; SQL requires certified fixed views.
+
+`mako-sql`, `mako-sql-cli` and `mako-sql-storage` form the SQL component. Turso
+parses and executes SQL through logical cursors. Mako owns transactional table,
+index and catalog objects, commit decisions, replication and recovery. Do not
+route persistent SQL through a SQLite VFS or a separate frontend commit log.
+The pinned Turso checkout and patch series have their own source identity;
+the logical LOC table counts the three Mako Rust packages.
+
+The SQL workspace is a leaf and normal Mako builds do not require Turso.
+Inside the container, `bash ci/sql.sh storage` tests logical trees independently;
+`model` tests the patched frontend with a model backend. `adapter` and `cli`
+exercise composition with real Mako storage. Use `SQL_STORAGE_ENGINE=masstree`
+and the native link environment for the optional engine. Follow the remaining
+compatibility and recovery gates in [the SQL plan](docs/plans/turso-sql.md).
+
 ## RocksDB transaction component
 
 `sto-rocksdb` owns transactional RocksDB rows, conflict handling, prepared state,
 installation and recovery. It depends on `sto-core` and `mako-rocksdb-store`,
 with no Masstree, runtime, RPC or Raft dependency. Its owned API includes
 `Database`, `Table`, `Worker`, `Transaction`, `Prepared` and `Checkpoint`.
-The 961 Source/Total LOC of `mako-storage-rocksdb` remain in the runtime row:
+The 986 Source/Total LOC of `mako-storage-rocksdb` remain in the runtime row:
 that adapter connects this storage API to `mako-storage-api`, just as
 `mako-storage-masstree` connects the Masstree transaction component.
 
@@ -176,10 +198,11 @@ local/integration suite; performance measurement stays weekly/manual.
 ## Component ownership
 
 - Distributed STO: `sto-core`.
-- Mako node runtime: `mako-runtime`, `mako-storage-api`, `mako-storage-masstree`, `mako-storage-rocksdb`.
+- Mako node runtime: `mako-kv`, `mako-runtime`, `mako-storage-api`, `mako-storage-masstree`, `mako-storage-rocksdb`.
 - RocksDB transaction support: `sto-rocksdb`.
 - Masstree transaction adapter: `sto-masstree`, `sto-masstree-api`, `native-masstree-rows`.
 - RocksDB-compatible Rust API: `mako-rocksdb`.
+- Turso SQL frontend and storage: `mako-sql`, `mako-sql-cli`, `mako-sql-storage`.
 - Sharding and migration: `mako-sharding`, `shard-host-core`.
 - Raft and durable log: `raft-core`, `raft-host`, `raft-store`.
 - SRPC: `srpc`, `srpc-native`.

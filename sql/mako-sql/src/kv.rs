@@ -151,6 +151,7 @@ pub(crate) fn kv_error(error: Error) -> turso_core::LimboError {
     match error.kind() {
         ErrorKind::Busy | ErrorKind::TryAgain => L::Busy,
         ErrorKind::InvalidArgument => L::InvalidArgument(error.to_string()),
+        ErrorKind::Corruption => L::Corrupt(error.to_string()),
         _ => L::IoBackendUnavailable(error.to_string()),
     }
 }

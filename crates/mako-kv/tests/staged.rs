@@ -1,7 +1,7 @@
 use mako_kv::{
     staged::{Limits, StagedSession},
-    Backend, Bound, Error, ErrorKind, Outcome, Result, Row, Session, SqlScope, TransactionId,
-    ReaderExclusion, WriteAdmission, WriteMode,
+    Backend, Bound, Error, ErrorKind, Outcome, ReaderExclusion, Result, Row, Session, SqlScope,
+    TransactionId, WriteAdmission, WriteMode,
 };
 use std::{
     collections::BTreeMap,
@@ -191,7 +191,10 @@ impl Session for Attempt {
     fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
         let mut state = self.model.0.lock().unwrap();
         state.exclusion_calls += 1;
-        state.exclusions.pop_front().unwrap_or(Ok(ReaderExclusion::Granted))
+        state
+            .exclusions
+            .pop_front()
+            .unwrap_or(Ok(ReaderExclusion::Granted))
     }
     fn export_read_view(&mut self) -> Result<Arc<dyn mako_kv::ReadView>> {
         assert!(
@@ -297,7 +300,10 @@ impl Session for Attempt {
             .map(|((_, k), v)| Row {
                 key: k.clone(),
                 value: v.clone(),
-                time_term: 7,
+                commit_time: sto_core::clock::distributed::CommitTime::new(
+                    sto_core::clock::MakoTimestamp::new(1 << 48, 123, 1).unwrap(),
+                    sto_core::clock::distributed::DistributedTerm::new(7).unwrap(),
+                ),
             })
             .collect();
         if reverse {

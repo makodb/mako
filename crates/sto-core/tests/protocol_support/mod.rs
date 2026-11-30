@@ -1,15 +1,15 @@
 //! Small contract implementations. No tree, RPC server, consensus or local CC.
 #![allow(dead_code)]
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use sto_core::protocol::{
     contracts::{ParticipantEngine, Transport},
     epoch::{EpochDomain, Pin},
     participant::Lane,
     wire::*,
-};
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex},
-    time::Duration,
 };
 
 #[derive(Default)]
@@ -61,7 +61,9 @@ impl ParticipantEngine for Engine {
                 }
                 Ok(Value::Done)
             }
-            Action::Timestamp => Ok(Value::Timestamp(20)),
+            Action::Timestamp => Ok(Value::Timestamp(
+                sto_core::clock::MakoTimestamp::new(20, 0, 1).unwrap(),
+            )),
             Action::Validate => Ok(Value::Done),
             Action::Install { .. } => {
                 let mut data = self.data.lock().unwrap();
@@ -79,7 +81,10 @@ impl ParticipantEngine for Engine {
             }
             Action::Get { key, .. } => Ok(Value::Point {
                 value: self.data.lock().unwrap().rows.get(key).cloned(),
-                time_term: 200,
+                commit_time: CommitTime::new(
+                    MakoTimestamp::new(20, 0, 1).unwrap(),
+                    DistributedTerm::new(0).unwrap(),
+                ),
             }),
             _ => panic!("unsupported fixture operation"),
         }
@@ -219,3 +224,9 @@ pub fn put(value: &[u8]) -> Action {
         }],
     }
 }
+
+use sto_core::clock::distributed::CommitTime;
+
+use sto_core::clock::MakoTimestamp;
+
+use sto_core::clock::distributed::DistributedTerm;

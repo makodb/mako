@@ -10,7 +10,7 @@ default = []
 test-hooks = []
 
 [dependencies]
-sto-core = { path = "../sto-core", default-features = false }
+sto-core = { path = "../sto-core", default-features = false, features = ["distributed"] }
 mako-rocksdb-store = { path = "../mako-rocksdb-store", default-features = false }
 sha2 = "0.10"
 

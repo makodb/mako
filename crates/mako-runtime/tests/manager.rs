@@ -8,6 +8,8 @@ use mako_runtime::{
     wire::{ReplicaSet, RouteRequest},
 };
 use std::{collections::BTreeMap, time::Duration};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
 #[path = "support/manager_process.rs"]
 mod manager_process;
 #[path = "support/node_process.rs"]
@@ -1272,7 +1274,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     let transaction = Transaction {
         version: journal::VERSION,
         id,
-        time_term: timestamp * 10,
+        commit_time: CommitTime::new(timestamp, DistributedTerm::new(0).unwrap()),
         durable: true,
         members: vec![
             Member {
