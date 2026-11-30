@@ -56,6 +56,9 @@ finishes. COMMIT, savepoint and DROP guards include journal activity; schema
 reprepare retains its private transaction. Reset handles precommit BUSY through
 rollback, and deferred foreign-key failures use logical cleanup with the
 original error preserved.
+The seventeenth checks public row-column indices before pointer arithmetic.
+The typed getter returns an argument error for an invalid index; the raw getter
+panics without reading outside the result row.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

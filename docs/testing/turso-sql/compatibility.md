@@ -93,6 +93,9 @@ removes the ordinary-write metadata mutex and improves measured eight-writer
 throughput. Its full Masstree SQL/KV/CLI runs and 110 focused ASan cases pass.
 TSan startup is blocked by the container address layout. Broader two-engine
 recovery and sanitizer qualification remain open.
+[Row-column bounds](row-bounds.md) now reject invalid indices in the exposed
+Rust getters before accessing register memory. Focused native checks pass on
+both engines, alongside the full core and logical model suites.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

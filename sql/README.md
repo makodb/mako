@@ -46,6 +46,10 @@ initializer verifies an existing policy and refuses a mismatch. Connections read
 the policy from Mako metadata before opening the frontend.
 `connect` opens a SQL connection without starting another Mako runtime. The
 connection exposes Turso's preparation, binding, execution and row APIs.
+`Row::get` returns an argument error when a column index is outside the row.
+`Row::get_value` panics on an invalid index. Both check before accessing row
+memory, and a rejected index does not advance the statement. See the
+[row-access qualification](../docs/testing/turso-sql/row-bounds.md).
 
 Opening or initializing can fail before a connection exists. `OpenError.storage`
 keeps the original Mako error and transaction identity. A connected caller uses

@@ -783,10 +783,14 @@ The [journal-query checkpoint](../testing/turso-sql/journal-query.md) then match
 suspended PRAGMA lifetime, statement rollback, schema reprepare and failed
 completion. Both engines pass 77 SQL histories, six SQLite comparisons and the
 CLI suites. Turso passes 68 logical model cases, 1,870 core cases and 23,360
-native corpus cases with 873 existing skips. Next, fix the core row getter's
-unchecked column index found during these tests. Then promote the runtime
+native corpus cases with 873 existing skips. The subsequent
+[row-bounds checkpoint](../testing/turso-sql/row-bounds.md) fixes unchecked column
+indices in the core Rust API, with 1,874 core cases, 68 model cases and four
+focused native histories on each engine. Next, promote the runtime
 policy-transition oracle into CI and bind connection ownership through the
-existing lease and exclusion contracts. Full sanitizer coverage, distributed
+existing lease and exclusion contracts. Connection ownership must retain no
+storage snapshot, migration pin or active log permit after its seed completes;
+validate its captured log authority without reopening expired ownership. Full sanitizer coverage, distributed
 SQL recovery and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks

@@ -15,3 +15,4 @@
 0014-expose-logical-journal-policy.patch
 0015-admit-logical-commit-before-releasing-transaction.patch
 0016-preserve-logical-journal-query-lifetimes.patch
+0017-check-row-column-bounds.patch

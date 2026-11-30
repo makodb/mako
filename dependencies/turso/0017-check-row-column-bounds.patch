@@ -1,0 +1,143 @@
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index b4a89eb79..3ce62b19f 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -4706,31 +4706,25 @@ impl<'a> FromValueRow<'a> for &'a Value {
+ }
+ 
+ impl Row {
++    /// Read a column, or return an error when its index is outside this row.
+     pub fn get<'a, T: FromValueRow<'a> + 'a>(&'a self, idx: usize) -> Result<T> {
+-        let value = unsafe {
+-            self.values
+-                .add(idx)
+-                .as_ref()
+-                .expect("row value pointer should be valid")
+-        };
+-        let value = match value {
+-            Register::Value(value) => value,
+-            _ => unreachable!("a row should be formed of values only"),
+-        };
++        let value = self.value_at(idx).ok_or_else(|| {
++            LimboError::InvalidArgument(format!(
++                "column index {idx} out of bounds (row has {} columns)",
++                self.count
++            ))
++        })?;
+         T::from_value(value)
+     }
+ 
++    /// Read a column. Panics when its index is outside this row.
+     pub fn get_value(&self, idx: usize) -> &Value {
+-        let value = unsafe {
+-            self.values
+-                .add(idx)
+-                .as_ref()
+-                .expect("row value pointer should be valid")
+-        };
+-        match value {
+-            Register::Value(value) => value,
+-            _ => unreachable!("a row should be formed of values only"),
+-        }
++        self.value_at(idx).unwrap_or_else(|| {
++            panic!(
++                "column index {idx} out of bounds (row has {} columns)",
++                self.count
++            )
++        })
+     }
+ 
+     pub fn get_values(&self) -> impl Iterator<Item = &Value> {
+@@ -4747,6 +4741,24 @@ impl Row {
+     pub fn is_empty(&self) -> bool {
+         self.count == 0
+     }
++
++    fn value_at(&self, idx: usize) -> Option<&Value> {
++        if idx >= self.count {
++            return None;
++        }
++        // The VM keeps this row's registers alive through the borrowed Row.
++        // Check the result-column bound before doing any pointer arithmetic.
++        let register = unsafe {
++            self.values
++                .add(idx)
++                .as_ref()
++                .expect("row value pointer should be valid")
++        };
++        match register {
++            Register::Value(value) => Some(value),
++            _ => unreachable!("a row should be formed of values only"),
++        }
++    }
+ }
+ 
+ /// Extension trait for `ValueIterator` that allows writing directly to a `Register`
+@@ -5024,6 +5036,67 @@ mod tests {
+ 
+     use std::panic::{catch_unwind, AssertUnwindSafe};
+ 
++    #[test]
++    fn row_typed_getter_rejects_values_outside_result_columns() {
++        // The extra register makes the old unchecked access deterministic:
++        // it is valid memory, but it is not a column of this result row.
++        let registers = [
++            Register::Value(Value::from_i64(11)),
++            Register::Value(Value::from_i64(22)),
++            Register::Value(Value::from_i64(33)),
++        ];
++        let row = Row {
++            values: registers.as_ptr(),
++            count: 2,
++        };
++        assert_eq!(row.get::<i64>(0).unwrap(), 11);
++        assert_eq!(row.get::<i64>(1).unwrap(), 22);
++        assert!(row.get::<i64>(2).is_err());
++    }
++
++    #[test]
++    fn row_raw_getter_rejects_values_outside_result_columns() {
++        let registers = [
++            Register::Value(Value::from_i64(11)),
++            Register::Value(Value::from_i64(22)),
++        ];
++        let row = Row {
++            values: registers.as_ptr(),
++            count: 1,
++        };
++        assert_eq!(row.get_value(0), &Value::from_i64(11));
++        assert!(catch_unwind(AssertUnwindSafe(|| row.get_value(1))).is_err());
++    }
++
++    #[test]
++    fn row_getters_reject_empty_results() {
++        let registers = [Register::Value(Value::from_i64(11))];
++        let row = Row {
++            values: registers.as_ptr(),
++            count: 0,
++        };
++        assert!(row.is_empty());
++        assert!(row.get::<i64>(0).is_err());
++        assert!(catch_unwind(AssertUnwindSafe(|| row.get_value(0))).is_err());
++    }
++
++    #[test]
++    fn row_getters_reject_large_indices_before_pointer_arithmetic() {
++        let registers = [Register::Value(Value::from_i64(11))];
++        let row = Row {
++            values: registers.as_ptr(),
++            count: 1,
++        };
++        for idx in [1, usize::MAX / 2, usize::MAX] {
++            let error = row.get::<i64>(idx).unwrap_err();
++            assert!(matches!(error, LimboError::InvalidArgument(_)));
++            assert!(error.to_string().contains(&format!("column index {idx}")));
++            assert!(catch_unwind(AssertUnwindSafe(|| row.get_value(idx))).is_err());
++        }
++        assert_eq!(row.get::<i64>(0).unwrap(), 11);
++        assert_eq!(row.get_values().count(), 1);
++    }
++
+     #[test]
+     fn change_count_increment_matches_atomic_wraparound() {
+         let expected = AtomicI64::new(i64::MAX);

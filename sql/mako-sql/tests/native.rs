@@ -1156,3 +1156,34 @@ fn sql_progress_interrupt_preserves_read_transactions_and_aborts_writes() {
         conn.execute("INSERT INTO t VALUES(3)").unwrap();
     }
 }
+
+#[test]
+fn sql_row_getters_reject_invalid_indices_without_changing_statement_progress() {
+    let db = database();
+    let conn = db.connect().unwrap();
+    conn.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'one'),(2,'two')",
+    )
+    .unwrap();
+    let mut stmt = conn.prepare("SELECT id,v FROM t ORDER BY id").unwrap();
+    for (id, value) in [(1, "one"), (2, "two")] {
+        assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Row));
+        let row = stmt.row().unwrap();
+        assert_eq!(row.len(), 2);
+        for idx in [2, 3, usize::MAX] {
+            assert!(matches!(
+                row.get::<i64>(idx),
+                Err(turso_core::LimboError::InvalidArgument(_))
+            ));
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| row.get_value(idx)))
+                    .is_err()
+            );
+        }
+        assert_eq!(row.get::<i64>(0).unwrap(), id);
+        assert_eq!(row.get::<String>(1).unwrap(), value);
+    }
+    assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Done));
+    drop(stmt);
+    assert_eq!(query(&conn, "SELECT count(*) FROM t"), vec![vec![json!(2)]]);
+}
