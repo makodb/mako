@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Decimal128, Long, MongoClient, ServerApiVersion } from 'mongodb';
+import { Decimal128, Long, MongoClient, ServerApiVersion, Timestamp } from 'mongodb';
 
 const addresses = JSON.parse(process.argv[2]);
 let scenarios = 0;
@@ -85,6 +85,22 @@ for (const address of addresses) {
       await assert.rejects(collection.updateOne({ _id: 'arithmetic' },
         { $inc: { balance: 1, count: 1 } }), error => error.code === 2);
       assert.equal((await collection.findOne({ _id: 'arithmetic' })).balance.toString(), '5.00');
+      await collection.insertOne({ _id: 'field_updates', source: 'kept', mask: Long.fromNumber(6) });
+      const beforeDate = Date.now();
+      assert.equal((await collection.updateOne({ _id: 'field_updates' }, {
+        $rename: { source: 'nested.destination' }, $bit: { mask: { xor: Long.fromNumber(3) } },
+        $currentDate: { date: false, tick: { $type: 'timestamp' } },
+      })).modifiedCount, 1);
+      const fields = await collection.findOne({ _id: 'field_updates' }, { promoteLongs: false });
+      assert.equal(fields.source, undefined);
+      assert.deepEqual(fields.nested, { destination: 'kept' });
+      assert(fields.mask instanceof Long);
+      assert.equal(fields.mask.toString(), '5');
+      assert(fields.date instanceof Date);
+      assert(fields.date.getTime() >= beforeDate && fields.date.getTime() <= Date.now());
+      assert(fields.tick instanceof Timestamp);
+      await collection.updateOne({ _id: 'field_updates' }, { $currentDate: { tick: { $type: 'timestamp' } } });
+      assert((await collection.findOne({ _id: 'field_updates' })).tick.greaterThan(fields.tick));
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });

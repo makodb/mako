@@ -102,7 +102,7 @@ no logical session timeout. This negotiation does not claim full API support.
   ordered/unordered batches and write counts. Each document deletion commits
   separately; generation checks prevent resuming in a recreated collection.
 - `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, `$inc`,
-  `$mul`, `$min`, `$max`, dotted
+  `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$bit`, dotted
   object and array paths, positional `$`, and upserts. Replies report matched
   and modified counts, inserted identifiers and indexed statement errors.
   Each document change commits atomically. Earlier successful documents remain
@@ -112,6 +112,11 @@ no logical session timeout. This negotiation does not claim full API support.
   reject Int64 overflow. Decimal128 arithmetic rounds to 34 significant digits
   and handles subnormals, signed zero, infinity and NaN. True no-ops preserve
   the stored representation; NaN arithmetic still counts as modified.
+- Renames move fields across objects and reject array traversal. Bit updates
+  preserve integer widths and apply `and`, `or` and `xor` in operand order.
+  Current-date updates generate dates or timestamps and count as writes even
+  when the date's milliseconds are unchanged. A local timestamp counter spans
+  connections and retains consumed ticks after a failed document update.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
   databases. Listings use the query matcher over catalog metadata and preserve

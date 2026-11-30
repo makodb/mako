@@ -214,8 +214,18 @@
     "drop": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/drop/",
-      "gaps": ["collectionUUID checks", "protected namespaces", "views and time series", "change streams", "replicated catalog operations"],
-      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
+      "gaps": [
+        "collectionUUID checks",
+        "protected namespaces",
+        "views and time series",
+        "change streams",
+        "replicated catalog operations"
+      ],
+      "evidence": [
+        "tests/mongodb/catalog_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "dropAllRolesFromDatabase": {
       "status": "pending",
@@ -232,8 +242,18 @@
     "dropDatabase": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropdatabase/",
-      "gaps": ["authorization and retained user accounts", "index-build coordination", "change streams", "replicated and sharded database drops", "remaining write concern and command options"],
-      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
+      "gaps": [
+        "authorization and retained user accounts",
+        "index-build coordination",
+        "change streams",
+        "replicated and sharded database drops",
+        "remaining write concern and command options"
+      ],
+      "evidence": [
+        "tests/mongodb/catalog_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "dropIndexes": {
       "status": "pending",
@@ -415,8 +435,17 @@
     "listCollections": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcollections/",
-      "gaps": ["remaining query operators and filter validation", "views and time series metadata", "privilege filtering when authentication is enabled", "remaining command options"],
-      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
+      "gaps": [
+        "remaining query operators and filter validation",
+        "views and time series metadata",
+        "privilege filtering when authentication is enabled",
+        "remaining command options"
+      ],
+      "evidence": [
+        "tests/mongodb/catalog_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "listCommands": {
       "status": "pending",
@@ -537,8 +566,18 @@
     "renameCollection": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/renamecollection/",
-      "gaps": ["UUID dropTarget and other command options", "protected namespaces and special collection types", "index build coordination", "change streams", "distributed catalog operations"],
-      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
+      "gaps": [
+        "UUID dropTarget and other command options",
+        "protected namespaces and special collection types",
+        "index build coordination",
+        "change streams",
+        "distributed catalog operations"
+      ],
+      "evidence": [
+        "tests/mongodb/catalog_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "replSetAbortPrimaryCatchUp": {
       "status": "pending",
@@ -779,26 +818,46 @@
     "$bitsAllClear": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallclear/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/predicate_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$bitsAllSet": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallset/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/predicate_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$bitsAnyClear": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyclear/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/predicate_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$bitsAnySet": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyset/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/predicate_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$elemMatch": {
       "status": "partial",
@@ -908,8 +967,13 @@
     "$mod": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/mod/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/predicate_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$ne": {
       "status": "partial",
@@ -979,14 +1043,26 @@
     "$regex": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/",
-      "gaps": ["complete BSON and parser error audit", "query optimizer error ordering", "query cancellation and complete regex resource audit"],
-      "evidence": ["tests/mongodb/regex_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/regex.rs"]
+      "gaps": [
+        "complete BSON and parser error audit",
+        "query optimizer error ordering",
+        "query cancellation and complete regex resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/regex_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/regex.rs"
+      ]
     },
     "$options": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/regex_cases.py"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/regex_cases.py"
+      ]
     },
     "$size": {
       "status": "partial",
@@ -1002,8 +1078,13 @@
     "$type": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/type/",
-      "gaps": ["complete BSON and parser error audit"],
-      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": [
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/predicate_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$where": {
       "status": "pending",
@@ -1092,8 +1173,20 @@
   },
   "update_operators": {
     "$currentDate": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/currentdate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/currentdate/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, index plans and distributed execution",
+        "full server clock behavior across restart, clock corrections and replicated deployments"
+      ],
+      "evidence": [
+        "tests/mongodb/field_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/update_value.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$inc": {
       "status": "partial",
@@ -1150,8 +1243,18 @@
       ]
     },
     "$rename": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/rename/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/rename/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, index plans and distributed execution"
+      ],
+      "evidence": [
+        "tests/mongodb/field_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$set": {
       "status": "partial",
@@ -1250,8 +1353,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/sort/"
     },
     "$bit": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/bit/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/bit/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, index plans and distributed execution",
+        "filtered and all-element array update paths"
+      ],
+      "evidence": [
+        "tests/mongodb/field_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/update_value.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     }
   },
   "remaining_inventories": [

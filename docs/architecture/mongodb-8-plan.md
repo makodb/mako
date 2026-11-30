@@ -392,12 +392,30 @@ Mako operation has actually completed.
   fixture loading retains the normal five-second socket timeout after the
   full preceding large-document workload. Formatting and Clippy pass for all
   three crates. The compatibility gate continues to report incomplete.
-- Current next work: rename, current-date and bitwise update operators, followed
-  by array mutations.
-  Reference probes show that current-date timestamps share a counter across
-  connections and consume ticks before later field failures. Move immutable
-  and changed-root validation to the correct field execution points before
-  claiming matching counter behavior on failed writes.
+- Added `$rename`, `$currentDate` and `$bit`. Rename reserves source and target
+  paths, runs in destination order, moves values across objects and rejects
+  array traversal. Missing sources are no-ops. Bit updates accept Int32/Int64,
+  preserve or promote width and apply operations in operand order.
+- Immutable and root-dollar validation now runs during field execution.
+  Rename validates the destination even when its bytes already equal the moved
+  value, then removes the source. This preserves the tested error ordering
+  before later fields execute.
+- Current-date values count as writes even when their milliseconds are unchanged.
+  A frozen-clock storage test verifies commit positions and durable bytes.
+  Timestamps share a local counter across connections and consume ticks before
+  path, padding or later field failures. Native tests cover concurrent ticks,
+  backward time, rollover and exhaustion. Full server clock behavior across
+  restart, clock corrections and replication remains an audit item.
+- Differential current-date cases check generated values against request-time
+  bounds before normalizing their absolute time. Timestamp normalization retains
+  relative order. Separate cases check exact tick consumption on failures and
+  uniqueness across concurrent connections. Other fields retain their BSON
+  values and order. Eleven update operators/modifiers now have partial support.
+- The full container suite passes 42 MongoDB-crate tests, 16 STO tests and
+  27 RocksDB adapter tests, plus 3,710 field-update reference comparisons,
+  all previous differential matrices and four Node driver scenarios.
+  Formatting and Clippy pass. The compatibility gate remains incomplete.
+- Current next work: array mutation operators and their modifiers.
   Continue array filters, update pipelines and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

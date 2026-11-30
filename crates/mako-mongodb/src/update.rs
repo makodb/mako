@@ -6,6 +6,7 @@ use crate::{
     error::{Error, Result},
     key::validate_id,
     query::Query,
+    update_value::{Bitwise, Clock, CurrentDate},
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
@@ -35,6 +36,9 @@ enum Action {
     Unset,
     Arithmetic(Arithmetic, Bson),
     Compare(Ordering, Bson),
+    Bitwise(Bitwise),
+    CurrentDate(CurrentDate),
+    Rename(Vec<String>),
 }
 
 #[derive(Default)]
@@ -82,9 +86,9 @@ impl Update {
         let mut mutations = Vec::new();
         for (operator, operand) in document {
             match operator.as_str() {
-                "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max" => (),
-                "$rename" | "$currentDate" | "$push" | "$pop" | "$pull" | "$pullAll"
-                | "$addToSet" | "$bit" => {
+                "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max"
+                | "$rename" | "$currentDate" | "$bit" => (),
+                "$push" | "$pop" | "$pull" | "$pullAll" | "$addToSet" => {
                     return Err(Error::unsupported(format!(
                         "update operator {operator} is not implemented"
                     )))
@@ -95,6 +99,40 @@ impl Update {
                 .as_document()
                 .ok_or_else(|| parse_error("update modifier needs an object"))?;
             for (name, value) in fields {
+                if operator == "$rename" {
+                    let source = rename_source_path(name)?;
+                    let target = value
+                        .as_str()
+                        .ok_or_else(|| Error::bad_value("rename target must be a string"))?;
+                    if target.contains('\0') {
+                        return Err(Error::new(
+                            9867600,
+                            "Location9867600",
+                            "rename target contains a NUL byte",
+                        ));
+                    }
+                    let path = path_components(target)?;
+                    if source
+                        .iter()
+                        .chain(&path)
+                        .any(|part| part == "$" || array_identifier(part))
+                    {
+                        return Err(Error::bad_value("rename cannot use dynamic array paths"));
+                    }
+                    if source.starts_with(&path) || path.starts_with(&source) {
+                        return Err(Error::bad_value(
+                            "rename paths must be distinct and nonoverlapping",
+                        ));
+                    }
+                    if !paths.insert(&source) || !paths.insert(&path) {
+                        return Err(conflict());
+                    }
+                    mutations.push(Mutation {
+                        path,
+                        action: Action::Rename(source),
+                    });
+                    continue;
+                }
                 let path = update_path(name)?;
                 if !paths.insert(&path) {
                     return Err(conflict());
@@ -115,6 +153,8 @@ impl Update {
                     }
                     "$min" => Action::Compare(Ordering::Greater, value.clone()),
                     "$max" => Action::Compare(Ordering::Less, value.clone()),
+                    "$bit" => Action::Bitwise(Bitwise::parse(value)?),
+                    "$currentDate" => Action::CurrentDate(CurrentDate::parse(value)?),
                     _ => Action::Unset,
                 };
                 mutations.push(Mutation { path, action });
@@ -162,7 +202,13 @@ impl Update {
         Ok(output)
     }
 
-    pub fn apply(&self, old: &Document, query: &Query, inserting: bool) -> Result<Applied> {
+    pub fn apply(
+        &self,
+        old: &Document,
+        query: &Query,
+        inserting: bool,
+        clock: &Clock,
+    ) -> Result<Applied> {
         let old_id = old.get("_id");
         let mut forced_roots = BTreeSet::new();
         let mut output = match self {
@@ -203,6 +249,11 @@ impl Update {
                 let mut resolved = Vec::new();
                 let mut paths = Paths::default();
                 for mutation in mutations {
+                    if let Action::Rename(source) = &mutation.action {
+                        if !paths.insert(source) {
+                            return Err(conflict());
+                        }
+                    }
                     let path = mutation
                         .path
                         .iter()
@@ -224,25 +275,36 @@ impl Update {
                     if !inserting && matches!(action, Action::SetOnInsert(_)) {
                         continue;
                     }
-                    if mutate(&mut output, &path, action)? {
+                    if let Action::Rename(source) = action {
+                        let Some(value) = rename_source(&output, source)?.cloned() else {
+                            continue;
+                        };
+                        rename_target(&output, &path)?;
+                        mutate(&mut output, &path, &Action::Set(value))?;
+                        // Rename validates its destination even if its value
+                        // equals the previous bytes, then removes the source.
+                        forced_roots.insert(path[0].clone());
+                        validate_field(&output, old, &path[0], inserting, &forced_roots)?;
+                        mutate(&mut output, source, &Action::Unset)?;
+                        validate_field(&output, old, &source[0], inserting, &forced_roots)?;
+                        continue;
+                    }
+                    let forced = if let Action::CurrentDate(kind) = action {
+                        // Generate before creating the path. Even a scalar,
+                        // invalid array index or padding failure consumes a tick.
+                        mutate(&mut output, &path, &Action::Set(kind.value(clock)?))?;
+                        true
+                    } else {
+                        mutate(&mut output, &path, action)?
+                    };
+                    if forced {
                         forced_roots.insert(path[0].clone());
                     }
+                    validate_field(&output, old, &path[0], inserting, &forced_roots)?;
                 }
                 let Bson::Document(output) = output else {
                     unreachable!()
                 };
-                if let Some(old_id) = old_id {
-                    let old_bytes = codec::encode(&doc! { "_id": old_id.clone() })?;
-                    let new_bytes = codec::encode(
-                        &output
-                            .get("_id")
-                            .map(|id| doc! { "_id": id.clone() })
-                            .unwrap_or_default(),
-                    )?;
-                    if old_bytes != new_bytes || forced_roots.contains("_id") {
-                        return Err(immutable());
-                    }
-                }
                 output
             }
         };
@@ -254,16 +316,8 @@ impl Update {
         ordered.extend(output);
         let encoded = codec::encode(&ordered)?;
         let modified = !forced_roots.is_empty() || codec::encode(old)? != encoded;
-        if !inserting && modified {
-            validate_root(
-                &ordered,
-                if matches!(self, Self::Fields(_)) {
-                    Some(old)
-                } else {
-                    None
-                },
-                &forced_roots,
-            )?;
+        if !inserting && modified && matches!(self, Self::Replacement(_)) {
+            validate_root(&ordered, None, &forced_roots, None)?;
         }
         if encoded.len() > MAX_BSON_BYTES {
             return Err(Error::new(
@@ -279,7 +333,7 @@ impl Update {
     }
 }
 
-fn update_path(name: &str) -> Result<Vec<String>> {
+fn path_components(name: &str) -> Result<Vec<String>> {
     let path = name.split('.').map(str::to_owned).collect::<Vec<_>>();
     if path.iter().any(String::is_empty) {
         return Err(Error::new(
@@ -291,6 +345,11 @@ fn update_path(name: &str) -> Result<Vec<String>> {
     if path.len() > 128 {
         return Err(Error::bad_value("update path exceeds nesting limit"));
     }
+    Ok(path)
+}
+
+fn update_path(name: &str) -> Result<Vec<String>> {
+    let path = path_components(name)?;
     let positional = path.iter().filter(|part| part.as_str() == "$").count();
     if path[0] == "$" || positional > 1 {
         return Err(Error::bad_value("invalid positional update path"));
@@ -301,6 +360,72 @@ fn update_path(name: &str) -> Result<Vec<String>> {
         ));
     }
     Ok(path)
+}
+
+fn array_identifier(part: &str) -> bool {
+    part.starts_with("$[") && part.ends_with(']')
+}
+
+fn rename_source_path(name: &str) -> Result<Vec<String>> {
+    let path = path_components(name)?;
+    // These source-path failures precede parsing the rename operand. Positional
+    // and all-element components elsewhere are rejected after target validation.
+    if path[0] == "$"
+        || array_identifier(&path[0])
+        || path.iter().filter(|part| part.as_str() == "$").count() > 1
+        || path
+            .iter()
+            .any(|part| array_identifier(part) && part != "$[]")
+    {
+        return Err(Error::bad_value("invalid rename source path"));
+    }
+    Ok(path)
+}
+
+fn rename_source<'a>(mut value: &'a Bson, path: &[String]) -> Result<Option<&'a Bson>> {
+    let mut array = false;
+    for part in path {
+        let child = match value {
+            Bson::Document(document) => document.get(part),
+            Bson::Array(values) => {
+                array = true;
+                let index = part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit())
+                    .then(|| part.parse::<u32>().ok())
+                    .flatten()
+                    .ok_or_else(not_viable)?;
+                values.get(index as usize)
+            }
+            _ => return Err(not_viable()),
+        };
+        let Some(child) = child else {
+            return Ok(None);
+        };
+        value = child;
+    }
+    if array {
+        return Err(Error::bad_value("rename source cannot traverse an array"));
+    }
+    Ok(Some(value))
+}
+
+fn rename_target(mut value: &Bson, path: &[String]) -> Result<()> {
+    for part in path {
+        match value {
+            Bson::Document(document) => {
+                let Some(child) = document.get(part) else {
+                    return Ok(());
+                };
+                value = child;
+            }
+            Bson::Array(_) => {
+                return Err(Error::bad_value("rename target cannot traverse an array"))
+            }
+            _ => return Err(not_viable()),
+        }
+    }
+    Ok(())
 }
 
 fn path_order(left: &[String], right: &[String]) -> Ordering {
@@ -337,6 +462,8 @@ fn leaf(previous: Option<&Bson>, action: &Action) -> Result<(Option<Bson>, bool)
             };
             (Some(value.clone()), false)
         }
+        Action::Bitwise(operation) => (Some(operation.apply(previous)?), false),
+        Action::CurrentDate(_) | Action::Rename(_) => unreachable!("document-level action"),
     })
 }
 
@@ -403,14 +530,43 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<bool> {
     Ok(false)
 }
 
+fn validate_field(
+    value: &Bson,
+    old: &Document,
+    name: &str,
+    inserting: bool,
+    forced: &BTreeSet<String>,
+) -> Result<()> {
+    let document = value.as_document().expect("update root remains a document");
+    if name == "_id" {
+        if let Some(old_id) = old.get("_id") {
+            let previous = codec::encode(&doc! { "_id": old_id.clone() })?;
+            let current = codec::encode(
+                &document
+                    .get("_id")
+                    .map(|id| doc! { "_id": id.clone() })
+                    .unwrap_or_default(),
+            )?;
+            if previous != current || forced.contains("_id") {
+                return Err(immutable());
+            }
+        }
+    }
+    if !inserting && name.starts_with('$') {
+        validate_root(document, Some(old), forced, Some(name))?;
+    }
+    Ok(())
+}
+
 fn validate_root(
     document: &Document,
     previous: Option<&Document>,
     forced: &BTreeSet<String>,
+    only: Option<&str>,
 ) -> Result<()> {
     let fields = document.iter().collect::<Vec<_>>();
     for (index, (name, value)) in fields.iter().enumerate() {
-        if !name.starts_with('$') {
+        if !name.starts_with('$') || only.is_some_and(|only| only != name.as_str()) {
             continue;
         }
         if let Some(old_value) = previous.and_then(|document| document.get(*name)) {

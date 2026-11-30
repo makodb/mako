@@ -8,6 +8,7 @@ use crate::{
     projection::Projection,
     query::Query,
     update::Update,
+    update_value::Clock,
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
@@ -31,6 +32,7 @@ pub struct Store {
     database: Arc<Database>,
     table: u64,
     gate: Mutex<()>,
+    clock: Arc<Clock>,
 }
 
 impl Store {
@@ -49,6 +51,7 @@ impl Store {
             database,
             table,
             gate: Mutex::new(()),
+            clock: Arc::new(Clock::default()),
         }))
     }
 
@@ -98,6 +101,7 @@ impl Store {
         let mut transaction = DocumentTransaction {
             inner: worker.begin()?,
             table: self.table,
+            clock: Arc::clone(&self.clock),
         };
         let result = match operation(&mut transaction) {
             Ok(result) => result,
@@ -142,6 +146,7 @@ fn request(index: u64) -> RequestId {
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
     table: u64,
+    clock: Arc<Clock>,
 }
 
 pub struct ScanBatch {
@@ -685,7 +690,7 @@ impl DocumentTransaction<'_> {
         }
         if let Some((key, previous)) = candidate {
             let old = decode_document(&previous)?;
-            let new = update.apply(&old, query, false)?;
+            let new = update.apply(&old, query, false, &self.clock)?;
             let encoded = crate::codec::encode(&new.document)?;
             let modified = new.modified;
             if modified {
@@ -699,7 +704,7 @@ impl DocumentTransaction<'_> {
         }
         if upsert {
             let seed = update.seed(query)?;
-            let document = update.apply(&seed, query, true)?;
+            let document = update.apply(&seed, query, true, &self.clock)?;
             let id = self.insert(database, collection, &document.document)?;
             return Ok(Some(UpdateStep {
                 continuation: None,
@@ -866,6 +871,58 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_date_commits_even_when_milliseconds_are_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let date = bson::DateTime::from_millis(123_456);
+        let original = doc! { "_id": 1, "date": date };
+        {
+            let mut store = Store::open(directory.path()).unwrap();
+            Arc::get_mut(&mut store).unwrap().clock = Arc::new(Clock::with_date(date));
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "rows", &original))
+                .unwrap();
+            let position = store.database.applied().unwrap().index;
+            let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+            for (index, operand) in [
+                Bson::Boolean(true),
+                Bson::Boolean(false),
+                Bson::Document(doc! { "$type": "date" }),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let update = Update::parse(
+                    &Bson::Document(doc! { "$currentDate": { "date": operand } }),
+                    false,
+                )
+                .unwrap();
+                let step = store
+                    .transaction(&mut worker, |tx| {
+                        tx.update_next("test", "rows", None, &query, &update, false)
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert!(step.modified);
+                assert_eq!(
+                    store.database.applied().unwrap().index,
+                    position + index as u64 + 1
+                );
+            }
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let reopened = store
+            .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::codec::encode(&reopened).unwrap(),
+            crate::codec::encode(&original).unwrap()
+        );
+    }
 
     #[test]
     fn arithmetic_nan_commits_while_binary_identical_set_is_read_only() {

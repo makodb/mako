@@ -22,6 +22,7 @@ from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
 from arithmetic_cases import arithmetic_cases
+from field_update_cases import field_update_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -391,6 +392,7 @@ def main():
                     positional = positional_cases(addresses, client)
                     updates = update_cases(addresses, client)
                     arithmetic = arithmetic_cases(addresses, client)
+                    fields = field_update_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -411,6 +413,7 @@ def main():
                               "python_positional_cases": positional,
                               "python_update_cases": updates,
                               "python_arithmetic_cases": arithmetic,
+                              "python_field_update_cases": fields,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
