@@ -280,6 +280,93 @@ pub struct Handle {
     pub schema: Arc<Schema>,
     pub network: Arc<Network>,
 }
+#[cfg(feature = "logging")]
+impl Handle {
+    pub fn health(&self) -> Result<()> {
+        self.store.health()
+    }
+    /// Local Raft observation for embedded applications; never a quorum lease.
+    pub fn raft_status(&self) -> Option<raft_host::Status> {
+        self.store.raft.get().map(raft_host::Host::status)
+    }
+    pub fn check_authority(&self, timeout: std::time::Duration) -> Result<u64> {
+        if timeout.is_zero() {
+            return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
+        }
+        self.store.health()?;
+        let observed = self.store.log.replica_status(self.store.owner);
+        if !observed.leader {
+            return Err(Error::new(ErrorCode::RouteChanged, "replica is not leader"));
+        }
+        if let Some(host) = self.store.raft.get() {
+            host.read_barrier(observed.term, timeout)
+                .map_err(|e| Error::new(ErrorCode::RouteChanged, e.to_string()))?;
+        }
+        self.store.health()?;
+        let current = self.store.log.replica_status(self.store.owner);
+        if !current.leader || current.term != observed.term || !self.store.log.ready() {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "replica authority changed or recovery pending",
+            ));
+        }
+        Ok(current.term)
+    }
+    /// Embedded single-shard groups may manage their own membership. Managed
+    /// shards must keep using the manager's durable intent and receipt protocol.
+    pub fn change_embedded_membership(
+        &self,
+        term: u64,
+        index: u64,
+        change: crate::replication::ReplicaChange,
+        timeout: std::time::Duration,
+    ) -> Result<()> {
+        if self.store.membership.get().is_some() || self.store.migration || timeout.is_zero() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "membership requires an unmanaged embedded group and deadline",
+            ));
+        }
+        self.store.health()?;
+        let host = self
+            .store
+            .raft
+            .get()
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "Raft is not configured"))?;
+        let change = match change {
+            crate::replication::ReplicaChange::AddLearner { id, raft, .. } => {
+                raft_host::MembershipChange::AddLearner(raft_host::Peer { id, address: raft })
+            }
+            crate::replication::ReplicaChange::Promote(id) => {
+                raft_host::MembershipChange::Promote(id)
+            }
+            crate::replication::ReplicaChange::Remove(id) => {
+                raft_host::MembershipChange::Remove(id)
+            }
+        };
+        let proposal = host
+            .change_membership_at(term, index, change)
+            .map_err(|error| {
+                let code = if matches!(error, raft_host::AdmissionError::Unknown) {
+                    ErrorCode::Unknown
+                } else {
+                    ErrorCode::Busy
+                };
+                Error::new(code, format!("membership admission: {error:?}"))
+            })?;
+        match proposal.wait(timeout) {
+            raft_host::ProposalStatus::Applied => Ok(()),
+            raft_host::ProposalStatus::Discarded => Err(Error::new(
+                ErrorCode::Conflict,
+                "membership proposal discarded",
+            )),
+            _ => Err(Error::new(
+                ErrorCode::Unknown,
+                "membership outcome uncertain; inspect committed membership",
+            )),
+        }
+    }
+}
 impl From<&RunningNode> for Handle {
     fn from(node: &RunningNode) -> Self {
         Self {

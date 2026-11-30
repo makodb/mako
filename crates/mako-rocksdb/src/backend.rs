@@ -4,6 +4,21 @@ use crate::{Outcome, Result, TransactionId, WriteOptions};
 use sto_core::protocol::wire::{Bound, Row};
 
 pub trait Backend: Send + Sync {
+    fn replica_status(&self) -> Result<crate::ReplicaStatus> {
+        Err(crate::Error::unsupported("replica status unavailable"))
+    }
+    fn check_authority(&self, _: std::time::Duration) -> Result<crate::ReplicaStatus> {
+        Err(crate::Error::unsupported("replica authority unavailable"))
+    }
+    fn change_membership(
+        &self,
+        _: u64,
+        _: u64,
+        _: crate::MembershipChange,
+        _: std::time::Duration,
+    ) -> Result<crate::ReplicaStatus> {
+        Err(crate::Error::unsupported("replica membership unavailable"))
+    }
     /// Authority and recovery are ready. Occupied transaction lanes may still
     /// return Busy. A replicated follower can stay open while this is false.
     fn ready(&self) -> bool {

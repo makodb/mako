@@ -7,6 +7,7 @@ pub struct Options {
     pub(crate) error_if_exists: bool,
     pub(crate) masstree: bool,
     pub(crate) max_transactions: u32,
+    pub(crate) replication: Option<crate::ReplicationOptions>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -15,10 +16,18 @@ impl Default for Options {
             error_if_exists: false,
             masstree: false,
             max_transactions: 4,
+            replication: None,
         }
     }
 }
 impl Options {
+    /// Run Raft inside the calling process. Replicated open returns before
+    /// election; monitor replica_status and check_authority before serving.
+    pub fn set_replication(&mut self, replication: crate::ReplicationOptions) -> Result<()> {
+        replication.validate()?;
+        self.replication = Some(replication);
+        Ok(())
+    }
     pub fn create_if_missing(&mut self, value: bool) {
         self.create = value;
     }

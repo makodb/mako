@@ -29,6 +29,11 @@ impl DB {
         listen: String,
         manager: mako_runtime::manager::Connection,
     ) -> Result<Self> {
+        if options.replication.is_some() {
+            return Err(Error::invalid(
+                "managed shards use manager replica configuration",
+            ));
+        }
         let path = path.as_ref();
         let control = mako_runtime::node::native_data_control_path(path);
         let managed = control.join("CURRENT").is_file();
@@ -85,6 +90,9 @@ impl DB {
         I: IntoIterator<Item = N>,
         N: AsRef<str>,
     {
+        if let Some(replication) = &options.replication {
+            replication.validate()?;
+        }
         let path = path.as_ref();
         let sidecar = mako_runtime::node::native_data_control_path(path);
         let managed = sidecar.join("CURRENT").is_file();
@@ -132,7 +140,7 @@ impl DB {
                 initial_owner: 0,
             })
             .collect();
-        let db = Self::open_config(Config {
+        let mut config = Config {
             manager: None,
             engine: EngineConfig::RocksDb {
                 directory: path.to_path_buf(),
@@ -151,14 +159,60 @@ impl DB {
             initial: Vec::new(),
             replication: None,
             persistence: Some(PersistenceConfig {
-                directory: node_directory,
+                directory: node_directory.clone(),
                 create: !managed || pending,
                 sync_writes: true,
             }),
             volatile: false,
             replica_groups: BTreeMap::new(),
-        })?;
-        db.wait_ready(TIMEOUT)?;
+        };
+        if let Some(replication) = &options.replication {
+            let peer = replication
+                .peers
+                .iter()
+                .find(|p| p.id == replication.replica_id)
+                .expect("validated local replica");
+            config.listen = peer.transaction_address.clone();
+            config.persistence = None;
+            config.replication = Some(mako_runtime::node::ReplicaConfig {
+                group: replication.group_id,
+                id: replication.replica_id,
+                listen: peer.raft_address.clone(),
+                directory: node_directory,
+                peers: replication
+                    .peers
+                    .iter()
+                    .filter(|p| replication.initial_voters.contains(&p.id))
+                    .map(|p| mako_runtime::node::ReplicaPeer {
+                        id: p.id,
+                        address: p.raft_address.clone(),
+                    })
+                    .collect(),
+                create: !managed || pending,
+                sync_writes: true,
+            });
+            config.replica_groups.insert(
+                0,
+                w::ReplicaSet {
+                    group: replication.group_id,
+                    endpoints: replication
+                        .peers
+                        .iter()
+                        .map(|p| p.transaction_address.clone())
+                        .collect(),
+                },
+            );
+        }
+        let db = Self::open_config_with_peers(
+            config,
+            options
+                .replication
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.peers.clone()),
+        )?;
+        if options.replication.is_none() {
+            db.wait_ready(TIMEOUT)?;
+        }
         Ok(db)
     }
     /// Wait for storage and migration readiness. Manager membership separately
@@ -181,7 +235,10 @@ impl DB {
     /// All shards use the same schema and worker count; peers supply routing.
     /// Returns after listener startup, without waiting for a Raft quorum.
     /// The returned DB owns listeners, workers and orderly shutdown.
-    pub fn open_config(mut config: Config) -> Result<Self> {
+    pub fn open_config(config: Config) -> Result<Self> {
+        Self::open_config_with_peers(config, Vec::new())
+    }
+    fn open_config_with_peers(mut config: Config, replica_peers: Vec<ReplicaPeer>) -> Result<Self> {
         mako_runtime::manager::configure(&mut config).map_err(convert)?;
         config.schema().map_err(convert)?;
         if config.volatile
@@ -211,6 +268,7 @@ impl DB {
             config,
             lanes: Mutex::new(lanes),
             recovered_term: Mutex::new(None),
+            replica_peers,
         });
         Self::from_backend(Arc::new(Native(shared)))
     }
@@ -230,6 +288,7 @@ struct Shared {
     config: Config,
     lanes: Mutex<Vec<Lane>>,
     recovered_term: Mutex<Option<u64>>,
+    replica_peers: Vec<ReplicaPeer>,
 }
 impl Shared {
     fn reserve_recovered_streams(&self) -> Result<()> {
@@ -329,6 +388,82 @@ impl Drop for NodeOwner {
 }
 struct Native(Arc<Shared>);
 impl Backend for Native {
+    fn replica_status(&self) -> Result<ReplicaStatus> {
+        let observed = self.0.node.store.log.replica_status(self.0.config.owner);
+        let healthy = self.0.node.health().is_ok();
+        let serving = healthy && observed.leader && self.0.node.store.log.ready();
+        let Some(status) = self.0.node.raft_status() else {
+            return Ok(ReplicaStatus {
+                term: observed.term,
+                healthy,
+                serving,
+                ..ReplicaStatus::default()
+            });
+        };
+        Ok(ReplicaStatus {
+            group_id: observed.group,
+            replica_id: self.0.config.replication.as_ref().map(|r| r.id),
+            leader_id: status.leader,
+            term: status.term,
+            healthy: healthy && status.failure.is_none(),
+            serving: serving && status.is_leader,
+            committed_index: status.committed.index,
+            applied_index: status.applied.index,
+            membership_index: status.membership.index,
+            voters: status.membership.voters.iter().map(|p| p.id).collect(),
+            learners: status.membership.learners.iter().map(|p| p.id).collect(),
+            removed: status.membership.removed,
+        })
+    }
+    fn check_authority(&self, timeout: Duration) -> Result<ReplicaStatus> {
+        let term = self.0.node.check_authority(timeout).map_err(convert)?;
+        let status = self.replica_status()?;
+        if !status.serving || status.term != term {
+            return Err(Error::new(ErrorKind::TryAgain, "replica authority changed"));
+        }
+        Ok(status)
+    }
+    fn change_membership(
+        &self,
+        term: u64,
+        index: u64,
+        change: MembershipChange,
+        timeout: Duration,
+    ) -> Result<ReplicaStatus> {
+        use mako_runtime::replication::ReplicaChange;
+        let change = match change {
+            MembershipChange::AddLearner(id) => {
+                // The complete routing directory must be installed on every
+                // application replica before adding a new voting member.
+                let peer = self
+                    .0
+                    .replica_peers
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| {
+                        Error::invalid("learner must be in the configured endpoint directory")
+                    })?;
+                ReplicaChange::AddLearner {
+                    id,
+                    raft: peer.raft_address.clone(),
+                    endpoint: peer.transaction_address.clone(),
+                }
+            }
+            MembershipChange::Promote(id) => ReplicaChange::Promote(id),
+            MembershipChange::Remove(id) => ReplicaChange::Remove(id),
+        };
+        self.0
+            .node
+            .change_embedded_membership(term, index, change, timeout)
+            .map_err(|e| {
+                if e.code == w::ErrorCode::Unknown {
+                    Error::new(ErrorKind::Incomplete, e.message)
+                } else {
+                    convert(e)
+                }
+            })?;
+        self.replica_status()
+    }
     fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
         self.0
             .node

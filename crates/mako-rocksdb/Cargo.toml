@@ -31,3 +31,7 @@ required-features = ["native-fixtures"]
 [[example]]
 name = "rocksdb_transactions"
 required-features = ["rocksdb-engine"]
+
+[[test]]
+name = "embedded_replication"
+required-features = ["rocksdb-engine"]

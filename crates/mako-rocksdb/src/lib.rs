@@ -11,6 +11,10 @@ pub mod backend;
 mod batch;
 mod error;
 mod options;
+mod replication;
+pub use replication::{
+    MembershipChange, ReplicaPeer, ReplicaStatus, ReplicaWatch, ReplicationOptions,
+};
 mod snapshot;
 pub use snapshot::{DBRawIterator, DBRawIteratorWithThreadMode, Snapshot, SnapshotWithThreadMode};
 #[cfg(feature = "rocksdb-engine")]
@@ -65,6 +69,38 @@ pub struct OptimisticTransactionDB {
 pub type DB = OptimisticTransactionDB;
 
 impl OptimisticTransactionDB {
+    /// Local observation, including healthy followers. Does not contact a quorum.
+    pub fn replica_status(&self) -> Result<ReplicaStatus> {
+        self.backend.replica_status()
+    }
+    pub fn watch_replica(&self) -> Result<ReplicaWatch<'_>> {
+        Ok(ReplicaWatch {
+            db: self,
+            last: self.replica_status()?,
+        })
+    }
+    /// Confirm fresh leader authority and an applied quorum prefix. The result
+    /// is an observation, not a lease; transactions still fence every proposal.
+    pub fn check_authority(&self, timeout: std::time::Duration) -> Result<ReplicaStatus> {
+        if timeout.is_zero() {
+            return Err(Error::invalid("zero authority deadline"));
+        }
+        self.backend.check_authority(timeout)
+    }
+    /// Compare committed membership and term before admission. A timeout is
+    /// uncertain: inspect membership before retrying the same desired change.
+    pub fn change_membership(
+        &self,
+        term: u64,
+        index: u64,
+        change: MembershipChange,
+        timeout: std::time::Duration,
+    ) -> Result<ReplicaStatus> {
+        if timeout.is_zero() {
+            return Err(Error::invalid("zero membership deadline"));
+        }
+        self.backend.change_membership(term, index, change, timeout)
+    }
     /// Native backing-store property. Unknown properties return None.
     pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
         self.backend.property_int_value(name)
