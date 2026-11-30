@@ -9,7 +9,7 @@
 mod native;
 /// Raw extension interface for native adapters. It does not implement transactions.
 pub mod ffi {
-    pub use crate::native::{scan_bound, tree_handle, worker_handle};
+    pub use crate::native::{scan_bound, tree_handle, worker_handle, worker_lease_handle};
     pub use mtree_sys::{ScanBound, Thread, Tree};
     /// Decode the engine ABI status without duplicating its error mapping.
     #[inline]
@@ -340,7 +340,11 @@ impl Runtime {
             runtime: Arc::clone(&self.inner),
             raw,
             owner,
-            not_send_sync: PhantomData,
+            attachment: Rc::new(WorkerAttachment {
+                runtime: Arc::clone(&self.inner),
+                raw,
+                owner,
+            }),
         })
     }
 
@@ -373,8 +377,8 @@ pub enum RuntimeHealth {
 
 /// One worker bound to its creating thread and runtime.
 ///
-/// Drop permits another safe facade to attach on this thread; it does not
-/// unregister or destroy the long-lived native worker handle.
+/// Dropping the worker and its last retained lease permits another safe facade
+/// to attach on this thread. Native worker handles remain process-lived.
 ///
 /// A worker deliberately cannot migrate to another thread:
 ///
@@ -391,7 +395,38 @@ pub struct Worker {
     runtime: Arc<RuntimeInner>,
     raw: native::ThreadHandle,
     owner: ThreadId,
-    not_send_sync: PhantomData<Rc<()>>,
+    attachment: Rc<WorkerAttachment>,
+}
+
+struct WorkerAttachment {
+    runtime: Arc<RuntimeInner>,
+    raw: native::ThreadHandle,
+    owner: ThreadId,
+}
+
+/// Owns a thread attachment for later synchronous native adapter operations.
+/// It holds no RCU region or structural lock. The original worker may be dropped;
+/// reattachment remains refused until the last lease and worker are dropped.
+///
+/// ```compile_fail
+/// fn require_send<T: Send>() {}
+/// require_send::<masstree::WorkerLease>();
+/// ```
+///
+/// ```compile_fail
+/// fn require_sync<T: Sync>() {}
+/// require_sync::<masstree::WorkerLease>();
+/// ```
+#[derive(Clone)]
+pub struct WorkerLease(Rc<WorkerAttachment>);
+
+impl fmt::Debug for WorkerLease {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WorkerLease")
+            .field("owner", &self.0.owner)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for Worker {
@@ -404,6 +439,11 @@ impl fmt::Debug for Worker {
 }
 
 impl Worker {
+    /// Retain attachment ownership without entering an RCU region.
+    pub fn lease(&self) -> WorkerLease {
+        WorkerLease(Rc::clone(&self.attachment))
+    }
+
     /// Holds one native RCU region across several ordinary tree operations.
     ///
     /// This scope is worker-bound but tree-independent. It amortizes native
@@ -444,7 +484,7 @@ impl Worker {
     }
 }
 
-impl Drop for Worker {
+impl Drop for WorkerAttachment {
     fn drop(&mut self) {
         let mut attached = recover_lock(&self.runtime.attached);
         attached.remove(&self.owner);

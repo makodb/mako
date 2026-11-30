@@ -250,16 +250,16 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 37 accounting units across 1,161 owned source files:
-**336,001 nonblank lines**
-and 358,219 physical lines including blanks. Excluded
+Counted 37 accounting units across 1,163 owned source files:
+**336,756 nonblank lines**
+and 358,996 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 7,434 | 3,137 | 4,297 | 0 | 0 | 0 | 3 / 3 | 114 |
+| `mako-kv` | 7,488 | 3,137 | 4,351 | 0 | 0 | 0 | 3 / 3 | 114 |
 | `mako-rocksdb` | 3,690 | 1,400 | 2,261 | 0 | 29 | 0 | 3 / 0 | 137 |
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
 | `mako-runtime` | 32,831 | 17,865 | 14,525 | 0 | 441 | 0 | 9 / 5 | 328 |
@@ -271,7 +271,7 @@ and 358,219 physical lines including blanks. Excluded
 | `mako-storage-masstree` | 627 | 320 | 307 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,325 | 1,325 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
 | `mako-workloads` | 4,248 | 2,925 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
-| `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
+| `masstree` | 4,195 | 3,100 | 634 | 0 | 461 | 0 | 1 / 2 | 117 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,937 | 24,931 | 7,983 | 0 | 1,023 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 836 | 836 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
@@ -289,12 +289,12 @@ and 358,219 physical lines including blanks. Excluded
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
 | `sto-core` | 41,746 | 24,741 | 15,899 | 201 | 905 | 0 | 0 / 10 | 877 |
-| `sto-masstree` | 6,814 | 3,216 | 3,281 | 0 | 317 | 0 | 2 / 1 | 148 |
+| `sto-masstree` | 7,448 | 3,402 | 3,729 | 0 | 317 | 0 | 2 / 1 | 149 |
 | `sto-masstree-api` | 2,433 | 1,468 | 954 | 0 | 11 | 0 | 3 / 1 | 69 |
 | `sto-rocksdb` | 6,049 | 3,991 | 2,058 | 0 | 0 | 0 | 2 / 2 | 132 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **336,001** | **165,931** | **94,051** | **46,778** | **29,125** | **116** | | |
+| **Total** | **336,756** | **166,170** | **94,567** | **46,778** | **29,125** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -392,11 +392,11 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,884 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
-| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,572 |
-| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,567 |
+| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,589 |
+| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,581 |
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
 | [`crates/mako-runtime/src/client.rs`](../crates/mako-runtime/src/client.rs) | 1,521 |
-| [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,475 |
+| [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,511 |
 
 <!-- component-inventory:end -->
 
@@ -410,19 +410,19 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 24,741 | 41,746 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 23,119 | 43,781 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 23,119 | 43,835 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,991 | 6,049 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,520 | 10,083 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,706 | 10,717 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, iterators and read-only HLC snapshots | 1,400 | 3,690 |
 | Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 2,688 | 6,542 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,346 | 33,527 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
-| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,989 |
+| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,943 | 48,056 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 72,609 |
-| **Total** | | 165,931 | 336,001 |
+| **Total** | | 166,170 | 336,756 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns

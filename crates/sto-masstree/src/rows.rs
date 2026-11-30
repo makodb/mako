@@ -22,7 +22,7 @@ mod snapshots;
 use masstree::ffi as mtree_sys;
 use masstree::{
     ffi::{self, status_result},
-    Error, NativeStatus, Runtime, ScanDirection, ScanRequest, Tree, Worker,
+    Error, KeyBound, NativeStatus, Runtime, ScanDirection, ScanRequest, Tree, Worker,
 };
 use std::{
     cmp::Ordering,
@@ -340,6 +340,7 @@ struct Store {
     identity: u64,
     budget: Budget,
     created: u64,
+    max_key_length: usize,
     raw: NonZeroUsize,
     tree: Tree,
 }
@@ -395,6 +396,7 @@ impl Rows {
             identity,
             budget: budget.clone(),
             created,
+            max_key_length: runtime.max_key_length(),
             raw: NonZeroUsize::new(raw.expose_provenance()).expect("native rows"),
             tree,
         })))
@@ -415,6 +417,33 @@ impl Rows {
             )
         })?;
         Ok(self.located(raw, stamp))
+    }
+    /// Certify a point that was physically absent when observed. Allocation
+    /// alone leaves native version 1; publication, including an ABA or tombstone,
+    /// advances it. An owning transaction may have since locked its own row.
+    pub fn check_absence(
+        &self,
+        worker: &masstree::WorkerLease,
+        key: &[u8],
+        owner: Option<u32>,
+    ) -> Result<(), Error> {
+        let native_worker = unsafe { ffi::worker_lease_handle(&self.0.tree, worker)? };
+        let mut raw = ptr::null_mut();
+        let mut stamp = LeafStamp::default();
+        status_result(unsafe {
+            mako_rows_find(
+                self.0.ptr(),
+                native_worker,
+                key.as_ptr(),
+                key.len(),
+                &mut raw,
+                &mut stamp,
+            )
+        })?;
+        match self.located(raw, stamp) {
+            Located::Missing(..) => Ok(()),
+            Located::Row(row) => self.borrow(row)?.check(1, owner),
+        }
     }
     #[inline]
     fn located(&self, raw: *mut c_void, stamp: LeafStamp) -> Located {
@@ -707,6 +736,26 @@ impl Rows {
     pub fn seal(&self) -> Result<(), Error> {
         status_result(unsafe { mako_row_index_seal(ffi::tree_handle(&self.0.tree)) })
     }
+    fn scan_bound(&self, bound: KeyBound<'_>, lower: bool) -> Result<ffi::ScanBound, Error> {
+        let bound = match bound {
+            KeyBound::Included(key) | KeyBound::Excluded(key)
+                if key.len() == self.0.max_key_length + 1 =>
+            {
+                // Canonical protocol ranges append a NUL to inclusive upper
+                // and exclusive lower keys. No stored key can extend this
+                // maximum-length prefix, so either bound kind has the same
+                // native equivalent. This also holds for any final byte.
+                let prefix = &key[..self.0.max_key_length];
+                if lower {
+                    KeyBound::Excluded(prefix)
+                } else {
+                    KeyBound::Included(prefix)
+                }
+            }
+            other => other,
+        };
+        ffi::scan_bound(&self.0.tree, bound)
+    }
     /// Returns native row owners and leaf observations without copying keys.
     pub fn scan(&self, worker: &Worker, request: ScanRequest<'_>) -> Result<RowChunk, Error> {
         let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
@@ -725,8 +774,8 @@ impl Rows {
             .map_err(|_| Error::Native(NativeStatus::OutOfMemory))?;
         addresses.resize(capacity, 0u64);
         stamps.resize(leaf_capacity, LeafStamp::default());
-        let lower = ffi::scan_bound(&self.0.tree, request.lower())?;
-        let upper = ffi::scan_bound(&self.0.tree, request.upper())?;
+        let lower = self.scan_bound(request.lower(), true)?;
+        let upper = self.scan_bound(request.upper(), false)?;
         let direction = match request.direction() {
             ScanDirection::Forward => 1,
             ScanDirection::Reverse => 2,

@@ -7,6 +7,21 @@ use masstree::{
 };
 
 #[test]
+fn retained_worker_leases_delay_reattachment_without_holding_an_rcu_region() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let first = worker.lease();
+    let second = first.clone();
+    worker.quiesce().unwrap();
+    drop(worker);
+    assert!(matches!(runtime.attach(), Err(Error::DuplicateWorker)));
+    drop(first);
+    assert!(matches!(runtime.attach(), Err(Error::DuplicateWorker)));
+    drop(second);
+    runtime.attach().unwrap().quiesce().unwrap();
+}
+
+#[test]
 fn negotiated_point_directory_round_trip_and_cross_worker_read() {
     let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
     assert_eq!(runtime.health().unwrap(), RuntimeHealth::Healthy);

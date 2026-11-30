@@ -763,8 +763,14 @@ mainline integration. The [HLC integration](../testing/turso-sql/hlc-mainline.md
 now carries mainline `d056dccf8` through the SQL contracts while keeping certified
 views separate from relaxed historical reads. Its native, runtime, SQL, KV and
 CLI regressions, dependency/lint audits and bounded upper gate pass. The gate
-finishes all 114 stages in 202.204 seconds on 32 logical CPUs. Resolve the absence conflict and writer cost, then complete
-both-engine recovery and regression checks before closing phase 4.
+finishes all 114 stages in 202.204 seconds on 32 logical CPUs. The
+[point-validation checkpoint](../testing/turso-sql/masstree-point-validation.md)
+now fixes distinct-key absence conflicts and maximum-key scan boundaries. It
+passes 105 native cases, 98 component UBSan cases, the 70-case shared KV inventory,
+and the Masstree CLI checks. The legacy scan characterization now asserts each
+engine's ordinary OCC behavior; a separate retained paging history enforces the
+same fixed-view requirement on both. Resolve snapshot writer contention next,
+then complete both-engine recovery and regression checks before closing phase 4.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

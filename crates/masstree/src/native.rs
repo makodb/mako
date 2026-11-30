@@ -1309,6 +1309,23 @@ pub unsafe fn worker_handle(
     worker.ensure(&tree.inner.runtime)?;
     Ok(worker.raw.as_mut_ptr())
 }
+/// Check a retained attachment before a synchronous native adapter operation.
+///
+/// # Safety
+/// Use the handle only on its attaching thread while both borrows remain live.
+/// Each native operation must enter and leave its own RCU region; retaining the
+/// lease does not authorize retaining an RCU region across blocking work.
+#[inline]
+pub unsafe fn worker_lease_handle(
+    tree: &crate::Tree,
+    lease: &crate::WorkerLease,
+) -> Result<*mut mtree_sys::Thread, Error> {
+    debug_assert_eq!(std::thread::current().id(), lease.0.owner);
+    if !std::sync::Arc::ptr_eq(&tree.inner.runtime, &lease.0.runtime) {
+        return Err(Error::WrongRuntime);
+    }
+    Ok(lease.0.raw.as_mut_ptr())
+}
 /// Check a scan bound and borrow its bytes for the duration of a native call.
 #[inline]
 pub fn scan_bound(tree: &crate::Tree, bound: KeyBound<'_>) -> Result<mtree_sys::ScanBound, Error> {

@@ -2,7 +2,9 @@
 
 This is an implementation checkpoint with open integration and performance
 failures. It does not close the two-engine SQL gate. The subsequent
-[mainline HLC integration](hlc-mainline.md) records the merge qualification.
+[mainline HLC integration](hlc-mainline.md) records the merge qualification. The
+[point-validation checkpoint](masstree-point-validation.md) fixes the missing-key
+conflict and maximum-key scan bounds; writer contention remains open.
 
 Masstree now implements participant capture/check, read-only sealing and owned
 view export. Native rows retain values, original OCC versions and distributed

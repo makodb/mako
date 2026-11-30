@@ -5,6 +5,7 @@
 //! transaction-local native handles and STO observations. There is no Rust row
 //! registry, value mirror, or alternative committed-value representation.
 use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
+mod absence;
 pub mod rows;
 use masstree::{Error as NativeError, NativeStatus, Runtime as NativeRuntime, Worker};
 pub use masstree::{KeyBound as ScanBound, ScanDirection};
@@ -132,6 +133,7 @@ impl From<NativeError> for TableCreateError {
 #[derive(Clone)]
 pub struct Table {
     resource: RegisteredResource<Adapter>,
+    absence: RegisteredResource<absence::Adapter>,
     config: TableConfig,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -417,6 +419,12 @@ impl Table {
             config.max_retained_key_bytes,
             budget,
         )?;
+        // Both bindings refer to this same native table. Only STO owns their
+        // observations; the absence binding adds no row or directory index.
+        let absence = object.register_resource(
+            ResourceClass::new(2).unwrap(),
+            absence::Adapter::new(rows.clone()),
+        )?;
         let resource = object.register_resource(
             ResourceClass::new(1).unwrap(),
             Adapter {
@@ -426,7 +434,11 @@ impl Table {
                 local_versions: config.record_local_versions,
             },
         )?;
-        Ok(Self { resource, config })
+        Ok(Self {
+            resource,
+            absence,
+            config,
+        })
     }
     /// Frozen redo references collected from STO's authoritative write set.
     /// The buffers remain native-owned; byte copies occur at journal encoding.
@@ -499,13 +511,22 @@ impl Table {
             self.resource
                 .adapter()
                 .rows
-                .lookup(worker, key)
+                .locate(worker, key)
                 .map_err(access)
         })?;
-        if let Some(observed) = lookup.observed {
-            self.observe_leaf(txn, observed)?;
+        match lookup {
+            rows::Located::Row(row) => self
+                .resource
+                .adapter()
+                .rows
+                .borrow(row)
+                .map(Some)
+                .map_err(access),
+            rows::Located::Missing(..) => {
+                absence::observe(txn, &self.absence, worker, key)?;
+                Ok(None)
+            }
         }
-        Ok(lookup.row)
     }
     fn resolve(
         &self,
@@ -627,33 +648,35 @@ impl Table {
     fn with_read_key<C, R>(
         &self,
         txn: &mut Transaction<'_, Active>,
+        worker: &Worker,
+        key: &[u8],
         lookup: impl FnOnce(&rows::Rows) -> Result<(rows::Located, C), NativeError>,
         operation: impl FnOnce(
             &mut TransProxy<'_, Adapter>,
-            Option<rows::RowRef<'_>>,
-            u64,
+            rows::RowRef<'_>,
             C,
         ) -> Result<R, AccessError>,
-    ) -> Result<R, AccessError> {
-        txn.with_resolved_item(
-            &self.resource,
-            || {
-                let (located, context) = lookup(&self.resource.adapter().rows).map_err(access)?;
-                Ok(Some(match located {
-                    rows::Located::Row(row) => (Key::Row(row), (Some(row), 0, context)),
-                    rows::Located::Missing(leaf, version) => {
-                        (Key::Leaf(leaf), (None, version, context))
-                    }
-                }))
-            },
-            || Err(fault(AdapterPhase::Execute).into()),
-            |entry, (token, version, context)| {
-                let row = token
-                    .map(|token| self.resource.adapter().rows.borrow(token).map_err(access))
-                    .transpose()?;
-                operation(entry, row, version, context)
-            },
-        )
+    ) -> Result<Option<R>, AccessError> {
+        // Validate once around native lookup and the row operation. Missing
+        // points register through the predicate binding before None escapes.
+        let result = txn.with_item_session(&self.resource, |session| {
+            let (located, context) = lookup(&self.resource.adapter().rows).map_err(access)?;
+            let rows::Located::Row(token) = located else {
+                return Ok(None);
+            };
+            session.with_resolved_item(
+                || Ok(Some((Key::Row(token), context))),
+                || Err(fault(AdapterPhase::Execute).into()),
+                |entry, context| {
+                    let row = self.resource.adapter().rows.borrow(token).map_err(access)?;
+                    operation(entry, row, context).map(Some)
+                },
+            )
+        })?;
+        if result.is_none() {
+            absence::observe(txn, &self.absence, worker, key)?;
+        }
+        Ok(result)
     }
     fn read_key(
         &self,
@@ -665,6 +688,8 @@ impl Table {
     ) -> Result<VersionedRead, AccessError> {
         self.with_read_key(
             txn,
+            worker,
+            key,
             |rows| {
                 let found = match cut {
                     Some(cut) => rows.locate_read_at(worker, key, cut)?,
@@ -674,29 +699,21 @@ impl Table {
                 };
                 Ok((found.location, found.read))
             },
-            |entry, row, version, read| {
-                if row.is_some() {
-                    return self.resource.adapter().read_with(entry, || {
-                        read.map_err(access)?
-                            .ok_or_else(|| fault(AdapterPhase::Execute).into())
-                    });
-                }
-                match entry.observation() {
-                    ObservationRef::Unobserved => entry.add_read(Observation {
-                        version,
-                        ordered: false,
-                    })?,
-                    // The first absence predicate remains authoritative at commit.
-                    ObservationRef::Read(_) => {}
-                    _ => return Err(Conflict::ReadValidation.into()),
-                }
-                Ok(VersionedRead {
-                    value: None,
-                    metadata: None,
+            |entry, _, read| {
+                self.resource.adapter().read_with(entry, || {
+                    read.map_err(access)?
+                        .ok_or_else(|| fault(AdapterPhase::Execute).into())
                 })
             },
         )
+        .map(|read| {
+            read.unwrap_or(VersionedRead {
+                value: None,
+                metadata: None,
+            })
+        })
     }
+
     #[inline]
     pub fn get(
         &self,
@@ -719,11 +736,13 @@ impl Table {
     ) -> Result<bool, AccessError> {
         self.with_read_key(
             txn,
+            worker,
+            key,
             |rows| {
                 let found = rows.locate_copy(worker, key, buffer)?;
                 Ok((found.location, (buffer, found.read, found.required)))
             },
-            |entry, row, leaf_version, (buffer, read, required)| {
+            |entry, row, (buffer, read, required)| {
                 if let Some(intent) = entry.intent() {
                     buffer.clear();
                     return match intent.value.bytes() {
@@ -737,31 +756,27 @@ impl Table {
                         }
                     };
                 }
-                let (present, version) = if let Some(row) = &row {
-                    match read {
-                        Err(NativeError::Native(NativeStatus::BufferTooSmall)) => {
-                            buffer
-                                .try_reserve(required)
-                                .map_err(|_| CapacityError::BufferLimit)?;
-                            row.read_into(buffer).map_err(access)?
-                        }
-                        result => result.map_err(access)?,
+                let (present, version) = match read {
+                    Err(NativeError::Native(NativeStatus::BufferTooSmall)) => {
+                        buffer
+                            .try_reserve(required)
+                            .map_err(|_| CapacityError::BufferLimit)?;
+                        row.read_into(buffer).map_err(access)?
                     }
-                } else {
-                    (false, leaf_version)
+                    result => result.map_err(access)?,
                 };
                 match entry.observation() {
                     ObservationRef::Unobserved => entry.add_read(Observation {
                         version,
-                        ordered: row.is_some() && !self.resource.adapter().local_versions,
+                        ordered: !self.resource.adapter().local_versions,
                     })?,
                     ObservationRef::Read(old) if old.version == version => {}
-                    ObservationRef::Read(_) if row.is_none() => {}
                     _ => return Err(Conflict::ReadValidation.into()),
                 }
                 Ok(present)
             },
         )
+        .map(|present| present.unwrap_or(false))
     }
     #[inline]
     pub fn get_versioned(

@@ -118,6 +118,77 @@ fn native_directory_owns_binary_keys_and_enforces_capacity() {
         );
     }
 }
+
+#[test]
+fn scan_boundaries_one_byte_beyond_the_native_key_limit_keep_binary_order() {
+    use masstree::KeyBound;
+    let runtime = Runtime::new(RuntimeConfig::new().with_max_key_length(16)).unwrap();
+    let worker = runtime.attach().unwrap();
+    let rows = Rows::new(&runtime, &worker, 8, 4096).unwrap();
+    let mut middle = vec![0; 16];
+    middle[15] = 1;
+    let keys = vec![vec![], vec![0; 15], vec![0; 16], middle, vec![255; 16]];
+    for key in &keys {
+        rows.resolve(&worker, key).unwrap();
+    }
+    for prefix in [&keys[2], &keys[3], &keys[4]] {
+        for suffix in [0, 255] {
+            let mut boundary = prefix.clone();
+            boundary.push(suffix);
+            for included in [false, true] {
+                for lower in [false, true] {
+                    for direction in [ScanDirection::Forward, ScanDirection::Reverse] {
+                        let bound = if included {
+                            KeyBound::Included(&boundary)
+                        } else {
+                            KeyBound::Excluded(&boundary)
+                        };
+                        let request = if lower {
+                            ScanRequest::new(direction).with_lower(bound)
+                        } else {
+                            ScanRequest::new(direction).with_upper(bound)
+                        };
+                        let actual = rows.scan(&worker, request).unwrap();
+                        assert!(actual.end);
+                        let mut expected: Vec<_> = keys
+                            .iter()
+                            .filter(|key| {
+                                if lower {
+                                    *key > &boundary || (included && *key == &boundary)
+                                } else {
+                                    *key < &boundary || (included && *key == &boundary)
+                                }
+                            })
+                            .cloned()
+                            .collect();
+                        if direction == ScanDirection::Reverse {
+                            expected.reverse();
+                        }
+                        assert_eq!(
+                            actual
+                                .entries
+                                .iter()
+                                .map(|r| r.key().to_vec())
+                                .collect::<Vec<_>>(),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(matches!(
+        rows.resolve(&worker, &[0; 17]),
+        Err(Error::Native(NativeStatus::KeyTooLarge))
+    ));
+    assert!(matches!(
+        rows.scan(
+            &worker,
+            ScanRequest::new(ScanDirection::Forward).with_lower(KeyBound::Included(&[0; 18]))
+        ),
+        Err(Error::KeyTooLarge { .. })
+    ));
+}
 #[test]
 fn abandoning_a_native_lock_fences_the_table() {
     let (_, worker, rows) = setup();

@@ -592,7 +592,7 @@ fn legacy_empty_range_can_escape_before_a_late_participant_is_scanned() {
 }
 
 #[test]
-fn legacy_local_scan_pages_keep_the_snapshot_but_commit_still_certifies_it() {
+fn legacy_local_scan_pages_keep_the_engine_read_contract() {
     let cluster = Cluster::new();
     let mut seed = cluster.backend.begin().unwrap();
     seed.put(1, b"a", b"0").unwrap();
@@ -610,6 +610,52 @@ fn legacy_local_scan_pages_keep_the_snapshot_but_commit_still_certifies_it() {
     writer.put(1, b"a", b"1").unwrap();
     writer.put(1, b"b", b"1").unwrap();
     writer.commit().unwrap();
+    let second = reader.scan(
+        1,
+        Bound::Excluded(b"a".to_vec()),
+        Bound::Unbounded,
+        false,
+        1,
+    );
+    if matches!(
+        cluster.reopen_config().engine,
+        mako_runtime::node::EngineConfig::RocksDb { masstree: true, .. }
+    ) {
+        // Ordinary Masstree OCC rereads the first page's lookahead row and
+        // rejects its changed version. It has no implicit retained view.
+        assert_eq!(second.unwrap_err().kind(), ErrorKind::Busy);
+    } else {
+        // Rocks retains a local participant snapshot, but final OCC still
+        // certifies it. Neither path promises SQL's fixed distributed view.
+        let second = second.unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].key, b"b");
+        assert_eq!(second[0].value, b"0");
+    }
+    assert_eq!(reader.commit().unwrap_err().kind(), ErrorKind::Busy);
+}
+
+#[test]
+fn retained_local_scan_pages_keep_the_snapshot_and_commit_after_a_writer() {
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    seed.put(1, b"a", b"0").unwrap();
+    seed.put(1, b"b", b"0").unwrap();
+    seed.commit().unwrap();
+
+    let mut reader = cluster.backend.begin().unwrap();
+    reader.capture_read_view().unwrap();
+    let first = reader
+        .scan(1, Bound::Unbounded, Bound::Unbounded, false, 1)
+        .unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].key, b"a");
+    assert_eq!(first[0].value, b"0");
+    let mut writer = cluster.backend.begin().unwrap();
+    writer.put(1, b"a", b"1").unwrap();
+    writer.put(1, b"b", b"1").unwrap();
+    writer.put(1, b"c", b"new").unwrap();
+    writer.commit().unwrap();
     let second = reader
         .scan(
             1,
@@ -622,7 +668,17 @@ fn legacy_local_scan_pages_keep_the_snapshot_but_commit_still_certifies_it() {
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].key, b"b");
     assert_eq!(second[0].value, b"0");
-    assert_eq!(reader.commit().unwrap_err().kind(), ErrorKind::Busy);
+    assert!(reader
+        .scan(
+            1,
+            Bound::Excluded(b"b".to_vec()),
+            Bound::Unbounded,
+            false,
+            1
+        )
+        .unwrap()
+        .is_empty());
+    reader.commit().unwrap();
 }
 
 #[test]

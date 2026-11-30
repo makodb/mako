@@ -79,7 +79,11 @@ and OFF remain unsupported.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial
-contention. Mainline HLC integration and full two-engine qualification remain open.
+contention. The [HLC merge](hlc-mainline.md) is qualified, and the subsequent
+[point-validation checkpoint](masstree-point-validation.md) fixes that absence
+conflict and maximum-key scan boundaries. Its 70-case shared KV inventory and
+Masstree CLI checks pass. Writer contention and full two-engine qualification
+remain open.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
