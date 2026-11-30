@@ -46,7 +46,7 @@ or advertised wire version does not establish complete compatibility.
 | --- | --- | --- | --- |
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
-| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD and catalog lifecycle pass; dropDatabase, options and namespace audits remain |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
@@ -112,6 +112,7 @@ Mako operation has actually completed.
 - [MongoDB 8.0 BSON envelope limits](https://github.com/mongodb/mongo/blob/v8.0/src/mongo/bson/util/builder.h)
 - [MongoDB 8.0 BSON comparison rules](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/)
 - [MongoDB 8.0 renameCollection](https://www.mongodb.com/docs/v8.0/reference/command/renamecollection/)
+- [MongoDB 8.0 dropDatabase](https://www.mongodb.com/docs/v8.0/reference/command/dropdatabase/)
 - [MongoDB 8.0 releases](https://www.mongodb.com/docs/manual/release-notes/8.0/)
 
 ## Progress
@@ -165,13 +166,25 @@ Mako operation has actually completed.
   zero-size point-query batches and cursor invalidation. A cursor can resume
   after a same-database rename away and back before `getMore`; the reference
   demonstrates that behavior. Strict Stable API v1 rejects rename with code 323.
-- Catalog snapshots currently retain at most 16 MiB. The cursor registry caps
-  retained encoded data at 64 MiB. Large catalog snapshots, general catalog
-  filters, protected namespaces and additional options remain explicit gaps.
-- The MongoDB crate now passes 26 Rust tests, alongside 15 STO tests. Python
+- Added atomic database drops through persisted database generations. A durable
+  job scans the old catalog in bounded transactions and queues document cleanup.
+  Repeated drops, recreates, cross-database renames, rollback and restart are
+  covered. Database generation tombstones remain to prevent legacy records from
+  becoming visible again. Admin drops are rejected on the standalone endpoint.
+- Catalog snapshots now stream into anonymous temporary files, with bounded
+  read buffers and batches. A 45,000-collection test exceeds 16 MiB and verifies
+  filtering, continuation and snapshot preservation after a database drop.
+  The cursor registry retains its 64 MiB memory cap; maintenance expires idle
+  cursors even without new requests. Temporary disk capacity and the local
+  storage gate still limit large listings. General filters and options remain.
+- Added database-drop comparisons through both Python and Node drivers, including
+  Stable API v1, cursor invalidation, catalog snapshot preservation and numeric
+  command arguments. The reference truncates doubles but rounds Decimal128
+  arguments to nearest with ties to even; boundary cases check that distinction.
+- The MongoDB crate now passes 28 Rust tests, alongside 15 STO tests. Python
   protocol, document, identifier, boundary and catalog scenarios pass; all four
   Node driver scenarios, now including catalog helpers, also pass.
-- Current next work: dropDatabase and scalable catalog snapshots, then query
-  predicates, projection and updates. Keep BSON validation and deprecated wire
-  types in the conformance audit.
+- Current next work: query predicates, projection and updates. Continue the
+  protected namespace and command-option audits. Keep BSON validation and
+  deprecated wire types in the conformance audit.
   Keep extending differential cases alongside each change.

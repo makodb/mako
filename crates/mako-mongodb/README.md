@@ -71,13 +71,13 @@ no logical session timeout. This negotiation does not claim full API support.
   document and byte batch limits, query limits, `getMore`, and `killCursors`.
 - `delete` with literal/`$eq` `_id` equality, ordered/unordered batches, and write counts.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
-  metadata, `drop`, and `renameCollection` within or across databases. Listings
-  support name/type string equality filters and snapshot cursors. Renames support
+  metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
+  databases. Listings support name/type string equality filters and snapshot cursors. Renames support
   boolean `dropTarget` and enforce the tested Stable API restriction.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. `dropDatabase`, updates,
+Unsupported query shapes and options return errors. Updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Deprecated BSON wire cases and full
@@ -106,6 +106,13 @@ UUID while moving the namespace mapping atomically. Dropping a collection commit
 a cleanup marker with the catalog removal. A dedicated worker removes small
 batches of orphaned records and resumes unfinished cleanup after restart.
 
+Database drops atomically advance a persisted generation and enqueue catalog
+cleanup. Readers immediately stop seeing collections from the old generation.
+Cleanup checks generations so concurrent recreates and renames remain intact.
+Both catalog cleanup and document cleanup use bounded transactions, with durable
+continuation records. Database generation records remain as small tombstones;
+removing them would risk making legacy catalog entries visible again.
+
 Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original
 Int64 key format for exactly representable integers. Other numbers use an exact
@@ -126,5 +133,9 @@ collection incarnation before continuing; catalog cursors retain a snapshot.
 If a collection returns to its original namespace before `getMore`, a rename
 within the same database can preserve the cursor, matching the reference server.
 Cursors expire after ten minutes of inactivity. The registry permits 1,024
-cursors and 64 MiB of retained encoded data. A catalog snapshot currently has
-a separate 16 MiB limit; larger catalogs remain a compatibility gap.
+cursors and 64 MiB of retained encoded data. Catalog snapshots stream into
+anonymous temporary files and retain only a small read buffer between batches.
+They can exceed 16 MiB while each batch remains bounded. Cursor exhaustion,
+explicit cancellation, expiry and process exit release the temporary file.
+Snapshots still hold the local storage gate while copying the catalog, and
+temporary disk capacity limits their size.

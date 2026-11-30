@@ -1,5 +1,5 @@
 """Collection lifecycle comparisons against the reference server."""
-from bson import Binary, Int64
+from bson import Binary, Decimal128, Int64
 from pymongo.errors import OperationFailure
 
 
@@ -123,5 +123,54 @@ def catalog_cases(addresses, client):
             empty = database.command({"find": "empty", "batchSize": 0})["cursor"]
             assert empty["id"] and exhausted(database, empty, "empty") == []
             summaries.append(sorted(database.list_collection_names()))
+    assert summaries[0] == summaries[1]
+    return len(summaries)
+
+
+def database_drop_cases(addresses, client):
+    summaries = []
+    for address in reversed(addresses):
+        with client(address) as connection:
+            database = connection.database_drop
+            for value in [1, Int64(1), 1.0, 1.9, Decimal128("1.0"),
+                          Decimal128("0.5000000000000000000000000000000001"),
+                          Decimal128("1.499999999999999999999999999999999")]:
+                assert database.command({"dropDatabase": value}) == {"ok": 1.0}
+            for value in [0, 2, -1, 2**32+1, -(2**32)+1, 0.9, 2.0, float("nan"),
+                          float("inf"), Decimal128("0.5"), Decimal128("1.5"),
+                          Decimal128("1.999999999999999999999999999999999"),
+                          Decimal128("NaN"), Decimal128("Infinity")]:
+                assert error_code(database, {"dropDatabase": value}) == 5255100
+            for value in [True, False, "1", {}, []]:
+                assert error_code(database, {"dropDatabase": value}) == 14
+            assert error_code(database, {"dropDatabase": None}) == 40414
+            assert error_code(connection.admin, {"dropDatabase": 1}) == 20
+            for name in ["a", "b", "c"]:
+                database[name].insert_many([{"_id": i} for i in range(3)])
+            identity = uuid_for(database, "a")
+            cursor = database.command({"find": "a", "batchSize": 1})["cursor"]
+            deferred = database.command({"find": "b", "filter": {"_id": 1}, "batchSize": 0})["cursor"]
+            catalog = database.command({"listCollections": 1, "cursor": {"batchSize": 0}})["cursor"]
+            connection.database_drop_other.keep.insert_one({"_id": 100})
+            assert database.command({"dropDatabase": 1, "apiVersion": "1", "apiStrict": True}) == {"ok": 1.0}
+            assert list(database.list_collections()) == []
+            assert list(database.a.find()) == []
+            database.a.insert_one({"_id": 99})
+            assert uuid_for(database, "a") != identity
+            killed(database, cursor["id"], "a")
+            killed(database, deferred["id"], "b")
+            previous = exhausted(database, catalog, "$cmd.listCollections")
+            assert sorted(row["name"] for row in previous) == ["a", "b", "c"]
+            assert next(row for row in previous if row["name"] == "a")["info"]["uuid"] == identity
+            assert connection.database_drop_other.keep.find_one() == {"_id": 100}
+            connection.database_drop_other.keep.rename("renamed")
+            connection.admin.command({"renameCollection": "database_drop_other.renamed",
+                                      "to": "database_drop.b"})
+            assert database.b.find_one() == {"_id": 100}
+            connection.drop_database(database)
+            connection.drop_database(database)
+            database.a.insert_one({"_id": 101})
+            assert list(database.list_collection_names()) == ["a"]
+            summaries.append(list(database.a.find()))
     assert summaries[0] == summaries[1]
     return len(summaries)

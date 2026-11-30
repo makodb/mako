@@ -2,11 +2,108 @@
 use crate::error::{Error, Result};
 use bson::{doc, oid::ObjectId, Document, Uuid};
 use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
 pub(crate) struct Collection {
     pub id: [u8; 12],
     pub generation: [u8; 12],
+    pub database_epoch: [u8; 12],
     pub uuid: Uuid,
+}
+
+/// A catalog cursor owns an anonymous file. Retaining a snapshot costs bounded
+/// memory, and closing or expiring the cursor also releases its disk space.
+pub(crate) struct Snapshot {
+    reader: BufReader<File>,
+    remaining: usize,
+}
+
+pub(crate) struct SnapshotWriter {
+    writer: BufWriter<File>,
+    count: usize,
+}
+
+impl SnapshotWriter {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            writer: BufWriter::new(tempfile::tempfile().map_err(snapshot_io)?),
+            count: 0,
+        })
+    }
+
+    pub fn push(&mut self, document: &Document) -> Result<()> {
+        let bytes = bson::to_vec(document)
+            .map_err(|error| Error::new(1, "InternalError", error.to_string()))?;
+        if bytes.len() > crate::MAX_BSON_BYTES {
+            return Err(Error::new(
+                10334,
+                "BSONObjectTooLarge",
+                "catalog entry exceeds 16 MiB",
+            ));
+        }
+        self.writer.write_all(&bytes).map_err(snapshot_io)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<Snapshot> {
+        let mut file = self
+            .writer
+            .into_inner()
+            .map_err(|error| snapshot_io(error.into_error()))?;
+        file.rewind().map_err(snapshot_io)?;
+        Ok(Snapshot {
+            reader: BufReader::new(file),
+            remaining: self.count,
+        })
+    }
+}
+
+impl Snapshot {
+    pub fn retained_bytes(&self) -> usize {
+        self.reader.capacity()
+    }
+
+    pub fn page(&mut self, batch_size: usize) -> Result<(Vec<Document>, bool)> {
+        let mut batch = Vec::new();
+        let mut bytes = 0;
+        while batch.len() < batch_size && self.remaining != 0 {
+            let mut header = [0; 4];
+            self.reader.read_exact(&mut header).map_err(snapshot_io)?;
+            let length = i32::from_le_bytes(header);
+            if !(5..=crate::MAX_BSON_BYTES as i32).contains(&length) {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "invalid catalog snapshot length",
+                ));
+            }
+            let length = length as usize;
+            if bytes + length > crate::MAX_BSON_BYTES {
+                self.reader
+                    .seek(SeekFrom::Current(-4))
+                    .map_err(snapshot_io)?;
+                break;
+            }
+            let mut encoded = vec![0; length];
+            encoded[..4].copy_from_slice(&header);
+            self.reader
+                .read_exact(&mut encoded[4..])
+                .map_err(snapshot_io)?;
+            batch.push(
+                bson::from_slice(&encoded)
+                    .map_err(|error| Error::new(1, "InternalError", error.to_string()))?,
+            );
+            self.remaining -= 1;
+            bytes += length;
+        }
+        Ok((batch, self.remaining != 0))
+    }
+}
+
+fn snapshot_io(error: std::io::Error) -> Error {
+    Error::new(1, "InternalError", format!("catalog snapshot I/O: {error}"))
 }
 
 impl Collection {
@@ -14,6 +111,7 @@ impl Collection {
         Self {
             id: ObjectId::new().bytes(),
             generation: ObjectId::new().bytes(),
+            database_epoch: [0; 12],
             uuid: Uuid::new(),
         }
     }
@@ -29,6 +127,7 @@ impl Collection {
             return Ok(Self {
                 id,
                 generation: id,
+                database_epoch: [0; 12],
                 uuid: Uuid::from_bytes(uuid),
             });
         }
@@ -44,16 +143,23 @@ impl Collection {
             .bytes();
         let uuid = bson::from_bson(document.get("uuid").ok_or_else(invalid)?.clone())
             .map_err(|_| invalid())?;
+        let database_epoch = match document.get("databaseEpoch") {
+            None => [0; 12],
+            Some(bson::Bson::ObjectId(value)) => value.bytes(),
+            _ => return Err(invalid()),
+        };
         Ok(Self {
             id,
             generation,
+            database_epoch,
             uuid,
         })
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
         bson::to_vec(&doc! { "version": 1, "id": ObjectId::from_bytes(self.id),
-        "generation": ObjectId::from_bytes(self.generation), "uuid": self.uuid })
+        "generation": ObjectId::from_bytes(self.generation), "uuid": self.uuid,
+        "databaseEpoch": ObjectId::from_bytes(self.database_epoch) })
         .map_err(|error| Error::new(1, "InternalError", error.to_string()))
     }
 

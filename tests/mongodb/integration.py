@@ -16,7 +16,7 @@ from bson import BSON, Binary, Code, DBRef, Decimal128, Int64, ObjectId, Regex, 
 from datetime import datetime
 from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
-from catalog_cases import catalog_cases
+from catalog_cases import catalog_cases, database_drop_cases
 
 
 @contextmanager
@@ -371,6 +371,7 @@ def main():
                     complex_identifiers = complex_identifier_cases(addresses)
                     large_identifiers = large_identifier_cases(addresses)
                     catalog_scenarios = catalog_cases(addresses, client)
+                    database_scenarios = database_drop_cases(addresses, client)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
@@ -381,6 +382,7 @@ def main():
                               "python_complex_identifiers": complex_identifiers,
                               "python_large_identifiers": large_identifiers,
                               "python_catalog_scenarios": catalog_scenarios,
+                              "python_database_drop_scenarios": database_scenarios,
                               "node_driver": "7.7.0", "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, BSON round trips, byte boundaries, identifiers, collection catalog lifecycle and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")

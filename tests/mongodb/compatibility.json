@@ -230,8 +230,10 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropconnections/"
     },
     "dropDatabase": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropdatabase/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropdatabase/",
+      "gaps": ["authorization and retained user accounts", "index-build coordination", "change streams", "replicated and sharded database drops", "remaining write concern and command options"],
+      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
     },
     "dropIndexes": {
       "status": "pending",
@@ -408,8 +410,8 @@
     "listCollections": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcollections/",
-      "gaps": ["filters beyond name/type string equality", "catalog snapshots larger than 16 MiB", "views and time series metadata", "privilege filtering when authentication is enabled", "remaining command options"],
-      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs"]
+      "gaps": ["filters beyond name/type string equality", "views and time series metadata", "privilege filtering when authentication is enabled", "remaining command options"],
+      "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
     },
     "listCommands": {
       "status": "pending",

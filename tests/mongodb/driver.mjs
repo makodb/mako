@@ -38,6 +38,11 @@ for (const address of addresses) {
       assert.deepEqual(await renamed.findOne({ _id: 'kept' }), { _id: 'kept' });
       assert.equal(await renamed.drop(), true);
       assert.deepEqual(await database.listCollections().toArray(), []);
+      await database.collection('before_drop').insertOne({ _id: 1 });
+      assert.equal(await database.dropDatabase(), true);
+      assert.deepEqual(await database.listCollections().toArray(), []);
+      await database.collection('before_drop').insertOne({ _id: 2 });
+      assert.deepEqual(await database.collection('before_drop').find({}).toArray(), [{ _id: 2 }]);
       scenarios++;
     } finally {
       await client.close();

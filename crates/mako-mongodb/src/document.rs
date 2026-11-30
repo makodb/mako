@@ -1,11 +1,12 @@
 //! Document commands. Every accepted option has an explicit implementation;
 //! unsupported query shapes fail before any document mutation.
+use crate::catalog::Snapshot;
 use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
 use crate::storage::{DocumentTransaction, Store};
-use crate::{MAX_BSON_BYTES, MAX_WRITE_BATCH_SIZE};
+use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,7 +42,7 @@ enum CursorSource {
         after: Option<Vec<u8>>,
     },
     Catalog {
-        entries: VecDeque<(Document, usize)>,
+        snapshot: Snapshot,
     },
 }
 
@@ -50,7 +51,7 @@ impl Cursor {
         self.bytes
             + match &self.source {
                 CursorSource::Data { after, .. } => after.as_ref().map_or(0, Vec::len),
-                CursorSource::Catalog { .. } => 0,
+                CursorSource::Catalog { snapshot } => snapshot.retained_bytes(),
             }
     }
 
@@ -112,6 +113,11 @@ impl Engine {
     pub(crate) fn maintain(&self, shutdown: &AtomicBool) -> Result<()> {
         let mut worker = self.store.attach_worker()?;
         while !shutdown.load(Ordering::Acquire) {
+            self.cursors
+                .lock()
+                .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+                .active
+                .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
             let reclaimed = self.store.reclaim_batch(&mut worker)?;
             std::thread::sleep(Duration::from_millis(if reclaimed { 1 } else { 50 }));
         }
@@ -159,6 +165,7 @@ impl Context {
             "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
             "drop" => self.drop_collection(command),
+            "dropDatabase" => self.drop_database(command),
             "renameCollection" => self.rename_collection(command),
             _ => Err(Error::new(
                 59,
@@ -166,6 +173,24 @@ impl Context {
                 format!("no such command: '{name}'"),
             )),
         }
+    }
+
+    fn drop_database(&mut self, command: &Document) -> Result<Document> {
+        validate_fields(command, &["dropDatabase", "writeConcern"])?;
+        write_concern(command)?;
+        drop_database_parameter(command.get("dropDatabase"))?;
+        let database = string(command, "$db")?;
+        if database == "admin" {
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                "dropping the admin database is prohibited",
+            ));
+        }
+        self.engine
+            .store
+            .transaction(&mut self.worker, |tx| tx.drop_database(database))?;
+        Ok(doc! { "ok": 1.0 })
     }
 
     fn drop_collection(&mut self, command: &Document) -> Result<Document> {
@@ -242,34 +267,15 @@ impl Context {
             }
             _ => return Err(type_error("cursor", "object")),
         };
-        let rows = self
-            .engine
-            .store
-            .transaction(&mut self.worker, |tx| tx.list_collections(database))?;
-        let mut entries = VecDeque::new();
-        let mut bytes = 0;
-        for mut row in rows {
-            if filter
-                .iter()
-                .any(|(name, value)| row.get(name) != Some(value))
-            {
-                continue;
-            }
-            if name_only {
-                row = doc! { "name": string(&row, "name")?, "type": string(&row, "type")? };
-            }
-            let length = bson::to_vec(&row)
-                .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
-                .len();
-            bytes += length;
-            entries.push_back((row, length));
-        }
+        let snapshot = self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.list_collections(database, filter, name_only)
+        })?;
         let mut cursor = Cursor {
             database: database.into(),
             collection: "$cmd.listCollections".into(),
             generation: None,
-            source: CursorSource::Catalog { entries },
-            bytes,
+            source: CursorSource::Catalog { snapshot },
+            bytes: 0,
             remaining: None,
             touched: Instant::now(),
         };
@@ -448,22 +454,8 @@ impl Context {
 
     fn page(&mut self, cursor: &mut Cursor, batch_size: usize) -> Result<(Vec<Document>, bool)> {
         cursor.touched = Instant::now();
-        if let CursorSource::Catalog { entries } = &mut cursor.source {
-            let mut batch = Vec::new();
-            let mut bytes = 0;
-            while batch.len() < batch_size {
-                let Some((_, length)) = entries.front() else {
-                    break;
-                };
-                if bytes + length > MAX_BSON_BYTES {
-                    break;
-                }
-                let (row, length) = entries.pop_front().unwrap();
-                bytes += length;
-                cursor.bytes -= length;
-                batch.push(row);
-            }
-            return Ok((batch, !entries.is_empty()));
+        if let CursorSource::Catalog { snapshot } = &mut cursor.source {
+            return snapshot.page(batch_size);
         }
         self.engine
             .store
@@ -560,6 +552,54 @@ impl Context {
             doc! { "ok": 1.0, "cursorsKilled": killed, "cursorsNotFound": missing, "cursorsAlive": [], "cursorsUnknown": [] },
         )
     }
+}
+
+fn drop_database_parameter(value: Option<&Bson>) -> Result<()> {
+    let one = match value {
+        Some(Bson::Int32(value)) => *value == 1,
+        Some(Bson::Int64(value)) => *value == 1,
+        Some(Bson::Double(value)) => (1.0..2.0).contains(value),
+        Some(Bson::Decimal128(value)) => decimal_rounds_to_one(value),
+        None | Some(Bson::Null) => {
+            return Err(Error::new(
+                40414,
+                "IDLFailedToParse",
+                "dropDatabase is required",
+            ))
+        }
+        _ => return Err(type_error("dropDatabase", "number")),
+    };
+    if !one {
+        return Err(Error::new(
+            5255100,
+            "Location5255100",
+            "have to pass 1 as dropDatabase parameter",
+        ));
+    }
+    Ok(())
+}
+
+fn decimal_rounds_to_one(value: &bson::Decimal128) -> bool {
+    // The reference coerces this command's Decimal128 argument with ties-to-even
+    // rounding, while doubles truncate. Compare the exact interval (0.5, 1.5)
+    // without rounding a 34-digit coefficient through binary floating point.
+    let text = value.to_string();
+    let (mantissa, power) = text.split_once('E').unwrap_or((&text, "0"));
+    let (whole, fractional) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let (Ok(coefficient), Ok(power)) = (
+        format!("{whole}{fractional}").parse::<u128>(),
+        power.parse::<i32>(),
+    ) else {
+        return false;
+    };
+    let exponent = power - fractional.len() as i32;
+    if exponent >= 0 {
+        return coefficient == 1 && exponent == 0;
+    }
+    let Some(scale) = 10u128.checked_pow((-exponent) as u32) else {
+        return false;
+    };
+    coefficient * 2 > scale && coefficient * 2 < scale * 3
 }
 
 fn split_namespace(namespace: &str) -> Result<(&str, &str)> {

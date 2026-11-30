@@ -2,7 +2,7 @@
 //! The initial adapter serializes command transactions; distributed admission
 //! and concurrent certification are tracked separately in the project plan.
 use crate::{
-    catalog::Collection,
+    catalog::{Collection, Snapshot, SnapshotWriter},
     error::{Error, Result},
     key::{encode_id, validate_id},
     MAX_BSON_BYTES,
@@ -49,8 +49,11 @@ impl Store {
     /// remains until its data is gone, so interruption and restart are safe.
     pub fn reclaim_batch(&self, worker: &mut Worker) -> Result<bool> {
         self.transaction(worker, |tx| {
+            // Make progress on both queues so large data deletions cannot
+            // starve database catalog cleanup, or vice versa.
+            let catalog_progress = tx.reclaim_catalog_batch()?;
             let Some((marker, _)) = tx.inner.scan(tx.table, &[2], Some(&[3]), 1)?.pop() else {
-                return Ok(false);
+                return Ok(catalog_progress);
             };
             let id: [u8; 12] = marker
                 .get(1..)
@@ -148,15 +151,95 @@ impl DocumentTransaction<'_> {
         create: bool,
     ) -> Result<Option<Collection>> {
         let key = catalog_key(database, collection)?;
+        let epoch = self.database_epoch(database)?;
         if let Some(value) = self.inner.get(self.table, &key)? {
-            return Collection::decode(&value).map(Some);
+            let metadata = Collection::decode(&value)?;
+            if metadata.database_epoch == epoch {
+                return Ok(Some(metadata));
+            }
+            if create {
+                self.queue_cleanup(&metadata.id)?;
+            }
         }
         if !create {
             return Ok(None);
         }
-        let metadata = Collection::new();
-        self.inner.insert(self.table, &key, &metadata.encode()?)?;
+        let mut metadata = Collection::new();
+        metadata.database_epoch = epoch;
+        self.inner.put(self.table, &key, &metadata.encode()?)?;
         Ok(Some(metadata))
+    }
+
+    fn database_epoch(&mut self, database: &str) -> Result<[u8; 12]> {
+        let key = database_key(database)?;
+        match self.inner.get(self.table, &key)? {
+            None => Ok([0; 12]),
+            Some(value) => value
+                .try_into()
+                .map_err(|_| Error::new(1, "InternalError", "invalid database generation record")),
+        }
+    }
+
+    pub fn drop_database(&mut self, database: &str) -> Result<()> {
+        let previous = self.database_epoch(database)?;
+        let mut marker = vec![4];
+        marker.extend(database.as_bytes());
+        marker.push(0);
+        marker.extend(previous);
+        // The epoch and cleanup job commit together. Every old collection
+        // becomes invisible in this transaction, regardless of catalog size.
+        self.inner.put(
+            self.table,
+            &database_key(database)?,
+            &ObjectId::new().bytes(),
+        )?;
+        self.inner.put(self.table, &marker, &[])?;
+        Ok(())
+    }
+
+    fn queue_cleanup(&mut self, id: &[u8; 12]) -> Result<()> {
+        let mut marker = vec![2];
+        marker.extend(id);
+        self.inner.put(self.table, &marker, &[])?;
+        Ok(())
+    }
+
+    fn reclaim_catalog_batch(&mut self) -> Result<bool> {
+        let Some((marker, resume)) = self.inner.scan(self.table, &[4], Some(&[5]), 1)?.pop() else {
+            return Ok(false);
+        };
+        let invalid = || Error::new(1, "InternalError", "invalid database cleanup marker");
+        let split = marker
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or_else(invalid)?;
+        let database = std::str::from_utf8(&marker[1..split]).map_err(|_| invalid())?;
+        let epoch: [u8; 12] = marker[split + 1..].try_into().map_err(|_| invalid())?;
+        let prefix = catalog_prefix(database)?;
+        let upper = prefix_successor(&prefix);
+        let mut start = if resume.is_empty() {
+            prefix.clone()
+        } else {
+            resume
+        };
+        if !start.starts_with(&prefix) || start >= upper {
+            return Err(invalid());
+        }
+        for _ in 0..4 {
+            let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
+            else {
+                self.inner.delete(self.table, &marker)?;
+                return Ok(true);
+            };
+            let metadata = Collection::decode(&value)?;
+            if metadata.database_epoch == epoch {
+                self.inner.delete(self.table, &key)?;
+                self.queue_cleanup(&metadata.id)?;
+            }
+            start = exclusive_after(&key);
+        }
+        self.inner.put(self.table, &marker, &start)?;
+        Ok(true)
     }
 
     pub fn collection_generation(
@@ -175,9 +258,7 @@ impl DocumentTransaction<'_> {
         };
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
-        let mut marker = vec![2];
-        marker.extend(metadata.id);
-        self.inner.put(self.table, &marker, &[])?;
+        self.queue_cleanup(&metadata.id)?;
         Ok(true)
     }
 
@@ -199,16 +280,19 @@ impl DocumentTransaction<'_> {
         let mut metadata = self.metadata(source.0, source.1, false)?.ok_or_else(|| {
             Error::new(26, "NamespaceNotFound", "source collection does not exist")
         })?;
-        if self.metadata(target.0, target.1, false)?.is_some() {
-            if !drop_target {
-                return Err(Error::new(
-                    48,
-                    "NamespaceExists",
-                    "target collection already exists",
-                ));
-            }
-            self.drop_collection(target.0, target.1)?;
+        if self.metadata(target.0, target.1, false)?.is_some() && !drop_target {
+            return Err(Error::new(
+                48,
+                "NamespaceExists",
+                "target collection already exists",
+            ));
         }
+        // A target from a dropped database is invisible but still needs its
+        // data reclaimed when this rename replaces its catalog slot.
+        if let Some(value) = self.inner.get(self.table, &to)? {
+            self.queue_cleanup(&Collection::decode(&value)?.id)?;
+        }
+        metadata.database_epoch = self.database_epoch(target.0)?;
         if source.0 != target.0 {
             metadata.generation = ObjectId::new().bytes();
             metadata.uuid = bson::Uuid::new();
@@ -218,33 +302,38 @@ impl DocumentTransaction<'_> {
         Ok(())
     }
 
-    pub fn list_collections(&mut self, database: &str) -> Result<Vec<Document>> {
-        // A listing retains one consistent catalog snapshot. Bound the snapshot
-        // separately from its outgoing cursor batches.
-        let mut prefix = catalog_key(database, "_")?;
-        prefix.pop();
+    pub(crate) fn list_collections(
+        &mut self,
+        database: &str,
+        filter: &Document,
+        name_only: bool,
+    ) -> Result<Snapshot> {
+        let prefix = catalog_prefix(database)?;
+        let epoch = self.database_epoch(database)?;
         let upper = prefix_successor(&prefix);
         let mut start = prefix.clone();
-        let mut rows = Vec::new();
-        let mut bytes = 0usize;
+        let mut snapshot = SnapshotWriter::new()?;
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            start = exclusive_after(&key);
+            let metadata = Collection::decode(&value)?;
+            if metadata.database_epoch != epoch {
+                continue;
+            }
             let name = std::str::from_utf8(&key[prefix.len()..])
                 .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
-            let information = Collection::decode(&value)?.information(name);
-            bytes += bson::to_vec(&information)
-                .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
-                .len();
-            if bytes > MAX_BSON_BYTES {
-                return Err(Error::new(
-                    292,
-                    "QueryExceededMemoryLimitNoDiskUseAllowed",
-                    "catalog snapshot exceeds the current memory limit",
-                ));
+            let mut information = metadata.information(name);
+            if filter
+                .iter()
+                .any(|(name, value)| information.get(name) != Some(value))
+            {
+                continue;
             }
-            rows.push(information);
-            start = exclusive_after(&key);
+            if name_only {
+                information = doc! { "name": name, "type": "collection" };
+            }
+            snapshot.push(&information)?;
         }
-        Ok(rows)
+        snapshot.finish()
     }
 
     fn collection(
@@ -472,12 +561,7 @@ fn large_identifier_prefix(namespace: &[u8; 12], id: &[u8]) -> Vec<u8> {
 }
 
 fn catalog_key(database: &str, collection: &str) -> Result<Vec<u8>> {
-    if database.is_empty()
-        || database.len() > 63
-        || database.chars().any(|c| " /\\.\"$\0".contains(c))
-    {
-        return Err(Error::new(73, "InvalidNamespace", "invalid database name"));
-    }
+    validate_database(database)?;
     if collection.is_empty()
         || collection.contains('\0')
         || collection.contains('$')
@@ -489,10 +573,33 @@ fn catalog_key(database: &str, collection: &str) -> Result<Vec<u8>> {
             "invalid collection name",
         ));
     }
+    let mut key = catalog_prefix(database)?;
+    key.extend(collection.as_bytes());
+    Ok(key)
+}
+
+fn validate_database(database: &str) -> Result<()> {
+    if database.is_empty()
+        || database.len() > 63
+        || database.chars().any(|c| " /\\.\"$\0".contains(c))
+    {
+        return Err(Error::new(73, "InvalidNamespace", "invalid database name"));
+    }
+    Ok(())
+}
+
+fn database_key(database: &str) -> Result<Vec<u8>> {
+    validate_database(database)?;
+    let mut key = vec![3];
+    key.extend(database.as_bytes());
+    Ok(key)
+}
+
+fn catalog_prefix(database: &str) -> Result<Vec<u8>> {
+    validate_database(database)?;
     let mut key = vec![0];
     key.extend(database.as_bytes());
     key.push(0);
-    key.extend(collection.as_bytes());
     Ok(key)
 }
 
@@ -512,6 +619,181 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_drop_is_atomic_and_cleanup_survives_repeated_drops_and_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    // Both earlier catalog formats default to the original
+                    // database epoch and participate in the same drop.
+                    tx.inner.insert(
+                        tx.table,
+                        &catalog_key("dropped", "c00")?,
+                        &ObjectId::new().bytes(),
+                    )?;
+                    tx.create_collection("dropped", "c01")?;
+                    let key = catalog_key("dropped", "c01")?;
+                    let mut previous: Document =
+                        bson::from_slice(&tx.inner.get(tx.table, &key)?.unwrap()).unwrap();
+                    previous.remove("databaseEpoch");
+                    tx.inner
+                        .put(tx.table, &key, &bson::to_vec(&previous).unwrap())?;
+                    for collection in 0..12 {
+                        for id in 0..3 {
+                            tx.insert(
+                                "dropped",
+                                &format!("c{collection:02}"),
+                                &doc! { "_id": id },
+                            )?;
+                        }
+                    }
+                    tx.insert("other", "sentinel", &doc! { "_id": 1 })?;
+                    Ok(())
+                })
+                .unwrap();
+            let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+                tx.drop_database("dropped")?;
+                assert!(tx.get("dropped", "c00", &Bson::Int32(0))?.is_none());
+                Err(Error::bad_value("abort database drop"))
+            });
+            assert!(aborted.is_err());
+            store
+                .transaction(&mut worker, |tx| {
+                    assert!(tx.get("dropped", "c00", &Bson::Int32(0))?.is_some());
+                    assert!(tx.inner.scan(tx.table, &[3], Some(&[5]), 100)?.is_empty());
+                    tx.drop_database("dropped")
+                })
+                .unwrap();
+        }
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    for collection in 0..12 {
+                        assert!(tx
+                            .get("dropped", &format!("c{collection:02}"), &Bson::Int32(0))?
+                            .is_none());
+                    }
+                    assert!(tx
+                        .list_collections("dropped", &doc! {}, false)?
+                        .page(100)?
+                        .0
+                        .is_empty());
+                    // Overwrite stale catalog slots both before and after the
+                    // cleanup scan's first continuation position.
+                    tx.insert("dropped", "c00", &doc! { "_id": 90 })?;
+                    tx.insert("other", "move", &doc! { "_id": 91 })?;
+                    tx.rename_collection(("other", "move"), ("dropped", "c10"), false)?;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(store.reclaim_batch(&mut worker).unwrap());
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.get("dropped", "c00", &Bson::Int32(90))?.is_some());
+                assert!(tx.get("dropped", "c10", &Bson::Int32(91))?.is_some());
+                tx.drop_database("dropped")?;
+                tx.insert("dropped", "c02", &doc! { "_id": 92 })?;
+                tx.insert("other", "move", &doc! { "_id": 93 })?;
+                tx.rename_collection(("other", "move"), ("dropped", "c11"), false)?;
+                Ok(())
+            })
+            .unwrap();
+        let mut finished = false;
+        for _ in 0..100 {
+            if !store.reclaim_batch(&mut worker).unwrap() {
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished);
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.get("dropped", "c00", &Bson::Int32(90))?.is_none());
+                assert!(tx.get("dropped", "c10", &Bson::Int32(91))?.is_none());
+                assert!(tx.get("dropped", "c02", &Bson::Int32(92))?.is_some());
+                assert!(tx.get("dropped", "c11", &Bson::Int32(93))?.is_some());
+                assert!(tx.get("other", "sentinel", &Bson::Int32(1))?.is_some());
+                assert_eq!(tx.inner.scan(tx.table, &[0], Some(&[1]), 100)?.len(), 3);
+                assert_eq!(tx.inner.scan(tx.table, &[1], Some(&[2]), 100)?.len(), 3);
+                assert!(tx.inner.scan(tx.table, &[2], Some(&[3]), 100)?.is_empty());
+                assert!(tx.inner.scan(tx.table, &[4], Some(&[5]), 100)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn catalog_snapshot_exceeds_one_batch_and_survives_database_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let suffix = "x".repeat(220);
+        let count = 45_000;
+        // Populate actual catalog records in bounded transactions; individual
+        // wire create calls would add thousands of unrelated fsyncs here.
+        for offset in (0..count).step_by(200) {
+            store
+                .transaction(&mut worker, |tx| {
+                    for index in offset..(offset + 200).min(count) {
+                        tx.create_collection("large", &format!("c{index:05}{suffix}"))?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let mut snapshot = store
+            .transaction(&mut worker, |tx| {
+                tx.list_collections("large", &doc! {}, false)
+            })
+            .unwrap();
+        assert!(snapshot.retained_bytes() < 16 * 1024);
+        store
+            .transaction(&mut worker, |tx| {
+                let selected = format!("c00000{suffix}");
+                let mut filtered =
+                    tx.list_collections("large", &doc! { "name": &selected }, true)?;
+                assert_eq!(
+                    filtered.page(10)?,
+                    (vec![doc! { "name": selected, "type": "collection" }], false)
+                );
+                tx.drop_database("large")?;
+                tx.create_collection("large", "new")?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(snapshot.page(0).unwrap(), (vec![], true));
+        let mut seen = 0;
+        let mut total_bytes = 0;
+        let mut batches = 0;
+        loop {
+            let (rows, more) = snapshot.page(100_000).unwrap();
+            let bytes: usize = rows
+                .iter()
+                .map(|row| bson::to_vec(row).unwrap().len())
+                .sum();
+            assert!(bytes <= MAX_BSON_BYTES);
+            total_bytes += bytes;
+            for row in rows {
+                assert_eq!(row.get_str("name").unwrap(), format!("c{seen:05}{suffix}"));
+                seen += 1;
+            }
+            batches += 1;
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(seen, count);
+        assert!(total_bytes > MAX_BSON_BYTES && batches > 1);
+    }
 
     #[test]
     fn dropped_collection_cleanup_resumes_after_reopen_without_removing_new_rows() {
