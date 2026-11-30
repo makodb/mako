@@ -3,10 +3,11 @@ use crate::{
     backend::{Backend, Session},
     *,
 };
-use mako_kv::{runtime::RuntimeBackend, Backend as KvBackend};
+use mako_kv::{Backend as KvBackend, runtime::RuntimeBackend};
 use mako_runtime::{
     migration::{Kind, TableSpec},
     node::{Config, EngineConfig, PersistenceConfig},
+    wire as w,
 };
 use std::{
     path::Path,
@@ -27,6 +28,11 @@ impl DB {
         listen: String,
         manager: mako_runtime::manager::Connection,
     ) -> Result<Self> {
+        if options.replication.is_some() {
+            return Err(Error::invalid(
+                "managed shards use manager replica configuration",
+            ));
+        }
         let path = path.as_ref();
         let control = mako_runtime::node::native_data_control_path(path);
         let managed = control.join("CURRENT").is_file();
@@ -83,6 +89,9 @@ impl DB {
         I: IntoIterator<Item = N>,
         N: AsRef<str>,
     {
+        if let Some(replication) = &options.replication {
+            replication.validate()?;
+        }
         let path = path.as_ref();
         let sidecar = mako_runtime::node::native_data_control_path(path);
         let managed = sidecar.join("CURRENT").is_file();
@@ -131,7 +140,7 @@ impl DB {
                 initial_owner: 0,
             })
             .collect();
-        let db = Self::open_config(Config {
+        let mut config = Config {
             manager: None,
             engine: EngineConfig::RocksDb {
                 directory: path.to_path_buf(),
@@ -150,14 +159,60 @@ impl DB {
             initial: Vec::new(),
             replication: None,
             persistence: Some(PersistenceConfig {
-                directory: node_directory,
+                directory: node_directory.clone(),
                 create: !managed || pending,
                 sync_writes: true,
             }),
             volatile: false,
             replica_groups: BTreeMap::new(),
-        })?;
-        db.wait_ready(TIMEOUT)?;
+        };
+        if let Some(replication) = &options.replication {
+            let peer = replication
+                .peers
+                .iter()
+                .find(|p| p.id == replication.replica_id)
+                .expect("validated local replica");
+            config.listen = peer.transaction_address.clone();
+            config.persistence = None;
+            config.replication = Some(mako_runtime::node::ReplicaConfig {
+                group: replication.group_id,
+                id: replication.replica_id,
+                listen: peer.raft_address.clone(),
+                directory: node_directory,
+                peers: replication
+                    .peers
+                    .iter()
+                    .filter(|p| replication.initial_voters.contains(&p.id))
+                    .map(|p| mako_runtime::node::ReplicaPeer {
+                        id: p.id,
+                        address: p.raft_address.clone(),
+                    })
+                    .collect(),
+                create: !managed || pending,
+                sync_writes: true,
+            });
+            config.replica_groups.insert(
+                0,
+                w::ReplicaSet {
+                    group: replication.group_id,
+                    endpoints: replication
+                        .peers
+                        .iter()
+                        .map(|p| p.transaction_address.clone())
+                        .collect(),
+                },
+            );
+        }
+        let db = Self::open_config_with_peers(
+            config,
+            options
+                .replication
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.peers.clone()),
+        )?;
+        if options.replication.is_none() {
+            db.wait_ready(TIMEOUT)?;
+        }
         Ok(db)
     }
     /// Wait for storage and migration readiness. Manager membership separately
@@ -181,21 +236,21 @@ impl DB {
     /// Returns after listener startup, without waiting for a Raft quorum.
     /// The returned DB owns listeners, workers and orderly shutdown.
     pub fn open_config(config: Config) -> Result<Self> {
-        let backend = RuntimeBackend::open_config_checked(config, |config| {
-            if !config
-                .tables
-                .iter()
-                .any(|t| {
+        Self::open_config_with_peers(config, Vec::new())
+    }
+    fn open_config_with_peers(config: Config, replica_peers: Vec<ReplicaPeer>) -> Result<Self> {
+        let backend =
+            RuntimeBackend::open_config_checked_with_peers(config, replica_peers, |config| {
+                if !config.tables.iter().any(|t| {
                     t.name == DEFAULT_COLUMN_FAMILY_NAME
                         && t.access == mako_runtime::migration::TableAccess::Raw
-                })
-            {
-                return Err(Error::invalid(
-                    "RocksDB API requires a default column family",
-                ));
-            }
-            Ok(())
-        })?;
+                }) {
+                    return Err(Error::invalid(
+                        "RocksDB API requires a default column family",
+                    ));
+                }
+                Ok(())
+            })?;
         Self::from_runtime_backend(Arc::new(backend))
     }
 
@@ -208,6 +263,21 @@ impl DB {
 
 struct Native(Arc<RuntimeBackend>);
 impl Backend for Native {
+    fn replica_status(&self) -> Result<ReplicaStatus> {
+        self.0.replica_status()
+    }
+    fn check_authority(&self, timeout: Duration) -> Result<ReplicaStatus> {
+        self.0.check_authority(timeout)
+    }
+    fn change_membership(
+        &self,
+        term: u64,
+        index: u64,
+        change: MembershipChange,
+        timeout: Duration,
+    ) -> Result<ReplicaStatus> {
+        self.0.change_membership(term, index, change, timeout)
+    }
     fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
         self.0.property_int_value(name)
     }

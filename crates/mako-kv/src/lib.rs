@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod replication;
+pub use replication::{MembershipChange, ReplicaPeer, ReplicaStatus, ReplicationOptions};
 pub mod queued;
 #[cfg(feature = "rocksdb-engine")]
 pub mod runtime;

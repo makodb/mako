@@ -250,25 +250,25 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 37 accounting units across 1,172 owned source files:
-**339,480 nonblank lines**
-and 361,792 physical lines including blanks. Excluded
+Counted 37 accounting units across 1,176 owned source files:
+**340,396 nonblank lines**
+and 362,723 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 7,750 | 3,247 | 4,503 | 0 | 0 | 0 | 3 / 3 | 117 |
-| `mako-rocksdb` | 3,690 | 1,400 | 2,261 | 0 | 29 | 0 | 3 / 0 | 137 |
+| `mako-kv` | 8,087 | 3,584 | 4,503 | 0 | 0 | 0 | 3 / 3 | 128 |
+| `mako-rocksdb` | 4,178 | 1,562 | 2,587 | 0 | 29 | 0 | 3 / 0 | 147 |
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
-| `mako-runtime` | 33,914 | 18,380 | 15,093 | 0 | 441 | 0 | 9 / 5 | 335 |
+| `mako-runtime` | 34,001 | 18,467 | 15,093 | 0 | 441 | 0 | 9 / 5 | 339 |
 | `mako-sharding` | 32,633 | 17,452 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,086 |
 | `mako-sql` | 4,083 | 1,171 | 2,912 | 0 | 0 | 0 | 3 / 1 | 18 |
 | `mako-sql-cli` | 932 | 460 | 472 | 0 | 0 | 0 | 4 / 0 | 3 |
 | `mako-sql-storage` | 1,934 | 1,059 | 875 | 0 | 0 | 0 | 0 / 1 | 53 |
 | `mako-storage-api` | 1,564 | 472 | 1,092 | 0 | 0 | 0 | 1 / 5 | 53 |
-| `mako-storage-masstree` | 627 | 320 | 307 | 0 | 0 | 0 | 3 / 1 | 2 |
+| `mako-storage-masstree` | 631 | 324 | 307 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,325 | 1,325 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
 | `mako-workloads` | 4,248 | 2,925 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,195 | 3,100 | 634 | 0 | 461 | 0 | 1 / 2 | 117 |
@@ -294,7 +294,7 @@ and 361,792 physical lines including blanks. Excluded
 | `sto-rocksdb` | 6,049 | 3,991 | 2,058 | 0 | 0 | 0 | 2 / 2 | 132 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **339,480** | **167,160** | **95,733** | **46,778** | **29,693** | **116** | | |
+| **Total** | **340,396** | **167,750** | **96,059** | **46,778** | **29,693** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -346,7 +346,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
 | [`crates/mako-kv/src/lib.rs`](../crates/mako-kv/src/lib.rs) | `Backend` | 5 |
 | [`crates/mako-kv/src/lib.rs`](../crates/mako-kv/src/lib.rs) | `Session` | 17 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 7 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 10 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
@@ -410,10 +410,10 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 24,860 | 41,906 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 23,744 | 45,180 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 24,172 | 45,608 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,991 | 6,049 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,950 | 10,961 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families, iterators and read-only HLC snapshots | 1,400 | 3,690 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,562 | 4,178 |
 | Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 2,690 | 6,949 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,346 | 33,527 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
@@ -422,7 +422,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 73,177 |
-| **Total** | | 167,160 | 339,480 |
+| **Total** | | 167,750 | 340,396 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -2366,3 +2366,78 @@ coordinator decisions as well as active execution pins. For a failed startup,
 check the retained configuration, directory identity, ports and journal recovery
 error. Avoid killing unrelated processes or deleting durable state to clear an
 error.
+
+## Embedded application replicas
+
+An application can link `mako-rocksdb` on every replica and keep ordinary local
+`DB` calls. Each process owns its own data directory and runs its Raft and
+transaction listeners. `Options::set_replication` enables this mode on the normal
+`DB::open` and `DB::open_cf` paths. Omitting it retains the local durable log.
+There is no database client connection or child-process launcher.
+
+The facade delegates node ownership and replica controls to
+`mako-kv::runtime::RuntimeBackend`. Shared replica options and status types are
+re-exported by `mako-rocksdb`; its caller-driven watch remains in the facade.
+SQL backends can use the same runtime controls without importing the Rocks API.
+A supplied peer directory must match the runtime's listeners, bootstrap voters
+and owner routing before native resources open.
+
+```rust,ignore
+use mako_rocksdb::{Options, ReplicaPeer, ReplicationOptions, DB};
+let mut options = Options::default();
+options.create_if_missing(true);
+options.set_replication(ReplicationOptions {
+    group_id: 42,
+    replica_id: 1,
+    initial_voters: vec![1, 2, 3],
+    peers: (1..=3).map(|id| ReplicaPeer {
+        id,
+        raft_address: format!("10.0.0.{id}:9200"),
+        transaction_address: format!("10.0.0.{id}:9300"),
+    }).collect(),
+})?;
+let db = DB::open(&options, "/srv/orders")?;
+```
+
+The group and replica IDs persist with the database. `initial_voters` describes
+bootstrap, not current membership. Keep it unchanged after membership changes.
+All replicas need the same peer directory, including planned learners; only
+`replica_id` and local paths differ. The directory uses fixed IP addresses and
+ports. Deploy directory additions to every replica before adding a learner.
+Keep both listeners on a trusted private network.
+
+Opening a follower returns before election. `replica_status()` reports health,
+leader, term, committed/applied positions and membership. Its `serving` bit is an
+observation, not a lease. `watch_replica()` offers bounded caller-driven polling;
+intermediate observations may coalesce. `check_authority(timeout)` requires a
+fresh quorum and applied read barrier. Transaction admission and commit retain
+term fences even after that check returns.
+
+Applications must finish recovery for each new leadership term before serving.
+Followers should keep replication and liveness running while declining
+application requests. Notifications alone cannot fence an external side effect;
+retain the application's durable claim and idempotency protocol. Resolve an
+unknown commit by its saved transaction ID, never by submitting its body again.
+
+`change_membership(term, membership_index, change, timeout)` uses compare-and-set
+admission for an unmanaged embedded group. Add a learner, wait for catch-up,
+promote it, then remove the old voter. Promotion requires the existing Raft
+catch-up checks. Removed IDs cannot be reused. A timeout can mean an uncertain
+outcome: inspect committed membership before retrying. Manager-owned shards
+continue using manager membership intents and cannot bypass them through this API.
+
+New empty groups may bootstrap directly. Existing native RocksDB images must
+have identical original rows on every replica. Existing **local Mako journals
+cannot be relabeled as Raft journals**. Stop writes, fence the source, recover it,
+and export its committed user rows into fresh native RocksDB directories. Keep
+the source and its journal for investigation. Start a new group from those
+identical seeds and switch traffic only after recovery and quorum checks pass.
+Mako Cloud provides the offline `mako-storage-ops seed-replica` command for its
+single-column-family volumes. This is a cutover to a new log history; transaction
+IDs from the old local database must be resolved before cutover.
+
+The `embedded_replication` integration test launches separately linked application
+processes. It covers opening without quorum, acknowledged transactions across
+leader loss, quorum loss, restart, saved outcomes and learner replacement. It
+runs separately from the upper protocol proof gate. Performance and deployment
+qualification remain separate from these development checks.

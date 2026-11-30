@@ -4,6 +4,8 @@ use crate::{
     TransactionId, WriteAdmission, WriteMode,
 };
 mod readers;
+mod replication;
+use crate::{MembershipChange, ReplicaPeer, ReplicaStatus};
 #[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub mod successor_pause;
@@ -52,9 +54,21 @@ impl RuntimeBackend {
     /// Resolve manager configuration and validate it before opening storage or
     /// listeners. A facade can reject its own schema requirements in check.
     pub fn open_config_checked(
-        mut config: Config,
+        config: Config,
         check: impl FnOnce(&Config) -> Result<()>,
     ) -> Result<Self> {
+        Self::open_config_checked_with_peers(config, Vec::new(), check)
+    }
+
+    /// Install the permanent replica directory before starting listeners. A
+    /// nonempty directory must match this node's listeners, bootstrap voters
+    /// and owner routing. An empty directory retains open_config behavior.
+    pub fn open_config_checked_with_peers(
+        mut config: Config,
+        replica_peers: Vec<ReplicaPeer>,
+        check: impl FnOnce(&Config) -> Result<()>,
+    ) -> Result<Self> {
+        replication::validate_directory(&config, &replica_peers)?;
         mako_runtime::manager::configure(&mut config).map_err(convert)?;
         config.schema().map_err(convert)?;
         if config.volatile
@@ -81,6 +95,7 @@ impl RuntimeBackend {
             config,
             lanes: Mutex::new(lanes),
             recovered_term: Mutex::new(None),
+            replica_peers,
         });
         let cleanup = Arc::new(Cleanup::start(Arc::downgrade(&shared))?);
         let readers = ReadMaintenance::start()?;
@@ -132,6 +147,7 @@ struct Shared {
     config: Config,
     lanes: Mutex<Vec<Lane>>,
     recovered_term: Mutex<Option<u64>>,
+    replica_peers: Vec<ReplicaPeer>,
 }
 impl Shared {
     fn resolve_claimed(&self, id: TransactionId) -> Result<Outcome> {

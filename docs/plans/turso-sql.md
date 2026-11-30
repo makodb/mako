@@ -800,8 +800,12 @@ on both engines, six SQLite comparisons and each CLI suite. Its upper gate
 passes 114 stages in 210.577 seconds. The 68-history transition oracle is now in
 CI. Connection leases preserve original authority without retaining storage or
 log admission pins and fail permanently after uncertain completion or lease
-loss. Next, bind connection exclusion to durable prepare/recovery, then implement
-frontend runtime policy changes while distinguishing cached mode, durable policy
+loss. The [embedded replica integration](../testing/turso-sql/embedded-mainline.md)
+then merges mainline `8fbd65013`, shares its replica controls through `mako-kv`
+and fixes a Masstree bookkeeping limit that broke 10,000-key atomic batches.
+It passes all 65 facade cases, strict runtime/KV/facade Clippy and focused KV/SQL
+histories on both engines. Next, bind connection exclusion to durable
+prepare/recovery, then implement frontend runtime policy changes while distinguishing cached mode, durable policy
 and WAL membership. Full sanitizer coverage, distributed SQL recovery and the
 remaining phase 4 lifecycle checks stay open.
 Shared transaction

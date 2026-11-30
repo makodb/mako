@@ -24,7 +24,11 @@ pub fn error(e: native::Error) -> api::Error {
 pub fn database() -> api::Result<api::Database> {
     Ok(api::Database::new(Masstree(
         native::Database::new(native::DatabaseConfig {
-            max_items_per_txn: 20_000,
+            // A missing-key read followed by an insert retains an absence
+            // predicate, a row item and insertion leaf bookkeeping. Budget
+            // these separately from physical row locks so that large atomic
+            // batches do not lose capacity when exact absence is validated.
+            max_items_per_txn: 60_000,
             max_locks_per_txn: 20_000,
             ..native::DatabaseConfig::default()
         })
