@@ -46,7 +46,7 @@ or advertised wire version does not establish complete compatibility.
 | --- | --- | --- | --- |
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
-| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Initial subset and byte boundaries pass; identifier and collection lifecycle gaps remain |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD and catalog lifecycle pass; dropDatabase, options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
@@ -111,6 +111,7 @@ Mako operation has actually completed.
 - [MongoDB driver specifications](https://github.com/mongodb/specifications)
 - [MongoDB 8.0 BSON envelope limits](https://github.com/mongodb/mongo/blob/v8.0/src/mongo/bson/util/builder.h)
 - [MongoDB 8.0 BSON comparison rules](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/)
+- [MongoDB 8.0 renameCollection](https://www.mongodb.com/docs/v8.0/reference/command/renamecollection/)
 - [MongoDB 8.0 releases](https://www.mongodb.com/docs/manual/release-notes/8.0/)
 
 ## Progress
@@ -154,9 +155,23 @@ Mako operation has actually completed.
   in the differential test. PyMongo's `find_one` rejects that command envelope
   locally even against the reference server. Binary subtype 0 round trips are
   compared as BSON bytes because PyMongo decodes that subtype as Python bytes.
-- The MongoDB crate now passes 24 Rust tests. The Python differential suite
-  passes protocol, document, byte-boundary, and numeric identifier scenarios;
-  all four Node driver scenarios also pass.
-- Current next work: collection lifecycle commands, predicates, projection and
-  updates. Keep BSON validation and deprecated wire types in the conformance audit.
+- Added collection UUID metadata with backward reading of the original catalog
+  format. Basic create is idempotent. Collection listings preserve a snapshot;
+  drop removes the catalog entry and persists a resumable cleanup marker.
+  Renames atomically move namespace mappings, preserve UUIDs within a database,
+  and assign a new UUID across databases. Rollback and restart tests pass.
+- Added differential catalog scenarios and Node collection helpers. Tests cover
+  drop-and-recreate, rename target conflicts, replacement, cross-database moves,
+  zero-size point-query batches and cursor invalidation. A cursor can resume
+  after a same-database rename away and back before `getMore`; the reference
+  demonstrates that behavior. Strict Stable API v1 rejects rename with code 323.
+- Catalog snapshots currently retain at most 16 MiB. The cursor registry caps
+  retained encoded data at 64 MiB. Large catalog snapshots, general catalog
+  filters, protected namespaces and additional options remain explicit gaps.
+- The MongoDB crate now passes 26 Rust tests, alongside 15 STO tests. Python
+  protocol, document, identifier, boundary and catalog scenarios pass; all four
+  Node driver scenarios, now including catalog helpers, also pass.
+- Current next work: dropDatabase and scalable catalog snapshots, then query
+  predicates, projection and updates. Keep BSON validation and deprecated wire
+  types in the conformance audit.
   Keep extending differential cases alongside each change.

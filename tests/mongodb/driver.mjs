@@ -25,6 +25,19 @@ for (const address of addresses) {
       assert.deepEqual(await collection.findOne({ _id: 'b' }), { _id: 'b', value: 2 });
       assert.equal((await collection.find({}).batchSize(1).toArray()).length, 3);
       assert.equal((await collection.deleteOne({ _id: 'a' })).deletedCount, 1);
+      const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
+      const catalog = await database.createCollection('source');
+      await catalog.insertOne({ _id: 'kept' });
+      assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);
+      let renamed = catalog;
+      if (stable) {
+        await assert.rejects(catalog.rename('destination'), error => error.code === 323);
+      } else {
+        renamed = await catalog.rename('destination');
+      }
+      assert.deepEqual(await renamed.findOne({ _id: 'kept' }), { _id: 'kept' });
+      assert.equal(await renamed.drop(), true);
+      assert.deepEqual(await database.listCollections().toArray(), []);
       scenarios++;
     } finally {
       await client.close();

@@ -36,6 +36,21 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     listener.set_nonblocking(true)?;
     let next_connection = AtomicI64::new(1);
     let response_id = Arc::new(AtomicI32::new(1));
+    let maintenance = config
+        .engine
+        .as_ref()
+        .map(|engine| {
+            let engine = Arc::clone(engine);
+            let shutdown = Arc::clone(&shutdown);
+            thread::Builder::new()
+                .name("mongo-cleanup".into())
+                .spawn(move || {
+                    if let Err(error) = engine.maintain(&shutdown) {
+                        eprintln!("MongoDB collection cleanup: {error}");
+                    }
+                })
+        })
+        .transpose()?;
     let mut workers: Vec<(TcpStream, JoinHandle<()>)> = Vec::new();
     let result = (|| {
         while !shutdown.load(Ordering::Acquire) {
@@ -82,11 +97,15 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
         }
         Ok(())
     })();
+    shutdown.store(true, Ordering::Release);
     for (stream, _) in &workers {
         let _ = stream.shutdown(Shutdown::Both);
     }
     for (_, worker) in workers {
         let _ = worker.join();
+    }
+    if let Some(maintenance) = maintenance {
+        let _ = maintenance.join();
     }
     result
 }

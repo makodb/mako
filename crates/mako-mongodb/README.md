@@ -70,10 +70,15 @@ no logical session timeout. This negotiation does not claim full API support.
 - `find` with an empty filter or literal/`$eq` `_id` equality, collection scan cursors,
   document and byte batch limits, query limits, `getMore`, and `killCursors`.
 - `delete` with literal/`$eq` `_id` equality, ordered/unordered batches, and write counts.
+- Idempotent basic `create`, `listCollections` with names/types and catalog
+  metadata, `drop`, and `renameCollection` within or across databases. Listings
+  support name/type string equality filters and snapshot cursors. Renames support
+  boolean `dropTarget` and enforce the tested Stable API restriction.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. Updates, secondary indexes, aggregation, sessions,
+Unsupported query shapes and options return errors. `dropDatabase`, updates,
+secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Deprecated BSON wire cases and full
 validation rules need further coverage. Read preferences currently cover only
@@ -94,6 +99,13 @@ row for the next batch. Command BSON permits 32 KiB of envelope overhead.
 Raft transport limits are separate and still need work before distributed
 full-size document support can be claimed.
 
+Catalog records contain a persistent UUID, a data identifier and an incarnation
+identifier. The reader also accepts the original 12-byte catalog format. Renaming
+within a database preserves the UUID; renaming across databases assigns a new
+UUID while moving the namespace mapping atomically. Dropping a collection commits
+a cleanup marker with the catalog removal. A dedicated worker removes small
+batches of orphaned records and resumes unfinished cleanup after restart.
+
 Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original
 Int64 key format for exactly representable integers. Other numbers use an exact
@@ -109,5 +121,10 @@ existing inline key format, including keys exactly at the storage limit.
 Each accepted connection owns its STO worker. The listener limits active
 connections; idle sockets have a timeout. Server shutdown closes live sockets
 before joining workers. Cursors belong to the shared server registry so a driver
-can use a different pooled connection for `getMore`. Cursors expire after ten
-minutes of inactivity and the registry has a fixed capacity.
+can use a different pooled connection for `getMore`. Data cursors check their
+collection incarnation before continuing; catalog cursors retain a snapshot.
+If a collection returns to its original namespace before `getMore`, a rename
+within the same database can preserve the cursor, matching the reference server.
+Cursors expire after ten minutes of inactivity. The registry permits 1,024
+cursors and 64 MiB of retained encoded data. A catalog snapshot currently has
+a separate 16 MiB limit; larger catalogs remain a compatibility gap.

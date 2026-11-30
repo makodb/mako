@@ -1,5 +1,5 @@
 use bson::{doc, Document};
-use mako_mongodb::{command, server, wire};
+use mako_mongodb::{command, document::Engine, server, storage::Store, wire};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
@@ -46,9 +46,12 @@ fn tcp_endpoint_handles_requests_and_shutdown_interrupts_partial_input() {
     let address = listener.local_addr().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
     let stop = shutdown.clone();
-    let thread = std::thread::spawn(move || {
-        server::serve(listener, server::Config::default(), stop).unwrap()
-    });
+    let directory = tempfile::tempdir().unwrap();
+    let config = server::Config {
+        engine: Some(Engine::new(Store::open(directory.path()).unwrap())),
+        ..Default::default()
+    };
+    let thread = std::thread::spawn(move || server::serve(listener, config, stop).unwrap());
     let mut stream = TcpStream::connect(address).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))

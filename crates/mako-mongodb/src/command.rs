@@ -155,5 +155,17 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
             }
         }
     }
+    if command.get_bool("apiStrict") == Ok(true)
+        && command
+            .keys()
+            .next()
+            .is_some_and(|name| name == "renameCollection")
+    {
+        return Err(Error::new(
+            323,
+            "APIStrictError",
+            "renameCollection is not in API Version 1",
+        ));
+    }
     Ok(())
 }

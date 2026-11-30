@@ -2,6 +2,7 @@
 //! implemented behavior; this crate does not yet implement the complete API.
 #![forbid(unsafe_code)]
 
+mod catalog;
 pub mod command;
 pub mod document;
 pub mod error;

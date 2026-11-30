@@ -2,6 +2,7 @@
 //! The initial adapter serializes command transactions; distributed admission
 //! and concurrent certification are tracked separately in the project plan.
 use crate::{
+    catalog::Collection,
     error::{Error, Result},
     key::{encode_id, validate_id},
     MAX_BSON_BYTES,
@@ -42,6 +43,32 @@ impl Store {
 
     pub fn attach_worker(&self) -> Result<Worker> {
         self.database.attach_worker().map_err(Into::into)
+    }
+
+    /// Reclaim one small batch from a durably dropped collection. The marker
+    /// remains until its data is gone, so interruption and restart are safe.
+    pub fn reclaim_batch(&self, worker: &mut Worker) -> Result<bool> {
+        self.transaction(worker, |tx| {
+            let Some((marker, _)) = tx.inner.scan(tx.table, &[2], Some(&[3]), 1)?.pop() else {
+                return Ok(false);
+            };
+            let id: [u8; 12] = marker
+                .get(1..)
+                .and_then(|bytes| bytes.try_into().ok())
+                .ok_or_else(|| {
+                    Error::new(1, "InternalError", "invalid collection cleanup marker")
+                })?;
+            let (mut start, upper) = scan_range(&id, None)?;
+            for _ in 0..4 {
+                let Some((key, _)) = tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop() else {
+                    tx.inner.delete(tx.table, &marker)?;
+                    return Ok(true);
+                };
+                tx.inner.delete(tx.table, &key)?;
+                start = exclusive_after(&key);
+            }
+            Ok(true)
+        })
     }
 
     pub fn transaction<T>(
@@ -110,17 +137,114 @@ pub struct ScanBatch {
 
 impl DocumentTransaction<'_> {
     pub fn create_collection(&mut self, database: &str, collection: &str) -> Result<()> {
+        self.metadata(database, collection, true)?;
+        Ok(())
+    }
+
+    fn metadata(
+        &mut self,
+        database: &str,
+        collection: &str,
+        create: bool,
+    ) -> Result<Option<Collection>> {
         let key = catalog_key(database, collection)?;
-        if self.inner.exists(self.table, &key)? {
+        if let Some(value) = self.inner.get(self.table, &key)? {
+            return Collection::decode(&value).map(Some);
+        }
+        if !create {
+            return Ok(None);
+        }
+        let metadata = Collection::new();
+        self.inner.insert(self.table, &key, &metadata.encode()?)?;
+        Ok(Some(metadata))
+    }
+
+    pub fn collection_generation(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<[u8; 12]>> {
+        Ok(self
+            .metadata(database, collection, false)?
+            .map(|collection| collection.generation))
+    }
+
+    pub fn drop_collection(&mut self, database: &str, collection: &str) -> Result<bool> {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
+            return Ok(false);
+        };
+        self.inner
+            .delete(self.table, &catalog_key(database, collection)?)?;
+        let mut marker = vec![2];
+        marker.extend(metadata.id);
+        self.inner.put(self.table, &marker, &[])?;
+        Ok(true)
+    }
+
+    pub fn rename_collection(
+        &mut self,
+        source: (&str, &str),
+        target: (&str, &str),
+        drop_target: bool,
+    ) -> Result<()> {
+        let from = catalog_key(source.0, source.1)?;
+        let to = catalog_key(target.0, target.1)?;
+        if from == to {
             return Err(Error::new(
-                48,
-                "NamespaceExists",
-                format!("namespace {database}.{collection} already exists"),
+                20,
+                "IllegalOperation",
+                "cannot rename a collection to itself",
             ));
         }
-        self.inner
-            .insert(self.table, &key, &ObjectId::new().bytes())?;
+        let mut metadata = self.metadata(source.0, source.1, false)?.ok_or_else(|| {
+            Error::new(26, "NamespaceNotFound", "source collection does not exist")
+        })?;
+        if self.metadata(target.0, target.1, false)?.is_some() {
+            if !drop_target {
+                return Err(Error::new(
+                    48,
+                    "NamespaceExists",
+                    "target collection already exists",
+                ));
+            }
+            self.drop_collection(target.0, target.1)?;
+        }
+        if source.0 != target.0 {
+            metadata.generation = ObjectId::new().bytes();
+            metadata.uuid = bson::Uuid::new();
+        }
+        self.inner.delete(self.table, &from)?;
+        self.inner.put(self.table, &to, &metadata.encode()?)?;
         Ok(())
+    }
+
+    pub fn list_collections(&mut self, database: &str) -> Result<Vec<Document>> {
+        // A listing retains one consistent catalog snapshot. Bound the snapshot
+        // separately from its outgoing cursor batches.
+        let mut prefix = catalog_key(database, "_")?;
+        prefix.pop();
+        let upper = prefix_successor(&prefix);
+        let mut start = prefix.clone();
+        let mut rows = Vec::new();
+        let mut bytes = 0usize;
+        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            let name = std::str::from_utf8(&key[prefix.len()..])
+                .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
+            let information = Collection::decode(&value)?.information(name);
+            bytes += bson::to_vec(&information)
+                .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
+                .len();
+            if bytes > MAX_BSON_BYTES {
+                return Err(Error::new(
+                    292,
+                    "QueryExceededMemoryLimitNoDiskUseAllowed",
+                    "catalog snapshot exceeds the current memory limit",
+                ));
+            }
+            rows.push(information);
+            start = exclusive_after(&key);
+        }
+        Ok(rows)
     }
 
     fn collection(
@@ -129,20 +253,9 @@ impl DocumentTransaction<'_> {
         collection: &str,
         create: bool,
     ) -> Result<Option<[u8; 12]>> {
-        let key = catalog_key(database, collection)?;
-        if let Some(value) = self.inner.get(self.table, &key)? {
-            return value
-                .try_into()
-                .map(Some)
-                .map_err(|_| Error::new(1, "InternalError", "invalid collection identifier"));
-        }
-        if create {
-            let id = ObjectId::new().bytes();
-            self.inner.insert(self.table, &key, &id)?;
-            Ok(Some(id))
-        } else {
-            Ok(None)
-        }
+        Ok(self
+            .metadata(database, collection, create)?
+            .map(|collection| collection.id))
     }
 
     pub fn insert(
@@ -399,6 +512,91 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_collection_cleanup_resumes_after_reopen_without_removing_new_rows() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    for id in 0..9 {
+                        tx.insert("test", "items", &doc! { "_id": id })?;
+                    }
+                    assert!(tx.drop_collection("test", "items")?);
+                    tx.insert("test", "items", &doc! { "_id": 99 })?;
+                    assert!(tx.get("test", "items", &Bson::Int32(0))?.is_none());
+                    Ok(())
+                })
+                .unwrap();
+            assert!(store.reclaim_batch(&mut worker).unwrap());
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let mut completed = false;
+        for _ in 0..10 {
+            if !store.reclaim_batch(&mut worker).unwrap() {
+                completed = true;
+                break;
+            }
+        }
+        assert!(completed);
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.get("test", "items", &Bson::Int32(99))?.is_some());
+                assert!(tx.get("test", "items", &Bson::Int32(0))?.is_none());
+                assert_eq!(tx.inner.scan(tx.table, &[1], Some(&[2]), 100)?.len(), 1);
+                assert!(tx.inner.scan(tx.table, &[2], Some(&[3]), 100)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn legacy_catalog_rename_and_failed_replacement_preserve_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let identity;
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            identity = store
+                .transaction(&mut worker, |tx| {
+                    let legacy = ObjectId::new().bytes();
+                    tx.inner
+                        .insert(tx.table, &catalog_key("test", "legacy")?, &legacy)?;
+                    tx.insert("test", "legacy", &doc! { "_id": 1 })?;
+                    tx.insert("test", "target", &doc! { "_id": 2 })?;
+                    let before = tx.metadata("test", "legacy", false)?.unwrap();
+                    tx.rename_collection(("test", "legacy"), ("test", "renamed"), false)?;
+                    let after = tx.metadata("test", "renamed", false)?.unwrap();
+                    assert_eq!(before.uuid, after.uuid);
+                    assert_eq!(before.generation, after.generation);
+                    assert!(tx.get("test", "renamed", &Bson::Int32(1))?.is_some());
+                    Ok(before.uuid)
+                })
+                .unwrap();
+            let failed: Result<()> = store.transaction(&mut worker, |tx| {
+                tx.rename_collection(("test", "renamed"), ("test", "target"), true)?;
+                Err(Error::bad_value("abort after namespace changes"))
+            });
+            assert!(failed.is_err());
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.metadata("test", "renamed", false)?.unwrap().uuid,
+                    identity
+                );
+                assert!(tx.get("test", "renamed", &Bson::Int32(1))?.is_some());
+                assert!(tx.get("test", "target", &Bson::Int32(2))?.is_some());
+                assert!(tx.inner.scan(tx.table, &[2], Some(&[3]), 1)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn digest_collision_does_not_alias_another_document() {

@@ -2,10 +2,11 @@
 //! unsupported query shapes fail before any document mutation.
 use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
-use crate::storage::Store;
-use crate::MAX_WRITE_BATCH_SIZE;
+use crate::storage::{DocumentTransaction, Store};
+use crate::{MAX_BSON_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{doc, Bson, Document};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sto_rocksdb::Worker;
@@ -13,6 +14,7 @@ use sto_rocksdb::Worker;
 const CURSOR_TTL: Duration = Duration::from_secs(600);
 const MAX_CURSORS: usize = 1024;
 const MAX_BATCH: usize = 1000;
+const MAX_CURSOR_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct Engine {
     store: Arc<Store>,
@@ -20,16 +22,81 @@ pub struct Engine {
 }
 
 struct Cursors {
-    next: i64,
     active: HashMap<i64, Cursor>,
 }
 
 struct Cursor {
     database: String,
     collection: String,
-    after: Option<Vec<u8>>,
+    generation: Option<[u8; 12]>,
+    source: CursorSource,
+    bytes: usize,
     remaining: Option<usize>,
     touched: Instant,
+}
+
+enum CursorSource {
+    Data {
+        point: Option<Bson>,
+        after: Option<Vec<u8>>,
+    },
+    Catalog {
+        entries: VecDeque<(Document, usize)>,
+    },
+}
+
+impl Cursor {
+    fn retained_bytes(&self) -> usize {
+        self.bytes
+            + match &self.source {
+                CursorSource::Data { after, .. } => after.as_ref().map_or(0, Vec::len),
+                CursorSource::Catalog { .. } => 0,
+            }
+    }
+
+    fn data_page(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        batch_size: usize,
+    ) -> Result<(Vec<Document>, bool)> {
+        if tx.collection_generation(&self.database, &self.collection)? != self.generation {
+            return Err(Error::new(
+                175,
+                "QueryPlanKilled",
+                "collection was dropped or renamed",
+            ));
+        }
+        if self.generation.is_none() {
+            return Ok((Vec::new(), false));
+        }
+        let size = self
+            .remaining
+            .map_or(batch_size, |remaining| remaining.min(batch_size));
+        if size == 0 {
+            return Ok((Vec::new(), self.remaining != Some(0)));
+        }
+        let CursorSource::Data { point, after } = &mut self.source else {
+            unreachable!()
+        };
+        if let Some(id) = point {
+            return Ok((
+                tx.get(&self.database, &self.collection, id)?
+                    .into_iter()
+                    .collect(),
+                false,
+            ));
+        }
+        let scanned = tx.scan_batch(&self.database, &self.collection, after.as_deref(), size)?;
+        let mut batch = Vec::with_capacity(scanned.rows.len());
+        for (key, document) in scanned.rows {
+            *after = Some(key);
+            batch.push(document);
+        }
+        if let Some(remaining) = &mut self.remaining {
+            *remaining -= batch.len();
+        }
+        Ok((batch, scanned.has_more && self.remaining != Some(0)))
+    }
 }
 
 impl Engine {
@@ -37,10 +104,18 @@ impl Engine {
         Arc::new(Self {
             store,
             cursors: Mutex::new(Cursors {
-                next: 1,
                 active: HashMap::new(),
             }),
         })
+    }
+
+    pub(crate) fn maintain(&self, shutdown: &AtomicBool) -> Result<()> {
+        let mut worker = self.store.attach_worker()?;
+        while !shutdown.load(Ordering::Acquire) {
+            let reclaimed = self.store.reclaim_batch(&mut worker)?;
+            std::thread::sleep(Duration::from_millis(if reclaimed { 1 } else { 50 }));
+        }
+        Ok(())
     }
 }
 
@@ -82,12 +157,124 @@ impl Context {
             "getMore" => self.get_more(command),
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
+            "listCollections" => self.list_collections(command),
+            "drop" => self.drop_collection(command),
+            "renameCollection" => self.rename_collection(command),
             _ => Err(Error::new(
                 59,
                 "CommandNotFound",
                 format!("no such command: '{name}'"),
             )),
         }
+    }
+
+    fn drop_collection(&mut self, command: &Document) -> Result<Document> {
+        validate_fields(command, &["drop", "writeConcern"])?;
+        write_concern(command)?;
+        let database = string(command, "$db")?;
+        let collection = string(command, "drop")?;
+        let existed = self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.drop_collection(database, collection)
+        })?;
+        Ok(if existed {
+            doc! { "ok": 1.0, "nIndexesWas": 1, "ns": format!("{database}.{collection}") }
+        } else {
+            doc! { "ok": 1.0 }
+        })
+    }
+
+    fn rename_collection(&mut self, command: &Document) -> Result<Document> {
+        validate_fields(
+            command,
+            &["renameCollection", "to", "dropTarget", "writeConcern"],
+        )?;
+        write_concern(command)?;
+        if string(command, "$db")? != "admin" {
+            return Err(Error::new(
+                13,
+                "Unauthorized",
+                "renameCollection may only run against the admin database",
+            ));
+        }
+        let source = split_namespace(string(command, "renameCollection")?)?;
+        let target = split_namespace(string(command, "to")?)?;
+        let drop_target = boolean(command, "dropTarget", false)?;
+        self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.rename_collection(source, target, drop_target)
+        })?;
+        Ok(doc! { "ok": 1.0 })
+    }
+
+    fn list_collections(&mut self, command: &Document) -> Result<Document> {
+        validate_fields(
+            command,
+            &[
+                "listCollections",
+                "filter",
+                "nameOnly",
+                "authorizedCollections",
+                "cursor",
+            ],
+        )?;
+        let database = string(command, "$db")?;
+        let name_only = boolean(command, "nameOnly", false)?;
+        boolean(command, "authorizedCollections", false)?;
+        let empty = Document::new();
+        let filter = match command.get("filter") {
+            None => &empty,
+            Some(Bson::Document(value)) => value,
+            _ => return Err(type_error("filter", "object")),
+        };
+        for (name, value) in filter {
+            if !matches!(name.as_str(), "name" | "type") || !matches!(value, Bson::String(_)) {
+                return Err(Error::unsupported(
+                    "listCollections currently supports name/type string equality filters",
+                ));
+            }
+        }
+        let batch_size = match command.get("cursor") {
+            None => MAX_BATCH,
+            Some(Bson::Document(options)) => {
+                if options.keys().any(|name| name != "batchSize") {
+                    return Err(Error::unsupported("unknown listCollections cursor option"));
+                }
+                nonnegative(options, "batchSize", MAX_BATCH)?.min(MAX_BATCH)
+            }
+            _ => return Err(type_error("cursor", "object")),
+        };
+        let rows = self
+            .engine
+            .store
+            .transaction(&mut self.worker, |tx| tx.list_collections(database))?;
+        let mut entries = VecDeque::new();
+        let mut bytes = 0;
+        for mut row in rows {
+            if filter
+                .iter()
+                .any(|(name, value)| row.get(name) != Some(value))
+            {
+                continue;
+            }
+            if name_only {
+                row = doc! { "name": string(&row, "name")?, "type": string(&row, "type")? };
+            }
+            let length = bson::to_vec(&row)
+                .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
+                .len();
+            bytes += length;
+            entries.push_back((row, length));
+        }
+        let mut cursor = Cursor {
+            database: database.into(),
+            collection: "$cmd.listCollections".into(),
+            generation: None,
+            source: CursorSource::Catalog { entries },
+            bytes,
+            remaining: None,
+            touched: Instant::now(),
+        };
+        let (batch, more) = self.page(&mut cursor, batch_size)?;
+        self.first_batch(cursor, batch, more)
     }
 
     fn insert(&mut self, command: &Document) -> Result<Document> {
@@ -187,33 +374,39 @@ impl Context {
         let limit = nonnegative(command, "limit", 0)?;
         let batch_size = nonnegative(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
-        if let Some(id) = point_filter(filter)? {
-            if batch_size == 0 {
-                return Err(Error::unsupported(
-                    "zero-size point-query batches are not implemented",
-                ));
-            }
-            let document = self
-                .engine
-                .store
-                .transaction(&mut self.worker, |tx| tx.get(database, collection, id))?;
-            return Ok(cursor_response(
-                database,
-                collection,
-                0,
-                "firstBatch",
-                document.into_iter().collect(),
-            ));
-        }
+        let point = point_filter(filter)?.cloned();
+        let bytes = if point.is_some() {
+            bson::to_vec(filter)
+                .map_err(|error| Error::bad_value(error.to_string()))?
+                .len()
+        } else {
+            0
+        };
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
-            after: None,
+            generation: None,
+            source: CursorSource::Data { point, after: None },
+            bytes,
             remaining: (limit > 0).then_some(limit),
             touched: Instant::now(),
         };
-        let (batch, more) = self.page(&mut cursor, batch_size)?;
-        let id = if more && !single_batch {
+        let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
+            cursor.generation = tx.collection_generation(database, collection)?;
+            cursor.data_page(tx, batch_size)
+        })?;
+        self.first_batch(cursor, batch, more && !single_batch)
+    }
+
+    fn first_batch(
+        &mut self,
+        cursor: Cursor,
+        batch: Vec<Document>,
+        more: bool,
+    ) -> Result<Document> {
+        let database = cursor.database.clone();
+        let collection = cursor.collection.clone();
+        let id = if more {
             let mut cursors = self
                 .engine
                 .cursors
@@ -222,25 +415,31 @@ impl Context {
             cursors
                 .active
                 .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
-            if cursors.active.len() >= MAX_CURSORS {
+            let bytes: usize = cursors.active.values().map(Cursor::retained_bytes).sum();
+            if cursors.active.len() >= MAX_CURSORS
+                || bytes + cursor.retained_bytes() > MAX_CURSOR_BYTES
+            {
                 return Err(Error::new(
                     125,
                     "ExceededMemoryLimit",
-                    "too many active cursors",
+                    "cursor registry limit exceeded",
                 ));
             }
-            let id = cursors.next;
-            cursors.next = id
-                .checked_add(1)
-                .ok_or_else(|| Error::new(1, "InternalError", "cursor identifiers exhausted"))?;
+            let id = loop {
+                let bytes = bson::Uuid::new().bytes();
+                let candidate = i64::from_le_bytes(bytes[..8].try_into().unwrap()) & i64::MAX;
+                if candidate != 0 && !cursors.active.contains_key(&candidate) {
+                    break candidate;
+                }
+            };
             cursors.active.insert(id, cursor);
             id
         } else {
             0
         };
         Ok(cursor_response(
-            database,
-            collection,
+            &database,
+            &collection,
             id,
             "firstBatch",
             batch,
@@ -248,30 +447,27 @@ impl Context {
     }
 
     fn page(&mut self, cursor: &mut Cursor, batch_size: usize) -> Result<(Vec<Document>, bool)> {
-        let size = cursor
-            .remaining
-            .map_or(batch_size, |remaining| remaining.min(batch_size));
-        if size == 0 {
-            return Ok((Vec::new(), cursor.remaining != Some(0)));
-        }
-        let scanned = self.engine.store.transaction(&mut self.worker, |tx| {
-            tx.scan_batch(
-                &cursor.database,
-                &cursor.collection,
-                cursor.after.as_deref(),
-                size,
-            )
-        })?;
-        let mut batch = Vec::with_capacity(scanned.rows.len());
-        for (key, document) in scanned.rows {
-            cursor.after = Some(key);
-            batch.push(document);
-        }
-        if let Some(remaining) = &mut cursor.remaining {
-            *remaining -= batch.len();
-        }
         cursor.touched = Instant::now();
-        Ok((batch, scanned.has_more && cursor.remaining != Some(0)))
+        if let CursorSource::Catalog { entries } = &mut cursor.source {
+            let mut batch = Vec::new();
+            let mut bytes = 0;
+            while batch.len() < batch_size {
+                let Some((_, length)) = entries.front() else {
+                    break;
+                };
+                if bytes + length > MAX_BSON_BYTES {
+                    break;
+                }
+                let (row, length) = entries.pop_front().unwrap();
+                bytes += length;
+                cursor.bytes -= length;
+                batch.push(row);
+            }
+            return Ok((batch, !entries.is_empty()));
+        }
+        self.engine
+            .store
+            .transaction(&mut self.worker, |tx| cursor.data_page(tx, batch_size))
     }
 
     fn get_more(&mut self, command: &Document) -> Result<Document> {
@@ -296,9 +492,29 @@ impl Context {
             .get_mut(&id)
             .filter(|cursor| cursor.database == database && cursor.collection == collection)
             .ok_or_else(|| Error::new(43, "CursorNotFound", format!("cursor id {id} not found")))?;
-        let (batch, more) = self.page(cursor, batch_size)?;
+        let (batch, more) = match self.page(cursor, batch_size) {
+            Ok(result) => result,
+            Err(error) => {
+                cursors.active.remove(&id);
+                return Err(error);
+            }
+        };
         if !more {
             cursors.active.remove(&id);
+        }
+        if cursors
+            .active
+            .values()
+            .map(Cursor::retained_bytes)
+            .sum::<usize>()
+            > MAX_CURSOR_BYTES
+        {
+            cursors.active.remove(&id);
+            return Err(Error::new(
+                125,
+                "ExceededMemoryLimit",
+                "cursor registry limit exceeded",
+            ));
         }
         Ok(cursor_response(
             database,
@@ -344,6 +560,16 @@ impl Context {
             doc! { "ok": 1.0, "cursorsKilled": killed, "cursorsNotFound": missing, "cursorsAlive": [], "cursorsUnknown": [] },
         )
     }
+}
+
+fn split_namespace(namespace: &str) -> Result<(&str, &str)> {
+    namespace.split_once('.').ok_or_else(|| {
+        Error::new(
+            73,
+            "InvalidNamespace",
+            "expected a database.collection namespace",
+        )
+    })
 }
 
 fn point_filter(filter: &Document) -> Result<Option<&Bson>> {
