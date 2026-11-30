@@ -3,6 +3,7 @@
 use crate::catalog::Snapshot;
 use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
+use crate::query::Query;
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
@@ -38,7 +39,7 @@ struct Cursor {
 
 enum CursorSource {
     Data {
-        point: Option<Bson>,
+        query: Query,
         after: Option<Vec<u8>>,
     },
     Catalog {
@@ -76,10 +77,10 @@ impl Cursor {
         if size == 0 {
             return Ok((Vec::new(), self.remaining != Some(0)));
         }
-        let CursorSource::Data { point, after } = &mut self.source else {
+        let CursorSource::Data { query, after } = &mut self.source else {
             unreachable!()
         };
-        if let Some(id) = point {
+        if let Some(id) = query.point_id() {
             return Ok((
                 tx.get(&self.database, &self.collection, id)?
                     .into_iter()
@@ -87,7 +88,13 @@ impl Cursor {
                 false,
             ));
         }
-        let scanned = tx.scan_batch(&self.database, &self.collection, after.as_deref(), size)?;
+        let scanned = tx.select_batch(
+            &self.database,
+            &self.collection,
+            after.as_deref(),
+            size,
+            query,
+        )?;
         let mut batch = Vec::with_capacity(scanned.rows.len());
         for (key, document) in scanned.rows {
             *after = Some(key);
@@ -250,13 +257,6 @@ impl Context {
             Some(Bson::Document(value)) => value,
             _ => return Err(type_error("filter", "object")),
         };
-        for (name, value) in filter {
-            if !matches!(name.as_str(), "name" | "type") || !matches!(value, Bson::String(_)) {
-                return Err(Error::unsupported(
-                    "listCollections currently supports name/type string equality filters",
-                ));
-            }
-        }
         let batch_size = match command.get("cursor") {
             None => MAX_BATCH,
             Some(Bson::Document(options)) => {
@@ -338,21 +338,36 @@ impl Context {
                         return Err(Error::unsupported(format!("delete option {field}")));
                     }
                 }
-                if !matches!(integer(deletion, "limit", None)?, 0 | 1) {
+                let limit = integer(deletion, "limit", None)?;
+                if !matches!(limit, 0 | 1) {
                     return Err(Error::bad_value("delete limit must be 0 or 1"));
                 }
                 let query = deletion
                     .get_document("q")
                     .map_err(|_| type_error("q", "object"))?;
-                let id = point_filter(query)?.ok_or_else(|| {
-                    Error::unsupported("delete currently requires equality on _id")
+                let query = Query::parse(query)?;
+                let generation = self.engine.store.transaction(&mut self.worker, |tx| {
+                    tx.collection_generation(database, collection)
                 })?;
-                self.engine
-                    .store
-                    .transaction(&mut self.worker, |tx| tx.delete(database, collection, id))
+                let mut after = None;
+                loop {
+                    match self.engine.store.transaction(&mut self.worker, |tx| {
+                        tx.delete_next(database, collection, generation, after.as_deref(), &query)
+                    })? {
+                        None => break,
+                        Some(key) => {
+                            after = Some(key);
+                            removed += 1;
+                        }
+                    }
+                    if limit == 1 {
+                        break;
+                    }
+                }
+                Ok(())
             })();
             match operation {
-                Ok(existed) => removed += i32::from(existed),
+                Ok(()) => (),
                 Err(error) => {
                     errors.push(write_error(index, error));
                     if ordered {
@@ -380,19 +395,13 @@ impl Context {
         let limit = nonnegative(command, "limit", 0)?;
         let batch_size = nonnegative(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
-        let point = point_filter(filter)?.cloned();
-        let bytes = if point.is_some() {
-            bson::to_vec(filter)
-                .map_err(|error| Error::bad_value(error.to_string()))?
-                .len()
-        } else {
-            0
-        };
+        let query = Query::parse(filter)?;
+        let bytes = query.bytes;
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
             generation: None,
-            source: CursorSource::Data { point, after: None },
+            source: CursorSource::Data { query, after: None },
             bytes,
             remaining: (limit > 0).then_some(limit),
             touched: Instant::now(),
@@ -612,43 +621,6 @@ fn split_namespace(namespace: &str) -> Result<(&str, &str)> {
     })
 }
 
-fn point_filter(filter: &Document) -> Result<Option<&Bson>> {
-    if filter.is_empty() {
-        return Ok(None);
-    }
-    if filter.len() == 1 {
-        if let Some(id) = filter.get("_id") {
-            if let Bson::Document(expression) = id {
-                // DBRef objects are literal values even though their fields
-                // start with '$'. Query expressions need explicit dispatch.
-                let is_dbref = expression.contains_key("$ref") && expression.contains_key("$id");
-                if !is_dbref
-                    && expression
-                        .keys()
-                        .next()
-                        .is_some_and(|name| name.starts_with('$'))
-                {
-                    if expression.len() == 1 && expression.contains_key("$eq") {
-                        return Ok(expression.get("$eq"));
-                    }
-                    return Err(Error::unsupported(
-                        "this _id query operator is not implemented",
-                    ));
-                }
-            }
-            if matches!(id, Bson::RegularExpression(_)) {
-                return Err(Error::unsupported(
-                    "regular expression queries are not implemented",
-                ));
-            }
-            return Ok(Some(id));
-        }
-    }
-    Err(Error::unsupported(
-        "query predicates beyond _id equality are not implemented",
-    ))
-}
-
 fn string<'a>(document: &'a Document, field: &str) -> Result<&'a str> {
     document
         .get_str(field)
@@ -724,7 +696,10 @@ fn write_error(index: usize, error: Error) -> Document {
     doc! { "index": index as i32, "code": error.code, "errmsg": error.message }
 }
 
-fn write_response(count: i32, errors: Vec<Document>) -> Document {
+fn write_response(count: i64, errors: Vec<Document>) -> Document {
+    let count = i32::try_from(count)
+        .map(Bson::Int32)
+        .unwrap_or(Bson::Int64(count));
     let mut response = doc! { "ok": 1.0, "n": count };
     if !errors.is_empty() {
         response.insert("writeErrors", errors);

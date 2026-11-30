@@ -52,6 +52,13 @@ def catalog_cases(addresses, client):
             assert uuid_for(database, "source") == identity
             database.create_collection("target")
             assert sorted(database.list_collection_names()) == ["source", "target"]
+            for query, expected in [
+                ({"name": {"$in": ["source", "missing"]}}, ["source"]),
+                ({"$or": [{"name": "source"}, {"name": "target"}]}, ["source", "target"]),
+                ({"info.readOnly": False}, ["source", "target"]),
+                ({"idIndex.key._id": {"$gte": 1}}, ["source", "target"]),
+            ]:
+                assert sorted(row["name"] for row in database.list_collections(filter=query)) == expected
             names = database.command({"listCollections": 1, "nameOnly": True,
                 "authorizedCollections": True, "filter": {"type": "collection"}})["cursor"]
             assert sorted(exhausted(database, names, "$cmd.listCollections"), key=lambda row: row["name"]) == [

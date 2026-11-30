@@ -6,7 +6,7 @@ server is a local development deployment without authentication or replication.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
-lists 160 command reference entries and explicitly marks incomplete support.
+lists 160 command reference entries and 30 query operators, and explicitly marks incomplete support.
 Command options and operator inventories still need a full audit.
 
 ## Run the tests
@@ -67,17 +67,24 @@ no logical session timeout. This negotiation does not claim full API support.
 - Object and JavaScript identifiers with scope, nested arrays, and DBRef field
   validation. Object field order participates in equality; nested numeric values
   use the same exact comparison as top-level identifiers.
-- `find` with an empty filter or literal/`$eq` `_id` equality, collection scan cursors,
-  document and byte batch limits, query limits, `getMore`, and `killCursors`.
-- `delete` with literal/`$eq` `_id` equality, ordered/unordered batches, and write counts.
+- `find` with field equality, comparison and membership predicates, logical
+  operators, `$exists`, `$size`, `$all` and `$elemMatch`. Matching covers dotted
+  paths, array elements, explicit array positions, null and missing fields.
+  Cursors enforce document and byte batch limits, query limits, `getMore`,
+  and `killCursors`. Simple `_id` equality keeps its direct lookup path.
+- `delete` uses the same predicates for one or all matching documents, with
+  ordered/unordered batches and write counts. Each document deletion commits
+  separately; generation checks prevent resuming in a recreated collection.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
-  databases. Listings support name/type string equality filters and snapshot cursors. Renames support
-  boolean `dropTarget` and enforce the tested Stable API restriction.
+  databases. Listings use the query matcher over catalog metadata and preserve
+  snapshot cursors. Renames support boolean `dropTarget` and enforce the tested
+  Stable API restriction.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. Updates,
+Unsupported query shapes and options return errors. Regex matching, `$type`,
+bitwise and geospatial predicates, projections, sorting, updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Deprecated BSON wire cases and full
@@ -118,6 +125,13 @@ infinities, NaN, and equivalent decimal representations. They retain the origina
 Int64 key format for exactly representable integers. Other numbers use an exact
 coefficient and powers of two and five. This encoding supports equality only;
 ordered index keys remain a separate task.
+
+Predicate comparisons apply BSON type bracketing. Nested objects use ordered
+field comparison and arrays compare lexicographically. Numeric ordering uses
+exact integer arithmetic for mixed Int32, Int64, Double and Decimal128 values;
+it does not round all values through a double. NaN predicate handling and
+deprecated binary subtype ordering have reference comparisons. Collation and
+the full BSON/parser audit remain open.
 
 Identifiers larger than STO's 1 MiB key bound use a SHA-256 bucket and collision
 slot. Lookups compare the complete canonical identifier within that bucket,

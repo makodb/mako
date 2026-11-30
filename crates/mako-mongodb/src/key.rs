@@ -1,6 +1,30 @@
 //! Equality keys for document identifiers. These bytes do not encode sort order.
 use crate::error::{Error, Result};
 use bson::{doc, Bson, Decimal128, Document};
+use num_bigint::BigUint;
+use std::cmp::Ordering;
+
+pub(crate) fn compare_numbers(left: &Bson, right: &Bson) -> Result<Ordering> {
+    let number = |value: &Bson| match value {
+        Bson::Int32(value) => Ok(Number::integer(i64::from(*value))),
+        Bson::Int64(value) => Ok(Number::integer(*value)),
+        Bson::Double(value) => Ok(Number::double(*value)),
+        Bson::Decimal128(value) => Number::decimal(value),
+        _ => Err(Error::new(1, "InternalError", "expected a numeric value")),
+    };
+    Ok(number(left)?.compare(&number(right)?))
+}
+
+pub(crate) fn numeric_integer(value: &Bson) -> Result<Option<i64>> {
+    let number = match value {
+        Bson::Int32(value) => Number::integer(i64::from(*value)),
+        Bson::Int64(value) => Number::integer(*value),
+        Bson::Double(value) => Number::double(*value),
+        Bson::Decimal128(value) => Number::decimal(value)?,
+        _ => return Ok(None),
+    };
+    Ok(number.as_integer())
+}
 
 pub(crate) fn encode_id(id: &Bson) -> Result<Vec<u8>> {
     encode_value(id, 0)
@@ -143,6 +167,57 @@ enum Number {
 }
 
 impl Number {
+    fn compare(&self, other: &Self) -> Ordering {
+        use Number::*;
+        match (self, other) {
+            (Nan, Nan) => Ordering::Equal,
+            (Nan, _) | (Infinity(true), Finite { .. }) | (Finite { .. }, Infinity(false)) => {
+                Ordering::Less
+            }
+            (_, Nan) | (Finite { .. }, Infinity(true)) | (Infinity(false), Finite { .. }) => {
+                Ordering::Greater
+            }
+            (Infinity(left), Infinity(right)) => right.cmp(left),
+            (
+                Finite {
+                    negative: ln,
+                    coefficient: lc,
+                    two: lt,
+                    five: lf,
+                },
+                Finite {
+                    negative: rn,
+                    coefficient: rc,
+                    two: rt,
+                    five: rf,
+                },
+            ) => {
+                if ln != rn {
+                    return rn.cmp(ln);
+                }
+                let magnitude = if lc == &0 || rc == &0 || (lt == rt && lf == rf) {
+                    lc.cmp(rc)
+                } else {
+                    // Align the exact powers before comparing. BSON bounds the
+                    // exponents, so even extreme Decimal128 values need only
+                    // a few KiB of integer storage.
+                    let two = *lt.min(rt);
+                    let five = *lf.min(rf);
+                    let scale = |coefficient: u128, t: i32, f: i32| {
+                        (BigUint::from(coefficient) << (t - two) as usize)
+                            * BigUint::from(5u8).pow((f - five) as u32)
+                    };
+                    scale(*lc, *lt, *lf).cmp(&scale(*rc, *rt, *rf))
+                };
+                if *ln {
+                    magnitude.reverse()
+                } else {
+                    magnitude
+                }
+            }
+        }
+    }
+
     fn finite(negative: bool, mut coefficient: u128, mut two: i32, mut five: i32) -> Self {
         if coefficient == 0 {
             return Self::Finite {

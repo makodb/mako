@@ -17,6 +17,7 @@ from datetime import datetime
 from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
 from catalog_cases import catalog_cases, database_drop_cases
+from query_cases import query_cases
 
 
 @contextmanager
@@ -189,6 +190,9 @@ def boundary_cases(addresses):
                     break
                 response = database.command({"getMore": Int64(cursor["id"]), "collection": "large_batches", "batchSize": 100})
             assert sorted(identifier for batch in batches for identifier in batch) == list(range(4))
+            selected = list(batch_collection.find({"_id": {"$in": [1, 3]}}).batch_size(100))
+            assert sorted(row["_id"] for row in selected) == [1, 3]
+            assert list(batch_collection.find({"_id": {"$gt": 9}})) == []
             # A server may discover EOF with a final empty getMore batch or
             # close the cursor after looking ahead. Both exhaust the same rows.
             summaries.append({"full_size": len(BSON.encode(document)), "batch_sizes": sorted(len(batch) for batch in batches if batch)})
@@ -372,6 +376,7 @@ def main():
                     large_identifiers = large_identifier_cases(addresses)
                     catalog_scenarios = catalog_cases(addresses, client)
                     database_scenarios = database_drop_cases(addresses, client)
+                    predicates = query_cases(addresses, client)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
@@ -383,8 +388,9 @@ def main():
                               "python_large_identifiers": large_identifiers,
                               "python_catalog_scenarios": catalog_scenarios,
                               "python_database_drop_scenarios": database_scenarios,
+                              "python_query_cases": predicates,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, BSON round trips, byte boundaries, identifiers, collection catalog lifecycle and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

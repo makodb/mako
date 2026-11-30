@@ -197,7 +197,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/delete/",
       "gaps": [
-        "predicates beyond literal _id equality",
+        "remaining query operators and predicate validation",
         "collation",
         "hint",
         "write concern variants"
@@ -271,7 +271,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/find/",
       "gaps": [
-        "query predicates beyond _id equality",
+        "remaining query operators and predicate validation",
         "projection",
         "sort",
         "skip",
@@ -410,7 +410,7 @@
     "listCollections": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcollections/",
-      "gaps": ["filters beyond name/type string equality", "views and time series metadata", "privilege filtering when authentication is enabled", "remaining command options"],
+      "gaps": ["remaining query operators and filter validation", "views and time series metadata", "privilege filtering when authentication is enabled", "remaining command options"],
       "evidence": ["tests/mongodb/catalog_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/storage.rs"]
     },
     "listCommands": {
@@ -734,9 +734,247 @@
       ]
     }
   },
+  "query_operators": {
+    "$all": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/all/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit",
+        "regular expression predicates"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$and": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/and/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$bitsAllClear": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallclear/"
+    },
+    "$bitsAllSet": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallset/"
+    },
+    "$bitsAnyClear": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyclear/"
+    },
+    "$bitsAnySet": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyset/"
+    },
+    "$elemMatch": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/elemmatch/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$eq": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/eq/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$exists": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/exists/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$expr": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/expr/"
+    },
+    "$geoIntersects": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/geointersects/"
+    },
+    "$geoWithin": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/geowithin/"
+    },
+    "$gt": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/gt/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$gte": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/gte/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$in": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/in/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit",
+        "regular expression predicates"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$jsonSchema": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonschema/"
+    },
+    "$lt": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/lt/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$lte": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/lte/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$mod": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/mod/"
+    },
+    "$ne": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/ne/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$near": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/near/"
+    },
+    "$nearSphere": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/nearsphere/"
+    },
+    "$nin": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/nin/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit",
+        "regular expression predicates"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$nor": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/nor/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$not": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/not/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit",
+        "regular expression predicates"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$or": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/or/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$regex": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/"
+    },
+    "$size": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/size/",
+      "gaps": [
+        "collation",
+        "complete BSON and parser error audit"
+      ],
+      "evidence": [
+        "tests/mongodb/query_cases.py"
+      ]
+    },
+    "$type": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/type/"
+    },
+    "$where": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/where/"
+    }
+  },
   "remaining_inventories": [
     "per-command options",
-    "query operators",
+    "query operator completeness and parser limits",
     "update operators",
     "aggregation stages and expressions",
     "BSON comparison and indexing",

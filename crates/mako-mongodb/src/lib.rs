@@ -4,9 +4,11 @@
 
 mod catalog;
 pub mod command;
+mod compare;
 pub mod document;
 pub mod error;
 mod key;
+mod query;
 pub mod server;
 pub mod storage;
 pub mod wire;

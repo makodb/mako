@@ -47,7 +47,7 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Pending |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial comparison, logical and array predicates pass; remaining predicates, projections and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Pending |
@@ -181,10 +181,29 @@ Mako operation has actually completed.
   Stable API v1, cursor invalidation, catalog snapshot preservation and numeric
   command arguments. The reference truncates doubles but rounds Decimal128
   arguments to nearest with ties to even; boundary cases check that distinction.
-- The MongoDB crate now passes 28 Rust tests, alongside 15 STO tests. Python
+- Added a shared predicate parser and matcher for find, delete and catalog
+  listings. It covers field equality, range comparisons, membership, logical
+  operators, existence, size, all-elements and element-match predicates.
+  Dotted traversal distinguishes missing fields from paths with no candidates
+  through arrays; explicit numeric components preserve array-position rules.
+- Added exact numeric ordering with bounded arbitrary-precision integers for
+  Decimal128 and Double comparisons. Predicate NaN handling, BSON type brackets,
+  nested object/array ordering and deprecated binary subtype lengths follow the
+  reference cases. Simple `_id` equality retains its existing direct lookup.
+- Deletions parse all predicate branches before changing data and commit each
+  matching document separately. Tests cover rollback, invalid clauses that would
+  otherwise short-circuit, one/all limits, and refusing continuation after a
+  collection is dropped and recreated. Filtered reads also cover large batches.
+- Added an initial inventory of 30 query operators, with 16 partial and 14
+  pending. Collation, regex matching, type and bit predicates, geospatial and
+  expression operators, parser limits and deprecated BSON cases remain open.
+- A 711-case differential matrix checks predicates and input errors against
+  MongoDB 8.0.38. Python and Node driver tests also exercise filtered reads,
+  catalog filters and matching deletes, including Stable API connections.
+- The MongoDB crate now passes 29 Rust tests, alongside 15 STO tests. Python
   protocol, document, identifier, boundary and catalog scenarios pass; all four
   Node driver scenarios, now including catalog helpers, also pass.
-- Current next work: query predicates, projection and updates. Continue the
-  protected namespace and command-option audits. Keep BSON validation and
+- Current next work: projections, remaining predicates, sorting and updates.
+  Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
   Keep extending differential cases alongside each change.

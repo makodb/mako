@@ -5,6 +5,7 @@ use crate::{
     catalog::{Collection, Snapshot, SnapshotWriter},
     error::{Error, Result},
     key::{encode_id, validate_id},
+    query::Query,
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
@@ -308,6 +309,7 @@ impl DocumentTransaction<'_> {
         filter: &Document,
         name_only: bool,
     ) -> Result<Snapshot> {
+        let query = Query::parse(filter)?;
         let prefix = catalog_prefix(database)?;
         let epoch = self.database_epoch(database)?;
         let upper = prefix_successor(&prefix);
@@ -322,10 +324,7 @@ impl DocumentTransaction<'_> {
             let name = std::str::from_utf8(&key[prefix.len()..])
                 .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
             let mut information = metadata.information(name);
-            if filter
-                .iter()
-                .any(|(name, value)| information.get(name) != Some(value))
-            {
+            if !query.matches(&information)? {
                 continue;
             }
             if name_only {
@@ -478,6 +477,30 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<ScanBatch> {
+        self.scan_batch_with(database, collection, after, limit, |_| Ok(true))
+    }
+
+    pub(crate) fn select_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        limit: usize,
+        query: &Query,
+    ) -> Result<ScanBatch> {
+        self.scan_batch_with(database, collection, after, limit, |document| {
+            query.matches(document)
+        })
+    }
+
+    fn scan_batch_with(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        limit: usize,
+        mut matches: impl FnMut(&Document) -> Result<bool>,
+    ) -> Result<ScanBatch> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(ScanBatch {
                 rows: Vec::new(),
@@ -502,6 +525,11 @@ impl DocumentTransaction<'_> {
                     "stored document exceeds 16 MiB",
                 ));
             }
+            let document = decode_document(&value)?;
+            start = exclusive_after(&key);
+            if !matches(&document)? {
+                continue;
+            }
             if rows.len() == limit || bytes + value.len() > MAX_BSON_BYTES {
                 // Do not advance past a row that belongs in the next batch.
                 return Ok(ScanBatch {
@@ -510,9 +538,49 @@ impl DocumentTransaction<'_> {
                 });
             }
             bytes += value.len();
-            start = exclusive_after(&key);
-            rows.push((key, decode_document(value)?));
+            rows.push((key, document));
         }
+    }
+
+    pub(crate) fn delete_next(
+        &mut self,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        after: Option<&[u8]>,
+        query: &Query,
+    ) -> Result<Option<Vec<u8>>> {
+        let metadata = self.metadata(database, collection, false)?;
+        if metadata.as_ref().map(|collection| collection.generation) != generation {
+            return Err(Error::new(
+                175,
+                "QueryPlanKilled",
+                "collection was dropped or renamed",
+            ));
+        }
+        let Some(metadata) = metadata else {
+            return Ok(None);
+        };
+        if let Some(id) = query.point_id() {
+            if after.is_some() {
+                return Ok(None);
+            }
+            let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
+            if value.is_none() {
+                return Ok(None);
+            }
+            self.inner.delete(self.table, &key)?;
+            return Ok(Some(key));
+        }
+        let (mut start, upper) = scan_range(&metadata.id, after)?;
+        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            if query.matches(&decode_document(value)?)? {
+                self.inner.delete(self.table, &key)?;
+                return Ok(Some(key));
+            }
+            start = exclusive_after(&key);
+        }
+        Ok(None)
     }
 }
 
@@ -619,6 +687,57 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filtered_deletion_rolls_back_and_cannot_resume_in_a_recreated_collection() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let query = Query::parse(&doc! { "score": { "$gte": 2 } }).unwrap();
+        let generation = store
+            .transaction(&mut worker, |tx| {
+                for id in 0..5 {
+                    tx.insert("test", "items", &doc! { "_id": id, "score": id })?;
+                }
+                tx.collection_generation("test", "items")
+            })
+            .unwrap();
+        let failed: Result<()> = store.transaction(&mut worker, |tx| {
+            assert!(tx
+                .delete_next("test", "items", generation, None, &query)?
+                .is_some());
+            Err(Error::bad_value("abort after matching deletion"))
+        });
+        assert!(failed.is_err());
+        let after = store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.get("test", "items", &Bson::Int32(2))?.is_some());
+                tx.delete_next("test", "items", generation, None, &query)
+            })
+            .unwrap()
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.get("test", "items", &Bson::Int32(2))?.is_none());
+                assert!(tx.get("test", "items", &Bson::Int32(1))?.is_some());
+                tx.drop_collection("test", "items")?;
+                tx.insert("test", "items", &doc! { "_id": 3, "score": 3 })?;
+                Ok(())
+            })
+            .unwrap();
+        let error = store
+            .transaction(&mut worker, |tx| {
+                tx.delete_next("test", "items", generation, Some(&after), &query)
+            })
+            .unwrap_err();
+        assert_eq!(error.code, 175);
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.get("test", "items", &Bson::Int32(3))?.is_some());
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn database_drop_is_atomic_and_cleanup_survives_repeated_drops_and_restart() {
