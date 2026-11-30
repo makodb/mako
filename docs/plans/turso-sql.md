@@ -750,8 +750,16 @@ release. The native adapter now passes initial Rocks histories. Transaction mode
 schema refresh and remaining error-state histories still need qualification.
 Connection/progress interrupts now pass focused model, native and SQLite checks;
 distributed cancellation schedules remain part of the recovery gate.
-Masstree snapshots remain
-required for the phase 4 two-engine integration exit.
+Masstree capture, sealing and exported snapshots now pass 73 native component
+and adapter cases, 66 SQL histories and six SQLite differential cases. This
+[checkpoint](../testing/turso-sql/masstree-read-view.md) remains incomplete:
+the shared KV distinct-key insertion history fails, and a writer diagnostic
+shows substantial contention in snapshot bookkeeping. The upper gate timed out
+near its final controls; broad sanitizer qualification was interrupted for the
+mainline integration. Next, merge `d056dccf8` and adapt the SQL branch to its
+full-width HLC metadata while retaining SQL's stronger certified views. Resolve
+the absence conflict and writer cost, then complete both-engine recovery and
+regression checks before closing phase 4.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

@@ -135,6 +135,11 @@ fn addresses() -> BTreeMap<u32, String> {
 }
 fn config(root: &Path, owner: u32, peers: &BTreeMap<u32, String>) -> Config {
     let directory = root.join(format!("node-{owner}"));
+    let masstree = match std::env::var("MAKO_KV_HISTORY_ENGINE").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("rocksdb") => false,
+        Ok("masstree") => true,
+        value => panic!("invalid MAKO_KV_HISTORY_ENGINE: {value:?}"),
+    };
     Config {
         manager: None,
         owner,
@@ -142,7 +147,7 @@ fn config(root: &Path, owner: u32, peers: &BTreeMap<u32, String>) -> Config {
         listen: peers[&owner].clone(),
         engine: EngineConfig::RocksDb {
             directory: directory.join("data"),
-            masstree: false,
+            masstree,
         },
         tables: (0..2)
             .map(|owner| TableSpec {

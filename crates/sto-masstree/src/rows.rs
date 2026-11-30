@@ -18,6 +18,7 @@
 //! Native cursors never escape; an optional worker-owned RCU region may cover
 //! several synchronous accesses but must close before a wait or commit phase.
 #![allow(unsafe_code)]
+mod snapshots;
 use masstree::ffi as mtree_sys;
 use masstree::{
     ffi::{self, status_result},
@@ -77,6 +78,15 @@ unsafe extern "C" {
     fn mako_row_budget_create(maximum: u64, out: *mut *mut c_void) -> i32;
     fn mako_row_budget_drop(budget: *mut c_void);
     fn mako_row_budget_used(budget: *mut c_void) -> u64;
+    fn mako_row_budget_publication(budget: *mut c_void) -> u64;
+    fn mako_row_budget_retain_from(budget: *mut c_void, cut: u64);
+    fn mako_row_read_at(
+        table: *mut c_void,
+        row: *mut c_void,
+        cut: u64,
+        out: *mut *mut c_void,
+        view: *mut View,
+    ) -> i32;
     fn mako_rows_bind(table: *mut c_void, tree: *mut mtree_sys::Tree);
     fn mako_rows_create(budget: *mut c_void, rows: u64, keys: u64, out: *mut *mut c_void) -> i32;
     fn mako_rows_destroy(table: *mut c_void);
@@ -200,7 +210,7 @@ fn verify_abi() -> Result<(), Error> {
     // The linked private ABI cannot change during this process. Cache both a
     // match and a mismatch before allowing any allocation through that ABI.
     static MATCHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let expected = (5u64 << 48)
+    let expected = (6u64 << 48)
         | ((std::mem::size_of::<View>() as u64) << 32)
         | ((std::mem::align_of::<View>() as u64) << 24)
         | ((std::mem::size_of::<Visibility>() as u64) << 8)
@@ -226,23 +236,108 @@ impl Drop for BudgetOwner {
 /// Shared bound for native row headers and retained keys. Payload and version
 /// history buffers are separate; this is not a process RSS limit.
 #[derive(Clone, Debug)]
-pub struct Budget(Arc<BudgetOwner>);
+pub struct Budget {
+    native: Arc<BudgetOwner>,
+    snapshots: Arc<snapshots::Registry<Arc<BudgetOwner>>>,
+}
+impl snapshots::Clock for Arc<BudgetOwner> {
+    fn publication(&self) -> u64 {
+        unsafe { mako_row_budget_publication(self.ptr()) }
+    }
+    fn retain_from(&self, cut: u64) {
+        unsafe { mako_row_budget_retain_from(self.ptr(), cut) }
+    }
+}
+fn snapshot_error(error: snapshots::Error) -> Error {
+    Error::Native(match error {
+        snapshots::Error::Busy => NativeStatus::Busy,
+        snapshots::Error::Capacity => NativeStatus::OutOfMemory,
+        snapshots::Error::Fenced => NativeStatus::Poisoned,
+        snapshots::Error::Invalid => NativeStatus::Invalid,
+    })
+}
+/// A fixed physical publication cut. Clones share one retention reservation.
+#[derive(Clone, Debug)]
+pub struct ReadCut {
+    budget: Budget,
+    pin: Arc<snapshots::Pin<Arc<BudgetOwner>>>,
+}
+impl ReadCut {
+    pub fn publication(&self) -> u64 {
+        self.pin.cut()
+    }
+    pub fn facts(&self) -> Result<(u64, u64, u64), Error> {
+        let facts = self.pin.facts().map_err(snapshot_error)?;
+        Ok((facts.captured, facts.current, facts.writers))
+    }
+    fn check(&self, store: &Store) -> Result<(), Error> {
+        if !Arc::ptr_eq(&self.budget.native, &store.budget.native)
+            || !self
+                .pin
+                .permits_table(store.created)
+                .map_err(snapshot_error)?
+        {
+            return Err(Error::WrongRuntime);
+        }
+        Ok(())
+    }
+}
+/// Retain across physical locking, installation and confirmed completion.
+/// Dropping an unfinished installation fences this publication domain.
+pub struct Publication {
+    writer: snapshots::Writer<Arc<BudgetOwner>>,
+}
+impl Publication {
+    pub fn start_install(&mut self) -> Result<(), Error> {
+        self.writer.start_install().map_err(snapshot_error)
+    }
+    pub fn complete(self) {
+        self.writer.complete();
+    }
+    fn finish(self, confirmed: bool) {
+        if confirmed {
+            self.complete();
+        } else {
+            self.writer.fence();
+        }
+    }
+}
 impl Budget {
     pub fn new(maximum: u64) -> Result<Self, Error> {
         verify_abi()?;
         let mut raw = ptr::null_mut();
         status_result(unsafe { mako_row_budget_create(maximum, &mut raw) })?;
-        Ok(Self(Arc::new(BudgetOwner(
+        let native = Arc::new(BudgetOwner(
             NonZeroUsize::new(raw.expose_provenance()).expect("native budget"),
-        ))))
+        ));
+        Ok(Self {
+            snapshots: snapshots::Registry::new(Arc::clone(&native)),
+            native,
+        })
     }
     pub fn used(&self) -> u64 {
-        unsafe { mako_row_budget_used(self.0.ptr()) }
+        unsafe { mako_row_budget_used(self.native.ptr()) }
+    }
+    pub fn capture(&self) -> Result<ReadCut, Error> {
+        Ok(ReadCut {
+            budget: self.clone(),
+            pin: self.snapshots.capture().map_err(snapshot_error)?,
+        })
+    }
+    pub fn writer(&self) -> Result<Publication, Error> {
+        Ok(Publication {
+            writer: self.snapshots.writer().map_err(snapshot_error)?,
+        })
+    }
+    pub fn fence(&self) {
+        self.snapshots.fence();
     }
 }
 #[derive(Debug)]
 struct Store {
     identity: u64,
+    budget: Budget,
+    created: u64,
     raw: NonZeroUsize,
     tree: Tree,
 }
@@ -280,9 +375,12 @@ impl Rows {
                 id.checked_add(1)
             })
             .map_err(|_| Error::Native(NativeStatus::OutOfMemory))?;
+        let created = budget.snapshots.new_table().map_err(snapshot_error)?;
         let mut raw = ptr::null_mut();
         // Charge native row ownership before consuming a process-lived directory.
-        status_result(unsafe { mako_rows_create(budget.0.ptr(), max_rows, max_keys, &mut raw) })?;
+        status_result(unsafe {
+            mako_rows_create(budget.native.ptr(), max_rows, max_keys, &mut raw)
+        })?;
         let tree = match runtime.create_tree(worker) {
             Ok(tree) => tree,
             Err(e) => {
@@ -293,6 +391,8 @@ impl Rows {
         unsafe { mako_rows_bind(raw, ffi::tree_handle(&tree)) };
         Ok(Self(Arc::new(Store {
             identity,
+            budget: budget.clone(),
+            created,
             raw: NonZeroUsize::new(raw.expose_provenance()).expect("native rows"),
             tree,
         })))
@@ -330,6 +430,24 @@ impl Rows {
                 stamp.version,
             )
         }
+    }
+    pub fn check_cut(&self, cut: &ReadCut) -> Result<(), Error> {
+        cut.check(&self.0)
+    }
+    pub fn locate_read_at(
+        &self,
+        worker: &Worker,
+        key: &[u8],
+        cut: &ReadCut,
+    ) -> Result<PointSnapshot, Error> {
+        self.check_cut(cut)?;
+        let location = self.locate(worker, key)?;
+        let read = match location {
+            Located::Row(token) => self.borrow(token)?.read_at(cut).map(Some),
+            Located::Missing(_, _) => Ok(None),
+        };
+        self.check_cut(cut)?;
+        Ok(PointSnapshot { location, read })
     }
     /// A single native lookup/read. Read errors are deferred: transaction-local
     /// writes take precedence over native row locks and committed versions.
@@ -520,8 +638,13 @@ impl Rows {
     pub fn lock_ticket(&self, token: RowToken, owner: u32) -> Result<LockTicket, Error> {
         let row = self.borrow(token)?;
         let owner = owner_tag(Some(owner))?;
+        let publication = self.0.budget.writer()?;
         status_result(unsafe { mako_row_lock(self.0.ptr(), row.ptr(), owner) })?;
-        Ok(LockTicket { row: token, owner })
+        Ok(LockTicket {
+            row: token,
+            owner,
+            publication: Some(publication),
+        })
     }
     pub fn install_ticket(
         &self,
@@ -534,6 +657,11 @@ impl Rows {
             return Err(Error::Native(NativeStatus::Invalid));
         }
         let row = self.borrow(ticket.row)?;
+        ticket
+            .publication
+            .as_mut()
+            .expect("retained writer fact")
+            .start_install()?;
         status_result(unsafe {
             mako_row_install(
                 self.0.ptr(),
@@ -543,7 +671,8 @@ impl Rows {
                 version,
                 time,
             )
-        })
+        })?;
+        Ok(())
     }
     pub fn release_ticket(&self, ticket: &mut LockTicket, disposition: u32) -> Result<(), Error> {
         if ticket.owner == 0 {
@@ -554,6 +683,11 @@ impl Rows {
             mako_row_unlock(self.0.ptr(), row.ptr(), ticket.owner, disposition)
         });
         ticket.owner = 0;
+        ticket
+            .publication
+            .take()
+            .expect("retained writer fact")
+            .finish(result.is_ok() && disposition != 2);
         result
     }
     pub fn generation(&self) -> u64 {
@@ -863,6 +997,30 @@ impl RowRef<'_> {
             time_term,
         })
     }
+    /// Read the original version at a retained cut, independently of later locks.
+    pub fn read_at(&self, cut: &ReadCut) -> Result<Snapshot, Error> {
+        cut.check(self.store.arc())?;
+        let mut raw = ptr::null_mut();
+        let mut view = View::default();
+        status_result(unsafe {
+            mako_row_read_at(
+                self.store.arc().ptr(),
+                self.ptr(),
+                cut.publication(),
+                &mut raw,
+                &mut view,
+            )
+        })?;
+        let version = view.version;
+        let time_term = view.time_term;
+        let value = Value::from_view(raw, view);
+        cut.check(self.store.arc())?;
+        Ok(Snapshot {
+            value,
+            version,
+            time_term,
+        })
+    }
     /// Copies the latest value into a reusable caller buffer. Native validates
     /// atomic embedded bytes or holds the latch while copying a heap buffer.
     /// No native buffer reference has to be pinned.
@@ -910,6 +1068,7 @@ impl RowRef<'_> {
         })
     }
     pub fn lock(&self, owner: u32) -> Result<Guard, Error> {
+        let publication = self.store.arc().budget.writer()?;
         status_result(unsafe {
             mako_row_lock(self.store.arc().ptr(), self.ptr(), owner_tag(Some(owner))?)
         })?;
@@ -917,6 +1076,7 @@ impl RowRef<'_> {
             row: self.clone().into_owned(),
             owner: owner_tag(Some(owner))?,
             held: true,
+            publication: Some(publication),
         })
     }
 }
@@ -1025,17 +1185,29 @@ pub struct Snapshot {
 }
 /// A move-only lock capability for an explicitly retained protocol owner.
 /// Every use validates its unforgeable token against the live table. It stores
-/// no dereferenceable pointer independently and has no destructor. In contrast,
-/// Guard owns its table and fences on abandonment for standalone callers.
+/// no dereferenceable row pointer independently. Abandonment fences snapshot
+/// admission but never unlocks; the protocol must retain the table. Guard also
+/// owns its table and poisons its native row on abandonment.
 #[must_use = "explicitly release the ticket or retain its table as quarantined state"]
 pub struct LockTicket {
     row: RowToken,
     owner: u32,
+    publication: Option<Publication>,
+}
+impl Drop for LockTicket {
+    fn drop(&mut self) {
+        if self.owner != 0 {
+            if let Some(publication) = self.publication.take() {
+                publication.finish(false);
+            }
+        }
+    }
 }
 pub struct Guard {
     row: Row,
     owner: u32,
     held: bool,
+    publication: Option<Publication>,
 }
 impl Guard {
     pub fn prepare(&self, value: &Value) -> Result<Write, Error> {
@@ -1045,6 +1217,10 @@ impl Guard {
         if !self.held || self.row.token() != write.row {
             return Err(Error::Native(NativeStatus::Invalid));
         }
+        self.publication
+            .as_mut()
+            .expect("retained writer fact")
+            .start_install()?;
         status_result(unsafe {
             mako_row_install(
                 self.row.store.arc().ptr(),
@@ -1054,7 +1230,8 @@ impl Guard {
                 version,
                 time,
             )
-        })
+        })?;
+        Ok(())
     }
     /// 0 abort, 1 committed, 2 indeterminate (fences the native table).
     pub fn release(&mut self, disposition: u32) -> Result<(), Error> {
@@ -1070,6 +1247,10 @@ impl Guard {
             )
         });
         self.held = false;
+        self.publication
+            .take()
+            .expect("retained writer fact")
+            .finish(result.is_ok() && disposition != 2);
         result
     }
 }

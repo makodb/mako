@@ -9,6 +9,7 @@ publish = false
 [features]
 default = []
 native = ["mako-kv/rocksdb-engine", "dep:mako-runtime"]
+masstree-engine = ["native", "mako-kv/masstree-engine", "mako-runtime/masstree-engine"]
 test-hooks = ["native", "mako-kv/test-hooks", "mako-runtime/test-hooks"]
 
 [dependencies]

@@ -31,10 +31,15 @@ impl Fixture {
         fixture
     }
     fn configure(&mut self, create: bool) {
+        let masstree = match std::env::var("MAKO_KV_HISTORY_ENGINE").as_deref() {
+            Err(std::env::VarError::NotPresent) | Ok("rocksdb") => false,
+            Ok("masstree") => true,
+            value => panic!("invalid MAKO_KV_HISTORY_ENGINE: {value:?}"),
+        };
         let config = json!({
             "owner":0,"nodes":1,"listen":"127.0.0.1:0","workers":4,
             "tables":[{"id":1,"name":"sql","kind":"governed","warehouse":false,"initial_owner":0,"access":"sql"}],
-            "engine":{"kind":"rocksdb","directory":self.root.join("data")},
+            "engine":{"kind":"rocksdb","directory":self.root.join("data"),"masstree":masstree},
             "persistence":{"directory":self.root.join("log"),"create":create,"sync_writes":true}
         });
         std::fs::write(

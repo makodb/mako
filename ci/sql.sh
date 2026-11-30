@@ -14,6 +14,18 @@ sql_build_dir="$(cd "$sql_build_dir" && pwd)"
 run_dir="$(mktemp -d "$sql_build_dir/runs/$(date -u +%Y%m%dT%H%M%S)-XXXXXX")"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$sql_build_dir/target}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export MAKO_KV_HISTORY_ENGINE="${SQL_STORAGE_ENGINE:-rocksdb}"
+test_features=test-hooks
+production_features=()
+case "$MAKO_KV_HISTORY_ENGINE" in
+    rocksdb) ;;
+    masstree)
+        test_features=test-hooks,masstree-engine
+        production_features=(--features masstree-engine)
+        ;;
+    *) echo 'SQL_STORAGE_ENGINE must be rocksdb or masstree' >&2; exit 2 ;;
+esac
+printf '%s\n' "$MAKO_KV_HISTORY_ENGINE" >"$run_dir/storage-engine.txt"
 
 run() {
     local name="$1"
@@ -40,15 +52,15 @@ run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-
 case "${1:-core}" in
     cli)
         run cli-errors cargo test --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql-cli --features test-hooks --bin mako_sql
+            -p mako-sql-cli --features "$test_features" --bin mako_sql
         run cli python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql-cli --features test-hooks --test process
+            --package mako-sql-cli --features "$test_features" --test process
         run cli-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql-cli --features test-hooks --all-targets --no-deps -- -D warnings
+            -p mako-sql-cli --features "$test_features" --all-targets --no-deps -- -D warnings
         run cli-production python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql-cli --test process
+            --package mako-sql-cli "${production_features[@]}" --test process
         run cli-production-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql-cli -e normal -f '{p} [{f}]'
+            -p mako-sql-cli "${production_features[@]}" -e normal -f '{p} [{f}]'
         if grep -q 'test-hooks' "$run_dir/cli-production-dependencies.log"; then
             echo 'SQL CLI production graph includes failure injection' >&2
             exit 1
@@ -60,13 +72,13 @@ case "${1:-core}" in
         export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
         export MAKO_SQLITE_DIFFERENTIAL="$sql_build_dir/sqlite-oracle/sql-differential"
         run adapter python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql --features test-hooks --test native
+            --package mako-sql --features "$test_features" --test native
         run adapter-differential python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql --features test-hooks --test differential
+            --package mako-sql --features "$test_features" --test differential
         run adapter-kv python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql --features test-hooks --test kv_contract
+            --package mako-sql --features "$test_features" --test kv_contract
         run adapter-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql --features test-hooks --all-targets --no-deps -- -D warnings
+            -p mako-sql --features "$test_features" --all-targets --no-deps -- -D warnings
         ;;
     storage)
         run storage cargo test --locked --manifest-path "$root/crates/Cargo.toml" -p mako-sql-storage

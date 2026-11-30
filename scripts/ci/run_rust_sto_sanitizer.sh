@@ -797,7 +797,7 @@ run_logged transactions env --unset=MAKO_MTREE_NATIVE_INTEGRATION \
     --report "${build_dir}/sanitizer-logs/transactions.json"
 run_logged tree "${runner[@]}" --package masstree --package sto-masstree --all-features \
     --report "${build_dir}/sanitizer-logs/tree.json"
-run_logged adapter "${runner[@]}" --package sto-masstree-api --all-features \
+run_logged adapter "${runner[@]}" --package sto-masstree-api --package mako-storage-masstree --all-features \
     --report "${build_dir}/sanitizer-logs/adapter.json"
 run_logged runtime "${runner[@]}" --package mako-runtime --package mako-rocksdb --package mako-rocksdb-store \
     --features mako-runtime/replication,mako-runtime/rocksdb-engine,mako-rocksdb/masstree-engine,mako-rocksdb/native-fixtures \

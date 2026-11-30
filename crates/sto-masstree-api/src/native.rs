@@ -1,5 +1,8 @@
 //! Owned Rust API. Storage callbacks and bytes cross only the native row ABI.
+mod read_view;
 use crate::owner::StoWorkerOwner;
+use read_view::row_error;
+pub use read_view::{OwnedReadView, ReadViewFacts};
 use std::{fmt, marker::PhantomData, ops::Bound, rc::Rc, sync::Arc};
 use sto_core::clock::distributed::{
     global_distributed, DistributedTerm, DistributedTimeTerm, DistributedTimestamp,
@@ -110,6 +113,7 @@ struct DatabaseInner {
     core: Arc<sto_core::Runtime>,
     native: masstree::Runtime,
     budget: sto_masstree::rows::Budget,
+    read_lane: std::sync::Mutex<Option<Arc<read_view::ReadLane>>>,
 }
 #[derive(Clone)]
 pub struct Database {
@@ -142,6 +146,7 @@ impl Database {
                     config.max_native_row_bytes
                 })
                 .map_err(invalid)?,
+                read_lane: std::sync::Mutex::new(None),
             }),
         })
     }
@@ -412,13 +417,21 @@ impl Worker {
             &masstree::Worker,
         ) -> std::result::Result<R, AccessError>,
     ) -> Result<R> {
+        if self.protocol.sealed.is_some() {
+            return Err(invalid("read view is sealed"));
+        }
         self.owner
             .with_participant(|p| p.with_transaction(|txn| f(txn, &self.native)))
             .ok_or_else(|| invalid("no participant"))?
             .map_err(access)
     }
     fn phase(&mut self, expected: ParticipantPhase) -> Result<()> {
-        if self.owner.with_participant(|p| p.phase()) == Some(expected) {
+        if self
+            .protocol
+            .sealed
+            .or_else(|| self.owner.with_participant(|p| p.phase()))
+            == Some(expected)
+        {
             Ok(())
         } else {
             Err(invalid("invalid participant phase"))
@@ -440,13 +453,17 @@ impl Worker {
         Ok(time)
     }
     fn finish(&mut self, commit: bool) -> Result<ParticipantReport> {
+        let sealed = self.protocol.sealed.is_some();
+        if sealed && commit && self.protocol.sealed != Some(ParticipantPhase::Installed) {
+            return Err(invalid("sealed read view was not installed"));
+        }
         let result = self
             .owner
-            .finish_participant(|p| p.finish(commit))
+            .finish_participant(|p| p.finish(commit && !sealed))
             .ok_or_else(|| invalid("no participant"))?;
         let (disposition, err) = match result {
             Ok(CommitOutcome::Committed(_)) => (2, None),
-            Ok(CommitOutcome::Aborted(reason)) => (1, commit.then(|| aborted(reason))),
+            Ok(CommitOutcome::Aborted(reason)) => (1, (commit && !sealed).then(|| aborted(reason))),
             Err(e) => {
                 let e = failure(e);
                 (
@@ -476,6 +493,9 @@ impl Worker {
         };
         self.protocol.tables.clear();
         self.protocol.prepared.clear();
+        self.protocol.read_cut = None;
+        self.protocol.exported = None;
+        self.protocol.sealed = None;
         if self.protocol.uncertain {
             return Err(error(
                 ErrorKind::UnknownOutcome,
@@ -683,6 +703,9 @@ struct Protocol {
     uncertain: bool,
     tables: Vec<(u16, Table)>,
     prepared: Vec<FrozenRow>,
+    read_cut: Option<sto_masstree::rows::ReadCut>,
+    exported: Option<Arc<OwnedReadView>>,
+    sealed: Option<ParticipantPhase>,
 }
 impl Protocol {
     fn new(term: DistributedTerm) -> Self {
@@ -694,6 +717,9 @@ impl Protocol {
             uncertain: false,
             tables: Vec::new(),
             prepared: Vec::new(),
+            read_cut: None,
+            exported: None,
+            sealed: None,
         }
     }
     fn observe(&mut self, time: Option<DistributedTimeTerm>) {
@@ -711,11 +737,14 @@ impl Participant<'_> {
         self.finished = true;
     }
     pub fn report(&mut self) -> Result<ParticipantReport> {
-        let (phase, empty) = self
+        let (mut phase, empty) = self
             .worker
             .owner
             .with_participant(|p| (p.phase(), p.is_empty()))
             .ok_or_else(|| invalid("no participant"))?;
+        if let Some(sealed) = self.worker.protocol.sealed {
+            phase = sealed;
+        }
         Ok(ParticipantReport {
             disposition: if self.worker.protocol.uncertain {
                 3
@@ -739,6 +768,60 @@ impl Participant<'_> {
             empty,
         })
     }
+    fn unmodified_view(&mut self) -> Result<sto_masstree::rows::ReadCut> {
+        self.worker.database.check_view_lifetime()?;
+        if self.worker.owner.with_participant(|p| p.has_writes()) != Some(false) {
+            return Err(invalid("read view has private writes"));
+        }
+        self.worker
+            .protocol
+            .read_cut
+            .clone()
+            .ok_or_else(|| invalid("read view was not captured"))
+    }
+    pub fn capture_read_view(&mut self) -> Result<()> {
+        self.worker.phase(ParticipantPhase::Collecting)?;
+        self.worker.database.check_view_lifetime()?;
+        if self.worker.protocol.read_cut.is_some() {
+            self.unmodified_view()?;
+            return Ok(());
+        }
+        if self.worker.owner.with_participant(|p| p.is_empty()) != Some(true) {
+            return Err(invalid("capture must precede participant access"));
+        }
+        self.worker.protocol.read_cut = Some(
+            self.worker
+                .database
+                .inner
+                .budget
+                .capture()
+                .map_err(row_error)?,
+        );
+        Ok(())
+    }
+    pub fn check_read_view(&mut self) -> Result<ReadViewFacts> {
+        let cut = self.unmodified_view()?;
+        self.worker.database.view_facts(&cut)
+    }
+    pub fn export_read_view(&mut self) -> Result<Arc<OwnedReadView>> {
+        self.worker.phase(ParticipantPhase::Collecting)?;
+        if self.worker.protocol.sealed.is_some() {
+            return Err(invalid("read view is sealed"));
+        }
+        let cut = self.unmodified_view()?;
+        if let Some(view) = &self.worker.protocol.exported {
+            return Ok(Arc::clone(view));
+        }
+        let view = OwnedReadView::new(self.worker.database.clone(), cut)?;
+        self.worker.protocol.exported = Some(Arc::clone(&view));
+        Ok(view)
+    }
+    pub fn seal_read_view(&mut self) -> Result<()> {
+        self.worker.phase(ParticipantPhase::Collecting)?;
+        self.unmodified_view()?;
+        self.worker.protocol.sealed = Some(ParticipantPhase::Collecting);
+        Ok(())
+    }
     pub fn visibility(&mut self, stable: [Option<u32>; 10], failed: Option<u32>) -> Result<()> {
         self.worker.phase(ParticipantPhase::Collecting)?;
         self.worker.protocol.visibility = ReadVisibility {
@@ -751,9 +834,11 @@ impl Participant<'_> {
     pub fn get(&mut self, t: &Table, key: &[u8]) -> Result<VersionedValue> {
         self.worker.table(t)?;
         let visibility = self.worker.protocol.visibility;
-        let r = self
-            .worker
-            .participant(|txn, w| t.inner.get_versioned(txn, w, key, visibility))?;
+        let cut = self.worker.protocol.read_cut.clone();
+        let r = self.worker.participant(|txn, w| match &cut {
+            Some(cut) => t.inner.get_at(txn, w, key, cut),
+            None => t.inner.get_versioned(txn, w, key, visibility),
+        })?;
         self.worker.protocol.observe(r.metadata);
         Ok(VersionedValue {
             value: r.value.map(|v| v.as_ref().to_vec()),
@@ -793,8 +878,12 @@ impl Participant<'_> {
             self.worker.protocol.tables.push((id, t.clone()));
         }
         let visibility = self.worker.protocol.visibility;
+        let cut = self.worker.protocol.read_cut.clone();
         let (changed, metadata) = self.worker.participant(|txn, w| {
-            let prior = t.inner.get_versioned(txn, w, key, visibility)?;
+            let prior = match &cut {
+                Some(cut) => t.inner.get_at(txn, w, key, cut)?,
+                None => t.inner.get_versioned(txn, w, key, visibility)?,
+            };
             let present = prior.value.is_some();
             let changed = match mutation {
                 Mutation::Put => {
@@ -829,9 +918,14 @@ impl Participant<'_> {
     ) -> Result<VersionedScan> {
         self.worker.table(t)?;
         let visibility = self.worker.protocol.visibility;
-        let scan = self.worker.participant(|txn, w| {
-            t.inner
-                .scan_versioned(txn, w, request(lo, hi, reverse, limit), visibility)
+        let cut = self.worker.protocol.read_cut.clone();
+        let scan = self.worker.participant(|txn, w| match &cut {
+            Some(cut) => t
+                .inner
+                .scan_at(txn, w, request(lo, hi, reverse, limit), cut),
+            None => t
+                .inner
+                .scan_versioned(txn, w, request(lo, hi, reverse, limit), visibility),
         })?;
         if let Some(dependency) = scan.dependency {
             self.worker.protocol.dependency = self.worker.protocol.dependency.max(dependency.get());
@@ -850,6 +944,9 @@ impl Participant<'_> {
         })
     }
     pub fn lock(&mut self) -> Result<()> {
+        if self.worker.protocol.sealed.is_some() {
+            return Ok(());
+        }
         self.worker
             .owner
             .with_participant(|p| p.lock_writes())
@@ -869,6 +966,11 @@ impl Participant<'_> {
     }
     pub fn validate(&mut self) -> Result<()> {
         self.worker.phase(ParticipantPhase::Collecting)?;
+        if self.worker.protocol.sealed.is_some() {
+            self.unmodified_view()?;
+            self.worker.protocol.sealed = Some(ParticipantPhase::Validated);
+            return Ok(());
+        }
         let tables = self.worker.protocol.tables.clone();
         let frozen = self.worker.participant(|txn, _| {
             let mut frozen = Vec::new();
@@ -910,6 +1012,11 @@ impl Participant<'_> {
     pub fn install(&mut self, base: u32) -> Result<()> {
         self.worker.phase(ParticipantPhase::Validated)?;
         let time = self.worker.choose(base)?;
+        if self.worker.protocol.sealed.is_some() {
+            self.unmodified_view()?;
+            self.worker.protocol.sealed = Some(ParticipantPhase::Installed);
+            return Ok(());
+        }
         self.worker.protocol.uncertain = true;
         self.worker
             .owner

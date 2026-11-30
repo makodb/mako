@@ -124,8 +124,32 @@ normal durable prepare/decision protocol. Storage checks the no-writes condition
 and freezes access. Prepare exports no row effects, and completion releases only
 read bookkeeping after the saved decision. Current row-version validation would
 incorrectly reject an otherwise valid historical read. Writing attempts retain
-ordinary OCC validation. Masstree still refuses the optional capability; existing
-clients that do not request capture keep their commit-time validation behavior.
+ordinary OCC validation. Clients that do not request capture keep their
+commit-time validation behavior.
+
+Masstree retains physical publication cuts over its native row history. A shared
+Rust registry owns capture, catalog identity, at most 128 retained cuts and
+writer facts. Its mutex covers admission and bookkeeping, not writer execution.
+Native installation advances the shared publication counter once per row,
+independent of the row's OCC version and distributed timestamp. Capture refuses
+an installation until every installed row lock is physically released. A
+pending uninstalled writer permits capture but prevents certification. Unknown
+release fences the publication domain. Counter exhaustion refuses progress
+before wrap.
+
+The native retention floor preserves every version needed by the oldest cut,
+including local writes and initial absence. Snapshot reads retain the original
+OCC versions; a writer still validates those observations. Read-only sealing
+does not validate old rows against later commits. Exported views share their
+original pin and use one lazily attached, bounded worker lane per database.
+The lane preserves native thread affinity after the original worker finishes.
+Views reject foreign or subsequently created physical tables. Routing authority,
+lease expiry and durable outcome ownership remain runtime obligations.
+
+These capture and retention rules are trusted Rust/C++ adapter code, checked by
+model histories and native tests. The source audit records the calls but does
+not prove their semantics. The cut count is bounded; native row/key accounting
+does not bound the bytes of retained value history.
 
 SQL KV sessions carry an immutable physical table and byte-prefix scope. They
 capture before exposing rows, acquire a Shared or Reserved claim before direct

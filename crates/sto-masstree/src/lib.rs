@@ -617,9 +617,16 @@ impl Table {
         txn: &mut Transaction<'_, Active>,
         row: rows::RowRef<'_>,
         visibility: Option<ReadVisibility>,
+        cut: Option<&rows::ReadCut>,
     ) -> Result<VersionedRead, AccessError> {
         txn.with_item(&self.resource, Key::Row(row.token()), |entry| {
-            self.resource.adapter().read(&row, entry, visibility)
+            if let Some(cut) = cut {
+                self.resource
+                    .adapter()
+                    .read_with(entry, || row.read_at(cut).map_err(access))
+            } else {
+                self.resource.adapter().read(&row, entry, visibility)
+            }
         })
     }
     fn with_read_key<C, R>(
@@ -659,12 +666,17 @@ impl Table {
         worker: &Worker,
         key: &[u8],
         visibility: Option<ReadVisibility>,
+        cut: Option<&rows::ReadCut>,
     ) -> Result<VersionedRead, AccessError> {
         self.with_read_key(
             txn,
             |rows| {
-                let found =
-                    rows.locate_read(worker, key, visibility.map(ReadVisibility::native))?;
+                let found = match cut {
+                    Some(cut) => rows.locate_read_at(worker, key, cut)?,
+                    None => {
+                        rows.locate_read(worker, key, visibility.map(ReadVisibility::native))?
+                    }
+                };
                 Ok((found.location, found.read))
             },
             |entry, row, version, read| {
@@ -697,7 +709,8 @@ impl Table {
         worker: &Worker,
         key: &[u8],
     ) -> Result<Option<Value>, AccessError> {
-        self.read_key(txn, worker, key, None).map(|read| read.value)
+        self.read_key(txn, worker, key, None, None)
+            .map(|read| read.value)
     }
     /// Copies a point value into reusable caller storage. Missing values clear
     /// the buffer. This has the same read-your-writes and certification contract
@@ -763,7 +776,37 @@ impl Table {
         key: &[u8],
         visibility: ReadVisibility,
     ) -> Result<VersionedRead, AccessError> {
-        self.read_key(txn, worker, key, Some(visibility))
+        self.read_key(txn, worker, key, Some(visibility), None)
+    }
+    pub fn get_at(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        worker: &Worker,
+        key: &[u8],
+        cut: &rows::ReadCut,
+    ) -> Result<VersionedRead, AccessError> {
+        self.read_key(txn, worker, key, None, Some(cut))
+    }
+    /// Read an exported base without registering a new transaction dependency.
+    pub fn snapshot_get(
+        &self,
+        worker: &Worker,
+        key: &[u8],
+        cut: &rows::ReadCut,
+    ) -> Result<VersionedRead, AccessError> {
+        let point = self
+            .resource
+            .adapter()
+            .rows
+            .locate_read_at(worker, key, cut)
+            .map_err(access)?;
+        Ok(match point.read.map_err(access)? {
+            Some(snapshot) => selected(snapshot),
+            None => VersionedRead {
+                value: None,
+                metadata: None,
+            },
+        })
     }
     pub fn put(
         &self,
@@ -900,7 +943,15 @@ impl Table {
         worker: &Worker,
         request: ScanRequest<'_>,
         visibility: Option<ReadVisibility>,
+        cut: Option<&rows::ReadCut>,
     ) -> Result<VersionedScan, AccessError> {
+        if let Some(cut) = cut {
+            self.resource
+                .adapter()
+                .rows
+                .check_cut(cut)
+                .map_err(access)?;
+        }
         let mut result = VersionedScan {
             rows: Vec::new(),
             dependency: None,
@@ -940,7 +991,7 @@ impl Table {
                 if walked > self.config.max_scan_physical_records {
                     return Err(CapacityError::BufferLimit.into());
                 }
-                let value = self.read_row(txn, row.clone(), visibility)?;
+                let value = self.read_row(txn, row.clone(), visibility, cut)?;
                 if let Some(m) = value.metadata {
                     result.dependency = Some(
                         result
@@ -971,7 +1022,7 @@ impl Table {
         worker: &Worker,
         request: ScanRequest<'_>,
     ) -> Result<Vec<ScanRecord>, AccessError> {
-        let result = self.scan_inner(txn, worker, request, None);
+        let result = self.scan_inner(txn, worker, request, None, None);
         self.finish_scan(txn, result).map(|scan| {
             scan.rows
                 .into_iter()
@@ -989,8 +1040,92 @@ impl Table {
         request: ScanRequest<'_>,
         visibility: ReadVisibility,
     ) -> Result<VersionedScan, AccessError> {
-        let result = self.scan_inner(txn, worker, request, Some(visibility));
+        let result = self.scan_inner(txn, worker, request, Some(visibility), None);
         self.finish_scan(txn, result)
+    }
+    pub fn scan_at(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        worker: &Worker,
+        request: ScanRequest<'_>,
+        cut: &rows::ReadCut,
+    ) -> Result<VersionedScan, AccessError> {
+        let result = self.scan_inner(txn, worker, request, None, Some(cut));
+        self.finish_scan(txn, result)
+    }
+    /// Bounded exported reads retain no affine transaction or OCC observations.
+    pub fn snapshot_scan(
+        &self,
+        worker: &Worker,
+        request: ScanRequest<'_>,
+        cut: &rows::ReadCut,
+    ) -> Result<Vec<VersionedScanRecord>, AccessError> {
+        self.resource
+            .adapter()
+            .rows
+            .check_cut(cut)
+            .map_err(access)?;
+        if request.limit > 4096 {
+            return Err(CapacityError::BufferLimit.into());
+        }
+        if request.limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut result = Vec::new();
+        let mut after: Option<rows::Row> = None;
+        let mut walked = 0usize;
+        let mut bytes = 0usize;
+        for _ in 0..self.config.max_scan_chunks {
+            let mut page = masstree::ScanRequest::new(request.direction)
+                .with_lower(request.lower)
+                .with_upper(request.upper)
+                .with_entry_capacity(self.config.scan_chunk_records)
+                .with_key_arena_capacity(self.config.scan_max_key_arena_bytes);
+            if let Some(row) = &after {
+                page = match request.direction {
+                    ScanDirection::Forward => page.with_lower(ScanBound::Excluded(row.key())),
+                    ScanDirection::Reverse => page.with_upper(ScanBound::Excluded(row.key())),
+                };
+            }
+            let chunk = self
+                .resource
+                .adapter()
+                .rows
+                .scan(worker, page)
+                .map_err(access)?;
+            if chunk.entries.is_empty() && !chunk.end {
+                return Err(CapacityError::BufferLimit.into());
+            }
+            after = chunk.entries.last().cloned();
+            for row in chunk.entries {
+                walked += 1;
+                if walked > self.config.max_scan_physical_records {
+                    return Err(CapacityError::BufferLimit.into());
+                }
+                let read = selected(row.read_at(cut).map_err(access)?);
+                if let Some(value) = read.value {
+                    bytes = bytes
+                        .saturating_add(row.key().len())
+                        .saturating_add(value.len())
+                        .saturating_add(16);
+                    if bytes > sto_core::limits::MAX_MESSAGE_BYTES {
+                        return Err(CapacityError::BufferLimit.into());
+                    }
+                    result.push(VersionedScanRecord {
+                        key: row.key().to_vec(),
+                        value,
+                        metadata: read.metadata,
+                    });
+                }
+                if result.len() == request.limit {
+                    return Ok(result);
+                }
+            }
+            if chunk.end {
+                return Ok(result);
+            }
+        }
+        Err(CapacityError::BufferLimit.into())
     }
     fn finish_scan<T>(
         &self,
@@ -1031,8 +1166,12 @@ impl Table {
         for row in chunk.entries {
             let key = row.key().to_vec();
             let read = selected(row.read(None, None, true).map_err(access)?);
-            let size = key.len().saturating_add(read.value.as_ref().map_or(0, |v| v.as_ref().len()));
-            if !records.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES {
+            let size = key
+                .len()
+                .saturating_add(read.value.as_ref().map_or(0, |v| v.as_ref().len()));
+            if !records.is_empty()
+                && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES
+            {
                 end = false;
                 break;
             }
@@ -1046,10 +1185,7 @@ impl Table {
         if records.is_empty() && !chunk.end {
             return Err(CapacityError::BufferLimit.into());
         }
-        Ok(CheckpointPage {
-            rows: records,
-            end,
-        })
+        Ok(CheckpointPage { rows: records, end })
     }
 }
 impl Adapter {

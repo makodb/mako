@@ -147,8 +147,69 @@ impl api::LocalTransaction for Local<'_> {
         self.0.abort().map_err(error)
     }
 }
+struct View(Arc<native::OwnedReadView>);
+fn view_facts(facts: native::ReadViewFacts) -> api::ReadViewCheck {
+    api::ReadViewCheck {
+        captured_generation: facts.captured_generation,
+        current_generation: facts.current_generation,
+        captured_epoch: facts.captured_epoch,
+        current_epoch: facts.current_epoch,
+        writers: facts.writers,
+    }
+}
+impl api::OwnedReadViewBackend for View {
+    fn check_lifetime(&self) -> api::Result<()> {
+        self.0.check_lifetime().map_err(error)
+    }
+    fn read_view_facts(&self) -> api::Result<api::ReadViewCheck> {
+        self.0.read_view_facts().map(view_facts).map_err(error)
+    }
+    fn get(&self, table: &api::Table, key: &[u8]) -> api::Result<api::VersionedValue> {
+        self.0
+            .get(native_table(table)?, key)
+            .map(|row| api::VersionedValue {
+                value: row.value,
+                time_term: row.time_term,
+            })
+            .map_err(error)
+    }
+    fn scan(
+        &self,
+        table: &api::Table,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> api::Result<Vec<api::VersionedRow>> {
+        self.0
+            .scan(native_table(table)?, lower, upper, reverse, limit)
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| api::VersionedRow {
+                        key: row.key,
+                        value: row.value,
+                        time_term: row.time_term,
+                    })
+                    .collect()
+            })
+            .map_err(error)
+    }
+}
 struct Participant<'a>(native::Participant<'a>);
 impl api::ParticipantBackend for Participant<'_> {
+    fn capture_read_view(&mut self) -> api::Result<()> {
+        self.0.capture_read_view().map_err(error)
+    }
+    fn check_read_view(&mut self) -> api::Result<api::ReadViewCheck> {
+        self.0.check_read_view().map(view_facts).map_err(error)
+    }
+    fn seal_read_view(&mut self) -> api::Result<()> {
+        self.0.seal_read_view().map_err(error)
+    }
+    fn export_read_view(&mut self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
+        Ok(Arc::new(View(self.0.export_read_view().map_err(error)?)))
+    }
+
     fn get(&mut self, t: &api::Table, k: &[u8]) -> api::Result<api::VersionedValue> {
         let v = self.0.get(native_table(t)?, k).map_err(error)?;
         Ok(api::VersionedValue {
@@ -244,6 +305,12 @@ impl api::ParticipantBackend for Participant<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn masstree_retained_read_view_contract() {
+        mako_storage_api::conformance::retained_read_view_survives_later_writes(
+            &super::database().unwrap(),
+        );
+    }
     #[test]
     fn masstree_contract() {
         mako_storage_api::conformance::run(&super::database().unwrap());

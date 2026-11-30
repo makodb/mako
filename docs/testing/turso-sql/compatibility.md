@@ -76,6 +76,10 @@ PERSIST/TRUNCATE settings and ignored requests after storage modification.
 Qualification passes 23 storage tests, 66 SQL histories, six SQLite comparisons,
 69 linked KV histories and the CLI suites. Runtime WAL/rollback switching, MEMORY
 and OFF remain unsupported.
+The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
+66 SQL histories and six differential cases, but its broader KV run exposes a
+distinct-key absence conflict and its writer diagnostic shows substantial
+contention. Mainline HLC integration and full two-engine qualification remain open.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

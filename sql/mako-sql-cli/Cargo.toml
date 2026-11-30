@@ -8,6 +8,7 @@ publish = false
 
 [features]
 default = []
+masstree-engine = ["mako-sql/masstree-engine"]
 test-hooks = ["mako-sql/test-hooks"]
 
 [dependencies]

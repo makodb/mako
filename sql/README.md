@@ -23,6 +23,12 @@ checks remain separate `ci/sql.sh` commands. The `mako-sql-cli` application
 provides the [embedded `mako_sql` command](mako-sql-cli/README.md). Use
 `bash ci/sql.sh cli` for its process recovery and production-build checks.
 
+For the in-progress Masstree path, provide the native storage link environment
+and use `SQL_STORAGE_ENGINE=masstree bash ci/sql.sh adapter` or `cli`. This
+enables the `masstree-engine` feature and runs the same histories against that
+physical engine. The [retained-view checkpoint](../docs/testing/turso-sql/masstree-read-view.md)
+records an unresolved distinct-key conflict and writer-performance regression.
+
 An embedded caller supplies an `Arc<dyn mako_kv::Backend>`, a physical table ID,
 and a stable 16-byte database namespace to `mako_sql::Database::new`. The table
 must have `"access": "sql"` in its `TableSpec` configuration. Existing configs
@@ -86,7 +92,7 @@ This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
 - Journal-mode switching, MEMORY/OFF and remaining cancellation cases.
-- Masstree retained snapshots and distributed SQL crash/failover histories.
+- Masstree integration and writer cost, plus distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.
 

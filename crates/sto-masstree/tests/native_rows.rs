@@ -572,3 +572,283 @@ fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
     assert_eq!(local.value.bytes(), Some(b"local".as_slice()));
     assert_eq!(historical.value.bytes(), Some(b"remote-one".as_slice()));
 }
+
+#[test]
+fn retained_cuts_preserve_local_values_metadata_and_post_capture_absence() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"original").unwrap();
+    publish(&row, Some(b"old"), 2, 0);
+    let first = budget.capture().unwrap();
+    publish(&row, Some(b"new"), 3, 100);
+    let second = budget.capture().unwrap();
+    publish(&row, None, 4, 200);
+    let (late, _) = rows.resolve(&worker, b"late").unwrap();
+    publish(&late, Some(b"inserted later"), 2, 300);
+    let old = row.read_at(&first).unwrap();
+    assert_eq!(
+        (old.value.bytes(), old.version, old.time_term),
+        (Some(b"old".as_slice()), 2, 0)
+    );
+    let newer = row.read_at(&second).unwrap();
+    assert_eq!(
+        (newer.value.bytes(), newer.version, newer.time_term),
+        (Some(b"new".as_slice()), 3, 100)
+    );
+    assert_eq!(late.read_at(&first).unwrap().value.bytes(), None);
+    assert_eq!(late.read_at(&second).unwrap().value.bytes(), None);
+    assert_eq!(first.facts().unwrap(), (1, 4, 0));
+    let latest = budget.capture().unwrap();
+    assert_eq!(row.read_at(&latest).unwrap().value.bytes(), None);
+    assert_eq!(
+        late.read_at(&latest).unwrap().value.bytes(),
+        Some(b"inserted later".as_slice())
+    );
+}
+
+#[test]
+fn concurrent_cuts_never_include_a_partial_multirow_installation() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (a, _) = rows.resolve(&worker, b"a").unwrap();
+    let (b, _) = rows.resolve(&worker, b"b").unwrap();
+    let (ready, installed) = std::sync::mpsc::sync_channel(0);
+    let (resume, next) = std::sync::mpsc::sync_channel(0);
+    std::thread::scope(|scope| {
+        let runtime = &runtime;
+        let rows = &rows;
+        let writer = scope.spawn(move || {
+            let worker = runtime.attach().unwrap();
+            let (a, _) = rows.resolve(&worker, b"a").unwrap();
+            let (b, _) = rows.resolve(&worker, b"b").unwrap();
+            for version in 2u64..130 {
+                next.recv().unwrap();
+                let value = Value::new(Some(&version.to_be_bytes())).unwrap();
+                let mut first = a.lock(1).unwrap();
+                let mut second = b.lock(1).unwrap();
+                let mut aw = first.prepare(&value).unwrap();
+                let mut bw = second.prepare(&value).unwrap();
+                first.install(&mut aw, version, 0).unwrap();
+                ready.send(()).unwrap();
+                next.recv().unwrap();
+                second.install(&mut bw, version, 0).unwrap();
+                first.release(1).unwrap();
+                ready.send(()).unwrap();
+                next.recv().unwrap();
+                second.release(1).unwrap();
+                ready.send(()).unwrap();
+            }
+        });
+        for version in 2u64..130 {
+            let old = budget.capture().unwrap();
+            let before = a.read_at(&old).unwrap();
+            assert_eq!(before.value.bytes(), b.read_at(&old).unwrap().value.bytes());
+            resume.send(()).unwrap();
+            installed.recv().unwrap();
+            for expected_writers in [2, 1] {
+                assert!(matches!(
+                    budget.capture(),
+                    Err(Error::Native(NativeStatus::Busy))
+                ));
+                assert_eq!(old.facts().unwrap().2, expected_writers);
+                assert_eq!(a.read_at(&old).unwrap().value.bytes(), before.value.bytes());
+                assert_eq!(b.read_at(&old).unwrap().value.bytes(), before.value.bytes());
+                resume.send(()).unwrap();
+                installed.recv().unwrap();
+            }
+            let current = budget.capture().unwrap();
+            assert_eq!(current.publication(), (version - 1) * 2);
+            assert_eq!(
+                a.read_at(&current).unwrap().value.bytes(),
+                Some(version.to_be_bytes().as_slice())
+            );
+            assert_eq!(
+                b.read_at(&current).unwrap().value.bytes(),
+                Some(version.to_be_bytes().as_slice())
+            );
+        }
+        writer.join().unwrap();
+    });
+}
+
+#[test]
+fn retained_cuts_ignore_later_locks_and_pin_history_across_distributed_pruning() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"key").unwrap();
+    publish(&row, Some(b"one"), 2, 100);
+    let first = budget.capture().unwrap();
+    publish(&row, Some(b"two"), 3, 200);
+    let second = budget.capture().unwrap();
+    rows.advance_floor(1000);
+    publish(&row, Some(b"three"), 4, 300);
+    let mut guard = row.lock(5).unwrap();
+    assert!(row.read(None, None, false).is_err());
+    assert_eq!(
+        row.read_at(&first).unwrap().value.bytes(),
+        Some(b"one".as_slice())
+    );
+    assert_eq!(
+        row.read_at(&second).unwrap().value.bytes(),
+        Some(b"two".as_slice())
+    );
+    guard.release(0).unwrap();
+    drop(first);
+    publish(&row, Some(b"four"), 5, 400);
+    let retained = row.read_at(&second).unwrap();
+    assert_eq!(
+        (retained.value.bytes(), retained.version),
+        (Some(b"two".as_slice()), 3)
+    );
+    drop(second);
+    publish(&row, Some(b"five"), 6, 500);
+    let mut visibility = Visibility {
+        term: 1,
+        stable: [u32::MAX; 10],
+        failed: u32::MAX,
+    };
+    visibility.stable[0] = 20;
+    assert!(row.read(None, Some(visibility), false).is_err());
+    drop(row);
+    drop(rows);
+    drop(worker);
+    drop(runtime);
+    assert_eq!(retained.value.bytes(), Some(b"two".as_slice()));
+}
+
+#[test]
+fn cut_identity_rejects_foreign_and_later_tables_and_clones_share_capacity() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"original").unwrap();
+    let first = budget.capture().unwrap();
+    let clone = first.clone();
+    let late = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (late_row, _) = late.resolve(&worker, b"late").unwrap();
+    let foreign = Rows::new(&runtime, &worker, 32, 4096).unwrap();
+    let (foreign_row, _) = foreign.resolve(&worker, b"foreign").unwrap();
+    assert!(matches!(late_row.read_at(&first), Err(Error::WrongRuntime)));
+    assert!(matches!(
+        foreign_row.read_at(&first),
+        Err(Error::WrongRuntime)
+    ));
+    assert_eq!(row.read_at(&first).unwrap().value.bytes(), None);
+    let others = (1..128)
+        .map(|_| budget.capture().unwrap())
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        budget.capture(),
+        Err(Error::Native(NativeStatus::OutOfMemory))
+    ));
+    drop(first);
+    assert!(budget.capture().is_err());
+    drop(clone);
+    let replacement = budget.capture().unwrap();
+    assert_eq!(late_row.read_at(&replacement).unwrap().value.bytes(), None);
+    drop(others);
+}
+
+#[test]
+fn a_multirow_publication_blocks_new_cuts_and_abandonment_fences_old_cuts() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (a, _) = rows.resolve(&worker, b"a").unwrap();
+    let (b, _) = rows.resolve(&worker, b"b").unwrap();
+    let old = budget.capture().unwrap();
+    let mut writer = budget.writer().unwrap();
+    writer.start_install().unwrap();
+    publish(&a, Some(b"first"), 2, 100);
+    assert!(matches!(
+        budget.capture(),
+        Err(Error::Native(NativeStatus::Busy))
+    ));
+    assert_eq!(old.facts().unwrap(), (0, 1, 1));
+    assert_eq!(a.read_at(&old).unwrap().value.bytes(), None);
+    publish(&b, Some(b"second"), 2, 100);
+    writer.complete();
+    assert_eq!(budget.capture().unwrap().publication(), 2);
+    let mut uncertain = budget.writer().unwrap();
+    uncertain.start_install().unwrap();
+    publish(&a, Some(b"unknown"), 3, 200);
+    drop(uncertain);
+    assert!(matches!(
+        old.facts(),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(matches!(
+        a.read_at(&old),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(budget.capture().is_err());
+}
+
+#[test]
+fn a_cut_cannot_include_an_installed_row_before_confirmed_lock_release() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"key").unwrap();
+    publish(&row, Some(b"old"), 2, 100);
+    let old = budget.capture().unwrap();
+    let mut guard = row.lock(7).unwrap();
+    let mut write = guard.prepare(&Value::new(Some(b"new")).unwrap()).unwrap();
+    guard.install(&mut write, 3, 200).unwrap();
+    assert!(matches!(
+        budget.capture(),
+        Err(Error::Native(NativeStatus::Busy))
+    ));
+    assert_eq!(old.facts().unwrap(), (1, 2, 1));
+    assert_eq!(
+        row.read_at(&old).unwrap().value.bytes(),
+        Some(b"old".as_slice())
+    );
+    guard.release(1).unwrap();
+    assert_eq!(old.facts().unwrap(), (1, 2, 0));
+    assert_eq!(
+        row.read_at(&budget.capture().unwrap())
+            .unwrap()
+            .value
+            .bytes(),
+        Some(b"new".as_slice())
+    );
+}
+
+#[test]
+fn pending_lock_facts_and_uncertain_release_cover_the_shared_budget() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let first = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let second = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (a, _) = first.resolve(&worker, b"a").unwrap();
+    let (b, _) = second.resolve(&worker, b"b").unwrap();
+    let old = budget.capture().unwrap();
+    let mut guard = a.lock(9).unwrap();
+    assert_eq!(old.facts().unwrap(), (0, 0, 1));
+    let while_pending = budget.capture().unwrap();
+    assert_eq!(a.read_at(&while_pending).unwrap().value.bytes(), None);
+    guard.release(0).unwrap();
+    assert_eq!(old.facts().unwrap(), (0, 0, 0));
+    let mut guard = a.lock(9).unwrap();
+    let mut write = guard
+        .prepare(&Value::new(Some(b"unknown")).unwrap())
+        .unwrap();
+    guard.install(&mut write, 2, 100).unwrap();
+    let _ = guard.release(2);
+    assert!(matches!(
+        b.read_at(&old),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(budget.capture().is_err());
+}

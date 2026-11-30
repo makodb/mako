@@ -27,6 +27,10 @@ struct mt_visibility {
 mt_status mako_row_budget_create(uint64_t, struct mt_row_budget **) noexcept;
 void mako_row_budget_drop(struct mt_row_budget *) noexcept;
 uint64_t mako_row_budget_used(const struct mt_row_budget *) noexcept;
+uint64_t mako_row_budget_publication(const struct mt_row_budget *) noexcept;
+void mako_row_budget_retain_from(struct mt_row_budget *, uint64_t) noexcept;
+mt_status mako_row_read_at(struct mt_rows *, struct mt_row *, uint64_t,
+                          struct mt_value **, struct mt_row_view *) noexcept;
 mt_status mako_rows_create(struct mt_row_budget *, uint64_t max_rows,
                            uint64_t max_keys, struct mt_rows **) noexcept;
 void mako_rows_bind(struct mt_rows *, mt_tree *) noexcept;

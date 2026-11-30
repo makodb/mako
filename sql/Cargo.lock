@@ -1240,6 +1240,7 @@ dependencies = [
  "libc",
  "mako-sharding",
  "mako-storage-api",
+ "mako-storage-masstree",
  "mako-storage-rocksdb",
  "parking_lot",
  "raft-host",
@@ -1301,11 +1302,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mako-storage-masstree"
+version = "0.1.0"
+dependencies = [
+ "mako-storage-api",
+ "sto-core",
+ "sto-masstree-api",
+]
+
+[[package]]
 name = "mako-storage-rocksdb"
 version = "0.1.0"
 dependencies = [
  "mako-storage-api",
  "sto-rocksdb",
+]
+
+[[package]]
+name = "masstree"
+version = "0.0.0"
+dependencies = [
+ "mtree-sys",
 ]
 
 [[package]]
@@ -1359,6 +1376,10 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "mtree-sys"
+version = "0.0.0"
 
 [[package]]
 name = "nibble_vec"
@@ -2058,6 +2079,23 @@ dependencies = [
  "verus_builtin",
  "verus_builtin_macros",
  "vstd",
+]
+
+[[package]]
+name = "sto-masstree"
+version = "0.0.0"
+dependencies = [
+ "masstree",
+ "sto-core",
+]
+
+[[package]]
+name = "sto-masstree-api"
+version = "0.0.0"
+dependencies = [
+ "masstree",
+ "sto-core",
+ "sto-masstree",
 ]
 
 [[package]]
