@@ -3,7 +3,7 @@
 use crate::compare::compare;
 use crate::error::{Error, Result};
 use crate::expression::field_path;
-use crate::key::numeric_i32;
+use crate::key::{numeric_i32, numeric_integer};
 use bson::{Bson, Document};
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -16,7 +16,22 @@ const UNDEFINED: Bson = Bson::Undefined;
 
 pub(crate) struct Sort {
     fields: Vec<(Vec<String>, bool)>,
+    /// A natural sort selects the collection scan direction instead of a sorter.
+    pub natural_reverse: Option<bool>,
     pub bytes: usize,
+}
+
+pub(crate) fn natural_direction(document: &Document) -> Result<Option<bool>> {
+    let Some(value) = document.get("$natural") else {
+        return Ok(None);
+    };
+    let direction = numeric_integer(value)?;
+    if document.len() != 1 || !matches!(direction, Some(1 | -1)) {
+        return Err(Error::bad_value(
+            "$natural must be 1 or -1 and cannot have other keys",
+        ));
+    }
+    Ok(Some(direction == Some(-1)))
 }
 
 #[derive(Clone, Copy)]
@@ -31,8 +46,12 @@ impl Sort {
         if document.is_empty() {
             return Ok(None);
         }
-        if document.contains_key("$natural") {
-            return Err(Error::unsupported("natural sort is not implemented"));
+        if let Some(reverse) = natural_direction(document)? {
+            return Ok(Some(Self {
+                fields: Vec::new(),
+                natural_reverse: Some(reverse),
+                bytes: bson::to_vec(document).map_err(bson_error)?.len(),
+            }));
         }
         let mut fields = Vec::new();
         for (name, direction) in document {
@@ -61,6 +80,7 @@ impl Sort {
         }
         Ok(Some(Self {
             fields,
+            natural_reverse: None,
             bytes: bson::to_vec(document).map_err(bson_error)?.len(),
         }))
     }

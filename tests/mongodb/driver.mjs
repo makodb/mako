@@ -29,6 +29,11 @@ for (const address of addresses) {
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })
         .sort({ value: -1 }).skip(1).limit(2).batchSize(1).allowDiskUse(false).toArray())
         .map(row => row._id), ['b', 'a']);
+      const natural = (await collection.find({}, { projection: { _id: 1 } })
+        .hint({ $natural: 1 }).batchSize(1).toArray()).map(row => row._id);
+      assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })
+        .sort({ $natural: -1 }).hint({ $natural: -1 }).batchSize(1).toArray())
+        .map(row => row._id), natural.reverse());
       assert.equal((await collection.deleteOne({ _id: 'a' })).deletedCount, 1);
       assert.deepEqual((await collection.find({ value: { $gte: 2, $lt: 3 } }).batchSize(1).toArray()).map(row => row._id), ['b']);
       assert.equal((await collection.deleteMany({ $or: [{ value: 2 }, { value: 3 }] })).deletedCount, 2);

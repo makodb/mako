@@ -548,7 +548,7 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.scan_impl(table, start, end, limit, false)
     }
-    /// Stream a snapshot range without retaining its values. The transaction
+    /// Stream `[start, end)` in either direction without retaining values. The transaction
     /// must have no staged writes; ordinary scans merge those writes instead.
     /// The callback can stop early by returning false. Range validation still
     /// detects phantoms, including when no rows were visited.
@@ -557,6 +557,7 @@ impl<'worker> Transaction<'worker> {
         table: u64,
         start: &[u8],
         end: Option<&[u8]>,
+        reverse: bool,
         mut visitor: impl FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         let result = (|| {
@@ -584,7 +585,7 @@ impl<'worker> Transaction<'worker> {
                 }
             });
             self.snapshot
-                .scan(&from, Some(&to), false, usize::MAX, &mut |key, value| {
+                .scan(&from, Some(&to), reverse, usize::MAX, &mut |key, value| {
                     Ok(visitor(&key[9..], value))
                 })?;
             Ok(())

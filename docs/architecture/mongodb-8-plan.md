@@ -233,7 +233,7 @@ Mako operation has actually completed.
   fields. Other projections remain deferred; computed projections run after
   skip and limit so excluded rows do not raise expression errors. Dotted and
   computed projection planning, index-backed sorts and precise sort memory/error
-  behavior remain open, as do natural sorts, metadata sorts and collation.
+  behavior remain open, as do metadata sorts and collation.
 - The sort/pagination matrix now covers 678 cases against MongoDB 8.0.38,
   including BSON ordering, numeric coercions, array keys, sort-field preservation
   by projections, memory errors, spills and cursor continuation. Node driver
@@ -244,7 +244,19 @@ Mako operation has actually completed.
   collection through one iterator without retaining its values. Tests cover a
   range larger than the materialized scan cap, early stop, phantom validation
   and rejection of staged writes.
-- Current next work: remaining sort options, predicates and projections, then updates.
+- Added `$natural` sorts and hints in both directions, including strict numeric
+  validation, conflicting-direction errors and explicit collection-scan plans.
+  Natural order follows each engine's physical storage order. Index hints remain
+  pending alongside the index catalog and planner.
+- Cursor batches now use one native iterator in either direction. Their shared
+  collector retains count/byte limits and avoids evaluating projections beyond
+  the requested count. Public mutable storage scans still merge staged writes.
+  Reverse continuations work with maximum-length keys and hashed identifiers.
+- The natural-scan matrix adds 513 reference cases for direction, filtering,
+  skip/limit, hints, projection errors, cursor invalidation and large results.
+  Node tests exercise natural sorts and hints on plain and Stable API clients.
+- Current next work: remaining common predicates and projections, then updates.
+  Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
   Keep extending differential cases alongside each change.

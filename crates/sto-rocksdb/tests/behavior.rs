@@ -624,7 +624,7 @@ fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
     let mut txn = worker.begin().unwrap();
     let mut count = 0;
     let mut bytes = 0;
-    txn.visit_read_only(table, b"", None, |key, value| {
+    txn.visit_read_only(table, b"", None, false, |key, value| {
         assert_eq!(key, &[count]);
         assert_eq!(value.first(), Some(&7));
         count += 1;
@@ -635,12 +635,19 @@ fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
     assert_eq!(count, 4);
     assert_eq!(bytes, 36 * 1024 * 1024);
     let mut visited = Vec::new();
-    txn.visit_read_only(table, &[1], Some(&[3]), |key, _| {
+    txn.visit_read_only(table, &[1], Some(&[3]), false, |key, _| {
         visited.push(key.to_vec());
         false
     })
     .unwrap();
     assert_eq!(visited, vec![vec![1]]);
+    visited.clear();
+    txn.visit_read_only(table, &[1], Some(&[3]), true, |key, _| {
+        visited.push(key.to_vec());
+        true
+    })
+    .unwrap();
+    assert_eq!(visited, vec![vec![2], vec![1]]);
     let mut prepared = txn.prepare(request(6)).unwrap();
     assert!(prepared.is_read_only());
     prepared.certify().unwrap();
@@ -648,7 +655,7 @@ fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
     drop(prepared);
 
     let mut txn = worker.begin().unwrap();
-    txn.visit_read_only(table, b"x", Some(b"z"), |_, _| panic!("empty range"))
+    txn.visit_read_only(table, b"x", Some(b"z"), false, |_, _| panic!("empty range"))
         .unwrap();
     on_worker(&db, |worker| {
         let mut mutation = worker.begin().unwrap();
@@ -662,7 +669,7 @@ fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
     let mut txn = worker.begin().unwrap();
     txn.put(table, b"staged", b"value").unwrap();
     assert!(matches!(
-        txn.visit_read_only(table, b"", None, |_, _| true),
+        txn.visit_read_only(table, b"", None, false, |_, _| true),
         Err(Error::InvalidState(_))
     ));
     assert!(matches!(

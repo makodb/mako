@@ -273,7 +273,7 @@
       "gaps": [
         "remaining query operators and predicate validation",
         "positional projection, metadata and remaining expressions",
-        "natural and metadata sorts",
+        "metadata sorts and index hints",
         "collation and remaining sort planner/error cases",
         "exact sort memory accounting, index-backed sorts and dotted/computed projection planning",
         "remaining find options and validation",
@@ -282,6 +282,7 @@
       "evidence": [
         "tests/mongodb/integration.py",
         "tests/mongodb/sort_cases.py",
+        "tests/mongodb/natural_cases.py",
         "tests/mongodb/driver.mjs"
       ]
     },

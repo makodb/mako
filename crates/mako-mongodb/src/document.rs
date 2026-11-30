@@ -5,7 +5,7 @@ use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
 use crate::projection::Projection;
 use crate::query::Query;
-use crate::sort::{Sort, Sorted, Sorter};
+use crate::sort::{natural_direction, Sort, Sorted, Sorter};
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
@@ -47,6 +47,8 @@ enum CursorSource {
         after: Option<Vec<u8>>,
         sort: Option<Box<Sort>>,
         allow_disk: bool,
+        reverse: bool,
+        force_scan: bool,
     },
     Sorted {
         rows: Sorted,
@@ -99,6 +101,7 @@ impl Cursor {
             query,
             projection,
             allow_disk,
+            reverse,
             ..
         } = &mut self.source
         {
@@ -112,6 +115,7 @@ impl Cursor {
                     &self.collection,
                     query,
                     projection,
+                    *reverse,
                     &mut sorter,
                 )?;
                 let rows = sorter.finish()?;
@@ -131,12 +135,14 @@ impl Cursor {
             query,
             projection,
             after,
+            reverse,
+            force_scan,
             ..
         } = &mut self.source
         else {
             unreachable!()
         };
-        if let Some(id) = query.point_id() {
+        if let Some(id) = query.point_id().filter(|_| !*force_scan) {
             if self.skip != 0 {
                 return Ok((Vec::new(), false));
             }
@@ -153,6 +159,7 @@ impl Cursor {
             &self.collection,
             after.as_deref(),
             size,
+            *reverse,
             |document| {
                 if !query.matches(&document)? {
                     return Ok(None);
@@ -457,6 +464,7 @@ impl Context {
                 "filter",
                 "projection",
                 "sort",
+                "hint",
                 "skip",
                 "allowDiskUse",
                 "limit",
@@ -480,6 +488,39 @@ impl Context {
             Some(Bson::Document(spec)) => Sort::parse(spec)?,
             _ => return Err(type_error("sort", "object")),
         };
+        let natural_sort = sort.as_ref().and_then(|sort| sort.natural_reverse);
+        let natural_hint = match command.get("hint") {
+            None => None,
+            Some(Bson::Document(hint)) if hint.is_empty() => None,
+            Some(Bson::Document(hint)) if hint.contains_key("$natural") => natural_direction(hint)?,
+            Some(Bson::Document(_) | Bson::String(_)) => {
+                if natural_sort.is_some() {
+                    return Err(Error::bad_value(
+                        "index hint not allowed with $natural sort",
+                    ));
+                }
+                return Err(Error::unsupported("index hints are not implemented"));
+            }
+            _ => {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "hint must be a string or an object",
+                ))
+            }
+        };
+        if natural_sort
+            .zip(natural_hint)
+            .is_some_and(|(sort, hint)| sort != hint)
+        {
+            return Err(Error::bad_value(
+                "$natural hint and sort must use the same direction",
+            ));
+        }
+        let direction = natural_sort.or(natural_hint);
+        let reverse = direction.unwrap_or(false);
+        let force_scan = direction.is_some();
+        let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let batch_size = find_count(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
         let query = Query::parse(filter)?;
@@ -493,7 +534,12 @@ impl Context {
         let literal_id = filter.get("_id").is_some_and(
             |value| !matches!(value, Bson::Document(document) if document.contains_key("$eq")),
         );
-        let sort = if skip == 0 && filter.len() == 1 && literal_id && query.point_id().is_some() {
+        let sort = if !force_scan
+            && skip == 0
+            && filter.len() == 1
+            && literal_id
+            && query.point_id().is_some()
+        {
             None
         } else {
             sort
@@ -509,6 +555,8 @@ impl Context {
                 after: None,
                 sort: sort.map(Box::new),
                 allow_disk,
+                reverse,
+                force_scan,
             },
             bytes,
             remaining: (limit > 0).then_some(limit),

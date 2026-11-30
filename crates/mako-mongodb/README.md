@@ -77,6 +77,10 @@ no logical session timeout. This negotiation does not claim full API support.
   rows before projection; query limits apply after sorting and skipping.
   Large sorts use anonymous temporary runs. `allowDiskUse: false` enforces a
   memory budget, while small limits retain only the best candidates.
+- `$natural` sorts and hints scan forward or backward through Mako's physical
+  document keys. Pagination uses an exclusive continuation in the requested
+  direction. Natural hints force a scan, and an additional field sort still
+  controls the final result order.
 - Projections include or exclude fields, traverse nested objects and arrays,
   and support find `$slice` and `$elemMatch`. Computed fields support field
   references, literals, arrays, object expressions and expression `$slice`.
@@ -95,7 +99,7 @@ no logical session timeout. This negotiation does not claim full API support.
 
 Unsupported query shapes and options return errors. Regex matching, `$type`,
 bitwise and geospatial predicates, positional projection, projection metadata,
-remaining expressions, natural and metadata sorts, updates,
+remaining expressions, metadata sorts, index hints, updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Deprecated BSON wire cases and full
@@ -112,8 +116,9 @@ share a gate, which favors correctness during implementation and limits throughp
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.
 User documents remain limited to 16 MiB. Cursor reads budget 16 MiB of projected
-document bytes and examine one candidate row at a time, leaving an unreturned
-row for the next batch. A single projected result may use MongoDB's additional
+document bytes and use one native snapshot iterator per batch, leaving an
+unreturned row for the next batch. A shared collector applies the same size
+checks to public storage scans that also support staged writes. A single projected result may use MongoDB's additional
 16 KiB result allowance. Computed containers check their accumulated size as
 they grow, and oversized output returns an error without changing stored data.
 Command BSON permits 32 KiB of envelope overhead.

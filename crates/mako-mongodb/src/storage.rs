@@ -140,6 +140,56 @@ pub struct ScanBatch {
     pub has_more: bool,
 }
 
+struct BatchCollector<F> {
+    batch: ScanBatch,
+    bytes: usize,
+    limit: usize,
+    transform: F,
+}
+
+impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
+    fn new(limit: usize, transform: F) -> Self {
+        Self {
+            batch: ScanBatch {
+                rows: Vec::new(),
+                has_more: false,
+            },
+            bytes: 0,
+            limit,
+            transform,
+        }
+    }
+
+    fn visit(&mut self, key: &[u8], value: &[u8]) -> Result<bool> {
+        // Lookahead never evaluates a projection beyond the requested count.
+        if self.batch.rows.len() == self.limit || self.bytes >= MAX_BSON_BYTES {
+            self.batch.has_more = true;
+            return Ok(false);
+        }
+        if value.len() > MAX_BSON_BYTES {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "stored document exceeds 16 MiB",
+            ));
+        }
+        let Some(document) = (self.transform)(decode_document(value)?)? else {
+            return Ok(true);
+        };
+        let length = bson::to_vec(&document)
+            .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
+            .len();
+        if !self.batch.rows.is_empty() && self.bytes + length > MAX_BSON_BYTES {
+            // The continuation remains at the last returned row in either direction.
+            self.batch.has_more = true;
+            return Ok(false);
+        }
+        self.bytes += length;
+        self.batch.rows.push((key.to_vec(), document));
+        Ok(true)
+    }
+}
+
 impl DocumentTransaction<'_> {
     pub fn create_collection(&mut self, database: &str, collection: &str) -> Result<()> {
         self.metadata(database, collection, true)?;
@@ -478,9 +528,23 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<ScanBatch> {
-        self.scan_batch_with(database, collection, after, limit, |document| {
-            Ok(Some(document))
-        })
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(ScanBatch {
+                rows: Vec::new(),
+                has_more: false,
+            });
+        };
+        let (mut start, upper) = scan_range(&namespace, after)?;
+        let mut collector = BatchCollector::new(limit, |document| Ok(Some(document)));
+        // Public storage scans also support reads after staged writes. Native
+        // materialized scans merge those writes; cursor reads use the streaming path.
+        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            start = exclusive_after(&key);
+            if !collector.visit(&key, &value)? {
+                break;
+            }
+        }
+        Ok(collector.batch)
     }
 
     pub(crate) fn sort_documents(
@@ -489,6 +553,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         query: &Query,
         projection: &Projection,
+        reverse: bool,
         sorter: &mut crate::sort::Sorter,
     ) -> Result<()> {
         let Some(namespace) = self.collection(database, collection, false)? else {
@@ -497,7 +562,7 @@ impl DocumentTransaction<'_> {
         let (start, upper) = scan_range(&namespace, None)?;
         let mut result = Ok(());
         self.inner
-            .visit_read_only(self.table, &start, Some(&upper), |_, value| {
+            .visit_read_only(self.table, &start, Some(&upper), reverse, |_, value| {
                 result = (|| {
                     if value.len() > MAX_BSON_BYTES {
                         return Err(Error::new(
@@ -523,7 +588,8 @@ impl DocumentTransaction<'_> {
         collection: &str,
         after: Option<&[u8]>,
         limit: usize,
-        mut transform: impl FnMut(Document) -> Result<Option<Document>>,
+        reverse: bool,
+        transform: impl FnMut(Document) -> Result<Option<Document>>,
     ) -> Result<ScanBatch> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(ScanBatch {
@@ -531,51 +597,27 @@ impl DocumentTransaction<'_> {
                 has_more: false,
             });
         };
-        let (mut start, upper) = scan_range(&namespace, after)?;
-        let mut rows = Vec::new();
-        let mut bytes = 0usize;
-        loop {
-            let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
-            else {
-                return Ok(ScanBatch {
-                    rows,
-                    has_more: false,
-                });
-            };
-            if rows.len() == limit || bytes >= MAX_BSON_BYTES {
-                // Lookahead only establishes that work remains. Do not run a
-                // projection beyond the requested document limit: a later row
-                // may contain an expression error that this page must not see.
-                return Ok(ScanBatch {
-                    rows,
-                    has_more: true,
-                });
-            }
-            if value.len() > MAX_BSON_BYTES {
-                return Err(Error::new(
-                    1,
-                    "InternalError",
-                    "stored document exceeds 16 MiB",
-                ));
-            }
-            let document = decode_document(&value)?;
-            start = exclusive_after(&key);
-            let Some(document) = transform(document)? else {
-                continue;
-            };
-            let length = bson::to_vec(&document)
-                .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
-                .len();
-            if !rows.is_empty() && bytes + length > MAX_BSON_BYTES {
-                // Do not advance past a row that belongs in the next batch.
-                return Ok(ScanBatch {
-                    rows,
-                    has_more: true,
-                });
-            }
-            bytes += length;
-            rows.push((key, document));
+        let (start, upper) = scan_direction_range(&namespace, after, reverse)?;
+        let mut collector = BatchCollector::new(limit, transform);
+        let mut error = None;
+        self.inner
+            .visit_read_only(
+                self.table,
+                &start,
+                Some(&upper),
+                reverse,
+                |key, value| match collector.visit(key, value) {
+                    Ok(keep_going) => keep_going,
+                    Err(problem) => {
+                        error = Some(problem);
+                        false
+                    }
+                },
+            )?;
+        if let Some(error) = error {
+            return Err(error);
         }
+        Ok(collector.batch)
     }
 
     pub(crate) fn delete_next(
@@ -621,18 +663,29 @@ impl DocumentTransaction<'_> {
 }
 
 fn scan_range(namespace: &[u8; 12], after: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>)> {
+    scan_direction_range(namespace, after, false)
+}
+
+fn scan_direction_range(
+    namespace: &[u8; 12],
+    after: Option<&[u8]>,
+    reverse: bool,
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let prefix = document_key(namespace, &[]);
     let upper = prefix_successor(&prefix);
-    let start = match after {
-        Some(key) if key.starts_with(&prefix) => exclusive_after(key),
-        Some(_) => {
-            return Err(Error::bad_value(
-                "cursor continuation belongs to another collection",
-            ))
+    match after {
+        Some(key) if key.starts_with(&prefix) => {
+            if reverse {
+                Ok((prefix, key.to_vec()))
+            } else {
+                Ok((exclusive_after(key), upper))
+            }
         }
-        None => prefix,
-    };
-    Ok((start, upper))
+        Some(_) => Err(Error::bad_value(
+            "cursor continuation belongs to another collection",
+        )),
+        None => Ok((prefix, upper)),
+    }
 }
 
 fn prefix_successor(prefix: &[u8]) -> Vec<u8> {
