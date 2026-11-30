@@ -483,3 +483,32 @@ fn resolution_cannot_replace_missing_durable_authority_with_a_new_database() {
     assert!(!f.root.join("log/log/FORMAT").exists());
     assert!(!out.events.iter().any(|e| e["type"] == "outcome"));
 }
+
+#[test]
+fn journal_policy_transitions_persist_across_processes_and_refuse_active_transactions() {
+    let mut f = Fixture::new();
+    let out = f.execute(true, "CREATE TABLE t(v); INSERT INTO t VALUES(1); PRAGMA journal_mode=DELETE; PRAGMA journal_mode=MEMORY;");
+    out.success();
+    assert_eq!(out.rows(), vec![json!(["delete"]), json!(["memory"])]);
+    f.configure(false);
+    let out = f.execute(
+        false,
+        "PRAGMA journal_mode; SELECT v FROM t; PRAGMA journal_mode=WAL; INSERT INTO t VALUES(2);",
+    );
+    out.success();
+    assert_eq!(
+        out.rows(),
+        vec![json!(["delete"]), json!([1]), json!(["wal"])]
+    );
+    let out = f.execute(
+        false,
+        "BEGIN; PRAGMA journal_mode=DELETE; INSERT INTO t VALUES(99);",
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(out
+        .stderr
+        .contains("cannot change out of wal mode from within a transaction"));
+    let out = f.execute(false, "PRAGMA journal_mode; SELECT v FROM t ORDER BY v;");
+    out.success();
+    assert_eq!(out.rows(), vec![json!(["wal"]), json!([1]), json!([2])]);
+}

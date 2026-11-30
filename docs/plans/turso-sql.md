@@ -543,15 +543,17 @@ comparisons, 69 linked KV histories and the CLI suites. All 5394 frozen inputs
 match. The subsequent [MEMORY checkpoint](../testing/turso-sql/memory-policy.md)
 adds the connection-local MEMORY setting with the same rollback/exclusion rules.
 Both engines pass 68 SQL histories, six SQLite comparisons and CLI qualification.
-Runtime WAL/rollback switching and OFF remain disabled. Preserve WAL concurrency
-while implementing those policies. The [connection membership checkpoint](../testing/turso-sql/connection-leases.md)
-now exports a finite, maintained lease from the original scoped transaction.
+The [connection membership checkpoint](../testing/turso-sql/connection-leases.md)
+exports a finite, maintained lease from the original scoped transaction.
 After known completion it retains no data snapshot, epoch pin, worker lane or
-active log permit. Both engines pass the 77-case KV and 78-case SQL inventories,
-and the pinned SQLite transition oracle asserts 68 reference histories. Next,
-implement exact-source connection exclusion and preserve it with reader
-exclusion in durable prepare/recovery. Runtime policy changes remain disabled
-until Turso's journal callback and schema probes use that ownership correctly.
+active log permit. The [connection-exclusion checkpoint](../testing/turso-sql/connection-exclusion.md)
+binds original sources to durable prepare and recovery. The
+[runtime transition checkpoint](../testing/turso-sql/journal-transitions.md)
+then connects that ownership to Turso's journal callback and schema probes.
+Both engines pass all 92 native SQL histories, six differential cases and the
+CLI suites; the pinned oracle asserts 96 transition histories. Cached mode,
+durable policy and WAL membership have separate lifetimes. OFF and abbreviated
+mode-name handling remain next, with Mako retaining its transaction durability.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes
@@ -812,10 +814,14 @@ without inheriting the connection's old read view. It passes 131 runtime cases
 plus two added binding/capacity histories, 37 focused protocol cases, all 83 KV
 and 78 SQL histories on both engines, six differential cases and each CLI suite.
 Its upper gate passes all 116 stages in 216.464 seconds. Mainline remains at
-the already merged `8fbd65013` after a fresh fetch. Frontend runtime policy
-changes are next, with cached mode, durable policy and WAL membership tracked
-separately. Full sanitizer coverage, distributed SQL recovery and the remaining
-phase 4 lifecycle checks stay open.
+the already merged `8fbd65013` after a fresh fetch. The
+[runtime journal transition checkpoint](../testing/turso-sql/journal-transitions.md)
+then qualifies that ownership through the frontend. Both engines pass 92 SQL
+histories, six differential cases and each CLI suite. The 96-history SQLite
+oracle, 26 storage cases, 71 frontend model cases, 1,874 core cases and 23,360
+upstream SQL corpus cases pass, with nine core ignores and 873 corpus skips.
+OFF and SQLite request normalization are next. Full sanitizer coverage,
+distributed SQL recovery and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

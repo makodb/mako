@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 #[path = "support/journal_policy.rs"]
 mod journal_policy;
+#[path = "support/journal_transitions.rs"]
+mod journal_transitions;
 #[path = "support/rollback_policy.rs"]
 mod rollback_policy;
 #[path = "support/rollback_variants.rs"]

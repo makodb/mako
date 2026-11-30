@@ -1,5 +1,8 @@
+#[path = "journal.rs"]
+mod journal;
 use crate::cursor::Cursor;
 use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
+use journal::{Access, JournalState, Membership};
 use mako_kv::staged::{Limits, Savepoint, StagedSession};
 use mako_kv::{
     Backend as KvBackend, Error, ErrorKind, Outcome, ReaderExclusion, SqlScope, TransactionId,
@@ -10,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, ReservationMode, Tree};
 use turso_core::{ConnectOpts, LimboError, Result};
 
-/// Opening can perform a schema read or metadata transaction before returning
-/// a connection. Keep its original outcome identity available even on failure.
+/// Initialization can fail after starting a metadata transaction. Keep its
+/// original outcome identity available even on failure.
 #[derive(Debug)]
 pub struct OpenError {
     pub sql: LimboError,
@@ -109,26 +112,9 @@ impl Database {
         }
         writer.session.commit().map_err(backend_error)
     }
-    fn read_policy(&self) -> mako_sql_storage::Result<JournalPolicy, Failure> {
-        use mako_sql_storage::Error as StorageError;
-        let backend_error = |e| StorageError::Backend(Failure::Kv(e));
-        let mut reader = Writer::new(self.begin_storage().map_err(backend_error)?, self.table);
-        let operation = self.catalog.journal_policy(&mut reader);
-        match (operation, reader.session.rollback()) {
-            (Ok(policy), Ok(())) => Ok(policy),
-            (Err(operation), Ok(())) => Err(operation),
-            (Ok(_), Err(cleanup)) => Err(backend_error(cleanup)),
-            (Err(operation), Err(cleanup)) => Err(StorageError::Cleanup {
-                operation: Box::new(operation),
-                cleanup: Box::new(backend_error(cleanup)),
-            }),
-        }
-    }
     pub fn connect(&self) -> std::result::Result<Connection, OpenError> {
-        let policy = self.read_policy().map_err(OpenError::from_storage)?;
         let session = Arc::new(Session {
             database: self.clone(),
-            policy,
             state: Arc::new(Mutex::new(State::default())),
         });
         let db = turso_core::Database::open_logical(
@@ -222,6 +208,7 @@ struct State {
     sql_write: bool,
     exclusion_requested: bool,
     rollback_mode: RollbackMode,
+    journal: JournalState,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
@@ -230,8 +217,23 @@ struct State {
     fenced: Option<Error>,
 }
 impl State {
-    fn healthy(&self) -> Result<()> {
-        self.fenced.clone().map_or(Ok(()), |e| Err(kv_error(e)))
+    fn healthy(&mut self) -> Result<()> {
+        if let Some(error) = &self.fenced {
+            return Err(kv_error(error.clone()));
+        }
+        if let Some(member) = &self.journal.membership {
+            // The exporting attempt still owns a pending membership. Only that
+            // exact source may use it before known terminal completion.
+            let pending_source = matches!(&self.source, Source::Active(writer) if writer.session.id() == member.source);
+            if !pending_source {
+                if let Err(error) = member.lease.check() {
+                    self.error(&error);
+                    self.fenced = Some(error.clone());
+                    return Err(kv_error(error));
+                }
+            }
+        }
+        Ok(())
     }
     fn advance(&mut self) -> Result<()> {
         self.generation = self
@@ -269,7 +271,6 @@ impl State {
 #[derive(Clone)]
 pub(crate) struct Session {
     database: Database,
-    policy: JournalPolicy,
     state: Arc<Mutex<State>>,
 }
 pub(crate) enum View<'a> {
@@ -292,80 +293,122 @@ impl Read for View<'_> {
     }
 }
 impl Session {
-    fn upgrade_retained(&self, state: &mut State, mode: WriteMode) -> mako_kv::Result<()> {
+    fn upgrade_retained(&self, state: &mut State, mode: WriteMode) -> Result<()> {
         let Source::Retained(reader) = &mut state.source else {
             unreachable!("retained source required")
         };
-        let candidate = reader.session.begin_successor_mode(mode)?;
-        self.adopt_candidate(state, candidate, None, false)
+        let candidate = reader.session.begin_successor_mode(mode).map_err(|e| {
+            state.error(&e);
+            if e.kind() == ErrorKind::Busy {
+                LimboError::BusySnapshot
+            } else {
+                kv_error(e)
+            }
+        })?;
+        self.adopt_candidate(state, candidate, Access::Read, false)
     }
     fn adopt_candidate(
         &self,
         state: &mut State,
-        mut candidate: StagedSession,
-        mode: Option<WriteMode>,
-        exclusive: bool,
-    ) -> mako_kv::Result<()> {
-        let id = candidate.id();
-        // Bind marks and replace the source only after admission and mark
-        // creation succeed. A refusal must leave any prior reader intact.
-        let marks: mako_kv::Result<Vec<_>> = (|| {
-            if let Some(mode) = mode {
-                candidate.admit_write_mode(mode)?;
+        candidate: StagedSession,
+        access: Access,
+        new_view: bool,
+    ) -> Result<()> {
+        use mako_sql_storage::Error as E;
+        let mut writer = Writer::new(candidate, self.database.table);
+        let refresh = new_view && (!state.journal.schema_probe || !state.journal.schema_seen);
+        let result = (|| -> mako_sql_storage::Result<_, Failure> {
+            let kv = |e| E::Backend(Failure::Kv(e));
+            let policy = if new_view {
+                self.database.catalog.journal_policy(&mut writer)?
+            } else {
+                state.journal.effective.expect("retained SQL policy")
+            };
+            if let Some(mode) = access.mode(policy) {
+                writer.session.admit_write_mode(mode).map_err(kv)?;
             }
-            if exclusive && candidate.exclude_readers()? != ReaderExclusion::Granted {
-                return Err(Error::new(ErrorKind::TryAgain, "SQL readers still active"));
+            let exclusive = access.excludes(policy);
+            if exclusive
+                && writer.session.exclude_readers().map_err(kv)? != ReaderExclusion::Granted
+            {
+                return Err(kv(Error::new(
+                    ErrorKind::TryAgain,
+                    "SQL readers still active",
+                )));
             }
-            state.marks.iter().map(|_| candidate.savepoint()).collect()
+            let membership =
+                if refresh && policy == JournalPolicy::Wal && state.journal.membership.is_none() {
+                    Some(Membership {
+                        lease: writer.session.export_connection().map_err(kv)?,
+                        source: writer.session.id(),
+                    })
+                } else {
+                    None
+                };
+            let marks = state
+                .marks
+                .iter()
+                .map(|_| writer.session.savepoint().map_err(kv))
+                .collect::<mako_sql_storage::Result<Vec<_>, Failure>>()?;
+            Ok((policy, exclusive, membership, marks))
         })();
-        let marks = match marks {
-            Ok(marks) => marks,
-            Err(operation) => {
-                return Err(match candidate.rollback() {
-                    Ok(()) => operation.with_transaction(id),
-                    Err(cleanup) => Error::new(
-                        cleanup.kind(),
-                        format!("writer candidate failed: {operation}; cleanup failed: {cleanup}"),
-                    )
-                    .with_transaction(id),
-                });
-            }
+        let (policy, exclusive, membership, marks) = match result {
+            Ok(prepared) => prepared,
+            Err(error) => return Err(self.cancel_candidate(state, writer, error)),
         };
-        state.source = Source::Active(Writer::new(candidate, self.database.table));
+        // Publish connection state only after admission and all private marks
+        // succeed. Refusal preserves an earlier reader and completed lease.
+        state.source = Source::Active(writer);
         state.exclusion_requested = exclusive;
+        state.journal.effective = Some(policy);
+        if refresh {
+            state.refresh_policy(policy);
+        }
+        if let Some(membership) = membership {
+            state.journal.membership = Some(membership);
+        }
         for ((_, token), mark) in state.marks.iter_mut().zip(marks) {
             *token = Some(mark);
         }
         Ok(())
     }
-    fn begin_storage_mode(&self, requested: Option<WriteMode>) -> Result<()> {
+    fn begin_storage_access(&self, access: Access) -> Result<()> {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
-        if let Some(mode) = requested {
-            self.admit_mode(&mut state, mode)?;
+        if access != Access::Read {
+            if matches!(state.source, Source::Empty) {
+                let candidate = self.database.begin_storage().map_err(|e| {
+                    state.error(&e);
+                    kv_error(e)
+                })?;
+                self.adopt_candidate(&mut state, candidate, access, true)?;
+            } else {
+                let policy = state.journal.effective.expect("captured SQL policy");
+                self.admit_mode(&mut state, access.mode(policy).expect("writer access"))?;
+                if access.excludes(policy) && !state.sql_write {
+                    self.exclude(&mut state)?;
+                }
+            }
             state.sql_write = true;
         }
         state.begun = true;
         Ok(())
     }
     fn admit_mode(&self, state: &mut State, mode: WriteMode) -> Result<()> {
-        let fresh = matches!(state.source, Source::Empty);
-        let result = match &mut state.source {
-            Source::Active(writer) => writer.session.admit_write_mode(mode),
+        match &mut state.source {
+            Source::Active(writer) => writer.session.admit_write_mode(mode).map_err(|e| {
+                state.error(&e);
+                if e.kind() == ErrorKind::Busy {
+                    LimboError::BusySnapshot
+                } else {
+                    kv_error(e)
+                }
+            }),
             Source::Retained(_) => self.upgrade_retained(state, mode),
-            Source::Empty => self
-                .database
-                .begin_storage()
-                .and_then(|candidate| self.adopt_candidate(state, candidate, Some(mode), false)),
-        };
-        result.map_err(|e| {
-            state.error(&e);
-            if !fresh && e.kind() == ErrorKind::Busy {
-                LimboError::BusySnapshot
-            } else {
-                kv_error(e)
-            }
-        })
+            Source::Empty => Err(LimboError::InternalError(
+                "writer upgrade requires a captured source".into(),
+            )),
+        }
     }
     fn exclude(&self, state: &mut State) -> Result<()> {
         let Source::Active(writer) = &mut state.source else {
@@ -388,31 +431,6 @@ impl Session {
             }
         }
     }
-    fn reserve_exclusive(&self) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
-        state.healthy()?;
-        if state.sql_write {
-            // SQLite does not strengthen reader exclusion when the connection
-            // was already in WRITE before a nested BEGIN EXCLUSIVE.
-            self.admit_mode(&mut state, WriteMode::Reserved)?;
-        } else if matches!(state.source, Source::Empty) {
-            // A fresh refusal must release the candidate, including partial
-            // owner gates. Existing readers instead retain Pending below.
-            let result = self.database.begin_storage().and_then(|candidate| {
-                self.adopt_candidate(&mut state, candidate, Some(WriteMode::Reserved), true)
-            });
-            if let Err(error) = result {
-                state.error(&error);
-                return Err(kv_error(error));
-            }
-        } else {
-            self.admit_mode(&mut state, WriteMode::Reserved)?;
-            self.exclude(&mut state)?;
-        }
-        state.begun = true;
-        state.sql_write = true;
-        Ok(())
-    }
     fn capture(&self, state: &mut State) -> Result<()> {
         state.healthy()?;
         if !state.begun {
@@ -421,14 +439,11 @@ impl Session {
             ));
         }
         if matches!(state.source, Source::Empty) {
-            let result = self
-                .database
-                .begin_storage()
-                .and_then(|candidate| self.adopt_candidate(state, candidate, None, false));
-            if let Err(e) = result {
+            let candidate = self.database.begin_storage().map_err(|e| {
                 state.error(&e);
-                return Err(kv_error(e));
-            }
+                kv_error(e)
+            })?;
+            self.adopt_candidate(state, candidate, Access::Read, true)?;
         }
         Ok(())
     }
@@ -528,81 +543,52 @@ impl Session {
         state.sql_write = false;
         state.exclusion_requested = false;
         state.begun = keep && !matches!(state.source, Source::Empty);
+        if matches!(state.source, Source::Empty) {
+            state.journal.effective = None;
+        }
+        if commit && result.is_ok() && state.journal.schema_probe {
+            state.journal.schema_seen = true;
+        }
+        state.journal.schema_probe = false;
         result.map_err(|e| {
             state.error(&e);
             kv_error(e)
-        })
+        })?;
+        state.healthy()
     }
 }
 impl logical::Session for Session {
     fn begin(&self, write: bool) -> IOResultOr<()> {
-        let mode = match self.policy {
-            JournalPolicy::Wal => WriteMode::Shared,
-            JournalPolicy::Rollback => WriteMode::Reserved,
-        };
-        self.begin_storage_mode(write.then_some(mode))?;
+        self.begin_storage_access(if write { Access::Write } else { Access::Read })?;
+        Ok(IOResult::Done(()))
+    }
+    fn begin_schema_probe(&self) -> IOResultOr<()> {
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        state.journal.schema_probe = true;
+        state.begun = true;
         Ok(IOResult::Done(()))
     }
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
-        if self.policy == JournalPolicy::Rollback && mode == ReservationMode::Exclusive {
-            self.reserve_exclusive()
-        } else {
-            self.begin_storage_mode(Some(WriteMode::Reserved))
-        }
+        self.begin_storage_access(match mode {
+            ReservationMode::Immediate => Access::Immediate,
+            ReservationMode::Exclusive => Access::Exclusive,
+        })
     }
     fn prepare_commit(&self) -> Result<()> {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
-        if self.policy == JournalPolicy::Rollback && state.sql_write {
+        if state.journal.effective == Some(JournalPolicy::Rollback) && state.sql_write {
             self.exclude(&mut state)?;
         }
         Ok(())
     }
-    fn journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
-        let mut state = self.state.lock().expect("SQL session");
-        state.healthy()?;
-        let current = match self.policy {
-            JournalPolicy::Wal => "wal",
-            JournalPolicy::Rollback => state.rollback_mode.name(),
-        };
-        let sqlite_mode = requested.is_some_and(|request| {
-            ["delete", "truncate", "persist", "wal", "memory", "off"]
-                .iter()
-                .any(|mode| request.eq_ignore_ascii_case(mode))
-        });
-        // SQLite ignores recognized changes after a real page modification,
-        // including after savepoint undo. Writer admission alone is not dirty.
-        if sqlite_mode && matches!(&state.source, Source::Active(writer) if writer.is_modified()) {
-            return Ok(current);
-        }
-        if self.policy == JournalPolicy::Rollback {
-            if let Some(mode) = requested.and_then(RollbackMode::parse) {
-                state.rollback_mode = mode;
-                return Ok(mode.name());
-            }
-        }
-        if requested.is_some_and(|requested| {
-            [
-                "delete",
-                "truncate",
-                "persist",
-                "memory",
-                "off",
-                "wal",
-                "mvcc",
-                "experimental_mvcc",
-            ]
-            .iter()
-            .any(|mode| requested.eq_ignore_ascii_case(mode))
-                && !requested.eq_ignore_ascii_case(current)
-        }) {
-            return Err(LimboError::InvalidArgument(
-                "Mako SQL does not yet support changing this database's journal policy".into(),
-            ));
-        }
-        // SQLite ignores an unrecognized mode and returns the current one.
-        // Same-policy requests do not open or finish a transaction.
-        Ok(current)
+    fn journal_mode(
+        &self,
+        requested: Option<&str>,
+        context: logical::JournalContext,
+    ) -> Result<logical::JournalMode> {
+        self.change_journal(requested, context)
     }
     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn logical::CursorTrait>> {
         let expected = match kind {

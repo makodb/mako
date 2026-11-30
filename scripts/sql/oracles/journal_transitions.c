@@ -44,6 +44,116 @@ static sqlite3 *peer(sqlite3 *a) {
     sqlite3_extended_result_codes(b, 1);
     return b;
 }
+static unsigned prepare_and_joined_cursors(const char *base, unsigned serial) {
+    unsigned start = serial;
+    const char *sql[] = {"PRAGMA journal_mode", "SELECT 1", "SELECT * FROM t", "SELECT 1", "SELECT * FROM t"};
+    for (int wal = 0; wal < 2; ++wal) {
+        for (unsigned i = 0; i < 5; ++i) {
+            sqlite3 *a = open_db(base, serial++, wal);
+            mode(a, wal ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL", wal ? "delete" : "wal");
+            sqlite3_stmt *s = 0;
+            assert(sqlite3_prepare_v2(a, sql[i], -1, &s, 0) == SQLITE_OK);
+            if (i >= 3) assert(sqlite3_step(s) == SQLITE_ROW);
+            assert(sqlite3_txn_state(a, "main") == (i == 4 ? SQLITE_TXN_READ : SQLITE_TXN_NONE));
+            sqlite3 *b = peer(a);
+            const char *change = wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE";
+            assert(code(b, change) == (i == 4 ? SQLITE_BUSY : SQLITE_OK));
+            assert(sqlite3_finalize(s) == SQLITE_OK);
+            assert(sqlite3_txn_state(a, "main") == SQLITE_TXN_NONE);
+            if (i == 4) {
+                // Only the table read after entering WAL leaves idle membership.
+                assert(code(b, change) == (wal ? SQLITE_OK : SQLITE_BUSY));
+            }
+            assert(sqlite3_close(a) == SQLITE_OK);
+            mode(b, change, wal ? "wal" : "delete");
+            assert(sqlite3_close(b) == SQLITE_OK);
+        }
+        sqlite3 *a = open_db(base, serial++, wal);
+        sqlite3_stmt *transition = row(a, wal ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL");
+        sqlite3_stmt *reader = row(a, "SELECT * FROM t");
+        assert(sqlite3_finalize(transition) == SQLITE_OK);
+        assert(sqlite3_txn_state(a, "main") == SQLITE_TXN_READ);
+        sqlite3 *b = peer(a);
+        const char *change = wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE";
+        assert(code(b, change) == SQLITE_BUSY);
+        assert(sqlite3_finalize(reader) == SQLITE_OK);
+        // A reader joined to the header transition never engages WAL membership.
+        mode(b, change, wal ? "wal" : "delete");
+        assert(sqlite3_close(b) == SQLITE_OK && sqlite3_close(a) == SQLITE_OK);
+    }
+    assert(serial == start + 12);
+    puts("PASS preparation and joined cursors distinguish WAL membership");
+    return serial;
+}
+
+static unsigned cache_guards_and_variants(const char *base, unsigned serial) {
+    unsigned start = serial;
+    for (int wal = 0; wal < 2; ++wal) {
+        for (unsigned active = 0; active < 4; ++active) {
+            sqlite3 *a = open_db(base, serial++, wal);
+            sqlite3_stmt *s = row(a, wal ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL");
+            run(a, "BEGIN; ROLLBACK");
+            assert(sqlite3_finalize(s) == SQLITE_OK);
+            sqlite3_stmt *live = 0;
+            if (active == 1) run(a, "BEGIN");
+            if (active == 2) live = row(a, "SELECT 1");
+            if (active == 3) live = row(a, "PRAGMA journal_mode");
+            int rc = code(a, wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE");
+            int guarded = active == 1 || active == 3;
+            assert(rc == (guarded ? SQLITE_ERROR : SQLITE_OK));
+            if (guarded) assert(strcmp(sqlite3_errmsg(a), wal ? "cannot change into wal mode from within a transaction" : "cannot change out of wal mode from within a transaction") == 0);
+            assert(sqlite3_txn_state(a, "main") == SQLITE_TXN_NONE);
+            assert(sqlite3_get_autocommit(a) == (active != 1));
+            if (live) assert(sqlite3_finalize(live) == SQLITE_OK);
+            if (!sqlite3_get_autocommit(a)) run(a, "ROLLBACK");
+            assert(sqlite3_close(a) == SQLITE_OK);
+        }
+    }
+    const char *names[] = {"delete", "truncate", "persist", "memory"};
+    for (unsigned variant = 0; variant < 4; ++variant) {
+        sqlite3 *a = open_db(base, serial++, 0);
+        char *sql = sqlite3_mprintf("PRAGMA journal_mode=%s", names[variant]);
+        mode(a, sql, names[variant]);sqlite3_free(sql);
+        sqlite3_stmt *s = row(a, "PRAGMA journal_mode=WAL");
+        run(a, "BEGIN; ROLLBACK");
+        assert(sqlite3_finalize(s) == SQLITE_OK);
+        mode(a, "PRAGMA journal_mode", "wal");
+        value(a, "SELECT sum(v) FROM t", 11);
+        s = row(a, "PRAGMA journal_mode");
+        assert(strcmp((const char *)sqlite3_column_text(s, 0), "delete") == 0);
+        assert(sqlite3_finalize(s) == SQLITE_OK && sqlite3_close(a) == SQLITE_OK);
+    }
+    assert(serial == start + 12);
+    puts("PASS cached policy guards and rollback variant refresh after undo");
+    return serial;
+}
+
+static unsigned joined_readers_write_without_wal_membership(const char *base, unsigned serial) {
+    unsigned start = serial;
+    for (int wal = 0; wal < 2; ++wal) {
+        for (int other_reader = 0; other_reader < 2; ++other_reader) {
+            sqlite3 *a = open_db(base, serial++, wal);
+            sqlite3_stmt *transition = row(a, wal ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL");
+            sqlite3_stmt *reader = row(a, "SELECT * FROM t");
+            assert(sqlite3_finalize(transition) == SQLITE_OK);
+            sqlite3 *b = peer(a);
+            sqlite3_stmt *foreign = other_reader ? row(b, "SELECT * FROM t") : 0;
+            int rc = code(a, "INSERT INTO t VALUES(2)");
+            assert(rc == (other_reader ? SQLITE_BUSY : SQLITE_OK));
+            assert(sqlite3_txn_state(a, "main") == SQLITE_TXN_READ && sqlite3_get_autocommit(a));
+            if (foreign) assert(sqlite3_finalize(foreign) == SQLITE_OK);
+            assert(sqlite3_finalize(reader) == SQLITE_OK);
+            rc = code(b, wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE");
+            assert(rc == SQLITE_OK);
+            value(b, "SELECT sum(v) FROM t", other_reader ? 11 : 13);
+            assert(sqlite3_close(b) == SQLITE_OK && sqlite3_close(a) == SQLITE_OK);
+        }
+    }
+    assert(serial == start + 4);
+    puts("PASS writes through joined readers retain rollback concurrency without WAL membership");
+    return serial;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 && sqlite3_libversion_number() == 3050004);
     unsigned serial = 0;
@@ -229,5 +339,10 @@ int main(int argc, char **argv) {
     assert(sqlite3_close(b) == SQLITE_OK);
     puts("PASS a refused leave-WAL request preserves its original connection membership");
     assert(serial == 68);
+    serial = prepare_and_joined_cursors(argv[1], serial);
+    serial = cache_guards_and_variants(argv[1], serial);
+    assert(serial == 92);
+    serial = joined_readers_write_without_wal_membership(argv[1], serial);
+    assert(serial == 96);
     return 0;
 }

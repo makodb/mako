@@ -40,8 +40,8 @@ It records every feature row from the pinned `COMPAT.md`, including entries
 claimed as supported. Mako statuses are `unqualified` where native coverage has
 not started and `partial` where the linked histories cover some behavior. No
 row is marked fully qualified. In particular, the transaction rows still need
-runtime journal-mode changes, remaining rollback modes and broader distributed
-recovery qualification. Initial
+OFF, abbreviated journal-mode requests and broader distributed recovery
+qualification. Initial
 [concurrent schema and uniqueness histories](schema-races.md) now pass; these
 cover selected interleavings and do not close the DDL/index corpus.
 [Sequential SQLite comparisons](sql-differential.md) now cover conflict policies,
@@ -80,8 +80,12 @@ commit exclusion. Both engines pass 68 SQL histories, six SQLite comparisons
 and the CLI suites. The [journal-query checkpoint](journal-query.md) matches
 cursor lifetime, deferred writes, statement failure, schema reprepare and BUSY
 cleanup. It passes 77 native SQL histories, six SQLite comparisons and the CLI
-suites on both engines, plus 68 frontend model cases. Runtime WAL/rollback
-switching and OFF remain unsupported.
+suites on both engines, plus 68 frontend model cases. The
+[runtime journal transition checkpoint](journal-transitions.md) adds WAL/rollback
+switching with separate cached mode, durable policy and original connection
+membership. It passes 92 SQL histories and six differential cases per engine,
+both CLI suites, 71 frontend model cases and 96 SQLite reference histories.
+OFF and abbreviated mode-name handling remain unsupported.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

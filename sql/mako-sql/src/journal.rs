@@ -1,0 +1,228 @@
+use super::*;
+use logical::{JournalContext, JournalMode, JournalTransaction};
+use mako_kv::ConnectionLease;
+
+pub(super) struct Membership {
+    pub lease: Arc<dyn ConnectionLease>,
+    pub source: TransactionId,
+}
+pub(super) struct JournalState {
+    pub cached: JournalPolicy,
+    pub effective: Option<JournalPolicy>,
+    pub membership: Option<Membership>,
+    pub schema_probe: bool,
+    pub schema_seen: bool,
+}
+impl Default for JournalState {
+    fn default() -> Self {
+        Self {
+            cached: JournalPolicy::Wal,
+            effective: None,
+            membership: None,
+            schema_probe: false,
+            schema_seen: false,
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Read,
+    Write,
+    Immediate,
+    Exclusive,
+}
+impl Access {
+    pub fn mode(self, policy: JournalPolicy) -> Option<WriteMode> {
+        match self {
+            Self::Read => None,
+            Self::Write if policy == JournalPolicy::Wal => Some(WriteMode::Shared),
+            _ => Some(WriteMode::Reserved),
+        }
+    }
+    pub fn excludes(self, policy: JournalPolicy) -> bool {
+        self == Self::Exclusive && policy == JournalPolicy::Rollback
+    }
+}
+impl State {
+    pub(super) fn journal_name(&self) -> &'static str {
+        match self.journal.cached {
+            JournalPolicy::Wal => "wal",
+            JournalPolicy::Rollback => self.rollback_mode.name(),
+        }
+    }
+    pub(super) fn refresh_policy(&mut self, policy: JournalPolicy) {
+        if self.journal.cached == JournalPolicy::Wal && policy == JournalPolicy::Rollback {
+            self.rollback_mode = RollbackMode::Delete;
+        }
+        self.journal.cached = policy;
+    }
+}
+
+impl Session {
+    pub(super) fn cancel_candidate(
+        &self,
+        state: &mut State,
+        writer: Writer,
+        mut operation: mako_sql_storage::Error<Failure>,
+    ) -> LimboError {
+        use mako_sql_storage::Error as E;
+        let id = writer.session.id();
+        if let E::Backend(Failure::Kv(error)) = &mut operation {
+            *error = error.clone().with_transaction(id);
+        }
+        if let Err(cleanup) = writer.session.rollback() {
+            operation = E::Cleanup {
+                operation: Box::new(operation),
+                cleanup: Box::new(E::Backend(Failure::Kv(cleanup.with_transaction(id)))),
+            };
+        }
+        state.storage_error(&operation);
+        sql_error(operation)
+    }
+
+    pub(super) fn change_journal(
+        &self,
+        requested: Option<&str>,
+        context: JournalContext,
+    ) -> Result<JournalMode> {
+        use mako_sql_storage::Error as E;
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        let current = state.journal_name();
+        let unchanged = |mode| JournalMode {
+            mode,
+            transaction: JournalTransaction::Unchanged,
+        };
+        let recognized = requested.is_some_and(|r| {
+            ["delete", "truncate", "persist", "wal", "memory", "off"]
+                .iter()
+                .any(|m| r.eq_ignore_ascii_case(m))
+        });
+        // SQLite ignores recognized requests after a real modification, even
+        // if that modification was later undone by a savepoint.
+        if recognized && matches!(&state.source, Source::Active(writer) if writer.is_modified()) {
+            return Ok(unchanged(current));
+        }
+        let rollback = requested.and_then(RollbackMode::parse);
+        if state.journal.cached == JournalPolicy::Rollback {
+            if let Some(mode) = rollback {
+                state.rollback_mode = mode;
+                return Ok(unchanged(mode.name()));
+            }
+        }
+        let Some(requested) = requested else {
+            return Ok(unchanged(current));
+        };
+        if requested.eq_ignore_ascii_case(current) {
+            return Ok(unchanged(current));
+        }
+        if ["off", "mvcc", "experimental_mvcc"]
+            .iter()
+            .any(|m| requested.eq_ignore_ascii_case(m))
+        {
+            return Err(LimboError::InvalidArgument(
+                "Mako SQL does not yet support this journal policy".into(),
+            ));
+        }
+        let target = if requested.eq_ignore_ascii_case("wal") {
+            JournalPolicy::Wal
+        } else if rollback.is_some() {
+            JournalPolicy::Rollback
+        } else {
+            return Ok(unchanged(current));
+        };
+        if !context.can_change_class {
+            return Err(LimboError::InvalidArgument(
+                if target == JournalPolicy::Wal {
+                    "cannot change into wal mode from within a transaction"
+                } else {
+                    "cannot change out of wal mode from within a transaction"
+                }
+                .into(),
+            ));
+        }
+        if !matches!(state.source, Source::Empty) {
+            return Err(LimboError::InternalError(
+                "journal transition retained an unaccounted transaction".into(),
+            ));
+        }
+        let candidate = match &state.journal.membership {
+            Some(member) => StagedSession::begin_connection(
+                member.lease.as_ref(),
+                SqlScope::new(self.database.table, self.database.catalog.scope_prefix())
+                    .map_err(kv_error)?,
+                Limits::default(),
+            ),
+            None => self.database.begin_storage(),
+        }
+        .map_err(|error| {
+            state.error(&error);
+            kv_error(error)
+        })?;
+        let mut writer = Writer::new(candidate, self.database.table);
+        let actual = match self.database.catalog.journal_policy(&mut writer) {
+            Ok(policy) => policy,
+            Err(error) => return Err(self.cancel_candidate(&mut state, writer, error)),
+        };
+        if actual == target {
+            // A rolled-back transition can leave the cache different from the
+            // header. Correcting it owns a read transaction until normal Halt.
+            self.adopt_candidate(&mut state, writer.session, Access::Read, true)?;
+            if let Some(mode) = rollback {
+                state.rollback_mode = mode;
+            }
+            state.begun = true;
+            return Ok(JournalMode {
+                mode: state.journal_name(),
+                transaction: JournalTransaction::Read,
+            });
+        }
+        if let Err(error) = state.advance() {
+            return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Sql(error))));
+        }
+        let result = (|| -> mako_sql_storage::Result<(), Failure> {
+            let kv = |e| E::Backend(Failure::Kv(e));
+            writer
+                .session
+                .admit_write_mode(WriteMode::Reserved)
+                .map_err(kv)?;
+            if writer.session.exclude_readers().map_err(kv)? != ReaderExclusion::Granted {
+                return Err(kv(Error::new(
+                    ErrorKind::TryAgain,
+                    "SQL readers still active",
+                )));
+            }
+            if actual == JournalPolicy::Wal
+                && writer.session.exclude_connections().map_err(kv)? != ReaderExclusion::Granted
+            {
+                return Err(kv(Error::new(
+                    ErrorKind::TryAgain,
+                    "SQL WAL connections still active",
+                )));
+            }
+            self.database
+                .catalog
+                .set_journal_policy(&mut writer, target)
+        })();
+        if let Err(error) = result {
+            return Err(self.cancel_candidate(&mut state, writer, error));
+        }
+        // The bound writer owns the source membership through terminal
+        // completion. A successful transition disengages the connection, even
+        // if a later interrupt or explicit rollback undoes the header.
+        state.journal.membership.take();
+        state.journal.cached = target;
+        state.journal.effective = Some(JournalPolicy::Rollback);
+        if let Some(mode) = rollback {
+            state.rollback_mode = mode;
+        }
+        state.source = Source::Active(writer);
+        state.begun = true;
+        state.sql_write = true;
+        state.exclusion_requested = true;
+        Ok(JournalMode {
+            mode: state.journal_name(),
+            transaction: JournalTransaction::Write,
+        })
+    }
+}

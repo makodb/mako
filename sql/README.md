@@ -87,7 +87,7 @@ new connection starts with `delete`; variant changes survive transaction rollbac
 Once a transaction has modified storage, SQLite-compatible mode requests return
 the current mode without changing it, even after savepoint undo. An empty writer
 or unchanged row update can still change a rollback variant. Unknown modes also
-return the current mode. These requests preserve transaction state and readers.
+return the current mode. Same-policy requests preserve transaction state and readers.
 An unfinished journal-mode result cursor holds later implicit reads and writes
 open on the connection. The last such cursor commits deferred writes on Done,
 reset or close. COMMIT, SAVEPOINT and RELEASE return BUSY while it remains open;
@@ -96,16 +96,22 @@ Statement ABORT preserves earlier private writes. Deferred foreign-key failure,
 interruption and declined BUSY at implicit completion roll back the transaction.
 The [journal-query qualification](../docs/testing/turso-sql/journal-query.md)
 records these histories and their SQLite comparisons.
-Switching the database between WAL and rollback and the OFF mode remain
-unsupported. Mako's configured transaction log owns durability; no SQLite WAL
-or Turso pager stores authoritative user data.
+Connections can switch between WAL and rollback outside an active transaction
+or storage statement. Leaving WAL also requires idle WAL peers to close. The
+first result row owns a private header transaction until statement completion;
+joined writes share that transaction. Rollback can leave a cached mode that
+differs from the durable header until actual storage access refreshes it.
+The [transition qualification](../docs/testing/turso-sql/journal-transitions.md)
+records these lifetimes and original connection-lease ownership. OFF and
+abbreviated mode names remain unsupported. Mako's configured transaction log
+owns durability; no SQLite WAL or Turso pager stores authoritative user data.
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
 
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Journal-mode switching, OFF and remaining cancellation cases.
+- OFF, abbreviated journal-mode names and remaining cancellation cases.
 - Broader two-engine recovery, sanitizer coverage and writer scaling.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.

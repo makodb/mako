@@ -898,3 +898,103 @@ fn identical_records_preserve_read_dependencies_without_staging_mutations() {
     assert_eq!(values.len(), 1, "keep the original value dependency");
     assert_eq!(s.rows[values[0]], 91i64.to_le_bytes());
 }
+
+#[test]
+fn journal_policy_transition_shares_outer_undo_with_rows_and_cookies() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    for (before, after) in [(Wal, Rollback), (Rollback, Wal)] {
+        let (mut s, db, tree) = setup();
+        if before == Rollback {
+            db.set_journal_policy(&mut s, before).unwrap();
+        }
+        insert(&mut s, tree, 7);
+        db.write_cookie(&mut s, 17, 42).unwrap();
+        let original = s.rows.clone();
+        let mark = s.savepoint().unwrap();
+        db.set_journal_policy(&mut s, after).unwrap();
+        insert(&mut s, tree, 9);
+        db.write_cookie(&mut s, 17, 43).unwrap();
+        assert_eq!(db.journal_policy(&mut s).unwrap(), after);
+        assert_eq!(tree.count(&mut s).unwrap(), 2);
+        assert_eq!(db.read_cookie(&mut s, 17).unwrap(), 43);
+        s.rollback_to(mark).unwrap();
+        s.release(mark).unwrap();
+        assert_eq!(s.rows, original);
+        assert_eq!(db.journal_policy(&mut s).unwrap(), before);
+        db.set_journal_policy(&mut s, after).unwrap();
+        let mut header = db.scope_prefix();
+        header.extend([0, 0]);
+        assert_eq!(s.rows[&header], vec![2, if after == Wal { 1 } else { 0 }]);
+        let other = Database::new([9; 16]);
+        other.initialize_with_policy(&mut s, before).unwrap();
+        assert_eq!(other.journal_policy(&mut s).unwrap(), before);
+        assert_eq!(db.journal_policy(&mut s).unwrap(), after);
+    }
+}
+
+#[test]
+fn journal_policy_transition_failure_preserves_header_rows_and_outer_mark() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    for (before, after) in [(Wal, Rollback), (Rollback, Wal)] {
+        let (mut s, db, tree) = setup();
+        if before == Rollback {
+            db.set_journal_policy(&mut s, before).unwrap();
+        }
+        insert(&mut s, tree, 7);
+        let original = s.rows.clone();
+        let mark = s.savepoint().unwrap();
+        s.failure = Some(1);
+        assert_eq!(
+            db.set_journal_policy(&mut s, after),
+            Err(Error::Backend("injected write failure"))
+        );
+        assert_eq!(s.rows, original);
+        assert_eq!(s.marks.len(), 1);
+        assert_eq!(db.journal_policy(&mut s).unwrap(), before);
+        db.set_journal_policy(&mut s, after).unwrap();
+        s.rollback_to(mark).unwrap();
+        s.release(mark).unwrap();
+        assert_eq!(s.rows, original);
+    }
+}
+
+#[test]
+fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encoding() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    let (base, db, _) = setup();
+    let mut header = db.scope_prefix();
+    header.extend([0, 0]);
+    for value in [
+        None,
+        Some(vec![]),
+        Some(vec![2]),
+        Some(vec![2, 2]),
+        Some(vec![3, 0]),
+        Some(vec![1, 0]),
+    ] {
+        for target in [Wal, Rollback] {
+            let mut s = base.clone();
+            if let Some(value) = &value {
+                s.rows.insert(header.clone(), value.clone());
+            } else {
+                s.rows.remove(&header);
+            }
+            let original = s.rows.clone();
+            assert!(matches!(
+                db.set_journal_policy(&mut s, target),
+                Err(Error::Corrupt(_))
+            ));
+            assert_eq!(s.rows, original);
+            assert!(s.marks.is_empty());
+        }
+    }
+    let mut s = base;
+    for (bytes, policy) in [(vec![1], Wal), (vec![2, 1], Wal), (vec![2, 0], Rollback)] {
+        s.rows.insert(header.clone(), bytes);
+        let original = s.rows.clone();
+        s.clear_trace();
+        db.set_journal_policy(&mut s, policy).unwrap();
+        assert_eq!(s.rows, original);
+        assert!(s.writes.is_empty());
+    }
+}

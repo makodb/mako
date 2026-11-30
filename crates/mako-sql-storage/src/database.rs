@@ -78,6 +78,22 @@ impl Database {
             None => Err(Error::Corrupt("uninitialized SQL database")),
         }
     }
+    /// Stage the header in the same transaction as catalog and row effects.
+    /// The caller must own SQL writer and reader/connection exclusion before
+    /// changing classes. This storage layer does not provide that admission.
+    pub fn set_journal_policy<S: Write>(
+        &self,
+        s: &mut S,
+        policy: JournalPolicy,
+    ) -> Result<(), S::Error> {
+        atomic(s, |s| {
+            if self.journal_policy(s)? != policy {
+                let header = [2, u8::from(policy == JournalPolicy::Wal)];
+                s.put(&self.control(0), &header).map_err(Error::Backend)?;
+            }
+            Ok(())
+        })
+    }
     /// Transactional and idempotent. Concurrent first creators are certified by
     /// the provider's absent-key/range dependencies at transaction completion.
     pub fn initialize<S: Write>(&self, s: &mut S) -> Result<(), S::Error> {
