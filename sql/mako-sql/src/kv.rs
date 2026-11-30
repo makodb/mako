@@ -22,6 +22,7 @@ pub(crate) struct Writer {
     pub session: StagedSession,
     pub table: u64,
     next_object: u64,
+    modified: bool,
 }
 pub(crate) struct Reader {
     pub session: RetainedSession,
@@ -33,7 +34,11 @@ impl Writer {
             session,
             table,
             next_object: 0,
+            modified: false,
         }
+    }
+    pub fn is_modified(&self) -> bool {
+        self.modified
     }
 }
 impl Read for Writer {
@@ -79,10 +84,14 @@ impl Write for Writer {
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Failure> {
         self.session
             .put(self.table, key, value)
-            .map_err(Failure::Kv)
+            .map_err(Failure::Kv)?;
+        self.modified = true;
+        Ok(())
     }
     fn delete(&mut self, key: &[u8]) -> Result<(), Failure> {
-        self.session.delete(self.table, key).map_err(Failure::Kv)
+        self.session.delete(self.table, key).map_err(Failure::Kv)?;
+        self.modified = true;
+        Ok(())
     }
     fn allocate_id(&mut self) -> Result<Id, Failure> {
         self.next_object = self.next_object.checked_add(1).ok_or_else(|| {

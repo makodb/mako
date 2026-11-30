@@ -69,19 +69,23 @@ busy handler declines a retry; a later caller step can restart the statement.
 An existing reader's failed EXCLUSIVE keeps pending exclusion until that reader
 finishes, including across read-only COMMIT or ROLLBACK.
 
-`PRAGMA journal_mode` reports `wal` or `delete` from the database's policy.
-Requesting the same mode and querying the policy preserve the current transaction.
-An unknown mode returns the current mode, as in SQLite. Switching modes and other
-recognized modes are rejected until their distributed ownership and behavior are
-implemented. Mako's configured transaction
-log owns durability; no SQLite WAL or Turso pager stores authoritative user data.
+`PRAGMA journal_mode` reports `wal` for WAL databases. Rollback databases start
+with `delete` and allow connection-local `persist` and `truncate` variants. A
+new connection starts with `delete`; variant changes survive transaction rollback.
+Once a transaction has modified storage, SQLite-compatible mode requests return
+the current mode without changing it, even after savepoint undo. An empty writer
+or unchanged row update can still change a rollback variant. Unknown modes also
+return the current mode. These requests preserve transaction state and readers.
+Switching the database between WAL and rollback remains unsupported, as do
+MEMORY and OFF. Mako's configured transaction log owns durability; no SQLite WAL
+or Turso pager stores authoritative user data.
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
 
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Journal-mode switching, other rollback modes and remaining cancellation cases.
+- Journal-mode switching, MEMORY/OFF and remaining cancellation cases.
 - Masstree retained snapshots and distributed SQL crash/failover histories.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.

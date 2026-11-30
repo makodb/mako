@@ -871,3 +871,30 @@ fn journal_policies_are_independent_between_namespaces() {
     assert_eq!(wal.read_cookie(&mut s, 1).unwrap(), 7);
     assert_eq!(rollback.read_cookie(&mut s, 1).unwrap(), 9);
 }
+
+#[test]
+fn identical_records_preserve_read_dependencies_without_staging_mutations() {
+    let (mut s, _, tree) = setup();
+    for n in 0..300 {
+        insert(&mut s, tree, n);
+    }
+    let before = s.rows.clone();
+    let objects = s.object_id;
+    s.clear_trace();
+    assert!(!tree
+        .put(&mut s, &rowid_key(91), &91i64.to_le_bytes(), compare)
+        .unwrap());
+    assert!(
+        s.writes.is_empty(),
+        "an unchanged record must not publish a new value"
+    );
+    assert_eq!(s.rows, before);
+    assert_eq!(s.object_id, objects);
+    let values = s
+        .reads
+        .iter()
+        .filter(|key| key.len() == 96 && key[63] == 2)
+        .collect::<Vec<_>>();
+    assert_eq!(values.len(), 1, "keep the original value dependency");
+    assert_eq!(s.rows[values[0]], 91i64.to_le_bytes());
+}

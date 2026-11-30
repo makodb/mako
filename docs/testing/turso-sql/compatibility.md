@@ -71,8 +71,11 @@ BUSY, cleans up automatic writes after declined retries and resumes original
 commit I/O. The [fixed rollback policy](rollback-policy.md) now persists database
 selection and binds EXCLUSIVE and commit admission to native exclusion. Its
 61 native SQL histories, six SQLite comparisons, 69 linked KV histories and
-CLI qualification pass. Mode switching and the remaining journal modes are
-still unsupported.
+CLI qualification pass. [Rollback variants](rollback-variants.md) add local
+PERSIST/TRUNCATE settings and ignored requests after storage modification.
+Qualification passes 23 storage tests, 66 SQL histories, six SQLite comparisons,
+69 linked KV histories and the CLI suites. Runtime WAL/rollback switching, MEMORY
+and OFF remain unsupported.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

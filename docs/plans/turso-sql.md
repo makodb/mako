@@ -534,8 +534,12 @@ binds native exclusion to SQL write state. Existing readers
 that retain Pending across read-only completion need to keep their candidate
 until the last reader closes. Mode changes also need distributed connection
 ownership because SQLite can refuse leaving WAL while idle WAL peers remain
-open. Runtime switching and other journal modes remain disabled. Preserve WAL
-concurrency while implementing those policies.
+open. [Connection-local rollback variants](../testing/turso-sql/rollback-variants.md)
+now support PERSIST and TRUNCATE with SQLite's modified-transaction behavior.
+Full qualification passes 23 storage tests, 66 SQL histories, six SQLite
+comparisons, 69 linked KV histories and the CLI suites. All 5394 frozen inputs
+match. Runtime WAL/rollback switching, MEMORY and OFF remain disabled. Preserve
+WAL concurrency while implementing those policies.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes

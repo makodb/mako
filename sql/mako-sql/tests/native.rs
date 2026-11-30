@@ -8,6 +8,8 @@ use std::sync::Arc;
 mod journal_policy;
 #[path = "support/rollback_policy.rs"]
 mod rollback_policy;
+#[path = "support/rollback_variants.rs"]
+mod rollback_variants;
 // Share the established process ownership and failed-directory preservation.
 #[path = "support/successor.rs"]
 mod successor;

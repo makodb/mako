@@ -85,6 +85,7 @@ impl Tree {
     /// Replace comparator-equal keys and their payload, preserving the record's
     /// identity. Returns true for an insertion, false for replacement. A value
     /// update with identical key bytes writes only the separate value record.
+    /// Byte-identical keys and values retain read dependencies without writes.
     pub fn put<S: Write>(
         &self,
         s: &mut S,
@@ -101,6 +102,14 @@ impl Tree {
                 let entry = &node.entries[i];
                 let old_key = root.key(s, entry)?;
                 let record_id = entry.id;
+                if old_key == key
+                    && s.get(&root.object(2, record_id))
+                        .map_err(Error::Backend)?
+                        .as_deref()
+                        == Some(value)
+                {
+                    return Ok(false);
+                }
                 if old_key != key {
                     root.write_key(s, record_id, key)?;
                     if old_key.len() > INLINE && key.len() <= INLINE {

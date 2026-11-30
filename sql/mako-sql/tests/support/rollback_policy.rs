@@ -281,15 +281,18 @@ fn sql_rollback_exclusion_and_policy_are_scoped_to_the_database_namespace() {
         query(&a, "PRAGMA journal_mode=DELETE"),
         vec![vec![json!("delete")]]
     );
-    for sql in [
-        "PRAGMA journal_mode=WAL",
-        "PRAGMA journal_mode=PERSIST",
-        "PRAGMA journal_mode=TRUNCATE",
+    assert!(matches!(
+        a.execute("PRAGMA journal_mode=WAL"),
+        Err(turso_core::LimboError::InvalidArgument(_))
+    ));
+    assert!(!a.get_auto_commit());
+    code(&same, "SELECT * FROM t", 5);
+    for (sql, expected) in [
+        ("PRAGMA journal_mode=PERSIST", "persist"),
+        ("PRAGMA journal_mode=TRUNCATE", "truncate"),
+        ("PRAGMA journal_mode=DELETE", "delete"),
     ] {
-        assert!(matches!(
-            a.execute(sql),
-            Err(turso_core::LimboError::InvalidArgument(_))
-        ));
+        assert_eq!(query(&a, sql), vec![vec![json!(expected)]]);
         assert!(!a.get_auto_commit());
         code(&same, "SELECT * FROM t", 5);
     }

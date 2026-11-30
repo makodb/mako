@@ -193,11 +193,33 @@ enum Source {
     Active(Writer),
     Retained(Reader),
 }
+#[derive(Clone, Copy, Default)]
+enum RollbackMode {
+    #[default]
+    Delete,
+    Truncate,
+    Persist,
+}
+impl RollbackMode {
+    fn parse(request: &str) -> Option<Self> {
+        [Self::Delete, Self::Truncate, Self::Persist]
+            .into_iter()
+            .find(|mode| request.eq_ignore_ascii_case(mode.name()))
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Delete => "delete",
+            Self::Truncate => "truncate",
+            Self::Persist => "persist",
+        }
+    }
+}
 #[derive(Default)]
 struct State {
     begun: bool,
     sql_write: bool,
     exclusion_requested: bool,
+    rollback_mode: RollbackMode,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
@@ -535,11 +557,28 @@ impl logical::Session for Session {
         Ok(())
     }
     fn journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
-        self.state.lock().expect("SQL session").healthy()?;
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
         let current = match self.policy {
             JournalPolicy::Wal => "wal",
-            JournalPolicy::Rollback => "delete",
+            JournalPolicy::Rollback => state.rollback_mode.name(),
         };
+        let sqlite_mode = requested.is_some_and(|request| {
+            ["delete", "truncate", "persist", "wal", "memory", "off"]
+                .iter()
+                .any(|mode| request.eq_ignore_ascii_case(mode))
+        });
+        // SQLite ignores recognized changes after a real page modification,
+        // including after savepoint undo. Writer admission alone is not dirty.
+        if sqlite_mode && matches!(&state.source, Source::Active(writer) if writer.is_modified()) {
+            return Ok(current);
+        }
+        if self.policy == JournalPolicy::Rollback {
+            if let Some(mode) = requested.and_then(RollbackMode::parse) {
+                state.rollback_mode = mode;
+                return Ok(mode.name());
+            }
+        }
         if requested.is_some_and(|requested| {
             [
                 "delete",
