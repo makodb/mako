@@ -23,6 +23,8 @@ for (const address of addresses) {
       const collection = client.db('node_compatibility').collection(stable ? 'stable' : 'plain');
       await collection.insertMany([{ _id: 'a', value: 1 }, { _id: 'b', value: 2 }, { _id: 'c', value: 3 }]);
       assert.deepEqual(await collection.findOne({ _id: 'b' }), { _id: 'b', value: 2 });
+      assert.deepEqual(await collection.findOne({ _id: 'b' }, { projection: { _id: 0, renamed: '$value' } }), { renamed: 2 });
+      assert.deepEqual((await collection.find({}, { projection: { _id: 1 } }).batchSize(1).toArray()).map(row => row._id).sort(), ['a', 'b', 'c']);
       assert.equal((await collection.find({}).batchSize(1).toArray()).length, 3);
       assert.equal((await collection.deleteOne({ _id: 'a' })).deletedCount, 1);
       assert.deepEqual((await collection.find({ value: { $gte: 2, $lt: 3 } }).batchSize(1).toArray()).map(row => row._id), ['b']);

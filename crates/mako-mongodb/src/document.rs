@@ -3,6 +3,7 @@
 use crate::catalog::Snapshot;
 use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
+use crate::projection::Projection;
 use crate::query::Query;
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
@@ -40,6 +41,7 @@ struct Cursor {
 enum CursorSource {
     Data {
         query: Query,
+        projection: Box<Projection>,
         after: Option<Vec<u8>>,
     },
     Catalog {
@@ -77,14 +79,20 @@ impl Cursor {
         if size == 0 {
             return Ok((Vec::new(), self.remaining != Some(0)));
         }
-        let CursorSource::Data { query, after } = &mut self.source else {
+        let CursorSource::Data {
+            query,
+            projection,
+            after,
+        } = &mut self.source
+        else {
             unreachable!()
         };
         if let Some(id) = query.point_id() {
             return Ok((
                 tx.get(&self.database, &self.collection, id)?
                     .into_iter()
-                    .collect(),
+                    .map(|document| projection.apply(document))
+                    .collect::<Result<Vec<_>>>()?,
                 false,
             ));
         }
@@ -94,6 +102,7 @@ impl Cursor {
             after.as_deref(),
             size,
             query,
+            projection,
         )?;
         let mut batch = Vec::with_capacity(scanned.rows.len());
         for (key, document) in scanned.rows {
@@ -382,7 +391,14 @@ impl Context {
     fn find(&mut self, command: &Document) -> Result<Document> {
         validate_fields(
             command,
-            &["find", "filter", "limit", "batchSize", "singleBatch"],
+            &[
+                "find",
+                "filter",
+                "projection",
+                "limit",
+                "batchSize",
+                "singleBatch",
+            ],
         )?;
         let database = string(command, "$db")?;
         let collection = string(command, "find")?;
@@ -396,12 +412,21 @@ impl Context {
         let batch_size = nonnegative(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
         let query = Query::parse(filter)?;
-        let bytes = query.bytes;
+        let projection = match command.get("projection") {
+            None => Projection::parse(&empty)?,
+            Some(Bson::Document(document)) => Projection::parse(document)?,
+            _ => return Err(type_error("projection", "object")),
+        };
+        let bytes = query.bytes + projection.bytes;
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
             generation: None,
-            source: CursorSource::Data { query, after: None },
+            source: CursorSource::Data {
+                query,
+                projection: Box::new(projection),
+                after: None,
+            },
             bytes,
             remaining: (limit > 0).then_some(limit),
             touched: Instant::now(),

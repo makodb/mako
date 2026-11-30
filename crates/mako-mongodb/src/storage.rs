@@ -5,6 +5,7 @@ use crate::{
     catalog::{Collection, Snapshot, SnapshotWriter},
     error::{Error, Result},
     key::{encode_id, validate_id},
+    projection::Projection,
     query::Query,
     MAX_BSON_BYTES,
 };
@@ -477,7 +478,9 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<ScanBatch> {
-        self.scan_batch_with(database, collection, after, limit, |_| Ok(true))
+        self.scan_batch_with(database, collection, after, limit, |document| {
+            Ok(Some(document))
+        })
     }
 
     pub(crate) fn select_batch(
@@ -487,9 +490,14 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         limit: usize,
         query: &Query,
+        projection: &Projection,
     ) -> Result<ScanBatch> {
         self.scan_batch_with(database, collection, after, limit, |document| {
-            query.matches(document)
+            if query.matches(&document)? {
+                projection.apply(document).map(Some)
+            } else {
+                Ok(None)
+            }
         })
     }
 
@@ -499,7 +507,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         after: Option<&[u8]>,
         limit: usize,
-        mut matches: impl FnMut(&Document) -> Result<bool>,
+        mut transform: impl FnMut(Document) -> Result<Option<Document>>,
     ) -> Result<ScanBatch> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(ScanBatch {
@@ -518,6 +526,15 @@ impl DocumentTransaction<'_> {
                     has_more: false,
                 });
             };
+            if rows.len() == limit || bytes >= MAX_BSON_BYTES {
+                // Lookahead only establishes that work remains. Do not run a
+                // projection beyond the requested document limit: a later row
+                // may contain an expression error that this page must not see.
+                return Ok(ScanBatch {
+                    rows,
+                    has_more: true,
+                });
+            }
             if value.len() > MAX_BSON_BYTES {
                 return Err(Error::new(
                     1,
@@ -527,17 +544,20 @@ impl DocumentTransaction<'_> {
             }
             let document = decode_document(&value)?;
             start = exclusive_after(&key);
-            if !matches(&document)? {
+            let Some(document) = transform(document)? else {
                 continue;
-            }
-            if rows.len() == limit || bytes + value.len() > MAX_BSON_BYTES {
+            };
+            let length = bson::to_vec(&document)
+                .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
+                .len();
+            if !rows.is_empty() && bytes + length > MAX_BSON_BYTES {
                 // Do not advance past a row that belongs in the next batch.
                 return Ok(ScanBatch {
                     rows,
                     has_more: true,
                 });
             }
-            bytes += value.len();
+            bytes += length;
             rows.push((key, document));
         }
     }

@@ -26,6 +26,62 @@ pub(crate) fn numeric_integer(value: &Bson) -> Result<Option<i64>> {
     Ok(number.as_integer())
 }
 
+pub(crate) fn numeric_i32(value: &Bson) -> Result<Option<i32>> {
+    Ok(Some(match value {
+        Bson::Int32(value) => *value,
+        Bson::Int64(value) => (*value).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        Bson::Double(value) => *value as i32,
+        Bson::Decimal128(value) => match Number::decimal(value)? {
+            Number::Nan => 0,
+            Number::Infinity(negative) => {
+                if negative {
+                    i32::MIN
+                } else {
+                    i32::MAX
+                }
+            }
+            Number::Finite {
+                negative,
+                coefficient,
+                two,
+                five,
+            } => {
+                let numerator = (BigUint::from(coefficient) << two.max(0) as usize)
+                    * BigUint::from(5u8).pow(five.max(0) as u32);
+                let denominator = (BigUint::from(1u8) << (-two).max(0) as usize)
+                    * BigUint::from(5u8).pow((-five).max(0) as u32);
+                let mut rounded = &numerator / &denominator;
+                let twice_remainder = (numerator % &denominator) << 1usize;
+                if twice_remainder > denominator
+                    || (twice_remainder == denominator && rounded.bit(0))
+                {
+                    rounded += 1u8;
+                }
+                let maximum = if negative {
+                    1u64 << 31
+                } else {
+                    i32::MAX as u64
+                };
+                if rounded >= BigUint::from(maximum) {
+                    if negative {
+                        i32::MIN
+                    } else {
+                        i32::MAX
+                    }
+                } else {
+                    let magnitude = rounded.to_u32_digits().first().copied().unwrap_or(0) as i32;
+                    if negative {
+                        -magnitude
+                    } else {
+                        magnitude
+                    }
+                }
+            }
+        },
+        _ => return Ok(None),
+    }))
+}
+
 pub(crate) fn encode_id(id: &Bson) -> Result<Vec<u8>> {
     encode_value(id, 0)
 }

@@ -11,6 +11,31 @@ pub(crate) struct Query {
     pub bytes: usize,
 }
 
+pub(crate) struct ElementMatcher {
+    condition: Condition,
+}
+
+impl ElementMatcher {
+    pub fn parse(document: &Document) -> Result<Self> {
+        let expression = bson::doc! { "$elemMatch": document.clone() };
+        let Condition::And(mut conditions) = parse_operators(&expression, 0)? else {
+            unreachable!()
+        };
+        Ok(Self {
+            condition: conditions.pop().unwrap(),
+        })
+    }
+
+    pub fn first<'a>(&self, values: &'a [Bson]) -> Result<Option<&'a Bson>> {
+        for value in values {
+            if self.condition.matches_element(value)? {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+}
+
 enum Expression {
     And(Vec<Expression>),
     Or(Vec<Expression>),
@@ -373,39 +398,35 @@ impl Condition {
                 Ok(true)
             }
             Self::Not(condition) => Ok(!condition.matches_single(value)?),
-            Self::ElemValue(condition) => {
+            Self::ElemValue(_) | Self::ElemObject(_) => {
                 if let Some(Bson::Array(values)) = value {
                     for value in values {
-                        if condition.matches_single(Some(value))? {
+                        if self.matches_element(value)? {
                             return Ok(true);
                         }
                     }
                 }
                 Ok(false)
             }
-            Self::ElemObject(expression) => {
-                if let Some(Bson::Array(values)) = value {
-                    for value in values {
-                        match value {
-                            Bson::Document(document) if expression.matches(document)? => {
-                                return Ok(true)
-                            }
-                            Bson::Array(values) => {
-                                let document: Document = values
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, v)| (i.to_string(), v.clone()))
-                                    .collect();
-                                if expression.matches(&document)? {
-                                    return Ok(true);
-                                }
-                            }
-                            _ => (),
-                        }
-                    }
+        }
+    }
+
+    fn matches_element(&self, value: &Bson) -> Result<bool> {
+        match self {
+            Self::ElemValue(condition) => condition.matches_single(Some(value)),
+            Self::ElemObject(expression) => match value {
+                Bson::Document(document) => expression.matches(document),
+                Bson::Array(values) => {
+                    let document = values
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| (i.to_string(), v.clone()))
+                        .collect();
+                    expression.matches(&document)
                 }
-                Ok(false)
-            }
+                _ => Ok(false),
+            },
+            _ => unreachable!(),
         }
     }
 }

@@ -72,6 +72,11 @@ no logical session timeout. This negotiation does not claim full API support.
   paths, array elements, explicit array positions, null and missing fields.
   Cursors enforce document and byte batch limits, query limits, `getMore`,
   and `killCursors`. Simple `_id` equality keeps its direct lookup path.
+- Projections include or exclude fields, traverse nested objects and arrays,
+  and support find `$slice` and `$elemMatch`. Computed fields support field
+  references, literals, arrays, object expressions and expression `$slice`.
+  `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
+  Output preserves the tested field order as well as BSON value types.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Each document deletion commits
   separately; generation checks prevent resuming in a recreated collection.
@@ -84,7 +89,8 @@ no logical session timeout. This negotiation does not claim full API support.
   durability claims.
 
 Unsupported query shapes and options return errors. Regex matching, `$type`,
-bitwise and geospatial predicates, projections, sorting, updates,
+bitwise and geospatial predicates, positional projection, projection metadata,
+remaining expressions, sorting, updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Deprecated BSON wire cases and full
@@ -100,9 +106,12 @@ protocol and synchronous RocksDB persistence. Local command transactions current
 share a gate, which favors correctness during implementation and limits throughput.
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.
-User documents remain limited to 16 MiB. Cursor reads collect at most 16 MiB of
+User documents remain limited to 16 MiB. Cursor reads budget 16 MiB of projected
 document bytes and examine one candidate row at a time, leaving an unreturned
-row for the next batch. Command BSON permits 32 KiB of envelope overhead.
+row for the next batch. A single projected result may use MongoDB's additional
+16 KiB result allowance. Computed containers check their accumulated size as
+they grow, and oversized output returns an error without changing stored data.
+Command BSON permits 32 KiB of envelope overhead.
 Raft transport limits are separate and still need work before distributed
 full-size document support can be claimed.
 

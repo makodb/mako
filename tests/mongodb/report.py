@@ -11,25 +11,25 @@ def main():
     parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args()
     inventory = json.loads(Path(__file__).with_name("compatibility.json").read_text())
-    statuses = Counter(entry["status"] for entry in inventory["commands"].values())
-    query_statuses = Counter(entry["status"] for entry in inventory["query_operators"].values())
+    categories = ("commands", "query_operators", "projection_operators", "expressions")
+    statuses = {category: Counter(entry["status"] for entry in inventory[category].values())
+                for category in categories}
     allowed = {"pending", "partial", "verified", "out_of_scope"}
-    if (statuses.keys() | query_statuses.keys()) - allowed:
+    if any(counts.keys() - allowed for counts in statuses.values()):
         raise SystemExit("unknown compatibility status")
-    for name, entry in list(inventory["commands"].items()) + list(inventory["query_operators"].items()):
-        if entry["status"] == "verified" and not entry.get("evidence"):
-            raise SystemExit(f"{name} has no verification evidence")
-        if entry["status"] == "out_of_scope" and not entry.get("reason"):
-            raise SystemExit(f"{name} has no scope justification")
+    for category in categories:
+        for name, entry in inventory[category].items():
+            if entry["status"] == "verified" and not entry.get("evidence"):
+                raise SystemExit(f"{category}: {name} has no verification evidence")
+            if entry["status"] == "out_of_scope" and not entry.get("reason"):
+                raise SystemExit(f"{category}: {name} has no scope justification")
     incomplete = (not inventory["inventory_audited"] or bool(inventory["remaining_inventories"])
-                  or statuses["pending"] or statuses["partial"]
-                  or query_statuses["pending"] or query_statuses["partial"]
+                  or any(counts["pending"] or counts["partial"] for counts in statuses.values())
                   or any(status != "verified" for status in inventory["protocol"].values())
                   or any(status != "verified" for status in inventory["deployment"].values()))
     if inventory["complete"] and incomplete:
         raise SystemExit("inventory claims complete support while gaps remain")
-    print(json.dumps({"target": inventory["target"], "commands": dict(statuses),
-                      "query_operators": dict(query_statuses),
+    print(json.dumps({"target": inventory["target"], **{name: dict(counts) for name, counts in statuses.items()},
                       "inventory_audited": inventory["inventory_audited"], "complete": not bool(incomplete)}, indent=2))
     if args.require_complete and incomplete:
         raise SystemExit(1)

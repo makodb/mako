@@ -47,7 +47,7 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial comparison, logical and array predicates pass; remaining predicates, projections and mutations pending |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates and projections pass; remaining operators, sorting and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Pending |
@@ -69,8 +69,9 @@ a 16 MiB user document fits with record and catalog framing. Codec tests check
 the exact command boundary, and document tests cover exact-size persistence,
 reopen, and oversized rejection. Bulk inserts use per-document transactions.
 
-Cursor batches collect at most 16 MiB of document bytes using single-row STO
-scans in one transaction. An unreturned candidate does not advance continuation.
+Cursor batches budget 16 MiB of projected document bytes using single-row STO
+scans in one transaction. A single projected result may use the reference's
+additional 16 KiB BSON result allowance. An unreturned candidate does not advance continuation.
 The differential suite permits an empty terminal batch because servers can
 discover EOF either through lookahead or on the next request. All returned
 documents and byte bounds are checked.
@@ -107,6 +108,7 @@ Mako operation has actually completed.
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
 - [MongoDB 8.0 operators](https://www.mongodb.com/docs/v8.0/reference/operator/)
+- [MongoDB 8.0 projection operators](https://www.mongodb.com/docs/v8.0/reference/operator/projection/)
 - [MongoDB 8.0 limits](https://www.mongodb.com/docs/v8.0/reference/limits/)
 - [MongoDB driver specifications](https://github.com/mongodb/specifications)
 - [MongoDB 8.0 BSON envelope limits](https://github.com/mongodb/mongo/blob/v8.0/src/mongo/bson/util/builder.h)
@@ -203,7 +205,23 @@ Mako operation has actually completed.
 - The MongoDB crate now passes 29 Rust tests, alongside 15 STO tests. Python
   protocol, document, identifier, boundary and catalog scenarios pass; all four
   Node driver scenarios, now including catalog helpers, also pass.
-- Current next work: projections, remaining predicates, sorting and updates.
+- Added inclusion/exclusion projections, nested paths and arrays, find `$slice`
+  and `$elemMatch`, field references, literals, array/object expressions and
+  expression `$slice`. Projection comparisons preserve BSON bytes so incorrect
+  field order and type changes cannot hide behind dictionary equality.
+- The projection matrix now has 270 cases. Constant expressions are evaluated
+  during planning, so invalid constants fail even on an empty collection;
+  expressions that need a document remain deferred until a row is read.
+- Batch accounting now uses projected sizes. Tests check several large source
+  documents fitting one small output batch, the exact 16 MiB + 16 KiB result
+  boundary, oversized computed containers, slicing before output expansion,
+  and deferred projection errors invalidating cursors. A query limit does not
+  evaluate projections on later rows.
+- Projection and expression inventories now participate in the completeness
+  gate. Positional projection, metadata, the full expression inventory and
+  remaining parser/nesting cases remain explicit gaps. Intermediate expression
+  size semantics need a wider audit as more expression operators are added.
+- Current next work: sorting, remaining predicates and projections, then updates.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
   Keep extending differential cases alongside each change.

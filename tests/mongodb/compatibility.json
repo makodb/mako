@@ -272,7 +272,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/find/",
       "gaps": [
         "remaining query operators and predicate validation",
-        "projection",
+        "positional projection, metadata and remaining expressions",
         "sort",
         "skip",
         "read concern"
@@ -972,11 +972,81 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/where/"
     }
   },
+  "projection_operators": {
+    "$": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/positional/"
+    },
+    "$elemMatch": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/elemmatch/",
+      "gaps": [
+        "complete parser and nested-path audit",
+        "view restrictions",
+        "remaining predicate or expression operators"
+      ],
+      "evidence": [
+        "tests/mongodb/projection_cases.py"
+      ]
+    },
+    "$meta": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/meta/"
+    },
+    "$slice": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/slice/",
+      "gaps": [
+        "complete parser and nested-path audit",
+        "view restrictions",
+        "remaining predicate or expression operators"
+      ],
+      "evidence": [
+        "tests/mongodb/projection_cases.py"
+      ]
+    }
+  },
+  "expressions": {
+    "$literal": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/literal/",
+      "gaps": [
+        "complete expression parser and BSON audit",
+        "aggregation execution context"
+      ],
+      "evidence": [
+        "tests/mongodb/projection_cases.py"
+      ]
+    },
+    "$const": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/literal/",
+      "gaps": [
+        "complete expression parser and BSON audit",
+        "aggregation execution context"
+      ],
+      "evidence": [
+        "tests/mongodb/projection_cases.py"
+      ]
+    },
+    "$slice": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/slice/",
+      "gaps": [
+        "complete expression parser and BSON audit",
+        "aggregation execution context"
+      ],
+      "evidence": [
+        "tests/mongodb/projection_cases.py"
+      ]
+    }
+  },
   "remaining_inventories": [
     "per-command options",
     "query operator completeness and parser limits",
     "update operators",
-    "aggregation stages and expressions",
+    "projection operator completeness",
+    "aggregation stages and full expression inventory",
     "BSON comparison and indexing",
     "sessions and transaction behavior",
     "authentication and authorization",
