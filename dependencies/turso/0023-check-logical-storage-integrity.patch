@@ -1,0 +1,459 @@
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 2b61376e9..4097559d8 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -15,7 +15,7 @@ pub use crate::types::{
+ };
+ pub use crate::vdbe::insn::Cookie;
+
+-#[derive(Clone)]
++#[derive(Clone, Debug)]
+ pub enum Tree {
+     Table { columns: usize },
+     Index { info: Arc<IndexInfo> },
+@@ -97,6 +97,18 @@ pub trait Session: Send + Sync {
+             "journal policy is not implemented for logical storage".into(),
+         ))
+     }
++    /// Check structural ownership, record encoding and total key order against
++    /// these catalog roots in the active transaction, including private writes.
++    /// None means clean; Some contains the first structural defect. Execution,
++    /// allocation and authority errors remain errors, not corruption messages.
++    /// Re-entry after IO resumes the same check. The frontend runs SQL constraint
++    /// and index-membership checks only after structural validation succeeds.
++    fn integrity_check(&self, _roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
++        Err(crate::LimboError::InvalidArgument(
++            "integrity check is not implemented for logical storage".into(),
++        )
++        .into())
++    }
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>>;
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()>;
+diff --git a/core/translate/integrity_check.rs b/core/translate/integrity_check.rs
+index 1bfd7fe54..9720ab201 100644
+--- a/core/translate/integrity_check.rs
++++ b/core/translate/integrity_check.rs
+@@ -95,6 +95,7 @@ fn translate_integrity_check_impl(
+                     max_errors,
+                     quick,
+                     Some(mv_store.as_ref()),
++                    false,
+                 )
+             })
+         }
+@@ -108,6 +109,7 @@ fn translate_integrity_check_impl(
+                 max_errors,
+                 quick,
+                 None,
++                connection.logical_session.is_some() && database_id == crate::MAIN_DB_ID,
+             )
+         }),
+     }
+@@ -186,6 +188,7 @@ fn translate_integrity_check_for_schema(
+     max_errors: usize,
+     quick: bool,
+     mv_store: Option<&crate::MvStore>,
++    logical: bool,
+ ) -> crate::Result<()> {
+     // 1) Run low-level btree/freelist/overflow verification first. This mirrors
+     // SQLite's OP_IntegrityCk front-pass and can already emit corruption errors
+@@ -210,6 +213,12 @@ fn translate_integrity_check_for_schema(
+     }
+
+     let registers = Registers::init(program, max_errors);
++    let end_label = program.allocate_label();
++    let logical_roots = if logical {
++        Some(logical_roots(schema)?)
++    } else {
++        None
++    };
+
+     program.emit_insn(Insn::IntegrityCk {
+         data: Box::new(IntegrityCkData {
+@@ -217,6 +226,7 @@ fn translate_integrity_check_for_schema(
+             max_errors,
+             roots: root_pages,
+             dropped_roots,
++            logical_roots,
+             message_register: registers.message,
+         }),
+     });
+@@ -240,6 +250,13 @@ fn translate_integrity_check_for_schema(
+         dest: registers.message,
+     });
+     emit_integrity_result_row(program, &registers);
++    if logical {
++        // Provider corruption can make cursor traversal unsafe. A structural
++        // error is already a result row; finish without walking damaged trees.
++        program.emit_insn(Insn::Goto {
++            target_pc: end_label,
++        });
++    }
+     program.preassign_label_to_next_insn(no_structural_error_label);
+
+     // 2) For each ordinary btree table, scan every row and validate:
+@@ -634,6 +651,7 @@ fn translate_integrity_check_for_schema(
+     program.emit_string8("ok".to_string(), registers.message);
+     program.emit_result_row(registers.message, 1);
+     program.preassign_label_to_next_insn(has_errors_label);
++    program.preassign_label_to_next_insn(end_label);
+
+     let column_name = if quick {
+         "quick_check"
+@@ -809,3 +827,41 @@ fn emit_checked_column(
+     }
+     Ok(col_value_reg)
+ }
++
++fn logical_roots(schema: &Schema) -> Result<Vec<(i64, crate::storage::logical::Tree)>> {
++    use crate::storage::logical::Tree as LogicalTree;
++    use crate::types::IndexInfo;
++    let mut roots = Vec::new();
++    for namespace in schema.namespace_ids() {
++        for table in schema.tables(namespace) {
++            let Table::BTree(table) = table.as_ref() else {
++                continue;
++            };
++            if table.root_page <= 0 {
++                continue;
++            }
++            if !table.has_rowid {
++                return Err(crate::LimboError::InvalidArgument(
++                    "logical WITHOUT ROWID integrity check is not implemented".into(),
++                ));
++            }
++            roots.push((
++                table.root_page,
++                LogicalTree::Table {
++                    columns: table.columns().len(),
++                },
++            ));
++            for index in schema.indices_including_backing(namespace, &table.name) {
++                if index.root_page > 0 {
++                    roots.push((
++                        index.root_page,
++                        LogicalTree::Index {
++                            info: crate::sync::Arc::new(IndexInfo::new_from_index(index)?),
++                        },
++                    ));
++                }
++            }
++        }
++    }
++    Ok(roots)
++}
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 2b0b445c4..3cd69d65c 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -17177,16 +17177,30 @@ pub fn op_integrity_check(
+     connection: &Arc<Connection>,
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.require_native_storage("physical integrity check")?;
+     load_insn!(IntegrityCk { data }, insn);
+     let IntegrityCkData {
+         db,
+         max_errors,
+         roots,
+         dropped_roots,
++        logical_roots,
+         message_register,
+     } = data.as_ref();
+
++    if let Some(roots) = logical_roots {
++        let session = connection.logical_session.as_ref().ok_or_else(|| {
++            LimboError::InternalError("logical integrity check without session".into())
++        })?;
++        let message = return_if_io!(state, session.integrity_check(roots));
++        match message {
++            Some(message) => state.registers[*message_register].set_text(Text::new(message))?,
++            None => state.registers[*message_register].set_null(),
++        }
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
++    }
++    connection.require_native_storage("physical integrity check")?;
++
+     let mv_store = connection.mv_store_for_db(*db);
+     // Use the correct pager for the target database (main or attached)
+     let target_pager = if *db == MAIN_DB_ID {
+diff --git a/core/vdbe/explain.rs b/core/vdbe/explain.rs
+index 3125a2f09..06fb1edc8 100644
+--- a/core/vdbe/explain.rs
++++ b/core/vdbe/explain.rs
+@@ -2565,6 +2565,7 @@ pub fn insn_to_row(
+                     roots,
+                     dropped_roots,
+                     message_register,
++                    ..
+                 } = data.as_ref();
+                 (
+                     "IntegrityCk",
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index 2ba9445e4..8c8b03663 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -309,6 +309,7 @@ pub struct IntegrityCkData {
+     pub max_errors: usize,
+     pub roots: Vec<i64>,
+     pub dropped_roots: Vec<i64>,
++    pub logical_roots: Option<Vec<(i64, crate::storage::logical::Tree)>>,
+     pub message_register: usize,
+ }
+
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 12fe74eaa..d8df7f8df 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -692,6 +692,14 @@ PRAGMA integrity_check(N);    -- check only the first N errors
+
+ Returns `ok` if no problems are found, otherwise returns one row per error.
+
++With a logical storage provider, the provider checks object ownership, record
++encoding and key order in the current transaction. Turso then checks table
++constraints and ordinary index contents through logical cursors. A structural
++defect ends the check after its error row, because damaged objects cannot be
++safely scanned. A provider that does not implement structural checks returns
++an unsupported-operation error. Storage, allocation and transaction errors
++remain execution errors.
++
+ For custom index methods, this checks the structure of their backing B-trees.
+ It does not compare their custom records with table rows as it does for ordinary indexes.
+
+diff --git a/sqlite/conformance/sqlite-sqltests/integrity_check/logical_transactions.sqltest b/sqlite/conformance/sqlite-sqltests/integrity_check/logical_transactions.sqltest
+new file mode 100644
+index 000000000..7e212be37
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/integrity_check/logical_transactions.sqltest
+@@ -0,0 +1,49 @@
++@database :memory:
++
++# These histories also run through the transactional logical-storage backend.
++test integrity-private-schema-and-rollback {
++    BEGIN;
++    CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT NOT NULL, n INTEGER CHECK(n>=0));
++    CREATE INDEX tv ON t(v COLLATE NOCASE DESC);
++    CREATE UNIQUE INDEX tn ON t(n) WHERE n>0;
++    INSERT INTO t VALUES(1,'One',1),(2,'TWO',2),(3,'zero',0);
++    PRAGMA integrity_check;
++    SAVEPOINT s;
++    ALTER TABLE t ADD COLUMN extra TEXT DEFAULT 'new';
++    UPDATE t SET n=3 WHERE id=1;
++    DELETE FROM t WHERE id=2;
++    CREATE TABLE dropped(v);
++    INSERT INTO dropped VALUES('x');
++    DROP TABLE dropped;
++    PRAGMA integrity_check;
++    ROLLBACK TO s;
++    RELEASE s;
++    PRAGMA quick_check;
++    COMMIT;
++    PRAGMA query_only=ON;
++    PRAGMA integrity_check(1);
++}
++expect {
++    ok
++    ok
++    ok
++    ok
++}
++
++test integrity-cleared-and-dropped-generations {
++    CREATE TABLE t(id INTEGER PRIMARY KEY, v);
++    CREATE INDEX tv ON t(v);
++    INSERT INTO t VALUES(1,'one'),(2,zeroblob(500));
++    DELETE FROM t;
++    PRAGMA integrity_check;
++    INSERT INTO t VALUES(3,'three');
++    DROP INDEX tv;
++    PRAGMA quick_check;
++    DROP TABLE t;
++    PRAGMA integrity_check;
++}
++expect {
++    ok
++    ok
++    ok
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index bd42a0b4a..6de6ce513 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -42,6 +42,9 @@ struct Model {
+     busy_commit: Arc<AtomicBool>,
+     precommits: Arc<AtomicUsize>,
+     pause_begin: Arc<Mutex<Option<Completion>>>,
++    integrity_enabled: Arc<AtomicBool>,
++    integrity_error: Arc<Mutex<Option<String>>>,
++    pause_integrity: Arc<Mutex<Option<Completion>>>,
+     pause_insert: Arc<Mutex<Option<Completion>>>,
+     pause_commit: Arc<Mutex<Option<Completion>>>,
+     reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
+@@ -71,6 +74,9 @@ impl Model {
+             busy_commit: Arc::new(AtomicBool::new(false)),
+             precommits: Arc::new(AtomicUsize::new(0)),
+             pause_begin: Arc::new(Mutex::new(None)),
++            integrity_enabled: Arc::new(AtomicBool::new(false)),
++            integrity_error: Arc::new(Mutex::new(None)),
++            pause_integrity: Arc::new(Mutex::new(None)),
+             pause_insert: Arc::new(Mutex::new(None)),
+             pause_commit: Arc::new(Mutex::new(None)),
+             reservation_calls: Arc::new(Mutex::new(None)),
+@@ -163,6 +169,30 @@ impl ModelSession {
+     }
+ }
+ impl Session for ModelSession {
++    fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
++        if !self.model.integrity_enabled.load(AtomicOrdering::SeqCst) {
++            return Err(
++                LimboError::InvalidArgument("model integrity check disabled".into()).into(),
++            );
++        }
++        if let Some(completion) = self.model.pause_integrity.lock().unwrap().take() {
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        self.event("integrity_check")?;
++        self.image(|image| {
++            assert_eq!(image.trees.len(), roots.len());
++            for (id, kind) in roots {
++                for entry in image.trees.get(id).expect("catalog root descriptor") {
++                    assert_eq!(entry.rowid.is_some(), matches!(kind, Tree::Table { .. }));
++                }
++            }
++            Ok(())
++        })?;
++        Ok(IOResult::Done(
++            self.model.integrity_error.lock().unwrap().clone(),
++        ))
++    }
++
+     fn journal_mode(
+         &self,
+         requested: Option<&str>,
+@@ -3854,3 +3884,124 @@ fn logical_query_only_toggle_preserves_an_accepted_pending_begin() {
+         assert!(conn.get_auto_commit());
+     }
+ }
++
++#[test]
++fn logical_integrity_checks_private_schema_and_sql_index_membership() {
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("BEGIN; CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT NOT NULL CHECK(length(v)>0)); CREATE INDEX t_v ON t(v COLLATE NOCASE DESC); INSERT INTO t VALUES(1,'A'),(2,'b')").unwrap();
++    for pragma in ["integrity_check", "quick_check"] {
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, &format!("PRAGMA {pragma}")),
++            vec![vec![rusqlite::types::Value::Text("ok".into())]]
++        );
++    }
++    conn.execute("COMMIT").unwrap();
++    // Remove one index entry while keeping the model tree structurally valid.
++    let index = model
++        .store
++        .lock()
++        .unwrap()
++        .image
++        .trees
++        .iter()
++        .find(|(_, rows)| rows.first().is_some_and(|row| row.rowid.is_none()))
++        .map(|(id, _)| *id)
++        .unwrap();
++    model
++        .store
++        .lock()
++        .unwrap()
++        .image
++        .trees
++        .get_mut(&index)
++        .unwrap()
++        .pop();
++    let rows = super::common::limbo_exec_rows(&conn, "PRAGMA integrity_check");
++    assert!(
++        rows.iter().flatten().any(
++            |v| matches!(v, rusqlite::types::Value::Text(t) if t.contains("missing from index"))
++        ),
++        "{rows:?}"
++    );
++}
++
++#[test]
++fn logical_integrity_structural_error_stops_semantic_reads() {
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(1)")
++        .unwrap();
++    *model.integrity_error.lock().unwrap() = Some("damaged object".into());
++    let mut statement = conn.prepare("PRAGMA integrity_check").unwrap();
++    model.store.lock().unwrap().events.clear();
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(
++        statement.row().unwrap().get_value(0),
++        &Value::build_text("*** in database main ***\ndamaged object")
++    );
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    assert!(!model.store.lock().unwrap().events.contains(&"table_cursor"));
++    conn.execute("INSERT INTO t VALUES(2)").unwrap();
++}
++
++#[test]
++fn logical_integrity_resumes_io_once_and_releases_abandoned_read() {
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(1)")
++        .unwrap();
++    for abandon in [false, true] {
++        let mut statement = conn.prepare("PRAGMA integrity_check").unwrap();
++        let completion = Completion::new_wait();
++        *model.pause_integrity.lock().unwrap() = Some(completion.clone());
++        model.store.lock().unwrap().events.clear();
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::IO
++        ));
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::IO
++        ));
++        if abandon {
++            drop(statement);
++            completion.complete(0);
++        } else {
++            completion.complete(0);
++            assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::Row
++            ));
++            assert_eq!(
++                statement.row().unwrap().get_value(0),
++                &Value::build_text("ok")
++            );
++            assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::Done
++            ));
++        }
++        assert_eq!(
++            model
++                .store
++                .lock()
++                .unwrap()
++                .events
++                .iter()
++                .filter(|e| **e == "integrity_check")
++                .count(),
++            usize::from(!abandon)
++        );
++        conn.execute("INSERT INTO t VALUES(2)").unwrap();
++    }
++}

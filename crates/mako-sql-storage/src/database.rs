@@ -141,7 +141,7 @@ impl Database {
             s.put(&self.control(0), header).map_err(Error::Backend)
         })
     }
-    fn next_id<S: Read>(&self, s: &mut S) -> Result<i64, S::Error> {
+    pub(crate) fn next_id<S: Read>(&self, s: &mut S) -> Result<i64, S::Error> {
         let bytes = s
             .get(&self.control(1))
             .map_err(Error::Backend)?
@@ -239,7 +239,7 @@ impl Tree {
     pub fn id(&self) -> i64 {
         self.id
     }
-    fn metadata(&self) -> Vec<u8> {
+    pub(crate) fn metadata(&self) -> Vec<u8> {
         let mut key = self.database.prefix(1);
         key.extend(self.id.to_be_bytes());
         key

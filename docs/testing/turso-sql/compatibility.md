@@ -133,7 +133,11 @@ arbitrary cookies. Both engines pass 117 native cases, seven differential cases,
 the recovery and CLI suites, and the same 158-case corpus slice. The
 [query-only checkpoint](query-only.md) matches prepare/step ordering, write
 refusal and boolean literals. Both engines pass 121 native cases, eight
-differential cases, CLI checks and an expanded 196-case slice. Unsupported
+differential cases, CLI checks and an expanded 196-case slice. The
+[integrity checkpoint](integrity.md) adds logical object verification before
+SQL semantic checks. Both engines pass 124 native cases, nine differential
+cases, replica/distributed recovery and an expanded 283-case slice. Structural
+verification has a bounded reference budget; full coverage remains open. Unsupported
 fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
 applicable corpus remain open.

@@ -25,6 +25,10 @@ fn seed(cluster: &Cluster) -> (Database, Connection, u64) {
     (db, conn, index)
 }
 fn compare_scans(conn: &Connection) {
+    assert_eq!(
+        query(conn, "PRAGMA integrity_check"),
+        vec![vec![json!("ok")]]
+    );
     let rows = query(conn, "SELECT id,k,v FROM t NOT INDEXED ORDER BY k");
     assert_eq!(
         query(conn, "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k"),

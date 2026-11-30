@@ -474,3 +474,38 @@ fn query_only_literals_write_errors_and_transaction_state_match_sqlite() {
     );
     compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
 }
+
+#[test]
+fn sqlite_integrity_checks_follow_private_schema_and_index_changes() {
+    compare(
+        &[
+            "PRAGMA integrity_check",
+            "BEGIN",
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT NOT NULL, n INTEGER CHECK(n>=0))",
+            "CREATE INDEX tv ON t(v COLLATE NOCASE DESC)",
+            "CREATE UNIQUE INDEX tn ON t(n) WHERE n>0",
+            "INSERT INTO t VALUES(1,'One',1),(2,'TWO',2),(3,'zero',0)",
+            "PRAGMA integrity_check",
+            "SAVEPOINT s",
+            "ALTER TABLE t ADD COLUMN extra TEXT DEFAULT 'new'",
+            "UPDATE t SET n=3 WHERE id=1",
+            "DELETE FROM t WHERE id=2",
+            "CREATE TABLE dropped(v)",
+            "INSERT INTO dropped VALUES('x')",
+            "DROP TABLE dropped",
+            "PRAGMA integrity_check",
+            "ROLLBACK TO s",
+            "RELEASE s",
+            "PRAGMA quick_check",
+            "COMMIT",
+            "PRAGMA query_only=ON",
+            "PRAGMA integrity_check(1)",
+            "PRAGMA query_only=OFF",
+            "DELETE FROM t",
+            "PRAGMA integrity_check",
+            "DROP TABLE t",
+            "PRAGMA quick_check",
+        ],
+        None,
+    );
+}

@@ -1,0 +1,240 @@
+use crate::codec::{MAX_DEPTH, ROOT};
+use crate::database::Root;
+use crate::{Database, Error, Id, Kind, Read, Record, Result};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+// Bound bookkeeping independently of record payload size. Exceeding the budget
+// is an execution error, never a clean integrity result or a corruption report.
+const MAX_REFERENCES: usize = 262_144;
+const SCAN_BATCH: usize = 16;
+
+impl Database {
+    /// Verify live object ownership and key order in the caller's transaction.
+    /// Record validation and comparison use the SQL frontend's schema rules.
+    /// Returns the first structural defect. Retired generations can be partly
+    /// reclaimed and are checked for ownership, not for live-tree consistency.
+    pub fn integrity_check<S: Read>(
+        &self,
+        store: &mut S,
+        trees: &[(i64, Kind)],
+        mut compare: impl FnMut(i64, &[u8], &[u8]) -> Result<Ordering, S::Error>,
+        mut validate: impl FnMut(i64, &Record) -> Result<(), S::Error>,
+    ) -> Result<(), S::Error> {
+        self.journal_policy(store)?;
+        let next = self.next_id(store)?;
+        let mut check = Check::default();
+        let mut live = BTreeMap::new();
+        for &(id, kind) in trees {
+            if id < 1 || id >= next || live.contains_key(&id) {
+                return Err(Error::Corrupt("schema tree identity"));
+            }
+            let tree = self.tree(id);
+            let root = match tree.load(store) {
+                Err(Error::MissingTree) => return Err(Error::Corrupt("missing schema tree")),
+                other => other?,
+            };
+            if root.kind != kind || (id == 1 && kind != Kind::Table) {
+                return Err(Error::Corrupt("schema tree kind"));
+            }
+            check.reference()?;
+            check.identity(root.generation)?;
+            check.expect(tree.metadata())?;
+            check.node(
+                store,
+                &root,
+                ROOT,
+                0,
+                &mut None,
+                &mut None,
+                &mut compare,
+                &mut validate,
+            )?;
+            live.insert(id, root.generation);
+        }
+        if !live.contains_key(&1) {
+            return Err(Error::Corrupt("missing catalog tree"));
+        }
+
+        let mut retired = BTreeSet::new();
+        let gc_prefix = self.prefix(3);
+        scan(store, &gc_prefix, |key, value| {
+            let (id, generation) = generation(&key[gc_prefix.len()..])?;
+            if !value.is_empty() || id >= next || live.get(&id) == Some(&generation) {
+                return Err(Error::Corrupt("GC generation ownership"));
+            }
+            check.reference()?;
+            check.identity(generation)?;
+            retired.insert((id, generation));
+            Ok(())
+        })?;
+
+        let prefix = self.scope_prefix();
+        scan(store, &prefix, |key, value| {
+            let suffix = &key[prefix.len()..];
+            match suffix.first() {
+                Some(0) => match suffix.get(1..) {
+                    Some([0]) | Some([1]) => Ok(()), // Decoded above in this view.
+                    Some([2, _, _, _, _]) if value.len() == 8 => Ok(()),
+                    _ => Err(Error::Corrupt("database control object")),
+                },
+                Some(1) => check.consume(key),
+                Some(2) => {
+                    if suffix.len() != 74 || suffix[41] > 2 {
+                        return Err(Error::Corrupt("tree object key"));
+                    }
+                    let owner = generation(&suffix[1..41])?;
+                    if retired.contains(&owner) {
+                        if suffix[41] != 0 && suffix[42..] == ROOT {
+                            return Err(Error::Corrupt("retired record identity"));
+                        }
+                        Ok(())
+                    } else {
+                        check.consume(key)
+                    }
+                }
+                Some(3) => Ok(()), // Every job was validated by the first scan.
+                _ => Err(Error::Corrupt("unknown SQL object")),
+            }
+        })?;
+        if !check.objects.is_empty() {
+            return Err(Error::Corrupt("referenced object absent from scan"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Check {
+    references: usize,
+    identities: BTreeSet<Id>,
+    objects: BTreeSet<Vec<u8>>,
+}
+impl Check {
+    // In-order traversal validates separators against both subtrees with one
+    // previous key. A global identity set rejects cycles and shared children
+    // before recursion; MAX_DEPTH also bounds malformed acyclic trees.
+    #[allow(clippy::too_many_arguments)]
+    fn node<S: Read>(
+        &mut self,
+        store: &mut S,
+        root: &Root,
+        id: Id,
+        depth: usize,
+        leaf_depth: &mut Option<usize>,
+        previous: &mut Option<Vec<u8>>,
+        compare: &mut impl FnMut(i64, &[u8], &[u8]) -> Result<Ordering, S::Error>,
+        validate: &mut impl FnMut(i64, &Record) -> Result<(), S::Error>,
+    ) -> Result<(), S::Error> {
+        if depth >= MAX_DEPTH {
+            return Err(Error::Corrupt("tree depth"));
+        }
+        if id != ROOT {
+            self.identity(id)?;
+        }
+        self.expect(root.object(0, id))?;
+        let node = root.node(store, id)?;
+        if node.leaf() {
+            if leaf_depth.is_some_and(|expected| expected != depth) {
+                return Err(Error::Corrupt("unequal leaf depth"));
+            }
+            *leaf_depth = Some(depth);
+        }
+        for i in 0..=node.entries.len() {
+            if !node.leaf() {
+                self.node(
+                    store,
+                    root,
+                    node.children[i],
+                    depth + 1,
+                    leaf_depth,
+                    previous,
+                    compare,
+                    validate,
+                )?;
+            }
+            let Some(entry) = node.entries.get(i) else {
+                break;
+            };
+            self.identity(entry.id)?;
+            if entry.inline.is_none() {
+                self.expect(root.object(1, entry.id))?;
+            }
+            self.expect(root.object(2, entry.id))?;
+            let record = root.record(store, entry)?;
+            validate(root.tree.id(), &record)?;
+            if let Some(prev) = previous {
+                if !compare(root.tree.id(), prev, &record.key)?.is_lt() {
+                    return Err(Error::Corrupt("tree key order"));
+                }
+            }
+            *previous = Some(record.key);
+        }
+        Ok(())
+    }
+    fn identity<E>(&mut self, id: Id) -> Result<(), E> {
+        self.reference()?;
+        if !self.identities.insert(id) {
+            return Err(Error::Corrupt("duplicate object identity"));
+        }
+        Ok(())
+    }
+    fn expect<E>(&mut self, key: Vec<u8>) -> Result<(), E> {
+        self.reference()?;
+        if !self.objects.insert(key) {
+            return Err(Error::Corrupt("duplicate object reference"));
+        }
+        Ok(())
+    }
+    fn consume<E>(&mut self, key: &[u8]) -> Result<(), E> {
+        if !self.objects.remove(key) {
+            return Err(Error::Corrupt("unreachable SQL object"));
+        }
+        Ok(())
+    }
+    fn reference<E>(&mut self) -> Result<(), E> {
+        if self.references == MAX_REFERENCES {
+            return Err(Error::Limit("integrity check references"));
+        }
+        self.references += 1;
+        Ok(())
+    }
+}
+
+fn generation<E>(bytes: &[u8]) -> Result<(i64, Id), E> {
+    if bytes.len() != 40 {
+        return Err(Error::Corrupt("generation key length"));
+    }
+    let id = i64::from_be_bytes(bytes[..8].try_into().expect("checked length"));
+    let generation: Id = bytes[8..].try_into().expect("checked length");
+    if id < 1 || generation == ROOT {
+        return Err(Error::Corrupt("generation identity"));
+    }
+    Ok((id, generation))
+}
+
+fn scan<S: Read>(
+    store: &mut S,
+    prefix: &[u8],
+    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    let mut after: Option<Vec<u8>> = None;
+    loop {
+        let rows = store
+            .scan_prefix_after(prefix, after.as_deref(), SCAN_BATCH)
+            .map_err(Error::Backend)?;
+        if rows.len() > SCAN_BATCH {
+            return Err(Error::Corrupt("oversized prefix scan"));
+        }
+        for (key, value) in &rows {
+            if !key.starts_with(prefix) || after.as_ref().is_some_and(|after| key <= after) {
+                return Err(Error::Corrupt("invalid prefix scan"));
+            }
+            visit(key, value)?;
+            after = Some(key.clone());
+        }
+        if rows.len() < SCAN_BATCH {
+            return Ok(());
+        }
+    }
+}

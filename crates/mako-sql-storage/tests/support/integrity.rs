@@ -1,0 +1,314 @@
+use super::*;
+
+fn check(s: &mut Memory, db: Database, tree: Tree) -> Result<(), &'static str> {
+    db.integrity_check(
+        s,
+        &[(1, Kind::Table), (tree.id(), Kind::Index)],
+        |_, a, b| compare(a, b),
+        |_, _| Ok(()),
+    )
+}
+
+#[test]
+fn integrity_accepts_empty_populated_and_retired_generations_without_writes() {
+    let (mut s, db, tree) = setup();
+    check(&mut s, db, tree).unwrap();
+    for n in 0..300 {
+        insert(&mut s, tree, n);
+    }
+    for n in (0..300).step_by(3) {
+        tree.delete(&mut s, &rowid_key(n), compare).unwrap();
+    }
+    let before = s.rows.clone();
+    s.clear_trace();
+    check(&mut s, db, tree).unwrap();
+    assert_eq!(s.rows, before);
+    assert!(s.writes.is_empty());
+    tree.clear(&mut s).unwrap();
+    insert(&mut s, tree, 1000);
+    let dropped = db.create_tree(&mut s, Kind::Table).unwrap();
+    insert(&mut s, dropped, 9);
+    dropped.destroy(&mut s).unwrap();
+    check(&mut s, db, tree).unwrap();
+    while !db.collect(&mut s, 3).unwrap() {
+        check(&mut s, db, tree).unwrap();
+    }
+    check(&mut s, db, tree).unwrap();
+}
+
+#[test]
+fn integrity_checks_external_keys_and_frontend_comparator() {
+    let (mut s, db, tree) = setup();
+    for n in 0u16..90 {
+        let mut key = n.to_be_bytes().to_vec();
+        key.resize(90, 42);
+        tree.put(&mut s, &key, &[8; 80], |a, b| Ok(b.cmp(a)))
+            .unwrap();
+    }
+    db.integrity_check(
+        &mut s,
+        &[(1, Kind::Table), (tree.id(), Kind::Index)],
+        |_, a, b| Ok(b.cmp(a)),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    assert!(matches!(check(&mut s, db, tree), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn integrity_rejects_missing_or_extra_schema_roots_and_kind_mismatch() {
+    let (mut s, db, tree) = setup();
+    for roots in [
+        vec![(1, Kind::Table)],
+        vec![(1, Kind::Table), (tree.id(), Kind::Table)],
+        vec![
+            (1, Kind::Table),
+            (tree.id(), Kind::Index),
+            (99, Kind::Table),
+        ],
+        vec![
+            (1, Kind::Table),
+            (tree.id(), Kind::Index),
+            (tree.id(), Kind::Index),
+        ],
+    ] {
+        assert!(matches!(
+            db.integrity_check(&mut s, &roots, |_, a, b| compare(a, b), |_, _| Ok(())),
+            Err(Error::Corrupt(_))
+        ));
+    }
+}
+
+#[test]
+fn integrity_rejects_missing_and_unreachable_objects() {
+    let (mut s, db, tree) = setup();
+    for n in 0..40 {
+        insert(&mut s, tree, n);
+    }
+    let object_keys: Vec<_> = s.rows.keys().filter(|k| k[22] == 2).cloned().collect();
+    for key in &object_keys {
+        let mut damaged = s.clone();
+        damaged.rows.remove(key);
+        assert!(
+            matches!(check(&mut damaged, db, tree), Err(Error::Corrupt(_))),
+            "missing {key:?}"
+        );
+    }
+    for kind in 0..3 {
+        let mut damaged = s.clone();
+        let mut key = object_keys[0].clone();
+        key[63] = kind;
+        key[64..].fill(255);
+        damaged.rows.insert(key, vec![1, 1, 0]);
+        assert!(
+            matches!(check(&mut damaged, db, tree), Err(Error::Corrupt(_))),
+            "orphan kind {kind}"
+        );
+    }
+}
+
+#[test]
+fn integrity_rejects_bad_header_allocator_cookie_and_unknown_namespace_keys() {
+    let (s, db, tree) = setup();
+    for (suffix, value) in [
+        (vec![0, 0], vec![99]),
+        (vec![0, 1], 2i64.to_be_bytes().to_vec()),
+        (vec![0, 2, 0, 0, 0, 1], vec![0]),
+        (vec![0, 9], vec![]),
+        (vec![4], vec![]),
+        (vec![], vec![]),
+    ] {
+        let mut damaged = s.clone();
+        let mut key = db.scope_prefix();
+        key.extend(suffix);
+        damaged.rows.insert(key, value);
+        assert!(matches!(
+            check(&mut damaged, db, tree),
+            Err(Error::Corrupt(_))
+        ));
+    }
+}
+
+#[test]
+fn integrity_rejects_gc_of_live_generation_and_missing_gc_job() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 1);
+    tree.clear(&mut s).unwrap();
+    check(&mut s, db, tree).unwrap();
+    let gc = s.rows.keys().find(|k| k[22] == 3).unwrap().clone();
+    let mut damaged = s.clone();
+    damaged.rows.remove(&gc);
+    assert!(matches!(
+        check(&mut damaged, db, tree),
+        Err(Error::Corrupt(_))
+    ));
+    let metadata = s
+        .rows
+        .iter()
+        .find(|(k, _)| k[22] == 1 && k[30] == tree.id() as u8)
+        .unwrap()
+        .1;
+    let mut bad_job = gc;
+    bad_job[31..].copy_from_slice(&metadata[2..]);
+    s.rows.insert(bad_job, vec![]);
+    assert!(matches!(check(&mut s, db, tree), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn integrity_propagates_frontend_record_errors() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 1);
+    assert_eq!(
+        db.integrity_check(
+            &mut s,
+            &[(1, Kind::Table), (tree.id(), Kind::Index)],
+            |_, a, b| compare(a, b),
+            |_, _| Err(Error::Backend("record error"))
+        ),
+        Err(Error::Backend("record error"))
+    );
+}
+
+#[test]
+fn integrity_rejects_duplicate_records_shared_children_and_invalid_separator_order() {
+    let (mut s, db, tree) = setup();
+    for n in 0..80 {
+        insert(&mut s, tree, n);
+    }
+    let root_key = s
+        .rows
+        .keys()
+        .find(|key| {
+            key[22] == 2 && key[30] == tree.id() as u8 && key[63] == 0 && key[64..] == [0; 32]
+        })
+        .unwrap()
+        .clone();
+    let root = s.rows[&root_key].clone();
+    assert_eq!(root[1], 0);
+    let entries = usize::from(root[2]);
+    let children_at = 3 + entries * 41;
+    // Point the last child to the first child, crossing disjoint key ranges.
+    let mut damaged = s.clone();
+    damaged.rows.get_mut(&root_key).unwrap()
+        [children_at + entries * 32..children_at + (entries + 1) * 32]
+        .copy_from_slice(&root[children_at..children_at + 32]);
+    assert!(matches!(
+        check(&mut damaged, db, tree),
+        Err(Error::Corrupt(_))
+    ));
+    // A separator with a valid rowid encoding outside its child's range.
+    let mut damaged = s.clone();
+    damaged.rows.get_mut(&root_key).unwrap()[36..44].copy_from_slice(&rowid_key(-999));
+    assert!(matches!(
+        check(&mut damaged, db, tree),
+        Err(Error::Corrupt("tree key order"))
+    ));
+    // Record IDs may not alias across distinct nodes even with different keys.
+    let leaves: Vec<_> = s
+        .rows
+        .iter()
+        .filter(|(k, v)| k[22] == 2 && k[30] == tree.id() as u8 && k[63] == 0 && v[1] == 1)
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut damaged = s.clone();
+    damaged.rows.get_mut(&leaves[1].0).unwrap()[3..35].copy_from_slice(&leaves[0].1[3..35]);
+    assert!(matches!(
+        check(&mut damaged, db, tree),
+        Err(Error::Corrupt("duplicate object identity"))
+    ));
+}
+
+#[test]
+fn integrity_scans_are_paged_and_reject_bad_provider_results() {
+    struct ScanStore {
+        memory: Memory,
+        fault: u8,
+        calls: usize,
+    }
+    impl Read for ScanStore {
+        type Error = &'static str;
+        fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Self::Error> {
+            self.memory.get(key)
+        }
+        fn scan_prefix_after(
+            &mut self,
+            prefix: &[u8],
+            after: Option<&[u8]>,
+            limit: usize,
+        ) -> std::result::Result<Rows, Self::Error> {
+            assert!(limit <= 16);
+            self.calls += 1;
+            if self.fault == 4 {
+                return Err("scan unavailable");
+            }
+            let mut rows = self.memory.scan_prefix_after(prefix, after, limit)?;
+            if !rows.is_empty() {
+                match self.fault {
+                    1 => rows[0].0 = b"outside".to_vec(),
+                    2 => rows.push(rows[0].clone()),
+                    3 if after.is_some() => rows[0].0 = after.unwrap().to_vec(),
+                    _ => (),
+                }
+            }
+            Ok(rows)
+        }
+    }
+    let (mut memory, db, tree) = setup();
+    for n in 0..40 {
+        insert(&mut memory, tree, n);
+    }
+    for fault in 0..=4 {
+        let mut s = ScanStore {
+            memory: memory.clone(),
+            fault,
+            calls: 0,
+        };
+        let result = db.integrity_check(
+            &mut s,
+            &[(1, Kind::Table), (tree.id(), Kind::Index)],
+            |_, a, b| compare(a, b),
+            |_, _| Ok(()),
+        );
+        match fault {
+            0 => {
+                result.unwrap();
+                assert!(s.calls > 3);
+            }
+            4 => assert_eq!(result, Err(Error::Backend("scan unavailable"))),
+            _ => assert!(matches!(result, Err(Error::Corrupt(_)))),
+        }
+    }
+}
+
+#[test]
+fn integrity_rejects_unequal_leaf_depth_and_ignores_other_namespaces() {
+    let (mut s, db, tree) = setup();
+    for n in 0..300 {
+        insert(&mut s, tree, n);
+    }
+    let other = Database::new([2; 16]);
+    other.initialize(&mut s).unwrap();
+    other.catalog().put(&mut s, &[255], &[0], compare).unwrap();
+    check(&mut s, db, tree).unwrap();
+    let key = s
+        .rows
+        .iter()
+        .find(|(k, v)| {
+            k[22] == 2
+                && k[30] == tree.id() as u8
+                && k[6..22] == [1; 16]
+                && k[63] == 0
+                && k[64..] != [0; 32]
+                && v[1] == 0
+        })
+        .unwrap()
+        .0
+        .clone();
+    let node = s.rows.get_mut(&key).unwrap();
+    node[1] = 1;
+    node.truncate(3 + usize::from(node[2]) * 41);
+    assert!(matches!(
+        check(&mut s, db, tree),
+        Err(Error::Corrupt("unequal leaf depth"))
+    ));
+}

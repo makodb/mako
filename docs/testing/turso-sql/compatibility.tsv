@@ -79,7 +79,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_info	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_list	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_xinfo	✅ Yes		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA integrity_check	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA integrity_check	✅ Yes		partial	integrity.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		partial	journal-options.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_size_limit	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_alter_table	❌ No		unqualified	
@@ -94,7 +94,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA parser_trace	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA pragma_list	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA query_only	✅ Yes		partial	query-only.md
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA quick_check	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA quick_check	✅ Yes		partial	integrity.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA read_uncommitted	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA recursive_triggers	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA reverse_unordered_selects	❌ No		unqualified	

@@ -21,3 +21,4 @@
 0020-support-logical-readonly-connections.patch
 0021-preserve-logical-schema-version-assignments.patch
 0022-match-logical-query-only-execution.patch
+0023-check-logical-storage-integrity.patch

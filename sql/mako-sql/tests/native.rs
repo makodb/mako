@@ -4,6 +4,9 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/integrity.rs"]
+mod integrity;
+
 #[path = "support/constraint_codes.rs"]
 mod constraint_codes;
 
@@ -13,16 +16,16 @@ mod journal_options;
 mod journal_policy;
 #[path = "support/journal_transitions.rs"]
 mod journal_transitions;
-#[path = "support/readonly.rs"]
-mod readonly;
 #[path = "support/query_only.rs"]
 mod query_only;
-#[path = "support/schema_cookie.rs"]
-mod schema_cookie;
+#[path = "support/readonly.rs"]
+mod readonly;
 #[path = "support/rollback_policy.rs"]
 mod rollback_policy;
 #[path = "support/rollback_variants.rs"]
 mod rollback_variants;
+#[path = "support/schema_cookie.rs"]
+mod schema_cookie;
 // Share the established process ownership and failed-directory preservation.
 #[path = "support/recovery_local.rs"]
 mod recovery_local;

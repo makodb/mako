@@ -106,6 +106,16 @@ prepared statements, following SQLite's PRAGMA timing. Literal conversion uses
 SQLite's boolean rules, so `YES` enables it while `0.5`, `256` and `-1` disable it.
 Journal-mode transitions remain allowed, as in SQLite.
 
+`PRAGMA integrity_check` and `quick_check` validate Mako's logical objects in
+one certified transaction view, including the connection's private changes.
+The structural pass checks catalog roots, allocation metadata, node and record
+ownership, key order and leaf depth. Retired generations remain valid during
+bounded garbage collection. Turso then checks SQL constraints and index contents.
+A structural defect returns one diagnostic row and stops traversal. Backend
+failures and the current 262,144-reference bookkeeping limit remain execution
+errors, never `ok`. This checks logical SQL storage; Mako's engine and journal
+recovery checks remain separate.
+
 `Row::get` returns an argument error when a column index is outside the row.
 `Row::get_value` panics on an invalid index. Both check before accessing row
 memory, and a rejected index does not advance the statement. See the

@@ -896,9 +896,16 @@ logical model and 1,874-case core suite also pass. The
 preparation, execution and literal conversion, preserving accepted I/O and
 existing private transactions. Both engines pass 121 native SQL cases, eight
 differential cases, CLI checks and an expanded 196-case corpus slice. The
-85-case logical model and the core suite pass. Next, run the full applicable
-Mako corpus and address its first actual failure, preserving the SQL and storage
-artifacts. Keep physical-file tests, frontend gaps and Mako storage failures
+85-case logical model and the core suite pass. The first full Mako corpus
+probe stops after 43 passes on `affinity-any-strict-index-comparisons`. The
+[integrity checkpoint](../testing/turso-sql/integrity.md) resolves its unsupported
+PRAGMA by checking Mako's logical objects before Turso's SQL semantic checks.
+Its 36 storage tests, 88 logical models and 1,874 core tests pass. Both engines
+pass 124 native SQL cases, nine differential cases, replica/distributed recovery,
+85 shared-KV histories, CLI checks and an expanded 283-case corpus slice. A
+separate upstream integrity file passes 22 cases and preserves two ATTACH
+feature-gate failures. Continue the full Mako corpus and preserve its next
+failure. Keep physical-file tests, frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.

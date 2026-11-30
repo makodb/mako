@@ -8,6 +8,7 @@
 
 mod codec;
 mod database;
+mod integrity;
 mod tree;
 
 pub use codec::MAX_RECORD_BYTES;
@@ -52,11 +53,23 @@ impl<E: std::error::Error + 'static> std::error::Error for Error<E> {}
 pub trait Read {
     type Error;
     fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Self::Error>;
-    /// At most `limit` rows in ascending byte-key order, strictly within prefix.
-    /// Must retain range/absence dependencies, including an empty result.
+    /// Up to `limit` rows in ascending byte-key order, strictly within prefix.
+    /// A short page means that the range is exhausted. Must retain range and
+    /// absence dependencies, including an empty result.
     fn scan_prefix(
         &mut self,
         prefix: &[u8],
+        limit: usize,
+    ) -> std::result::Result<Rows, Self::Error> {
+        self.scan_prefix_after(prefix, None, limit)
+    }
+    /// The same certified prefix scan, starting strictly after `after` when
+    /// present. `after` must be a key from the preceding page for this prefix.
+    /// Pagination retains the original transaction and private writes.
+    fn scan_prefix_after(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
         limit: usize,
     ) -> std::result::Result<Rows, Self::Error>;
 }

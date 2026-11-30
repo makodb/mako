@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod cursor;
+mod integrity;
 mod kv;
 mod record;
 mod session;

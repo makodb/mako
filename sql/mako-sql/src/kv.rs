@@ -46,12 +46,20 @@ impl Read for Writer {
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         self.session.get(self.table, key).map_err(Failure::Kv)
     }
-    fn scan_prefix(&mut self, prefix: &[u8], limit: usize) -> Result<Rows, Failure> {
+    fn scan_prefix_after(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Rows, Failure> {
         let rows = self
             .session
             .scan(
                 self.table,
-                Bound::Included(prefix.to_vec()),
+                after.map_or_else(
+                    || Bound::Included(prefix.to_vec()),
+                    |key| Bound::Excluded(key.to_vec()),
+                ),
                 upper(prefix),
                 false,
                 limit,
@@ -65,12 +73,20 @@ impl Read for Reader {
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         self.session.get(self.table, key).map_err(Failure::Kv)
     }
-    fn scan_prefix(&mut self, prefix: &[u8], limit: usize) -> Result<Rows, Failure> {
+    fn scan_prefix_after(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Rows, Failure> {
         let rows = self
             .session
             .scan(
                 self.table,
-                Bound::Included(prefix.to_vec()),
+                after.map_or_else(
+                    || Bound::Included(prefix.to_vec()),
+                    |key| Bound::Excluded(key.to_vec()),
+                ),
                 upper(prefix),
                 false,
                 limit,

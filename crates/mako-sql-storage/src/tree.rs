@@ -180,7 +180,7 @@ impl Tree {
 }
 
 impl Root {
-    fn key<S: Read>(&self, s: &mut S, entry: &Entry) -> Result<Vec<u8>, S::Error> {
+    pub(crate) fn key<S: Read>(&self, s: &mut S, entry: &Entry) -> Result<Vec<u8>, S::Error> {
         if let Some(key) = &entry.inline {
             return Ok(key.clone());
         }
@@ -193,7 +193,7 @@ impl Root {
         }
         Ok(key)
     }
-    fn record<S: Read>(&self, s: &mut S, entry: &Entry) -> Result<Record, S::Error> {
+    pub(crate) fn record<S: Read>(&self, s: &mut S, entry: &Entry) -> Result<Record, S::Error> {
         let key = self.key(s, entry)?;
         let value = s
             .get(&self.object(2, entry.id))

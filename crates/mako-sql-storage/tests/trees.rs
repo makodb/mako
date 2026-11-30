@@ -40,15 +40,17 @@ impl Read for Memory {
         self.reads.insert(key.to_vec());
         Ok(self.rows.get(key).cloned())
     }
-    fn scan_prefix(
+    fn scan_prefix_after(
         &mut self,
         prefix: &[u8],
+        after: Option<&[u8]>,
         limit: usize,
     ) -> std::result::Result<Rows, Self::Error> {
         Ok(self
             .rows
             .range(prefix.to_vec()..)
             .take_while(|(key, _)| key.starts_with(prefix))
+            .filter(|(key, _)| after.is_none_or(|after| key.as_slice() > after))
             .take(limit)
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect())
@@ -998,3 +1000,6 @@ fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encod
         assert!(s.writes.is_empty());
     }
 }
+
+#[path = "support/integrity.rs"]
+mod integrity;

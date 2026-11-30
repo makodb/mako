@@ -467,6 +467,7 @@ fn sql_acknowledged_rows_indexes_and_catalog_survive_leader_replacement() {
     );
     rows(app, "SELECT v FROM marker", json!([[7]]));
     rows(app, "PRAGMA schema_version", json!([[0]]));
+    rows(app, "PRAGMA integrity_check", json!([["ok"]]));
     let committed = ok(app, json!({"command":"status"}))["commit"]
         .as_u64()
         .unwrap();
@@ -523,6 +524,7 @@ fn sql_private_header_rows_and_schema_disappear_after_leader_death() {
         json!([[2]]),
     );
     rows(app, "PRAGMA journal_mode=DELETE", json!([["delete"]]));
+    rows(app, "PRAGMA integrity_check", json!([["ok"]]));
 }
 
 #[cfg(feature = "test-hooks")]
@@ -558,6 +560,7 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
     }
     ok(app, json!({"command":"connect"}));
     rows(app, "PRAGMA journal_mode", json!([["delete"]]));
+    rows(app, "PRAGMA integrity_check", json!([["ok"]]));
     rows(
         app,
         "SELECT id,v FROM t ORDER BY id",

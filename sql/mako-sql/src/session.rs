@@ -306,10 +306,15 @@ impl Read for View<'_> {
             Self::Retained(s) => s.get(key),
         }
     }
-    fn scan_prefix(&mut self, prefix: &[u8], limit: usize) -> std::result::Result<Rows, Failure> {
+    fn scan_prefix_after(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> std::result::Result<Rows, Failure> {
         match self {
-            Self::Active(s) => s.scan_prefix(prefix, limit),
-            Self::Retained(s) => s.scan_prefix(prefix, limit),
+            Self::Active(s) => s.scan_prefix_after(prefix, after, limit),
+            Self::Retained(s) => s.scan_prefix_after(prefix, after, limit),
         }
     }
 }
@@ -586,6 +591,10 @@ impl Session {
     }
 }
 impl logical::Session for Session {
+    fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
+        Ok(IOResult::Done(self.check_integrity(roots)?))
+    }
+
     fn begin(&self, write: bool) -> IOResultOr<()> {
         self.begin_storage_access(if write { Access::Write } else { Access::Read })?;
         Ok(IOResult::Done(()))
