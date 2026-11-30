@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "470d1113a22148766180622920d9f2a97aaf5f33a232e03d828eaebe5fc8d423",
+  "source_sha256": "5b34b51fbd15a519f45cedf4d9a5aa0319a3cd70abf0743ec09c935511347538",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -144,13 +144,13 @@
       "path": "sql/mako-sql",
       "kind": "cargo",
       "source": 1390,
-      "tests": 4490,
+      "tests": 5042,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 18,
-      "lines": 6017,
-      "nloc": 5880,
+      "files": 20,
+      "lines": 6582,
+      "nloc": 6432,
       "pub_hits": 20,
       "out": [
         "mako-kv",
@@ -458,11 +458,11 @@
       "source": 0,
       "tests": 1471,
       "proofs": 0,
-      "auxiliary": 22902,
+      "auxiliary": 22904,
       "generated": 0,
       "files": 260,
-      "lines": 26873,
-      "nloc": 24373,
+      "lines": 26875,
+      "nloc": 24375,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -1032,6 +1032,14 @@
       "target": "all",
       "optional": false,
       "owned": false
+    },
+    {
+      "from": "mako-sql",
+      "to": "mako-sharding",
+      "kind": "dev-dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": true
     },
     {
       "from": "mako-sql",
@@ -2882,7 +2890,7 @@
     {"path": "ci/masstree_tx.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 21, "nloc": 21, "pub_hits": 0},
     {"path": "ci/native_rust.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 66, "nloc": 65, "pub_hits": 0},
     {"path": "ci/replication.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 40, "nloc": 38, "pub_hits": 0},
-    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 111, "nloc": 107, "pub_hits": 0},
+    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 113, "nloc": 109, "pub_hits": 0},
     {"path": "ci/test_client_server.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_comprehensive_throttling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_cpu_throttling_scaling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
@@ -3420,8 +3428,10 @@
     {"path": "sql/mako-sql/src/record.rs", "component": "mako-sql", "category": "source", "lines": 28, "nloc": 27, "pub_hits": 0},
     {"path": "sql/mako-sql/src/session.rs", "component": "mako-sql", "category": "source", "lines": 695, "nloc": 690, "pub_hits": 12},
     {"path": "sql/mako-sql/tests/differential.rs", "component": "mako-sql", "category": "tests", "lines": 307, "nloc": 301, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/distributed.rs", "component": "mako-sql", "category": "tests", "lines": 215, "nloc": 209, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/native.rs", "component": "mako-sql", "category": "tests", "lines": 1197, "nloc": 1166, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/replication.rs", "component": "mako-sql", "category": "tests", "lines": 653, "nloc": 641, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/support/distributed.rs", "component": "mako-sql", "category": "tests", "lines": 350, "nloc": 343, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/journal_options.rs", "component": "mako-sql", "category": "tests", "lines": 274, "nloc": 267, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/journal_policy.rs", "component": "mako-sql", "category": "tests", "lines": 407, "nloc": 395, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/journal_transitions.rs", "component": "mako-sql", "category": "tests", "lines": 598, "nloc": 582, "pub_hits": 0},

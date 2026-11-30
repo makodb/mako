@@ -75,6 +75,8 @@ case "${1:-core}" in
             --package mako-sql --features "$test_features" --test native
         run adapter-replication python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test replication
+        run adapter-distributed python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql --features "$test_features" --test distributed
         run adapter-differential python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test differential
         run adapter-kv python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \

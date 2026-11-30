@@ -1,0 +1,215 @@
+//! SQL table/index objects distributed through the public migration protocol.
+#[path = "support/distributed.rs"]
+mod support;
+use mako_sql::{Connection, Database, StepResult};
+use serde_json::json;
+use support::{owner, query, root, tree_prefix, wait, Cluster};
+
+#[test]
+fn distributed_sql_child() {
+    support::child();
+}
+
+fn seed(cluster: &Cluster) -> (Database, Connection, u64) {
+    let db = cluster.database();
+    db.initialize().unwrap();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,k TEXT NOT NULL,v INTEGER); CREATE UNIQUE INDEX t_k ON t(k); BEGIN").unwrap();
+    for i in 1..=128 {
+        conn.execute(format!("INSERT INTO t VALUES({i},'k{i:03}',{})", i * 10))
+            .unwrap();
+    }
+    conn.execute("COMMIT").unwrap();
+    let index = root(&conn, "t_k");
+    assert!(index > root(&conn, "t"));
+    (db, conn, index)
+}
+fn compare_scans(conn: &Connection) {
+    let rows = query(conn, "SELECT id,k,v FROM t NOT INDEXED ORDER BY k");
+    assert_eq!(
+        query(conn, "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k"),
+        rows
+    );
+    assert_eq!(
+        query(conn, "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k DESC"),
+        rows.iter().rev().cloned().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        query(conn, "SELECT k FROM t INDEXED BY t_k ORDER BY k"),
+        rows.iter().map(|r| vec![r[1].clone()]).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn sql_rows_indexes_and_catalog_commit_across_owners_and_split_index_scans() {
+    let mut cluster = Cluster::new();
+    let (db, conn, index) = seed(&cluster);
+    let table = root(&conn, "t");
+    cluster.peer.ok(json!({"command":"connect"}));
+    let before = query(&conn, "SELECT id,k,v FROM t ORDER BY id");
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT id,k,v FROM t ORDER BY id"}))["rows"],
+        json!(before)
+    );
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    let keys = cluster.keys(tree_prefix(index), tree_prefix(index + 1));
+    assert!(!keys.is_empty() && keys.iter().all(|k| owner(k) == 1));
+    let table_keys = cluster.keys(tree_prefix(table), tree_prefix(table + 1));
+    assert!(!table_keys.is_empty() && table_keys.iter().all(|k| owner(k) == 0));
+    conn.execute("BEGIN; UPDATE t SET k='changed',v=901 WHERE id=1; DELETE FROM t WHERE id=2; INSERT INTO t VALUES(200,'k200',2000); CREATE TABLE marker(v); INSERT INTO marker VALUES('committed'); COMMIT").unwrap();
+    compare_scans(&conn);
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT v FROM marker"}))["rows"],
+        json!([["committed"]])
+    );
+    let committed = query(&conn, "SELECT id,k,v FROM t ORDER BY id");
+    conn.execute("BEGIN; UPDATE t SET k='private',v=-1 WHERE id=1; CREATE TABLE discarded(v); INSERT INTO discarded VALUES(1); ROLLBACK").unwrap();
+    assert_eq!(query(&conn, "SELECT id,k,v FROM t ORDER BY id"), committed);
+    assert!(query(
+        &conn,
+        "SELECT name FROM sqlite_schema WHERE name='discarded'"
+    )
+    .is_empty());
+    conn.execute("BEGIN; INSERT INTO marker VALUES('survives-abort')")
+        .unwrap();
+    let error = conn
+        .execute("INSERT INTO t VALUES(300,'fresh',3000),(301,'k003',3010)")
+        .unwrap_err();
+    assert_eq!(error.sqlite_result_code(), 19);
+    assert_eq!(error.to_string(), "UNIQUE constraint failed: t.k");
+    // Extended constraint-code preservation is a separate open API gap.
+    conn.execute("COMMIT").unwrap();
+    assert!(query(&conn, "SELECT id FROM t WHERE id>=300").is_empty());
+    assert_eq!(
+        query(&conn, "SELECT v FROM marker ORDER BY rowid"),
+        vec![vec![json!("committed")], vec![json!("survives-abort")]]
+    );
+    compare_scans(&conn);
+    // Split existing index nodes, so forward/reverse index traversal itself
+    // reads both owners. The key layout is pinned by the logical storage crate.
+    let keys = cluster.keys(tree_prefix(index), tree_prefix(index + 1));
+    let kind_offset = tree_prefix(index).len() + 32;
+    let nodes: Vec<_> = keys.iter().filter(|k| k[kind_offset] == 0).collect();
+    assert!(nodes.len() >= 3, "seed must split the logical B-tree");
+    let split = nodes[nodes.len() / 2].to_vec();
+    cluster.move_range(tree_prefix(index), split.clone(), 1, 0);
+    assert!(nodes.iter().any(|k| owner(k) == 0) && nodes.iter().any(|k| owner(k) == 1));
+    compare_scans(&conn);
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k DESC"})
+        )["rows"],
+        json!(query(&conn, "SELECT id,k,v FROM t ORDER BY k DESC"))
+    );
+    // Both processors keep their original idle WAL connections across moves.
+    cluster
+        .peer
+        .ok(json!({"command":"execute","sql":"UPDATE t SET v=777 WHERE k='k003'"}));
+    assert_eq!(
+        query(&conn, "SELECT v FROM t WHERE id=3"),
+        vec![vec![json!(777)]]
+    );
+    drop(conn);
+    let reopened = db.connect().unwrap();
+    compare_scans(&reopened);
+}
+
+#[test]
+fn sql_writer_admitted_before_range_freeze_commits_rows_index_and_schema() {
+    let mut cluster = Cluster::new();
+    let (db, conn, index) = seed(&cluster);
+    conn.execute("BEGIN; UPDATE t SET k='before-freeze',v=999 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('joined')").unwrap();
+    let lo = tree_prefix(index);
+    let hi = tree_prefix(index + 1);
+    let nonce = cluster.begin_move(lo.clone(), hi, 0, 1);
+    wait(|| support::frozen(&lo, 0));
+    assert_eq!(cluster.outcome(nonce), 0);
+    conn.execute("COMMIT").unwrap();
+    cluster.finish_move(nonce);
+    assert_eq!(owner(&lo), 1);
+    compare_scans(&conn);
+    assert_eq!(
+        query(&conn, "SELECT id,v FROM t WHERE k='before-freeze'"),
+        vec![vec![json!(1), json!(999)]]
+    );
+    assert_eq!(
+        query(&conn, "SELECT v FROM marker"),
+        vec![vec![json!("joined")]]
+    );
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT id,v FROM t WHERE k='before-freeze'"}))
+            ["rows"],
+        json!([[1, 999]])
+    );
+    drop(conn);
+    compare_scans(&db.connect().unwrap());
+}
+
+#[test]
+fn sql_retained_index_reader_drains_before_migration_finishes() {
+    let mut cluster = Cluster::new();
+    let (_db, conn, index) = seed(&cluster);
+    let mut reader = conn
+        .prepare("SELECT id FROM t INDEXED BY t_k ORDER BY k")
+        .unwrap();
+    assert!(matches!(reader.step().unwrap(), StepResult::Row));
+    assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 1);
+    let lo = tree_prefix(index);
+    let nonce = cluster.begin_move(lo.clone(), tree_prefix(index + 1), 0, 1);
+    wait(|| support::frozen(&lo, 0));
+    assert_eq!(cluster.outcome(nonce), 0);
+    for expected in 2..=128 {
+        assert!(matches!(reader.step().unwrap(), StepResult::Row));
+        assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), expected);
+    }
+    assert!(matches!(reader.step().unwrap(), StepResult::Done));
+    drop(reader);
+    cluster.finish_move(nonce);
+    assert_eq!(owner(&lo), 1);
+    compare_scans(&conn);
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_multi_owner_lost_commit_resolves_once_and_keeps_connection_fenced() {
+    let mut cluster = Cluster::new();
+    let (db, conn, index) = seed(&cluster);
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    conn.execute("BEGIN; UPDATE t SET k='resolved',v=888 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('once')").unwrap();
+    mako_kv::runtime::drop_next_commit_reply();
+    conn.execute("COMMIT").unwrap_err();
+    let id = conn.last_storage_error().unwrap().transaction_id().unwrap();
+    assert_eq!(db.resolve(id).unwrap(), mako_kv::Outcome::Commit);
+    assert_eq!(db.resolve(id).unwrap(), mako_kv::Outcome::Commit);
+    for _ in 0..2 {
+        conn.execute("SELECT 1 FROM t").unwrap_err();
+        assert_eq!(
+            conn.last_storage_error().unwrap().transaction_id(),
+            Some(id)
+        );
+    }
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='resolved'"),
+        vec![vec![json!(1), json!(888)]]
+    );
+    assert_eq!(
+        query(&fresh, "SELECT v FROM marker"),
+        vec![vec![json!("once")]]
+    );
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT v FROM marker"}))["rows"],
+        json!([["once"]])
+    );
+}

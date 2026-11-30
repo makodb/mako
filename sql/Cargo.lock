@@ -1271,6 +1271,7 @@ version = "0.1.0"
 dependencies = [
  "mako-kv",
  "mako-runtime",
+ "mako-sharding",
  "mako-sql-storage",
  "serde_json",
  "sto-core",

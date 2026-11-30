@@ -22,6 +22,8 @@ turso_sqlite = { path = "../../build_sql/turso/sqlite/frontend" }
 [dev-dependencies]
 serde_json = "1"
 sto-core = { path = "../../crates/sto-core", features = ["protocol"] }
+# Administrative migration requests in distributed SQL tests only.
+mako-sharding = { path = "../../src/cluster", default-features = false, features = ["protocol"] }
 
 [[test]]
 name = "native"
@@ -40,4 +42,8 @@ required-features = ["native"]
 
 [[test]]
 name = "replication"
+required-features = ["native"]
+
+[[test]]
+name = "distributed"
 required-features = ["native"]

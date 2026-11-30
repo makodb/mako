@@ -1,0 +1,61 @@
+# SQL across data owners and range migration
+
+Four SQL histories run with two durable owners in separate processes and a
+third process for the migration manager. SQL processors on both owners use
+the public shared KV interface. The SQL component has no production dependency
+on the RocksDB facade or sharding controls. A development-only sharding
+dependency supplies typed administrative requests and route observations.
+
+The table/index history seeds 128 rows and moves every index object to owner 1,
+while table objects remain on owner 0. It checks actual object routes before
+committing row, index and catalog changes. Full rollback removes private rows
+and schema. A failed multi-row unique insert removes the statement's earlier
+row while preserving work performed before the statement. Table scans and
+forced index scans agree in both directions. The history then moves part of
+the existing index back to owner 0. Existing index nodes now occupy both
+owners, and complete forward/reverse index traversal still agrees with the
+table. Both SQL processors keep idle WAL connections through these moves and
+observe subsequent writes. A fresh connection sees the same result.
+
+The writer history starts row/index/schema changes before requesting migration.
+It waits until new admission to the range is observably frozen and confirms
+that migration is pending. The already admitted writer can commit its joined
+changes. Migration then completes, and SQL processors on both owners see those
+changes. The reader history holds an index cursor at its first row through the
+same observable freeze. It finishes all 128 original rows before migration
+completes. Neither history uses an arbitrary delay as evidence of drainage.
+
+The lost-reply history commits row/index/schema changes spanning both owners,
+then discards the commit reply. Resolving the original transaction ID twice
+returns Commit without replay. Repeated use of the old SQL connection preserves
+its original fence. Fresh connections see one committed marker and matching
+row/index contents.
+
+Both RocksDB and Masstree pass all five hook-enabled target cases, including
+the child-process entry point, and all four production cases. Strict SQL
+Clippy passes in both configurations, and production dependency graphs exclude
+test hooks. CI's adapter stage now runs this target. No production behavior,
+wire format, journal format or engine code changed.
+
+The implementation tree is `e410f8bc4bddbbd797be7ed88892f9dd7b25e21d` over `fd1dc7b38c16f83bb801023b90eda555cdf2b7e0`.
+Turso remains at patched tree `031524f8981e909bab945e17e7641671f697f5a8`, with
+19 patches over upstream `a574b02af3fd637a620b62525c6b62250c887654`.
+Final source hashes match the frozen inputs. The
+[artifact manifest](distributed-logs.sha256) preserves sources, commands,
+results and failed-fixture hashes under `/var/tmp/mako-turso-sql-build`.
+The preceding [journal-options](journal-options.md) and
+[replica recovery](replication.md) checkpoints retain the broader regression
+results. Those full gates were not repeated for these test-only additions.
+
+The initial multi-owner test exposed an unrelated compatibility gap. A unique
+violation's Rust extended-code method returned 19, the general constraint code,
+instead of 2067. Turso's default SQLite formatter discards the typed constraint
+subtype. The failed fixture and source are preserved. The migration test now
+checks primary code 19, exact message and rollback behavior; it does not claim
+extended-code compatibility. Preserving typed errors in the SQL binding is the
+next fix, with the SQLite 3.50.4 oracle as its reference.
+
+This checkpoint does not close phase 5. Prepared transaction crash points,
+migration restart, active cursor partitions, distributed cancellation and
+attached databases remain open. Full SQLite compatibility and sanitizer
+qualification also remain open.

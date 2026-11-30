@@ -638,8 +638,13 @@ engines. Acknowledged rows/indexes/catalog survive leader loss; private joined
 header/data/schema effects disappear. Lost replies resolve the original ID
 after failover without replay. An isolated idle WAL connection returns no rows
 and retains its original fence after observing the new term. This covers three
-replicas of one logical owner. Next, distribute SQL table/index objects across
-owners and qualify range migration, retained cursors and atomic publication.
+replicas of one logical owner. The
+[multi-owner checkpoint](../testing/turso-sql/distributed.md) then qualifies
+row/index/catalog transactions, complete scans through split index nodes,
+retained cursors and admitted writers during range freeze, and original lost
+commit resolution on both engines. It uses two data owners and two SQL
+processors. Next, fix the exposed constraint-code formatting gap, then continue
+prepared crashes, migration restart and active cursor failure histories.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -735,7 +740,7 @@ and phase 5's recovery exit checks.
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | In progress | Multi-owner SQL/migration, prepared crashes and active cursor failures |
+| 5 Distributed recovery | In progress | Prepared crashes, migration restart and active cursor failures |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
@@ -848,9 +853,12 @@ The [SQL replica checkpoint](../testing/turso-sql/replication.md) then passes
 four recovery histories plus the child entry point on each engine, including
 lost-response resolution and original connection fencing after a partition.
 Its local header/row/schema test and 99-history SQLite transition oracle pass.
-Next, qualify SQL table/index transactions across multiple owners and range
-migration. Full sanitizer coverage, broader SQL recovery and the remaining
-phase 4 lifecycle checks stay open.
+The [multi-owner checkpoint](../testing/turso-sql/distributed.md) then passes
+four histories on each engine for cross-owner row/index/catalog changes,
+split-index scans, migration drainage and original lost-commit resolution.
+It also exposes a constraint extended-code formatting gap. Fix that binding
+behavior next, then continue the remaining distributed crash histories. Full
+sanitizer coverage and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

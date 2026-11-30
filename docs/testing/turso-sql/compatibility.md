@@ -92,7 +92,10 @@ and 215 SQLite reference histories. OFF retains Mako's atomicity and durability.
 The [SQL replica checkpoint](replication.md) covers leader loss, joined private
 header/row/schema changes, lost commit replies and an isolated idle WAL
 connection on both engines. It uses three replicas of one logical owner.
-Defensive configuration, multi-owner migration and broader recovery remain open.
+The [multi-owner checkpoint](distributed.md) adds row/index/catalog commits,
+split-index scans, migration drainage and lost replies across two data owners.
+It exposes a Rust error-code gap: UNIQUE returns extended code 19 instead of
+2067. Defensive configuration, prepared crashes and broader recovery remain open.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

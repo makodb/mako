@@ -115,6 +115,9 @@ three application/replica processes for one logical owner on both engines.
 Committed rows, indexes and catalog survive leader replacement. Lost commit
 replies resolve the original ID without replay, and an isolated idle WAL
 connection retains its original fence after observing the new term.
+The [multi-owner qualification](../docs/testing/turso-sql/distributed.md) adds
+SQL row/index/catalog transactions across two owners, scans through split index
+nodes, and reader/writer drainage during range migration on both engines.
 
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
