@@ -50,6 +50,12 @@ The fifteenth admits logical commit before releasing transaction state. BUSY
 preserves explicit transactions and savepoints; an autocommit write rolls back
 when its busy handler declines a retry. Pending commit I/O resumes the original
 outcome without requesting admission again.
+The sixteenth keeps logical journal queries active through their result cursor.
+Later writes use statement savepoints and commit when the last journal cursor
+finishes. COMMIT, savepoint and DROP guards include journal activity; schema
+reprepare retains its private transaction. Reset handles precommit BUSY through
+rollback, and deferred foreign-key failures use logical cleanup with the
+original error preserved.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

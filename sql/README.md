@@ -84,7 +84,16 @@ Once a transaction has modified storage, SQLite-compatible mode requests return
 the current mode without changing it, even after savepoint undo. An empty writer
 or unchanged row update can still change a rollback variant. Unknown modes also
 return the current mode. These requests preserve transaction state and readers.
-Switching the database between WAL and rollback and the OFF mode remain unsupported. Mako's configured transaction log owns durability; no SQLite WAL
+An unfinished journal-mode result cursor holds later implicit reads and writes
+open on the connection. The last such cursor commits deferred writes on Done,
+reset or close. COMMIT, SAVEPOINT and RELEASE return BUSY while it remains open;
+DROP TABLE and DROP INDEX return LOCKED. ROLLBACK and ROLLBACK TO remain allowed.
+Statement ABORT preserves earlier private writes. Deferred foreign-key failure,
+interruption and declined BUSY at implicit completion roll back the transaction.
+The [journal-query qualification](../docs/testing/turso-sql/journal-query.md)
+records these histories and their SQLite comparisons.
+Switching the database between WAL and rollback and the OFF mode remain
+unsupported. Mako's configured transaction log owns durability; no SQLite WAL
 or Turso pager stores authoritative user data.
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.

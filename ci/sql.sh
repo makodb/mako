@@ -68,7 +68,7 @@ case "${1:-core}" in
         ;;
     adapter)
         run oracle python3 scripts/sql/build_sqlite_oracle.py \
-            --output "$sql_build_dir/sqlite-oracle" --check-transaction-state --build-differential --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants
+            --output "$sql_build_dir/sqlite-oracle" --check-transaction-state --build-differential --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants --check-journal-query
         export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
         export MAKO_SQLITE_DIFFERENTIAL="$sql_build_dir/sqlite-oracle/sql-differential"
         run adapter python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
@@ -99,7 +99,7 @@ case "${1:-core}" in
             --snapshot-mode no --snapshot-filter __never__
         ;;
     oracle)
-        run oracle python3 scripts/sql/build_sqlite_oracle.py --output "$sql_build_dir/sqlite-oracle" --check-lifecycle --check-read-view --check-transaction-state --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants
+        run oracle python3 scripts/sql/build_sqlite_oracle.py --output "$sql_build_dir/sqlite-oracle" --check-lifecycle --check-read-view --check-transaction-state --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants --check-journal-query
         ;;
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py

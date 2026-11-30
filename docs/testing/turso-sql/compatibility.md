@@ -77,7 +77,11 @@ Qualification passes 23 storage tests, 66 SQL histories, six SQLite comparisons,
 69 linked KV histories and the CLI suites. [MEMORY policy](memory-policy.md) now
 adds the connection-local setting with statement/schema/savepoint rollback and
 commit exclusion. Both engines pass 68 SQL histories, six SQLite comparisons
-and the CLI suites. Runtime WAL/rollback switching and OFF remain unsupported.
+and the CLI suites. The [journal-query checkpoint](journal-query.md) matches
+cursor lifetime, deferred writes, statement failure, schema reprepare and BUSY
+cleanup. It passes 77 native SQL histories, six SQLite comparisons and the CLI
+suites on both engines, plus 68 frontend model cases. Runtime WAL/rollback
+switching and OFF remain unsupported.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

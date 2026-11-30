@@ -779,9 +779,13 @@ ASan cases and complete Masstree SQL, differential, KV and CLI runs. TSan cannot
 start in this container, and eight-writer scaling still trails four writers.
 The [MEMORY policy checkpoint](../testing/turso-sql/memory-policy.md) then passes
 68 SQL histories, six SQLite comparisons and the CLI suites on both engines.
-Next, qualify the journal PRAGMA cursor lifetime, including a suspended query
-that defers later writes and blocks COMMIT. Then turn the runtime policy-transition
-probes into an executable oracle and bind connection ownership through the
+The [journal-query checkpoint](../testing/turso-sql/journal-query.md) then matches
+suspended PRAGMA lifetime, statement rollback, schema reprepare and failed
+completion. Both engines pass 77 SQL histories, six SQLite comparisons and the
+CLI suites. Turso passes 68 logical model cases, 1,870 core cases and 23,360
+native corpus cases with 873 existing skips. Next, fix the core row getter's
+unchecked column index found during these tests. Then promote the runtime
+policy-transition oracle into CI and bind connection ownership through the
 existing lease and exclusion contracts. Full sanitizer coverage, distributed
 SQL recovery and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
