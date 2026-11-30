@@ -122,6 +122,10 @@ enum BitMask {
 }
 
 impl Bits {
+    pub fn position_order(&self) -> u8 {
+        u8::from(!self.all) * 2 + u8::from(!self.set)
+    }
+
     pub fn parse(operator: &str, value: &Bson) -> Result<Self> {
         let mask = match value {
             Bson::Array(values) => {

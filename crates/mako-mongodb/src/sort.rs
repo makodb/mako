@@ -579,6 +579,7 @@ impl Sorted {
         size: usize,
         skip: &mut usize,
         projection: &crate::projection::Projection,
+        query: &crate::query::Query,
     ) -> Result<(Vec<Document>, bool)> {
         let mut batch = Vec::new();
         let mut bytes = 0;
@@ -593,7 +594,7 @@ impl Sorted {
                         *skip -= 1;
                         continue;
                     }
-                    projection.apply(document)?
+                    projection.apply(document, query)?
                 }
             };
             let length = bson::to_vec(&document).map_err(bson_error)?.len();
@@ -635,6 +636,45 @@ mod tests {
     }
 
     #[test]
+    fn positional_projection_after_sort_spill_and_skip() {
+        for memory_limit in [1, usize::MAX] {
+            let sort = Sort::parse(&doc! { "_id": -1 }).unwrap().unwrap();
+            let projection = crate::projection::Projection::parse(&doc! { "a.$": 1 }).unwrap();
+            let mut query = crate::query::Query::parse(&doc! { "needle": 2 }).unwrap();
+            query.prepare_positions();
+            let mut sorter = Sorter::new(sort, true, None);
+            sorter.memory_limit = memory_limit;
+            for id in 0..6 {
+                let mut needle = vec![0; 3];
+                needle[id as usize % 3] = 2;
+                sorter
+                    .push(
+                        doc! { "_id": id, "a": [10, 20, 30], "needle": needle },
+                        &projection,
+                    )
+                    .unwrap();
+            }
+            let mut sorted = sorter.finish().unwrap();
+            let mut skip = 1;
+            let mut actual = Vec::new();
+            loop {
+                let (batch, more) = sorted.page(2, &mut skip, &projection, &query).unwrap();
+                actual.extend(batch);
+                if !more {
+                    break;
+                }
+            }
+            assert_eq!(
+                actual,
+                (0..5)
+                    .rev()
+                    .map(|id| doc! { "_id": id, "a": [(id % 3 + 1) * 10] })
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn spilled_regex_keys_and_rows_preserve_option_order() {
         let sort = Sort::parse(&doc! { "v": 1 }).unwrap().unwrap();
         let projection = crate::projection::Projection::parse(&doc! {}).unwrap();
@@ -653,7 +693,14 @@ mod tests {
         let mut sorted = sorter.finish().unwrap();
         let mut actual = Vec::new();
         loop {
-            let (batch, more) = sorted.page(2, &mut 0, &projection).unwrap();
+            let (batch, more) = sorted
+                .page(
+                    2,
+                    &mut 0,
+                    &projection,
+                    &crate::query::Query::parse(&doc! {}).unwrap(),
+                )
+                .unwrap();
             for row in batch {
                 let Bson::RegularExpression(regex) = &row["v"] else {
                     panic!("lost regex type");
@@ -707,7 +754,14 @@ mod tests {
                 let mut skip = 1;
                 let mut actual = Vec::new();
                 loop {
-                    let (batch, more) = sorted.page(2, &mut skip, &projection).unwrap();
+                    let (batch, more) = sorted
+                        .page(
+                            2,
+                            &mut skip,
+                            &projection,
+                            &crate::query::Query::parse(&doc! {}).unwrap(),
+                        )
+                        .unwrap();
                     actual.extend(batch);
                     if !more {
                         break;

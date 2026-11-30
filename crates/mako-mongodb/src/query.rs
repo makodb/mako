@@ -7,6 +7,7 @@ use crate::predicate::{Bits, Modulo, Types};
 use crate::regex::Regex;
 use bson::{Bson, Document};
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 pub(crate) struct Query {
     root: Expression,
@@ -46,7 +47,7 @@ enum Expression {
     And(Vec<Expression>),
     Or(Vec<Expression>),
     Nor(Vec<Expression>),
-    Field(Vec<String>, Condition),
+    Field(Arc<[String]>, Condition),
 }
 
 enum Condition {
@@ -88,14 +89,27 @@ impl Query {
         self.root.matches(document)
     }
 
+    /// Canonicalize the match tree only for consumers that need array offsets.
+    /// Ordinary filtering does not need this execution detail.
+    pub fn prepare_positions(&mut self) {
+        self.root = std::mem::replace(&mut self.root, Expression::And(Vec::new())).normalize();
+    }
+
+    pub fn position(&self, document: &Document) -> Result<Option<usize>> {
+        let mut position = None;
+        self.root.record_position(document, &mut position)?;
+        Ok(position)
+    }
+
     pub fn point_id(&self) -> Option<&Bson> {
-        let Expression::And(expressions) = &self.root else {
+        let root = match &self.root {
+            Expression::And(expressions) if expressions.len() == 1 => &expressions[0],
+            root => root,
+        };
+        let Expression::Field(path, condition) = root else {
             return None;
         };
-        let [Expression::Field(path, condition)] = expressions.as_slice() else {
-            return None;
-        };
-        if path.as_slice() != ["_id"] {
+        if path.as_ref() != ["_id"] {
             return None;
         }
         let condition = match condition {
@@ -161,7 +175,10 @@ fn parse_expression(document: &Document, depth: usize) -> Result<Expression> {
         } else {
             let path: Vec<_> = name.split('.').map(str::to_owned).collect();
             depth_limit(path.len())?;
-            expressions.push(Expression::Field(path, parse_condition(value, depth + 1)?));
+            expressions.push(Expression::Field(
+                path.into(),
+                parse_condition(value, depth + 1)?,
+            ));
         }
     }
     Ok(Expression::And(expressions))
@@ -335,6 +352,103 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
 }
 
 impl Expression {
+    fn normalize(self) -> Self {
+        match self {
+            Self::Field(path, Condition::And(conditions)) => Self::And(
+                conditions
+                    .into_iter()
+                    .map(|condition| Self::Field(path.clone(), condition))
+                    .collect(),
+            )
+            .normalize(),
+            Self::Field(path, Condition::In(mut conditions)) if conditions.len() == 1 => {
+                Self::Field(path, conditions.pop().unwrap())
+            }
+            Self::And(children) => Self::normalize_list(children, false),
+            Self::Or(children) => Self::normalize_list(children, true),
+            other => other,
+        }
+    }
+
+    fn normalize_list(children: Vec<Self>, disjunction: bool) -> Self {
+        let mut output = Vec::new();
+        for child in children {
+            let child = child.normalize();
+            match child {
+                Self::And(children) if !disjunction => output.extend(children),
+                Self::Or(children) if disjunction => output.extend(children),
+                child => output.push(child),
+            }
+        }
+        if output.len() == 1 {
+            return output.pop().unwrap();
+        }
+        if disjunction {
+            let path = match output.first() {
+                Some(Self::Field(path, _)) => Some(path),
+                _ => None,
+            };
+            if let Some(path) = path.filter(|path| {
+                output.iter().all(|child| {
+                    matches!(child, Self::Field(child_path, condition)
+                        if child_path == *path && condition.can_join_membership())
+                })
+            }) {
+                let path = path.clone();
+                let conditions = output
+                    .into_iter()
+                    .map(|child| match child {
+                        Self::Field(_, condition) => condition,
+                        _ => unreachable!(),
+                    })
+                    .collect();
+                return Self::Field(path, Condition::In(conditions));
+            }
+            Self::Or(output)
+        } else {
+            output.sort_by(|left, right| match (left, right) {
+                (Self::Field(left_path, left), Self::Field(right_path, right)) => left
+                    .position_order()
+                    .cmp(&right.position_order())
+                    .then_with(|| {
+                        if Arc::ptr_eq(left_path, right_path) {
+                            Ordering::Equal
+                        } else {
+                            path_bytes(left_path).cmp(path_bytes(right_path))
+                        }
+                    }),
+                (Self::Field(_, condition), _) => condition.position_order().cmp(&0),
+                (_, Self::Field(_, condition)) => 0.cmp(&condition.position_order()),
+                _ => Ordering::Equal,
+            });
+            Self::And(output)
+        }
+    }
+
+    fn record_position(&self, document: &Document, position: &mut Option<usize>) -> Result<()> {
+        match self {
+            Self::And(children) => {
+                for child in children {
+                    child.record_position(document, position)?;
+                }
+            }
+            Self::Field(path, condition) if !matches!(condition, Condition::Not(_)) => {
+                visit_document(document, path, None, &mut |value, expand, outer| {
+                    let matched = condition.leaf_position(value, expand)?;
+                    if let Some(inner) = matched {
+                        if let Some(index) = outer.or(inner) {
+                            *position = Some(index);
+                        }
+                    }
+                    Ok(matched.is_some())
+                })?;
+            }
+            // Negation and multi-branch OR do not expose a matching offset.
+            _ => (),
+        }
+        Ok(())
+    }
+
     fn regex_bytes(&self) -> usize {
         match self {
             Self::And(children) | Self::Or(children) | Self::Nor(children) => {
@@ -370,7 +484,61 @@ impl Expression {
     }
 }
 
+fn path_bytes(path: &[String]) -> impl Iterator<Item = u8> + '_ {
+    path.iter()
+        .enumerate()
+        .flat_map(|(index, part)| (index != 0).then_some(b'.').into_iter().chain(part.bytes()))
+}
+
 impl Condition {
+    fn can_join_membership(&self) -> bool {
+        matches!(self, Self::Regex(_))
+            || matches!(self, Self::Compare(Comparison::Eq, value) if !matches!(value, Bson::RegularExpression(_)))
+    }
+
+    fn position_order(&self) -> u8 {
+        match self {
+            Self::ElemObject(_) => 2,
+            Self::ElemValue(_) => 3,
+            Self::Size(_) => 4,
+            Self::Compare(Comparison::Eq, _) => 5,
+            Self::Compare(Comparison::Lte, _) => 6,
+            Self::Compare(Comparison::Lt, _) => 7,
+            Self::Compare(Comparison::Gt, _) => 8,
+            Self::Compare(Comparison::Gte, _) => 9,
+            Self::Regex(_) => 10,
+            Self::Modulo(_) => 11,
+            Self::Exists => 12,
+            Self::In(_) => 13,
+            Self::Bits(bits) => 14 + bits.position_order(),
+            Self::Types(_) => 20,
+            _ => 0,
+        }
+    }
+
+    // The outer Option records whether a candidate matched; the inner one
+    // records whether that match identified an array element.
+    fn leaf_position(&self, value: Option<&Bson>, expand: bool) -> Result<Option<Option<usize>>> {
+        if let Some(Bson::Array(values)) = value {
+            if matches!(self, Self::ElemValue(_) | Self::ElemObject(_)) {
+                for (index, value) in values.iter().enumerate() {
+                    if self.matches_element(value)? {
+                        return Ok(Some(Some(index)));
+                    }
+                }
+                return Ok(None);
+            }
+            let expand = expand && !matches!(self, Self::Size(_));
+            if expand {
+                for (index, value) in values.iter().enumerate() {
+                    if self.matches_single(Some(value))? {
+                        return Ok(Some(Some(index)));
+                    }
+                }
+            }
+        }
+        Ok(self.matches_single(value)?.then_some(None))
+    }
     fn regex_bytes(&self) -> usize {
         match self {
             Self::Regex(regex) => regex.extra_bytes(),
@@ -396,7 +564,7 @@ impl Condition {
                 Ok(true)
             }
             Self::Not(condition) => Ok(!condition.matches_path(document, path)?),
-            _ => visit_document(document, path, &mut |value, expand| {
+            _ => visit_document(document, path, None, &mut |value, expand, _| {
                 self.matches_leaf(value, expand)
             }),
         }
@@ -523,25 +691,27 @@ fn compare_predicate(value: Option<&Bson>, operator: Comparison, operand: &Bson)
 fn visit_document(
     document: &Document,
     path: &[String],
-    visitor: &mut impl FnMut(Option<&Bson>, bool) -> Result<bool>,
+    position: Option<usize>,
+    visitor: &mut impl FnMut(Option<&Bson>, bool, Option<usize>) -> Result<bool>,
 ) -> Result<bool> {
     let Some(value) = document.get(&path[0]) else {
-        return visitor(None, false);
+        return visitor(None, false, position);
     };
     if path.len() == 1 {
-        visitor(Some(value), true)
+        visitor(Some(value), true, position)
     } else {
-        visit_value(value, &path[1..], visitor)
+        visit_value(value, &path[1..], position, visitor)
     }
 }
 
 fn visit_value(
     value: &Bson,
     path: &[String],
-    visitor: &mut impl FnMut(Option<&Bson>, bool) -> Result<bool>,
+    outer: Option<usize>,
+    visitor: &mut impl FnMut(Option<&Bson>, bool, Option<usize>) -> Result<bool>,
 ) -> Result<bool> {
     match value {
-        Bson::Document(document) => visit_document(document, path, visitor),
+        Bson::Document(document) => visit_document(document, path, outer, visitor),
         Bson::Array(values) => {
             let index = path[0]
                 .parse::<usize>()
@@ -549,17 +719,17 @@ fn visit_value(
                 .filter(|index| index.to_string() == path[0]);
             for (position, value) in values.iter().enumerate() {
                 if let Bson::Document(document) = value {
-                    if visit_document(document, path, visitor)? {
+                    if visit_document(document, path, outer.or(Some(position)), visitor)? {
                         return Ok(true);
                     }
                 }
                 if index == Some(position) {
                     if path.len() == 1 {
-                        if visitor(Some(value), false)? {
+                        if visitor(Some(value), false, outer)? {
                             return Ok(true);
                         }
                     } else if matches!(value, Bson::Document(_) | Bson::Array(_))
-                        && visit_value(value, &path[1..], visitor)?
+                        && visit_value(value, &path[1..], outer, visitor)?
                     {
                         return Ok(true);
                     }
@@ -567,6 +737,6 @@ fn visit_value(
             }
             Ok(false)
         }
-        _ => visitor(None, false),
+        _ => visitor(None, false, outer),
     }
 }

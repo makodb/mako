@@ -53,6 +53,7 @@ enum CursorSource {
     Sorted {
         rows: Sorted,
         projection: Box<Projection>,
+        query: Query,
     },
     Catalog {
         snapshot: Snapshot,
@@ -121,11 +122,21 @@ impl Cursor {
                 let rows = sorter.finish()?;
                 let projection =
                     std::mem::replace(projection, Box::new(Projection::parse(&Document::new())?));
-                self.source = CursorSource::Sorted { rows, projection };
+                let query = std::mem::replace(query, Query::parse(&Document::new())?);
+                self.source = CursorSource::Sorted {
+                    rows,
+                    projection,
+                    query,
+                };
             }
         }
-        if let CursorSource::Sorted { rows, projection } = &mut self.source {
-            let (batch, more) = rows.page(size, &mut self.skip, projection)?;
+        if let CursorSource::Sorted {
+            rows,
+            projection,
+            query,
+        } = &mut self.source
+        {
+            let (batch, more) = rows.page(size, &mut self.skip, projection, query)?;
             if let Some(remaining) = &mut self.remaining {
                 *remaining -= batch.len();
             }
@@ -149,7 +160,7 @@ impl Cursor {
             return Ok((
                 tx.get(&self.database, &self.collection, id)?
                     .into_iter()
-                    .map(|document| projection.apply(document))
+                    .map(|document| projection.apply(document, query))
                     .collect::<Result<Vec<_>>>()?,
                 false,
             ));
@@ -168,7 +179,7 @@ impl Cursor {
                     self.skip -= 1;
                     return Ok(None);
                 }
-                projection.apply(document).map(Some)
+                projection.apply(document, query).map(Some)
             },
         )?;
         let mut batch = Vec::with_capacity(scanned.rows.len());
@@ -523,12 +534,15 @@ impl Context {
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let batch_size = find_count(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
-        let query = Query::parse(filter)?;
+        let mut query = Query::parse(filter)?;
         let projection = match command.get("projection") {
             None => Projection::parse(&empty)?,
             Some(Bson::Document(document)) => Projection::parse(document)?,
             _ => return Err(type_error("projection", "object")),
         };
+        if projection.needs_position() {
+            query.prepare_positions();
+        }
         // The reference's literal _id fast path does not evaluate a sort.
         // Explicit $eq and a nonzero skip still use the ordinary sort plan.
         let literal_id = filter.get("_id").is_some_and(

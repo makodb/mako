@@ -272,7 +272,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/find/",
       "gaps": [
         "remaining query operators and predicate validation",
-        "positional projection, metadata and remaining expressions",
+        "projection metadata, remaining expressions and positional optimizer/error cases",
         "metadata sorts and index hints",
         "collation and remaining sort planner/error cases",
         "exact sort memory accounting, index-backed sorts and dotted/computed projection planning",
@@ -283,7 +283,8 @@
         "tests/mongodb/integration.py",
         "tests/mongodb/sort_cases.py",
         "tests/mongodb/natural_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/positional_cases.py"
       ]
     },
     "findAndModify": {
@@ -998,8 +999,19 @@
   },
   "projection_operators": {
     "$": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/positional/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/positional/",
+      "gaps": [
+        "complete parser, BSON and error-order audit",
+        "remaining match-tree optimizations and query operators",
+        "collation, views and index-backed query plans",
+        "intermediate computed-array size semantics"
+      ],
+      "evidence": [
+        "tests/mongodb/positional_cases.py",
+        "crates/mako-mongodb/src/sort.rs",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$elemMatch": {
       "status": "partial",

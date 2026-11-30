@@ -19,6 +19,7 @@ from pymongo.server_api import ServerApi
 from catalog_cases import catalog_cases, database_drop_cases
 from query_cases import query_cases
 from projection_cases import projection_cases
+from positional_cases import positional_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -385,6 +386,7 @@ def main():
                     typed_predicates = predicate_cases(addresses, client)
                     regexes = regex_cases(addresses, client)
                     projections = projection_cases(addresses, client)
+                    positional = positional_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -402,6 +404,7 @@ def main():
                               "python_type_mod_bit_cases": typed_predicates,
                               "python_regex_cases": regexes,
                               "python_projection_cases": projections,
+                              "python_positional_cases": positional,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

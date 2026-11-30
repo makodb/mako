@@ -4,7 +4,7 @@ use crate::compare::{compare, rank};
 use crate::error::{Error, Result};
 use crate::expression::{append, field_path, slice, value_size, Expression};
 use crate::key::numeric_i32;
-use crate::query::ElementMatcher;
+use crate::query::{ElementMatcher, Query};
 use bson::{Bson, Document};
 use std::cmp::Ordering;
 
@@ -17,6 +17,7 @@ macro_rules! projection_error {
 pub(crate) struct Projection {
     root: Node,
     include: bool,
+    positional: Option<Vec<String>>,
     pub bytes: usize,
 }
 
@@ -42,6 +43,13 @@ struct Parser {
     slices: bool,
     elements: bool,
     regex_bytes: usize,
+    positional: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy)]
+struct Selection<'a> {
+    path: &'a [String],
+    index: Option<usize>,
 }
 
 impl Projection {
@@ -68,6 +76,7 @@ impl Projection {
         Ok(Self {
             root: parser.root,
             include,
+            positional: parser.positional,
             bytes: bson::to_vec(document)
                 .map_err(|error| Error::bad_value(error.to_string()))?
                 .len()
@@ -79,11 +88,12 @@ impl Projection {
     /// that projection preserves every sort field. Dotted and computed
     /// projections need a wider planner audit before applying this shortcut.
     pub fn preserves_sort_path(&self, path: &[String]) -> bool {
-        if self
-            .root
-            .children
-            .iter()
-            .any(|(_, node)| !matches!(node.action, Some(Action::Include | Action::Exclude)))
+        if self.positional.is_some()
+            || self
+                .root
+                .children
+                .iter()
+                .any(|(_, node)| !matches!(node.action, Some(Action::Include | Action::Exclude)))
         {
             return false;
         }
@@ -103,40 +113,85 @@ impl Projection {
             .collect()
     }
 
-    pub fn apply(&self, document: Document) -> Result<Document> {
+    pub fn needs_position(&self) -> bool {
+        self.positional.is_some()
+    }
+
+    pub fn apply(&self, document: Document, query: &Query) -> Result<Document> {
         if self.root.children.is_empty() {
             return Ok(document);
         }
+        let positional = self
+            .positional
+            .as_ref()
+            .map(|path| -> Result<_> {
+                Ok(Selection {
+                    path,
+                    index: query.position(&document)?,
+                })
+            })
+            .transpose()?;
         self.root
-            .project_document(&document, &document, self.include, true)
+            .project_document(&document, &document, self.include, true, positional)
     }
 }
 
 impl Parser {
     fn parse(&mut self, document: &Document, parent: &[String]) -> Result<()> {
         for (name, value) in document {
-            if name.contains(".$") && (name.ends_with(".$") || name.contains(".$.")) {
-                if !name.ends_with(".$") {
+            let positional = name.ends_with(".$");
+            if positional || name.contains(".$.") {
+                if name.contains(".$.") {
                     return Err(projection_error!(
                         31394,
                         "positional projection must end the path"
                     ));
                 }
-                if matches!(
-                    value,
-                    Bson::Boolean(false) | Bson::Int32(0) | Bson::Int64(0)
-                ) {
+                if matches!(value, Bson::Document(_)) {
+                    return Err(projection_error!(
+                        31271,
+                        "positional projection cannot use an expression or object"
+                    ));
+                }
+                if !matches!(value, Bson::Boolean(_)) && rank(value) != 10 {
+                    return Err(projection_error!(
+                        31308,
+                        "positional projection cannot use a literal"
+                    ));
+                }
+                if matches!(value, Bson::Boolean(false))
+                    || (rank(value) == 10 && compare(value, &Bson::Int32(0))? == Ordering::Equal)
+                {
                     return Err(projection_error!(
                         31395,
                         "positional projection cannot exclude a field"
                     ));
                 }
-                return Err(Error::unsupported(
-                    "positional projection is not implemented",
-                ));
+                if self.positional.is_some() {
+                    return Err(projection_error!(
+                        31276,
+                        "only one positional projection is allowed"
+                    ));
+                }
+                if self.elements {
+                    return Err(projection_error!(
+                        31256,
+                        "positional projection cannot follow $elemMatch"
+                    ));
+                }
+                if name == ".$" {
+                    return Err(projection_error!(
+                        5392900,
+                        "positional projection needs an array field"
+                    ));
+                }
             }
             let mut path = parent.to_vec();
-            path.extend(field_path(name)?);
+            path.extend(field_path(if positional {
+                &name[..name.len() - 2]
+            } else {
+                name
+            })?);
             if path.len() > 128 {
                 return Err(Error::bad_value("projection nesting exceeds limit"));
             }
@@ -192,6 +247,12 @@ impl Parser {
                     }
                 }
                 Bson::Document(document) if document.contains_key("$elemMatch") => {
+                    if self.positional.is_some() {
+                        return Err(projection_error!(
+                            31255,
+                            "$elemMatch cannot follow positional projection"
+                        ));
+                    }
                     if path.len() != 1 {
                         return Err(projection_error!(
                             31275,
@@ -214,6 +275,9 @@ impl Parser {
                     }
                     return Err(Error::unsupported("projection metadata is not implemented"));
                 }
+                Bson::Document(document) if document.contains_key("$") => {
+                    return Err(projection_error!(31325, "unknown projection expression $"));
+                }
                 _ => Action::Computed(Expression::parse(value)?),
             };
             let kind = match &action {
@@ -225,7 +289,10 @@ impl Parser {
             };
             // A path collision is reported before a conflicting projection mode.
             self.root.insert(&path, action)?;
-            let id = path.as_slice() == ["_id"];
+            if positional {
+                self.positional = Some(path.clone());
+            }
+            let id = !positional && path.as_slice() == ["_id"];
             match kind {
                 0 | 1 if id => self.id = Some(kind == 1),
                 0 => {
@@ -327,14 +394,21 @@ impl Node {
         root: &Document,
         include: bool,
         slice_allowed: bool,
+        positional: Option<Selection<'_>>,
     ) -> Result<Document> {
         let mut output = Document::new();
         let mut bytes = 5;
         for (name, value) in input {
+            let selection = positional
+                .filter(|selection| selection.path.first() == Some(name))
+                .map(|selection| Selection {
+                    path: &selection.path[1..],
+                    ..selection
+                });
             match self.child(name) {
                 Some(node) if !include || node.has_ordinary() => {
                     if let Some(value) =
-                        node.project_value(Some(value), root, include, slice_allowed)?
+                        node.project_value(Some(value), root, include, slice_allowed, selection)?
                     {
                         append(&mut output, &mut bytes, name, value)?;
                     }
@@ -348,7 +422,7 @@ impl Node {
                 || (include && matches!(node.action, Some(Action::Element(_))))
             {
                 if let Some(value) =
-                    node.project_value(input.get(name), root, include, slice_allowed)?
+                    node.project_value(input.get(name), root, include, slice_allowed, None)?
                 {
                     append(&mut output, &mut bytes, name, value)?;
                 }
@@ -363,7 +437,26 @@ impl Node {
         root: &Document,
         include: bool,
         slice_allowed: bool,
+        positional: Option<Selection<'_>>,
     ) -> Result<Option<Bson>> {
+        if let Some(selection) = positional.filter(|_| matches!(value, Some(Bson::Array(_)))) {
+            // Project the array before selecting an offset. Dotted projection
+            // can discard scalar members and therefore change its length.
+            let projected = self.project_value(value, root, include, slice_allowed, None)?;
+            if let Some(Bson::Array(mut values)) = projected {
+                let index = selection.index.ok_or_else(|| {
+                    projection_error!(51246, "positional projection has no matching array element")
+                })?;
+                if index >= values.len() {
+                    return Err(projection_error!(
+                        51247,
+                        "positional projection array element is out of range"
+                    ));
+                }
+                return Ok(Some(Bson::Array(vec![values.remove(index)])));
+            }
+            return Ok(projected);
+        }
         match &self.action {
             Some(Action::Include) => Ok(value.cloned()),
             Some(Action::Slice { skip, limit }) => match value {
@@ -385,7 +478,7 @@ impl Node {
             None => {
                 match value {
                     Some(Bson::Document(document)) => Ok(Some(Bson::Document(
-                        self.project_document(document, root, include, slice_allowed)?,
+                        self.project_document(document, root, include, slice_allowed, positional)?,
                     ))),
                     Some(Bson::Array(values)) => {
                         let mut output = Vec::new();
@@ -396,6 +489,7 @@ impl Node {
                                 root,
                                 include,
                                 slice_allowed && !matches!(value, Bson::Array(_)),
+                                None,
                             )? {
                                 bytes += value_size(&value)? + output.len().to_string().len() + 2;
                                 crate::expression::check_size(bytes)?;
@@ -409,6 +503,7 @@ impl Node {
                         root,
                         include,
                         slice_allowed,
+                        positional,
                     )?))),
                     _ if !include => Ok(value.cloned()),
                     _ => Ok(None),

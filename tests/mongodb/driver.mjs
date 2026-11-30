@@ -46,6 +46,15 @@ for (const address of addresses) {
       assert.deepEqual((await collection.find({ value: { $gte: 2, $lt: 3 } }).batchSize(1).toArray()).map(row => row._id), ['b']);
       assert.equal((await collection.deleteMany({ $or: [{ value: 2 }, { value: 3 }] })).deletedCount, 2);
       assert.deepEqual(await collection.find({}).toArray(), []);
+      await collection.insertMany([
+        { _id: 'first', items: [{ score: 1 }, { score: 3 }] },
+        { _id: 'second', items: [{ score: 4 }, { score: 2 }] },
+      ]);
+      assert.deepEqual(await collection.find({ 'items.score': { $gte: 3 } },
+        { projection: { 'items.$': 1 } }).sort({ _id: 1 }).batchSize(1).toArray(), [
+        { _id: 'first', items: [{ score: 3 }] },
+        { _id: 'second', items: [{ score: 4 }] },
+      ]);
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });

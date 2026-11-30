@@ -91,8 +91,10 @@ no logical session timeout. This negotiation does not claim full API support.
   direction. Natural hints force a scan, and an additional field sort still
   controls the final result order.
 - Projections include or exclude fields, traverse nested objects and arrays,
-  and support find `$slice` and `$elemMatch`. Computed fields support field
-  references, literals, arrays, object expressions and expression `$slice`.
+  and support positional `$`, find `$slice` and `$elemMatch`. Positional
+  projection records the matching array offset and preserves it across sorted
+  and paginated reads. Computed fields support field references, literals,
+  arrays, object expressions and expression `$slice`.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
 - `delete` uses the same predicates for one or all matching documents, with
@@ -107,13 +109,13 @@ no logical session timeout. This negotiation does not claim full API support.
   durability claims.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
-positional projection, projection metadata,
-remaining expressions, metadata sorts, index hints, updates,
-secondary indexes, aggregation, sessions,
-transactions spanning requests, authentication, TLS, compression, change streams,
-and distributed execution remain pending. Deprecated BSON wire cases and full
-validation rules need further coverage. Read preferences currently cover only
-the mode field on the standalone endpoint.
+projection metadata, remaining expressions, metadata sorts, index hints, updates,
+secondary indexes, aggregation, sessions, transactions spanning requests,
+authentication, TLS, compression, change streams and distributed execution remain
+pending. Deprecated BSON wire cases and full validation rules need further
+coverage. Positional match-tree optimizations, combined error ordering and
+intermediate computed-array sizes also need a wider audit. Read preferences
+currently cover only the mode field on the standalone endpoint.
 
 ## Storage and connection ownership
 

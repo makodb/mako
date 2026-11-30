@@ -298,7 +298,30 @@ Mako operation has actually completed.
 - The full container suite passes 35 MongoDB-crate tests, 16 STO tests, all
   existing differential matrices and four Node scenarios with plain and
   Stable API connections. The compatibility gate continues to report incomplete.
-- Current next work: positional projections, then updates.
+- Added positional find projections such as `{"items.$": 1}`. The matcher
+  records array offsets through dotted paths, element-match predicates and
+  the supported leaf predicates. Explicit numeric positions, whole-array
+  matches, negation and disjunction retain their tested offset behavior.
+- Positional queries normalize conjunctions and eligible same-field equality
+  or regex disjunctions. Shared field paths avoid copying long paths for every
+  condition. This is not a complete query optimizer; remaining rewrites and
+  combined error ordering stay in the compatibility inventory.
+- Sorted cursors retain the query needed to recover offsets from original
+  documents. Positional projection prevents sort pruning from discarding query
+  fields. Tests exercise pagination, skip, limits, zero-sized first batches,
+  cursor invalidation on execution errors and forced temporary-file merges.
+- Projection narrows the selected array before checking its containing
+  document's output size. Large-array tests combine positional selection with
+  computed fields that still read the original document. Intermediate computed
+  array sizes require a wider audit as expression support grows.
+- The positional matrix passes 2,262 reference cases, including per-document
+  checks so an early error cannot mask later mismatches. Three of the four
+  projection operators now have partial support; metadata remains pending.
+  The container suite passes 36 MongoDB-crate tests and 16 STO tests, the
+  existing matrices and four Node driver scenarios with plain and Stable API
+  clients. Full compatibility remains incomplete.
+- Current next work: updates, starting with replacement and field mutations,
+  immutable identifiers, matched/modified counts, upserts and atomic failures.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
