@@ -28,9 +28,9 @@ The test-only `mako-sql-corpus` package runs the upstream SQL test DSL through
 the full upstream corpus; optional paths after `mako-corpus` select a recorded
 slice relative to Turso's `sqlite/conformance` directory. Set
 `MAKO_SQL_CORPUS_ROOT` to retain the durable node and per-database SQL traces.
-The first runner supports fresh writable memory/temp configurations as isolated
-Mako namespaces. Read-only handles and SQLite fixture import still fail
-explicitly. Physical SQLite file verification is unavailable. These gaps prevent
+The runner supports fresh writable and read-only memory/temp configurations as
+isolated Mako namespaces. SQLite fixture import still fails explicitly.
+Physical SQLite file verification is unavailable. These gaps prevent
 full-corpus qualification. `ci/sql.sh conformance` remains the native Turso
 storage regression, separate from Mako compatibility evidence.
 The [runner checkpoint](../docs/testing/turso-sql/corpus-runner.md) records the
@@ -60,6 +60,15 @@ initializer verifies an existing policy and refuses a mismatch. A connection's
 first schema probe loads the durable policy from Mako metadata.
 `connect` opens a SQL connection without starting another Mako runtime. The
 connection exposes Turso's preparation, binding, execution and row APIs.
+`connect_readonly` opens the same initialized namespace with immutable SQL read
+permission. `PRAGMA query_only=OFF` cannot enable writes on that handle. Read-only
+IMMEDIATE and EXCLUSIVE capture a read view immediately without reserving writer
+ownership. Actual persistent writes, including DDL and metadata, return READONLY.
+Same-policy journal requests and rollback variants are allowed; a durable policy
+change returns READONLY. SQLite can instead return BUSY or IOERR_LOCK when a
+read-only WAL file changes mode. That physical error mapping remains a known
+compatibility difference. TEMP schema support and SQLite C handle/reset
+compatibility remain separate work.
 `Row::get` returns an argument error when a column index is outside the row.
 `Row::get_value` panics on an invalid index. Both check before accessing row
 memory, and a rejected index does not advance the statement. See the

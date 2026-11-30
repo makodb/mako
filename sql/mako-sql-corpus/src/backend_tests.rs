@@ -122,10 +122,6 @@ async fn corpus_databases_use_mako_and_isolate_state() {
 
     for config in [
         DatabaseConfig {
-            location: DatabaseLocation::Memory,
-            readonly: true,
-        },
-        DatabaseConfig {
             location: DatabaseLocation::Default,
             readonly: false,
         },
@@ -163,4 +159,40 @@ async fn corpus_databases_use_mako_and_isolate_state() {
         Err(BackendError::Timeout(_))
     ));
     Box::new(timed).close().await.unwrap();
+
+    for location in [DatabaseLocation::Memory, DatabaseLocation::TempFile] {
+        let mut readonly = backend
+            .create_database(&DatabaseConfig {
+                location,
+                readonly: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            readonly.execute("SELECT 42").await.unwrap().rows,
+            vec![vec!["42"]]
+        );
+        readonly
+            .execute_setup("PRAGMA query_only=ON; PRAGMA query_only=OFF; BEGIN IMMEDIATE")
+            .await
+            .unwrap();
+        let refused = readonly.execute("CREATE TABLE rejected(v)").await.unwrap();
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("readonly")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            readonly
+                .execute("SELECT count(*) FROM sqlite_schema")
+                .await
+                .unwrap()
+                .rows,
+            vec![vec!["0"]]
+        );
+        readonly.execute_setup("ROLLBACK").await.unwrap();
+        assert!(readonly.close().await.unwrap().path.is_none());
+    }
 }

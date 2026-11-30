@@ -18,3 +18,4 @@
 0017-check-row-column-bounds.patch
 0018-stage-logical-journal-transitions.patch
 0019-accept-numeric-journal-arguments.patch
+0020-support-logical-readonly-connections.patch

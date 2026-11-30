@@ -104,11 +104,6 @@ impl SqlBackend for Mako {
         &self,
         config: &DatabaseConfig,
     ) -> Result<Box<dyn DatabaseInstance>, BackendError> {
-        if config.readonly {
-            return Err(BackendError::NotAvailable(
-                "Mako corpus readonly handles are not implemented".into(),
-            ));
-        }
         if !matches!(
             config.location,
             DatabaseLocation::Memory | DatabaseLocation::TempFile
@@ -132,7 +127,12 @@ impl SqlBackend for Mako {
         )
         .map_err(|e| BackendError::CreateDatabase(e.to_string()))?;
         db.initialize().map_err(open_error)?;
-        let connection = db.connect().map_err(open_error)?;
+        let connection = if config.readonly {
+            db.connect_readonly()
+        } else {
+            db.connect()
+        }
+        .map_err(open_error)?;
         Ok(Box::new(Instance {
             connection,
             log,

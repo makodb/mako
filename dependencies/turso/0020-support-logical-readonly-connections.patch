@@ -1,0 +1,306 @@
+diff --git a/core/database.rs b/core/database.rs
+index 672d69f28..f4fc4c2e7 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3175,6 +3175,10 @@ impl Database {
+ 
+     pub fn is_readonly(&self) -> bool {
+         self.open_flags.contains(OpenFlags::ReadOnly)
++            || self
++                .logical_backend
++                .get()
++                .is_some_and(|backend| backend.is_readonly())
+     }
+ 
+     /// Non-blocking read of the 512-byte database file header (page 1's
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 87a8dec7b..2b61376e9 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -50,6 +50,11 @@ pub struct JournalMode {
+ }
+ 
+ pub trait Backend: Send + Sync {
++    /// Immutable SQL access mode. A read-only backend must also reject every
++    /// persistent mutation in its sessions; query_only cannot disable this mode.
++    fn is_readonly(&self) -> bool {
++        false
++    }
+     /// Open a connection session without starting a transaction or another server.
+     fn connect(&self) -> Result<Arc<dyn Session>>;
+ }
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index a5a67cb2e..f4c898015 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -1705,9 +1705,10 @@ fn query_pragma(
+                                 "Invalid numeric value for PRAGMA query_only: {i}"
+                             ))
+                         })?,
+-                    ast::Expr::Literal(Literal::String(..)) | ast::Expr::Name(..) => {
++                    ast::Expr::Literal(Literal::String(..) | Literal::Keyword(..))
++                    | ast::Expr::Name(..) => {
+                         let s = match &value_expr {
+-                            ast::Expr::Literal(Literal::String(s)) => s.as_bytes(),
++                            ast::Expr::Literal(Literal::String(s) | Literal::Keyword(s)) => s.as_bytes(),
+                             ast::Expr::Name(n) => n.as_str().as_bytes(),
+                             _ => unreachable!(),
+                         };
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index f7751413e..1ef9f2a92 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -4843,6 +4843,15 @@ pub fn op_transaction_inner(
+     // `write_databases` count for same-connection writer blocking and
+     // active-writer cleanup.
+     let statement_writes_db = program.write_databases.get(*db);
++    // SQLite opens a read transaction for IMMEDIATE/EXCLUSIVE on a read-only
++    // database. The logical session captures that view immediately, without
++    // writer reservation. Actual write statements still fail the guard below.
++    let readonly_reservation = *db == crate::MAIN_DB_ID
++        && connection.logical_session.is_some()
++        && connection.is_readonly(*db)
++        && program.logical_reservation.is_some()
++        && !statement_writes_db;
++    let write = write && !readonly_reservation;
+     if *db == crate::TEMP_DB_ID {
+         // BEGIN IMMEDIATE / EXCLUSIVE / CONCURRENT emit a write Transaction for
+         // temp without touching it. Like SQLite (OP_Transaction is a no-op when
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index b1313608f..49d4a11c6 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -32,6 +32,7 @@ struct Store {
+ }
+ #[derive(Clone)]
+ struct Model {
++    readonly: bool,
+     store: Arc<Mutex<Store>>,
+     fail_cookie: Arc<AtomicBool>,
+     fail_rollback: Arc<AtomicBool>,
+@@ -56,6 +57,7 @@ impl Model {
+         image.cookies.insert(Cookie::DatabaseFormat as u8, 4);
+         image.cookies.insert(Cookie::DatabaseTextEncoding as u8, 1);
+         Self {
++            readonly: false,
+             store: Arc::new(Mutex::new(Store {
+                 image,
+                 ..Store::default()
+@@ -82,6 +84,9 @@ impl Model {
+     }
+ }
+ impl Backend for Model {
++    fn is_readonly(&self) -> bool {
++        self.readonly
++    }
+     fn connect(&self) -> Result<Arc<dyn Session>> {
+         Ok(Arc::new(ModelSession {
+             model: self.clone(),
+@@ -140,14 +145,18 @@ impl ModelSession {
+             .as_mut()
+             .ok_or_else(|| LimboError::InternalError("logical transaction missing".into()))?)
+     }
+-    fn event(&self, event: &'static str) {
++    fn event(&self, event: &'static str) -> Result<()> {
+         if matches!(
+             event,
+             "insert" | "delete" | "create_tree" | "destroy_tree" | "clear_tree" | "write_cookie"
+         ) {
++            if self.model.readonly {
++                return Err(LimboError::ReadOnly);
++            }
+             self.local.lock().unwrap().generation += 1;
+         }
+         self.model.store.lock().unwrap().events.push(event);
++        Ok(())
+     }
+ }
+ impl Session for ModelSession {
+@@ -204,12 +213,15 @@ impl Session for ModelSession {
+         }
+         // This opt-in recorder checks frontend dispatch and lifecycle only.
+         // Distributed ownership and contention have separate native histories.
+-        match self.begin(true)? {
+-            IOResult::Done(()) => Ok(()),
++        match self.begin(!self.model.readonly)? {
++            IOResult::Done(()) => self.capture(&mut self.local.lock().unwrap()),
+             IOResult::IO(_) => panic!("model begin is synchronous"),
+         }
+     }
+     fn begin(&self, write: bool) -> IOResultOr<()> {
++        if write && self.model.readonly {
++            return Err(LimboError::ReadOnly.into());
++        }
+         let mut local = self.local.lock().unwrap();
+         if local.failed_cleanup {
+             return Err(
+@@ -241,11 +253,11 @@ impl Session for ModelSession {
+         })?;
+         let info = match kind {
+             Tree::Table { .. } => {
+-                self.event("table_cursor");
++                self.event("table_cursor")?;
+                 None
+             }
+             Tree::Index { info } => {
+-                self.event("index_cursor");
++                self.event("index_cursor")?;
+                 Some(info)
+             }
+         };
+@@ -264,7 +276,7 @@ impl Session for ModelSession {
+         if let Some(tree) = self.local.lock().unwrap().pending_create.take() {
+             return Ok(IOResult::Done(tree));
+         }
+-        self.event("create_tree");
++        self.event("create_tree")?;
+         let tree = self.image(|image| {
+             let tree = image.next_tree;
+             image.next_tree += 1;
+@@ -278,7 +290,7 @@ impl Session for ModelSession {
+         Ok(IOResult::Done(tree))
+     }
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
+-        self.event("destroy_tree");
++        self.event("destroy_tree")?;
+         self.image(|image| {
+             image.trees.remove(&tree);
+             Ok(())
+@@ -286,7 +298,7 @@ impl Session for ModelSession {
+         Ok(IOResult::Done(()))
+     }
+     fn clear_tree(&self, tree: i64) -> IOResultOr<u64> {
+-        self.event("clear_tree");
++        self.event("clear_tree")?;
+         Ok(IOResult::Done(self.image(|image| {
+             let rows = image.trees.get_mut(&tree).unwrap();
+             let count = rows.len();
+@@ -301,13 +313,13 @@ impl Session for ModelSession {
+             )
+             .into());
+         }
+-        self.event("read_cookie");
++        self.event("read_cookie")?;
+         Ok(IOResult::Done(self.image(|image| {
+             Ok(*image.cookies.get(&(cookie as u8)).unwrap_or(&0))
+         })?))
+     }
+     fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()> {
+-        self.event("write_cookie");
++        self.event("write_cookie")?;
+         self.image(|image| {
+             image.cookies.insert(cookie as u8, value);
+             Ok(())
+@@ -582,6 +594,9 @@ impl CursorTrait for ModelCursor {
+         })
+     }
+     fn insert(&mut self, key: &BTreeKey) -> IOResultOr<()> {
++        if self.session.model.readonly {
++            return Err(LimboError::ReadOnly.into());
++        }
+         if self.pending_insert {
+             self.pending_insert = false;
+             return Ok(IOResult::Done(()));
+@@ -597,7 +612,7 @@ impl CursorTrait for ModelCursor {
+             Ok(())
+         })?;
+         self.position(Some(entry));
+-        self.session.event("insert");
++        self.session.event("insert")?;
+         if let Some(completion) = self.session.model.pause_insert.lock().unwrap().take() {
+             self.pending_insert = true;
+             return Ok(IOResult::IO(IOCompletions(completion)));
+@@ -605,6 +620,9 @@ impl CursorTrait for ModelCursor {
+         Ok(IOResult::Done(()))
+     }
+     fn delete(&mut self) -> IOResultOr<()> {
++        if self.session.model.readonly {
++            return Err(LimboError::ReadOnly.into());
++        }
+         let key = self.key.as_ref().unwrap();
+         self.session.image(|image| {
+             image
+@@ -616,7 +634,7 @@ impl CursorTrait for ModelCursor {
+         })?;
+         self.valid = false;
+         self.record = None;
+-        self.session.event("delete");
++        self.session.event("delete")?;
+         Ok(IOResult::Done(()))
+     }
+     fn exists(&mut self, key: &Value) -> IOResultOr<bool> {
+@@ -3361,3 +3379,74 @@ fn logical_numeric_journal_requests_reach_provider_at_step_without_evaluation()
+         vec![vec![rusqlite::types::Value::Integer(0)]]
+     );
+ }
++
++#[test]
++fn logical_readonly_flag_survives_query_only_and_preserves_failed_statement() {
++    let mut model = Model::new();
++    let writable = model.open();
++    writable
++        .execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v); INSERT INTO t VALUES(1,10)")
++        .unwrap();
++    model.readonly = true;
++    let conn = model.open();
++    assert!(conn.is_readonly(0));
++    assert!(!writable.is_readonly(0));
++    conn.execute("PRAGMA query_only=ON; PRAGMA query_only=OFF; BEGIN; SAVEPOINT s")
++        .unwrap();
++    let version = model.store.lock().unwrap().version;
++    for sql in [
++        "UPDATE t SET v=11",
++        "DELETE FROM t WHERE id=99",
++        "CREATE TABLE rejected(v)",
++        "PRAGMA user_version=9",
++    ] {
++        assert!(
++            matches!(conn.execute(sql), Err(LimboError::ReadOnly)),
++            "{sql}"
++        );
++        assert!(!conn.get_auto_commit());
++        assert_eq!(model.store.lock().unwrap().version, version);
++    }
++    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++    writable.execute("UPDATE t SET v=12").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(12)]]
++    );
++}
++
++#[test]
++fn logical_readonly_reserved_begin_captures_read_view_and_remains_read() {
++    use turso_core::connection::TransactionState;
++    let mut model = Model::new();
++    *model.reservation_calls.lock().unwrap() = Some(Vec::new());
++    let writer = model.open();
++    writer
++        .execute("CREATE TABLE t(v); INSERT INTO t VALUES(10)")
++        .unwrap();
++    model.readonly = true;
++    let reader = model.open();
++    for (i, mode) in ["DEFERRED", "IMMEDIATE", "EXCLUSIVE"].iter().enumerate() {
++        reader.execute(format!("BEGIN {mode}")).unwrap();
++        assert_eq!(
++            reader.get_tx_state(),
++            if i == 0 {
++                TransactionState::None
++            } else {
++                TransactionState::Read
++            }
++        );
++        writer.execute("UPDATE t SET v=v+1").unwrap();
++        let expected = if i == 0 { 11 } else { 10 + i as i64 };
++        assert_eq!(
++            super::common::limbo_exec_rows(&reader, "SELECT v FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(expected)]]
++        );
++        reader.execute("COMMIT").unwrap();
++        assert_eq!(reader.get_tx_state(), TransactionState::None);
++    }
++    assert_eq!(
++        model.reservation_calls.lock().unwrap().as_ref().unwrap(),
++        &[ReservationMode::Immediate, ReservationMode::Exclusive]
++    );
++}

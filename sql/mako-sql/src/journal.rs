@@ -177,6 +177,13 @@ impl Session {
                 transaction: JournalTransaction::Read,
             });
         }
+        if self.readonly {
+            return Err(self.cancel_candidate(
+                &mut state,
+                writer,
+                E::Backend(Failure::Sql(LimboError::ReadOnly)),
+            ));
+        }
         if let Err(error) = state.advance() {
             return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Sql(error))));
         }

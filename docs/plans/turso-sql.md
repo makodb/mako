@@ -873,10 +873,15 @@ engines pass the expanded SQL target, native migration/recovery cases, selected
 Rocks API migration cases and the upper gate. The
 [Mako corpus runner](../testing/turso-sql/corpus-runner.md) now passes an initial
 140-case upstream slice and its native isolation/lifecycle test on both engines.
-Strict Clippy and production dependency checks pass. Next, add immutable
-read-only connections and typed fixture loading, then run the full applicable
-corpus and address its failures. The prior 23,360-pass corpus uses native Turso
-storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
+Strict Clippy and production dependency checks pass. The
+[read-only checkpoint](../testing/turso-sql/readonly.md) adds fixed connection
+access, reserved read-view capture and cursor cleanup. Both engines pass all
+111 native SQL tests, six differential cases, eight production read-only cases
+and an expanded 147-case Mako corpus slice. The 74-case logical model and
+1,874-case core suite also pass. Read-only WAL journal-transition file-lock
+error mapping, TEMP and defensive configuration remain open. Next, add typed
+fixture loading, then run the full applicable corpus and address its failures.
+The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks

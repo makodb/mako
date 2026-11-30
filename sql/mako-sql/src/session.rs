@@ -113,9 +113,18 @@ impl Database {
         writer.session.commit().map_err(backend_error)
     }
     pub fn connect(&self) -> std::result::Result<Connection, OpenError> {
+        self.connect_access(false)
+    }
+    /// Open an immutable read-only SQL connection to an initialized namespace.
+    /// SQL cannot turn this permission off with PRAGMA query_only.
+    pub fn connect_readonly(&self) -> std::result::Result<Connection, OpenError> {
+        self.connect_access(true)
+    }
+    fn connect_access(&self, readonly: bool) -> std::result::Result<Connection, OpenError> {
         let session = Arc::new(Session {
             database: self.clone(),
             state: Arc::new(Mutex::new(State::default())),
+            readonly,
         });
         let db = turso_core::Database::open_logical(
             Arc::new(Connector(session.clone())),
@@ -167,6 +176,9 @@ impl std::ops::Deref for Connection {
 }
 struct Connector(Arc<Session>);
 impl logical::Backend for Connector {
+    fn is_readonly(&self) -> bool {
+        self.0.readonly
+    }
     fn connect(&self) -> Result<Arc<dyn logical::Session>> {
         Ok(self.0.clone())
     }
@@ -280,6 +292,7 @@ impl State {
 pub(crate) struct Session {
     database: Database,
     state: Arc<Mutex<State>>,
+    readonly: bool,
 }
 pub(crate) enum View<'a> {
     Active(&'a mut Writer),
@@ -383,6 +396,9 @@ impl Session {
     fn begin_storage_access(&self, access: Access) -> Result<()> {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
+        if self.readonly && access != Access::Read {
+            return Err(LimboError::ReadOnly);
+        }
         if access != Access::Read {
             if matches!(state.source, Source::Empty) {
                 let candidate = self.database.begin_storage().map_err(|e| {
@@ -476,6 +492,10 @@ impl Session {
         f: impl FnOnce(&mut Writer, Catalog) -> mako_sql_storage::Result<T, Failure>,
     ) -> Result<T> {
         let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        if self.readonly {
+            return Err(LimboError::ReadOnly);
+        }
         state.advance()?;
         self.capture(&mut state)?;
         let Source::Active(s) = &mut state.source else {
@@ -578,6 +598,12 @@ impl logical::Session for Session {
         Ok(IOResult::Done(()))
     }
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
+        if self.readonly {
+            let mut state = self.state.lock().expect("SQL session");
+            state.healthy()?;
+            state.begun = true;
+            return self.capture(&mut state);
+        }
         self.begin_storage_access(match mode {
             ReservationMode::Immediate => Access::Immediate,
             ReservationMode::Exclusive => Access::Exclusive,

@@ -59,6 +59,11 @@ original error preserved.
 The seventeenth checks public row-column indices before pointer arithmetic.
 The typed getter returns an argument error for an invalid index; the raw getter
 panics without reading outside the result row.
+The eighteenth routes journal transitions through provider-owned transactions.
+The nineteenth accepts numeric journal arguments as policy queries.
+The twentieth exposes immutable logical read-only access, opens reserved BEGIN
+modes as reads on those handles, and accepts ON/OFF keywords for query_only.
+The logical model checks write rejection and reserved read-view capture.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

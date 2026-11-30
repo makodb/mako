@@ -13,11 +13,15 @@ mod journal_options;
 mod journal_policy;
 #[path = "support/journal_transitions.rs"]
 mod journal_transitions;
+#[path = "support/readonly.rs"]
+mod readonly;
 #[path = "support/rollback_policy.rs"]
 mod rollback_policy;
 #[path = "support/rollback_variants.rs"]
 mod rollback_variants;
 // Share the established process ownership and failed-directory preservation.
+#[path = "support/recovery_local.rs"]
+mod recovery_local;
 #[path = "support/successor.rs"]
 mod successor;
 #[allow(dead_code)]
@@ -25,8 +29,6 @@ mod successor;
 mod support;
 #[path = "support/transaction_modes.rs"]
 mod transaction_modes;
-#[path = "support/recovery_local.rs"]
-mod recovery_local;
 #[path = "support/worker_reuse.rs"]
 mod worker_reuse;
 impl Backend for support::Cluster {
