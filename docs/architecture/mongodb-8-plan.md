@@ -415,6 +415,29 @@ Mako operation has actually completed.
   27 RocksDB adapter tests, plus 3,710 field-update reference comparisons,
   all previous differential matrices and four Node driver scenarios.
   Formatting and Clippy pass. The compatibility gate remains incomplete.
+- Repeated fixture deletion after the large-document workload exposed another
+  decompression cost. Snapshot scans checked bounds after seeking, so an empty
+  range could load a neighboring large value. Scans now pass native lower and
+  upper bounds through options owned by each iterator, and stop before moving
+  beyond their row limit. Shared snapshots retain immutable read options.
+- The MongoDB block policy now retains each data block's full first and last
+  keys in its index. Shortened separator keys could select a preceding large
+  block when seeking into a gap. The counter regression reproduced a 786,984-byte
+  compressed read for an empty range just after that block. Keeping full keys
+  and passing native bounds avoids this read. Indexes use more space, especially
+  with long keys. Existing SSTs remain readable; reopening does not rewrite them.
+  See RocksDB's [index options](https://github.com/facebook/rocksdb/blob/v8.9.1/include/rocksdb/table.h).
+- The cold-cache regression now covers bounded scans, gaps on both sides of a
+  large value and early row limits. Each reads less than 16 KiB of compressed
+  blocks beside a 16 MiB value. A separate test shares one snapshot across concurrent scans
+  with different bounds, verifies both index formats and preserves snapshot
+  contents after later writes. It also exercises callback errors and panics.
+  Reverse seeks still may load a block beyond an endpoint in RocksDB 8.9.1;
+  their result bounds are checked without claiming the forward read limit.
+- The corrected storage policy passes the full container suite: 42 MongoDB-crate
+  tests, 16 STO tests, 28 RocksDB adapter tests, all differential matrices and
+  four Node driver scenarios. Formatting and Clippy pass for all three crates.
+  The compatibility gate remains incomplete.
 - Current next work: array mutation operators and their modifiers.
   Continue array filters, update pipelines and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.

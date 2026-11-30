@@ -68,7 +68,7 @@ impl OptimisticDatabase {
         unsafe {
             let mut database = Self {
                 db: ptr::null_mut(),
-                options: database_options(true, true),
+                options: database_options(true, true)?,
                 write: write_options(durability),
                 transaction_options: sys::rocksdb_optimistictransaction_options_create(),
             };

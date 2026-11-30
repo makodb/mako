@@ -59,20 +59,26 @@ fn large_values_do_not_expand_cold_metadata_reads() {
                         val: &metadata,
                     },
                     BlobOp::Put {
-                        key: b"z",
+                        key: b"m0000",
                         val: &payload,
+                    },
+                    BlobOp::Put {
+                        key: b"z",
+                        val: &metadata,
                     },
                 ])
                 .unwrap();
             database.flush().unwrap();
         }
         // Reopening ensures the block cache is cold and the rows reside in SSTs.
-        let database = RocksBlobs::open_existing_strict_with_layout(
-            &directory.0,
-            Durability::Sync,
-            BlockLayout::LargeValues,
-        )
-        .unwrap();
+        let database = std::sync::Arc::new(
+            RocksBlobs::open_existing_strict_with_layout(
+                &directory.0,
+                Durability::Sync,
+                BlockLayout::LargeValues,
+            )
+            .unwrap(),
+        );
         // SAFETY: native constructors have no preconditions. The owner releases
         // the context after all reads and metric access on this same thread.
         let counters = unsafe {
@@ -103,9 +109,51 @@ fn large_values_do_not_expand_cold_metadata_reads() {
             bytes < 16 * 1024,
             "absent metadata read fetched {bytes} compressed block bytes"
         );
+        let snapshot = database.snapshot().unwrap();
+        for (start, end, reverse, limit, count) in [
+            (&b"a"[..], Some(&b"b"[..]), false, 10, 1),
+            (b"b", Some(&b"l"[..]), false, 10, 0),
+            (b"m0001", Some(&b"m0002"[..]), false, 10, 0),
+            (b"a", None, false, 1, 1),
+        ] {
+            // SAFETY: counters stay on the creating thread, as above.
+            unsafe { rocksdb_perfcontext_reset(counters.0) };
+            let mut rows = Vec::new();
+            snapshot
+                .scan(start, end, reverse, limit, &mut |key, value| {
+                    rows.push((key.to_vec(), value.to_vec()));
+                    Ok(true)
+                })
+                .unwrap();
+            assert_eq!(rows.len(), count, "{start:?} {end:?} {reverse}");
+            if count != 0 {
+                assert_eq!(rows[0], (b"a".to_vec(), metadata.clone()));
+            }
+            // SAFETY: metric 3 is block_read_byte; context is live.
+            let bytes = unsafe { rocksdb_perfcontext_metric(counters.0, 3) };
+            assert!(
+                bytes < 16 * 1024,
+                "scan {start:?} {end:?} {reverse} read {bytes} compressed block bytes"
+            );
+        }
+        // Reverse seeks can still materialize the block beyond the endpoint in
+        // RocksDB 8.9.1. Check the returned range without claiming a read bound.
+        let mut reversed = Vec::new();
+        snapshot
+            .scan(b"a", Some(b"b"), true, 10, &mut |key, value| {
+                reversed.push((key.to_vec(), value.to_vec()));
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(reversed, vec![(b"a".to_vec(), metadata.clone())]);
+        snapshot
+            .scan(b"b", Some(b"m0000"), true, 10, &mut |_, _| {
+                panic!("excluded endpoint appeared in a reverse scan")
+            })
+            .unwrap();
         drop(counters);
         assert_eq!(
-            database.get(b"z").unwrap().as_deref(),
+            database.get(b"m0000").unwrap().as_deref(),
             Some(payload.as_slice())
         );
     }
@@ -674,6 +722,124 @@ fn snapshot_lease_preserves_points_and_both_iteration_directions() {
     drop(database);
     // The lease, not the caller's last Arc, owns the native DB lifetime.
     assert_eq!(snapshot.get(b"a").unwrap(), Some(b"A".to_vec()));
+}
+
+#[test]
+fn bounded_snapshot_options_are_scoped_to_each_scan() {
+    use std::{collections::BTreeMap, sync::Arc};
+    let directory = Scratch::new("snapshot-bounds");
+    let mut expected = BTreeMap::new();
+    for key in [
+        &b""[..],
+        b"a",
+        b"a\0",
+        b"a\0x",
+        b"b",
+        b"d",
+        b"z",
+        b"\xff",
+        b"\xff\0",
+    ] {
+        expected.insert(key.to_vec(), key.to_vec());
+    }
+    {
+        let database = RocksBlobs::open_strict(&directory.0, Durability::Sync).unwrap();
+        let writes = expected
+            .iter()
+            .map(|(key, val)| BlobOp::Put { key, val })
+            .collect::<Vec<_>>();
+        database.write_batch(&writes).unwrap();
+        database.flush().unwrap();
+    }
+    // Read SSTs made with both index layouts through the same snapshot.
+    let database = Arc::new(
+        RocksBlobs::open_existing_strict_with_layout(
+            &directory.0,
+            Durability::Sync,
+            BlockLayout::LargeValues,
+        )
+        .unwrap(),
+    );
+    database
+        .write_batch(&[BlobOp::Put {
+            key: b"c",
+            val: b"C",
+        }])
+        .unwrap();
+    database.flush().unwrap();
+    expected.insert(b"c".to_vec(), b"C".to_vec());
+    let snapshot = Arc::new(database.snapshot().unwrap());
+    database
+        .write_batch(&[
+            BlobOp::Delete { key: b"b" },
+            BlobOp::Put {
+                key: b"e",
+                val: b"E",
+            },
+        ])
+        .unwrap();
+    drop(database);
+    assert!(snapshot
+        .scan(b"", None, false, 100, &mut |_, _| Err(BlobError(
+            "visitor error".into()
+        )))
+        .is_err());
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = snapshot.scan(b"", None, true, 100, &mut |_, _| panic!("visitor panic"));
+    }));
+    assert!(panic.is_err());
+    std::thread::scope(|scope| {
+        for reverse in [false, true] {
+            for limit in [0, 1, 3, usize::MAX] {
+                let snapshot = &snapshot;
+                let expected = &expected;
+                scope.spawn(move || {
+                    for start in [&b""[..], b"a", b"a\0", b"aa", b"c", b"y", b"\xff\0"] {
+                        for end in [
+                            None,
+                            Some(&b""[..]),
+                            Some(b"a"),
+                            Some(b"b"),
+                            Some(b"d"),
+                            Some(b"z"),
+                            Some(b"\xff\0"),
+                        ] {
+                            let mut wanted = expected
+                                .iter()
+                                .filter(|(key, _)| {
+                                    key.as_slice() >= start
+                                        && end.is_none_or(|end| key.as_slice() < end)
+                                })
+                                .map(|(key, value)| (key.clone(), value.clone()))
+                                .collect::<Vec<_>>();
+                            if reverse {
+                                wanted.reverse();
+                            }
+                            wanted.truncate(limit);
+                            let mut actual = Vec::new();
+                            snapshot
+                                .scan(start, end, reverse, limit, &mut |key, value| {
+                                    actual.push((key.to_vec(), value.to_vec()));
+                                    Ok(true)
+                                })
+                                .unwrap();
+                            assert_eq!(actual, wanted, "{start:?} {end:?} {reverse} {limit}");
+                        }
+                    }
+                });
+            }
+        }
+    });
+    let mut count = 0;
+    snapshot
+        .scan(b"", None, false, usize::MAX, &mut |_, _| {
+            count += 1;
+            Ok(false)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(snapshot.get(b"b").unwrap(), Some(b"b".to_vec()));
+    assert_eq!(snapshot.get(b"e").unwrap(), None);
 }
 
 #[test]

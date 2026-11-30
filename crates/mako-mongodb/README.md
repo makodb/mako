@@ -143,12 +143,17 @@ a transaction. Committed changes use the existing STO prepare/certify/apply
 protocol and synchronous RocksDB persistence. Local command transactions currently
 share a gate, which favors correctness during implementation and limits throughput.
 
-The MongoDB store uses 1 KiB target RocksDB blocks with early boundaries and
-whole-key Bloom filters at ten bits per key. This reduces decompression of
-neighboring 16 MiB documents during small metadata reads and absent-key lookups.
-The filters add space per key and smaller blocks add index entries. Cache,
-write-buffer and compaction budgets retain their defaults. The policy applies
-to new SST blocks; reopening a database does not rewrite its old blocks.
+The MongoDB store uses 1 KiB target RocksDB blocks with early boundaries,
+indexes containing each block's full first and last keys, and whole-key Bloom
+filters at ten bits per key. This reduces decompression of neighboring 16 MiB
+documents during small metadata reads, absent-key lookups and bounded forward
+scans. Snapshot iterators receive their
+bounds before seeking and stop before advancing past their row limit.
+Reverse seeks can still read a block beyond the endpoint in RocksDB 8.9.1.
+The filters add space per key and smaller blocks add index entries. Retaining
+full boundary keys also increases index size, especially with long keys.
+Cache, write-buffer and compaction budgets retain their defaults. The policy
+applies to new SST blocks; reopening a database does not rewrite its old blocks.
 Other STO users retain the existing block policy.
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.

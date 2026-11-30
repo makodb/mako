@@ -57,6 +57,12 @@ mod sys {
     extern "C" {
         pub fn rocksdb_options_create() -> *mut rocksdb_options_t;
         pub fn rocksdb_options_destroy(o: *mut rocksdb_options_t);
+        pub fn rocksdb_get_options_from_string(
+            base: *const rocksdb_options_t,
+            text: *const c_char,
+            result: *mut rocksdb_options_t,
+            err: *mut *mut c_char,
+        );
         pub fn rocksdb_options_set_create_if_missing(o: *mut rocksdb_options_t, v: c_uchar);
         pub fn rocksdb_options_set_wal_recovery_mode(o: *mut rocksdb_options_t, v: c_int);
         pub fn rocksdb_options_set_unordered_write(o: *mut rocksdb_options_t, v: c_uchar);
@@ -67,6 +73,10 @@ mod sys {
             value: usize,
         );
         pub fn rocksdb_block_based_options_set_block_size_deviation(
+            o: *mut rocksdb_block_based_table_options_t,
+            value: c_int,
+        );
+        pub fn rocksdb_block_based_options_set_index_type(
             o: *mut rocksdb_block_based_table_options_t,
             value: c_int,
         );
@@ -85,6 +95,16 @@ mod sys {
         pub fn rocksdb_readoptions_set_snapshot(
             o: *mut rocksdb_readoptions_t,
             snapshot: *const rocksdb_snapshot_t,
+        );
+        pub fn rocksdb_readoptions_set_iterate_lower_bound(
+            o: *mut rocksdb_readoptions_t,
+            key: *const c_char,
+            len: usize,
+        );
+        pub fn rocksdb_readoptions_set_iterate_upper_bound(
+            o: *mut rocksdb_readoptions_t,
+            key: *const c_char,
+            len: usize,
         );
         pub fn rocksdb_create_snapshot(db: *mut rocksdb_t) -> *const rocksdb_snapshot_t;
         pub fn rocksdb_release_snapshot(db: *mut rocksdb_t, snapshot: *const rocksdb_snapshot_t);
@@ -162,11 +182,6 @@ mod sys {
         pub fn rocksdb_iter_next(it: *mut rocksdb_iterator_t);
         pub fn rocksdb_iter_prev(it: *mut rocksdb_iterator_t);
         pub fn rocksdb_iter_seek_to_last(it: *mut rocksdb_iterator_t);
-        pub fn rocksdb_iter_seek_for_prev(
-            it: *mut rocksdb_iterator_t,
-            key: *const c_char,
-            klen: usize,
-        );
         pub fn rocksdb_iter_key(it: *const rocksdb_iterator_t, klen: *mut usize) -> *const c_char;
         pub fn rocksdb_iter_value(it: *const rocksdb_iterator_t, vlen: *mut usize)
             -> *const c_char;
@@ -281,8 +296,17 @@ struct Entries<'a> {
 
 impl Drop for Entries<'_> {
     fn drop(&mut self) {
-        // SAFETY: created once by for_each_entry, never transferred elsewhere.
+        // SAFETY: this guard owns the iterator, never transferred elsewhere.
         unsafe { sys::rocksdb_iter_destroy(self.raw) };
+    }
+}
+
+struct ReadOptions(*mut sys::rocksdb_readoptions_t);
+
+impl Drop for ReadOptions {
+    fn drop(&mut self) {
+        // SAFETY: this guard owns one options handle, after its iterator drops.
+        unsafe { sys::rocksdb_readoptions_destroy(self.0) };
     }
 }
 
@@ -304,13 +328,14 @@ pub enum Durability {
 pub enum BlockLayout {
     #[default]
     Default,
-    /// Use 1 KiB target blocks, early boundaries and ten-bit whole-key Bloom
-    /// filters to limit large-value decompression during small metadata reads.
+    /// Use 1 KiB target blocks, early boundaries, full first/last-key indexes and
+    /// ten-bit whole-key Bloom filters to limit large-value decompression during
+    /// small metadata reads and forward range scans.
     LargeValues,
 }
 
 // Shared defaults for the raw backend and native optimistic baseline.
-fn database_options(strict: bool, create: bool) -> *mut sys::rocksdb_options_t {
+fn database_options(strict: bool, create: bool) -> Result<*mut sys::rocksdb_options_t, BlobError> {
     database_options_with_layout(strict, create, BlockLayout::Default)
 }
 
@@ -318,7 +343,7 @@ fn database_options_with_layout(
     strict: bool,
     create: bool,
     layout: BlockLayout,
-) -> *mut sys::rocksdb_options_t {
+) -> Result<*mut sys::rocksdb_options_t, BlobError> {
     // SAFETY: constructor and setters operate on a newly owned options handle.
     unsafe {
         let opts = sys::rocksdb_options_create();
@@ -333,6 +358,9 @@ fn database_options_with_layout(
             // metadata with the following large value. 100 disables the check.
             sys::rocksdb_block_based_options_set_block_size(table, 1024);
             sys::rocksdb_block_based_options_set_block_size_deviation(table, 99);
+            // IndexType::kBinarySearchWithFirstKey = 3. Range seeks can inspect
+            // the first key without decompressing an unrelated large block.
+            sys::rocksdb_block_based_options_set_index_type(table, 3);
             // A missing metadata key could otherwise read the next large
             // block even after splitting. The setter takes ownership of the
             // filter; the table factory retains shared ownership of it.
@@ -340,8 +368,26 @@ fn database_options_with_layout(
             sys::rocksdb_block_based_options_set_filter_policy(table, filter);
             sys::rocksdb_options_set_block_based_table_factory(opts, table);
             sys::rocksdb_block_based_options_destroy(table);
+            // Shortened separator keys can select the preceding large block
+            // when seeking into a gap. Keep its actual last key in the index.
+            // This option has no dedicated C setter; the parser preserves the
+            // other table settings from opts and reports unsupported versions.
+            let configured = sys::rocksdb_options_create();
+            let mut error = Err0::new();
+            sys::rocksdb_get_options_from_string(
+                opts,
+                c"block_based_table_factory={index_shortening=kNoShortening;}".as_ptr(),
+                configured,
+                error.as_mut(),
+            );
+            sys::rocksdb_options_destroy(opts);
+            if let Err(failure) = error.check("configure large-value index") {
+                sys::rocksdb_options_destroy(configured);
+                return Err(failure);
+            }
+            return Ok(configured);
         }
-        opts
+        Ok(opts)
     }
 }
 
@@ -447,11 +493,11 @@ impl RocksBlobs {
         let cpath = CString::new(path.as_os_str().as_encoded_bytes())
             .map_err(|_| BlobError("database path contains a NUL byte".into()))?;
 
-        // SAFETY: all of these are infallible constructors with no
-        // preconditions; each is destroyed exactly once, in Drop or on
-        // the early-return path below.
+        // SAFETY: native constructors have no preconditions. Each handle is
+        // destroyed exactly once, in Drop or on an early-return path. The
+        // options parser releases its temporary handles before returning errors.
         unsafe {
-            let opts = database_options_with_layout(strict, create, layout);
+            let opts = database_options_with_layout(strict, create, layout)?;
 
             // DELIBERATELY NOT `increase_parallelism` OR
             // `optimize_level_style_compaction`.
@@ -845,8 +891,31 @@ impl Snapshot {
         if limit == 0 || end.is_some_and(|end| end <= start) {
             return Ok(());
         }
-        // SAFETY: all handles remain live through this immutable lease.
-        let raw = unsafe { sys::rocksdb_create_iterator(self.database.db, self.read) };
+        // Give RocksDB the bounds before seeking, so it can avoid loading
+        // unrelated data blocks. These options are local to this scan; other
+        // readers of the immutable snapshot keep their own options.
+        // SAFETY: the borrowed bound bytes and snapshot outlive both guards.
+        let read = unsafe { sys::rocksdb_readoptions_create() };
+        if read.is_null() {
+            return Err(BlobError("snapshot read options returned null".into()));
+        }
+        let read = ReadOptions(read);
+        let raw = unsafe {
+            sys::rocksdb_readoptions_set_snapshot(read.0, self.raw);
+            sys::rocksdb_readoptions_set_iterate_lower_bound(
+                read.0,
+                start.as_ptr().cast(),
+                start.len(),
+            );
+            if let Some(end) = end {
+                sys::rocksdb_readoptions_set_iterate_upper_bound(
+                    read.0,
+                    end.as_ptr().cast(),
+                    end.len(),
+                );
+            }
+            sys::rocksdb_create_iterator(self.database.db, read.0)
+        };
         if raw.is_null() {
             return Err(BlobError("snapshot iterator returned null".into()));
         }
@@ -858,11 +927,8 @@ impl Snapshot {
         // callback can retain the borrowed slices. RAII covers early returns.
         unsafe {
             if reverse {
-                if let Some(end) = end {
-                    sys::rocksdb_iter_seek_for_prev(raw, end.as_ptr().cast(), end.len());
-                } else {
-                    sys::rocksdb_iter_seek_to_last(raw);
-                }
+                // With an upper bound, SeekToLast starts strictly below it.
+                sys::rocksdb_iter_seek_to_last(raw);
             } else {
                 sys::rocksdb_iter_seek(raw, start.as_ptr().cast(), start.len());
             }
@@ -898,7 +964,7 @@ impl Snapshot {
                     }
                 } else {
                     visited += 1;
-                    if !visitor(key, value)? {
+                    if !visitor(key, value)? || visited == limit {
                         break;
                     }
                 }
