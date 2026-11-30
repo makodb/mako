@@ -19,6 +19,7 @@ pub mod server;
 mod sort;
 pub mod storage;
 mod update;
+mod update_array;
 mod update_value;
 pub mod wire;
 

@@ -6,14 +6,12 @@ use crate::{
     error::{Error, Result},
     key::validate_id,
     query::Query,
+    update_array::{ArrayUpdate, Effects},
     update_value::{Bitwise, Clock, CurrentDate},
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
-use std::{
-    cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::{cmp::Ordering, collections::BTreeMap};
 
 pub(crate) struct Applied {
     pub document: Document,
@@ -39,6 +37,7 @@ enum Action {
     Bitwise(Bitwise),
     CurrentDate(CurrentDate),
     Rename(Vec<String>),
+    Array(ArrayUpdate),
 }
 
 #[derive(Default)]
@@ -87,12 +86,8 @@ impl Update {
         for (operator, operand) in document {
             match operator.as_str() {
                 "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max"
-                | "$rename" | "$currentDate" | "$bit" => (),
-                "$push" | "$pop" | "$pull" | "$pullAll" | "$addToSet" => {
-                    return Err(Error::unsupported(format!(
-                        "update operator {operator} is not implemented"
-                    )))
-                }
+                | "$rename" | "$currentDate" | "$bit" | "$push" | "$pop" | "$pull" | "$pullAll"
+                | "$addToSet" => (),
                 _ => return Err(parse_error(format!("unknown update modifier: {operator}"))),
             }
             let fields = operand
@@ -155,6 +150,9 @@ impl Update {
                     "$max" => Action::Compare(Ordering::Less, value.clone()),
                     "$bit" => Action::Bitwise(Bitwise::parse(value)?),
                     "$currentDate" => Action::CurrentDate(CurrentDate::parse(value)?),
+                    "$push" | "$pop" | "$pull" | "$pullAll" | "$addToSet" => {
+                        Action::Array(ArrayUpdate::parse(operator, value)?)
+                    }
                     _ => Action::Unset,
                 };
                 mutations.push(Mutation { path, action });
@@ -210,7 +208,7 @@ impl Update {
         clock: &Clock,
     ) -> Result<Applied> {
         let old_id = old.get("_id");
-        let mut forced_roots = BTreeSet::new();
+        let mut force_write = false;
         let mut output = match self {
             Self::Replacement(replacement) => {
                 let mut output = replacement.clone();
@@ -283,24 +281,31 @@ impl Update {
                         mutate(&mut output, &path, &Action::Set(value))?;
                         // Rename validates its destination even if its value
                         // equals the previous bytes, then removes the source.
-                        forced_roots.insert(path[0].clone());
-                        validate_field(&output, old, &path[0], inserting, &forced_roots)?;
+                        force_write = true;
+                        validate_field(&output, old, &path[0], inserting, true, true)?;
                         mutate(&mut output, source, &Action::Unset)?;
-                        validate_field(&output, old, &source[0], inserting, &forced_roots)?;
+                        validate_field(&output, old, &source[0], inserting, false, true)?;
                         continue;
                     }
-                    let forced = if let Action::CurrentDate(kind) = action {
+                    let effects = if let Action::CurrentDate(kind) = action {
                         // Generate before creating the path. Even a scalar,
                         // invalid array index or padding failure consumes a tick.
                         mutate(&mut output, &path, &Action::Set(kind.value(clock)?))?;
-                        true
+                        Effects::forced(true)
                     } else {
                         mutate(&mut output, &path, action)?
                     };
-                    if forced {
-                        forced_roots.insert(path[0].clone());
-                    }
-                    validate_field(&output, old, &path[0], inserting, &forced_roots)?;
+                    force_write |= effects.force_write;
+                    let storage_validation =
+                        !matches!(action, Action::Array(array) if array.removes());
+                    validate_field(
+                        &output,
+                        old,
+                        &path[0],
+                        inserting,
+                        effects.force_validation,
+                        storage_validation,
+                    )?;
                 }
                 let Bson::Document(output) = output else {
                     unreachable!()
@@ -315,9 +320,9 @@ impl Update {
         let mut ordered = doc! { "_id": id };
         ordered.extend(output);
         let encoded = codec::encode(&ordered)?;
-        let modified = !forced_roots.is_empty() || codec::encode(old)? != encoded;
+        let modified = force_write || codec::encode(old)? != encoded;
         if !inserting && modified && matches!(self, Self::Replacement(_)) {
-            validate_root(&ordered, None, &forced_roots, None)?;
+            validate_root(&ordered, None, false, None)?;
         }
         if encoded.len() > MAX_BSON_BYTES {
             return Err(Error::new(
@@ -447,28 +452,32 @@ fn path_order(left: &[String], right: &[String]) -> Ordering {
     left.len().cmp(&right.len())
 }
 
-fn leaf(previous: Option<&Bson>, action: &Action) -> Result<(Option<Bson>, bool)> {
+fn leaf(previous: Option<&Bson>, action: &Action) -> Result<(Option<Bson>, Effects)> {
     Ok(match action {
-        Action::Set(value) | Action::SetOnInsert(value) => (Some(value.clone()), false),
-        Action::Unset => (None, false),
+        Action::Set(value) | Action::SetOnInsert(value) => {
+            (Some(value.clone()), Effects::default())
+        }
+        Action::Unset => (None, Effects::default()),
         Action::Arithmetic(operation, operand) => {
             let (value, forced) = operation.apply(operand, previous)?;
-            (Some(value), forced)
+            (Some(value), Effects::forced(forced))
         }
         Action::Compare(direction, operand) => {
             let value = match previous {
                 Some(previous) if compare(previous, operand)? != *direction => previous,
                 _ => operand,
             };
-            (Some(value.clone()), false)
+            (Some(value.clone()), Effects::default())
         }
-        Action::Bitwise(operation) => (Some(operation.apply(previous)?), false),
+        Action::Bitwise(operation) => (Some(operation.apply(previous)?), Effects::default()),
+        Action::Array(operation) => operation.apply(previous)?,
         Action::CurrentDate(_) | Action::Rename(_) => unreachable!("document-level action"),
     })
 }
 
-fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<bool> {
+fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<Effects> {
     let unset = matches!(action, Action::Unset);
+    let creates = !unset && !matches!(action, Action::Array(array) if array.removes());
     let last = path.len() == 1;
     match value {
         Bson::Document(document) => {
@@ -482,8 +491,8 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<bool> {
                 return Ok(forced);
             } else {
                 if !document.contains_key(&path[0]) {
-                    if unset {
-                        return Ok(false);
+                    if !creates {
+                        return Ok(Effects::default());
                     }
                     document.insert(&path[0], Document::new());
                 }
@@ -497,12 +506,16 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<bool> {
                 .then(|| path[0].parse::<u32>().ok())
                 .flatten();
             let Some(index) = index.map(|index| index as usize) else {
-                return if unset { Ok(false) } else { Err(not_viable()) };
+                return if unset {
+                    Ok(Effects::default())
+                } else {
+                    Err(not_viable())
+                };
             };
             let existed = index < values.len();
             if index >= values.len() {
-                if unset {
-                    return Ok(false);
+                if !creates {
+                    return Ok(Effects::default());
                 }
                 if index - values.len() > 1_500_000 {
                     return Err(Error::new(
@@ -527,7 +540,7 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<bool> {
         _ if unset => (),
         _ => return Err(not_viable()),
     }
-    Ok(false)
+    Ok(Effects::default())
 }
 
 fn validate_field(
@@ -535,7 +548,8 @@ fn validate_field(
     old: &Document,
     name: &str,
     inserting: bool,
-    forced: &BTreeSet<String>,
+    forced: bool,
+    storage_validation: bool,
 ) -> Result<()> {
     let document = value.as_document().expect("update root remains a document");
     if name == "_id" {
@@ -547,12 +561,12 @@ fn validate_field(
                     .map(|id| doc! { "_id": id.clone() })
                     .unwrap_or_default(),
             )?;
-            if previous != current || forced.contains("_id") {
+            if previous != current || forced {
                 return Err(immutable());
             }
         }
     }
-    if !inserting && name.starts_with('$') {
+    if storage_validation && !inserting && name.starts_with('$') {
         validate_root(document, Some(old), forced, Some(name))?;
     }
     Ok(())
@@ -561,7 +575,7 @@ fn validate_field(
 fn validate_root(
     document: &Document,
     previous: Option<&Document>,
-    forced: &BTreeSet<String>,
+    forced: bool,
     only: Option<&str>,
 ) -> Result<()> {
     let fields = document.iter().collect::<Vec<_>>();
@@ -570,7 +584,7 @@ fn validate_root(
             continue;
         }
         if let Some(old_value) = previous.and_then(|document| document.get(*name)) {
-            if !forced.contains(*name)
+            if !forced
                 && codec::encode(&doc! { "v": (*value).clone() })?
                     == codec::encode(&doc! { "v": old_value.clone() })?
             {

@@ -18,6 +18,81 @@ pub(crate) struct ElementMatcher {
     condition: Condition,
 }
 
+#[derive(Clone, Copy)]
+enum ParseMode {
+    Query,
+    Pull,
+}
+
+pub(crate) struct PullMatcher {
+    condition: PullKind,
+}
+
+enum PullKind {
+    Literal(Bson),
+    Object(Expression),
+    Value(Condition),
+}
+
+impl PullMatcher {
+    pub fn parse(value: &Bson) -> Result<Self> {
+        let condition = match value {
+            Bson::Document(document) => {
+                let value_operator = document.keys().next().is_some_and(|name| {
+                    matches!(
+                        name.as_str(),
+                        "$eq"
+                            | "$ne"
+                            | "$lt"
+                            | "$lte"
+                            | "$gt"
+                            | "$gte"
+                            | "$in"
+                            | "$nin"
+                            | "$all"
+                            | "$exists"
+                            | "$type"
+                            | "$mod"
+                            | "$size"
+                            | "$elemMatch"
+                            | "$regex"
+                            | "$options"
+                            | "$bitsAllSet"
+                            | "$bitsAllClear"
+                            | "$bitsAnySet"
+                            | "$bitsAnyClear"
+                            | "$geoWithin"
+                            | "$geoIntersects"
+                            | "$near"
+                            | "$nearSphere"
+                    )
+                });
+                if value_operator {
+                    PullKind::Value(parse_condition(value, 0, ParseMode::Pull)?)
+                } else {
+                    PullKind::Object(parse_expression(document, 0, ParseMode::Pull)?)
+                }
+            }
+            Bson::RegularExpression(_) => {
+                PullKind::Value(parse_condition(value, 0, ParseMode::Pull)?)
+            }
+            value => PullKind::Literal(value.clone()),
+        };
+        Ok(Self { condition })
+    }
+
+    pub fn matches(&self, value: &Bson) -> Result<bool> {
+        match &self.condition {
+            PullKind::Literal(operand) => Ok(compare(value, operand)? == Ordering::Equal),
+            PullKind::Object(expression) => match value {
+                Bson::Document(document) => expression.matches(document),
+                _ => Ok(false),
+            },
+            PullKind::Value(condition) => condition.matches_value(value),
+        }
+    }
+}
+
 impl ElementMatcher {
     pub fn regex_bytes(&self) -> usize {
         self.condition.regex_bytes()
@@ -25,7 +100,8 @@ impl ElementMatcher {
 
     pub fn parse(document: &Document) -> Result<Self> {
         let expression = bson::doc! { "$elemMatch": document.clone() };
-        let Condition::And(mut conditions) = parse_operators(&expression, 0)? else {
+        let Condition::And(mut conditions) = parse_operators(&expression, 0, ParseMode::Query)?
+        else {
             unreachable!()
         };
         Ok(Self {
@@ -77,7 +153,7 @@ enum Comparison {
 
 impl Query {
     pub fn parse(document: &Document) -> Result<Self> {
-        let root = parse_expression(document, 0)?;
+        let root = parse_expression(document, 0, ParseMode::Query)?;
         let bytes = bson::to_vec(document)
             .map_err(|error| Error::bad_value(error.to_string()))?
             .len()
@@ -136,11 +212,11 @@ fn depth_limit(depth: usize) -> Result<()> {
     Ok(())
 }
 
-fn parse_expression(document: &Document, depth: usize) -> Result<Expression> {
+fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Result<Expression> {
     depth_limit(depth)?;
     let mut expressions = Vec::new();
     for (name, value) in document {
-        if name.starts_with('$') {
+        if name.starts_with('$') && !matches!(name.as_str(), "$ref" | "$id" | "$db") {
             match name.as_str() {
                 "$and" | "$or" | "$nor" => {
                     let clauses = value
@@ -157,6 +233,7 @@ fn parse_expression(document: &Document, depth: usize) -> Result<Expression> {
                                     Error::bad_value("logical clauses must be objects")
                                 })?,
                                 depth + 1,
+                                mode,
                             )
                         })
                         .collect::<Result<Vec<_>>>()?;
@@ -167,6 +244,18 @@ fn parse_expression(document: &Document, depth: usize) -> Result<Expression> {
                     });
                 }
                 "$comment" => (),
+                "$expr" if matches!(mode, ParseMode::Pull) => {
+                    return Err(Error::new(
+                        224,
+                        "QueryFeatureNotAllowed",
+                        "$expr is not allowed in $pull",
+                    ))
+                }
+                "$where" | "$text" if matches!(mode, ParseMode::Pull) => {
+                    return Err(Error::bad_value(
+                        "special query operator is not allowed in $pull",
+                    ))
+                }
                 "$expr" | "$where" | "$text" | "$jsonSchema" => {
                     return Err(Error::unsupported(format!(
                         "query operator {name} is not implemented"
@@ -183,7 +272,11 @@ fn parse_expression(document: &Document, depth: usize) -> Result<Expression> {
             depth_limit(path.len())?;
             expressions.push(Expression::Field(
                 path.into(),
-                parse_condition(value, depth + 1)?,
+                if matches!(name.as_str(), "$ref" | "$id" | "$db") {
+                    Condition::Compare(Comparison::Eq, value.clone())
+                } else {
+                    parse_condition(value, depth + 1, mode)?
+                },
             ));
         }
     }
@@ -198,11 +291,11 @@ fn is_expression(document: &Document) -> bool {
             .is_some_and(|key| key.starts_with('$'))
 }
 
-fn parse_condition(value: &Bson, depth: usize) -> Result<Condition> {
+fn parse_condition(value: &Bson, depth: usize, mode: ParseMode) -> Result<Condition> {
     depth_limit(depth)?;
     if let Bson::Document(document) = value {
         if is_expression(document) {
-            return parse_operators(document, depth);
+            return parse_operators(document, depth, mode);
         }
     }
     if let Bson::RegularExpression(regex) = value {
@@ -214,7 +307,7 @@ fn parse_condition(value: &Bson, depth: usize) -> Result<Condition> {
     Ok(Condition::Compare(Comparison::Eq, value.clone()))
 }
 
-fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
+fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result<Condition> {
     depth_limit(depth)?;
     let mut conditions = Vec::new();
     for (operator, value) in document {
@@ -258,14 +351,14 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                             && item.as_document().unwrap().len() == 1
                             && item.as_document().unwrap().contains_key("$elemMatch")
                         {
-                            items.push(parse_condition(item, depth + 1)?);
+                            items.push(parse_condition(item, depth + 1, mode)?);
                         } else {
                             return Err(Error::bad_value(
                                 "cannot nest query operators in this array",
                             ));
                         }
                     } else {
-                        items.push(parse_condition(item, depth + 1)?);
+                        items.push(parse_condition(item, depth + 1, mode)?);
                     }
                 }
                 if operator == "$all" {
@@ -300,14 +393,18 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
             }
             "$not" => {
                 if let Bson::RegularExpression(_) = value {
-                    conditions.push(Condition::Not(Box::new(parse_condition(value, depth + 1)?)));
+                    conditions.push(Condition::Not(Box::new(parse_condition(
+                        value,
+                        depth + 1,
+                        mode,
+                    )?)));
                     continue;
                 }
                 let operators = value
                     .as_document()
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| Error::bad_value("$not needs a nonempty operator object"))?;
-                Condition::Not(Box::new(parse_operators(operators, depth + 1)?))
+                Condition::Not(Box::new(parse_operators(operators, depth + 1, mode)?))
             }
             "$size" => {
                 let number = numeric_integer(value)?
@@ -328,9 +425,9 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                         .next()
                         .is_some_and(|name| matches!(name.as_str(), "$and" | "$or" | "$nor"))
                 {
-                    Condition::ElemValue(Box::new(parse_operators(expression, depth + 1)?))
+                    Condition::ElemValue(Box::new(parse_operators(expression, depth + 1, mode)?))
                 } else {
-                    Condition::ElemObject(Box::new(parse_expression(expression, depth + 1)?))
+                    Condition::ElemObject(Box::new(parse_expression(expression, depth + 1, mode)?))
                 }
             }
             "$type" => Condition::Types(Types::parse(value)?),
@@ -511,6 +608,21 @@ fn path_bytes(path: &[String]) -> impl Iterator<Item = u8> + '_ {
 }
 
 impl Condition {
+    fn matches_value(&self, value: &Bson) -> Result<bool> {
+        match self {
+            Self::And(conditions) => {
+                for condition in conditions {
+                    if !condition.matches_value(value)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Self::Not(condition) => Ok(!condition.matches_value(value)?),
+            _ => self.matches_leaf(Some(value), true),
+        }
+    }
+
     fn can_join_membership(&self) -> bool {
         matches!(self, Self::Regex(_))
             || matches!(self, Self::Compare(Comparison::Eq, value) if !matches!(value, Bson::RegularExpression(_)))

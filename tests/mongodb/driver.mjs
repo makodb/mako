@@ -101,6 +101,33 @@ for (const address of addresses) {
       assert(fields.tick instanceof Timestamp);
       await collection.updateOne({ _id: 'field_updates' }, { $currentDate: { tick: { $type: 'timestamp' } } });
       assert((await collection.findOne({ _id: 'field_updates' })).tick.greaterThan(fields.tick));
+      await collection.insertOne({ _id: 'arrays', values: [Long.fromNumber(1), 3], empty: [] });
+      assert.equal((await collection.updateOne({ _id: 'arrays' }, {
+        $addToSet: { values: { $each: [1, Long.fromNumber(2), 2] } },
+      })).modifiedCount, 1);
+      assert.equal((await collection.updateOne({ _id: 'arrays' }, {
+        $push: { values: { $each: [4, 0], $position: -1, $sort: 1, $slice: -4 } },
+      })).modifiedCount, 1);
+      let arrays = await collection.findOne({ _id: 'arrays' }, { promoteLongs: false });
+      assert(arrays.values[0] instanceof Long);
+      assert(arrays.values[1] instanceof Long);
+      assert.deepEqual(arrays.values.map(value => value instanceof Long ? value.toNumber() : value), [1, 2, 3, 4]);
+      assert.equal((await collection.updateOne({ _id: 'arrays' }, {
+        $push: { values: { $each: [], $sort: 1 } },
+      })).modifiedCount, 1);
+      assert.equal((await collection.updateOne({ _id: 'arrays' }, {
+        $push: { empty: { $each: [], $sort: 1 } },
+      })).modifiedCount, 0);
+      assert.equal((await collection.updateOne({ _id: 'arrays' }, {
+        $addToSet: { values: 1 }, $pop: { empty: 1 },
+      })).modifiedCount, 0);
+      await collection.updateOne({ _id: 'arrays' }, { $pull: { values: { $gte: 3 } } });
+      await collection.updateOne({ _id: 'arrays' }, { $pullAll: { values: [2] } });
+      arrays = await collection.findOne({ _id: 'arrays' }, { promoteLongs: false });
+      assert.equal(arrays.values.length, 1);
+      assert(arrays.values[0] instanceof Long);
+      await collection.updateOne({ _id: 'arrays' }, { $pop: { values: -1 } });
+      assert.deepEqual((await collection.findOne({ _id: 'arrays' })).values, []);
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });

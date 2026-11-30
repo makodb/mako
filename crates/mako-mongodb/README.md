@@ -102,7 +102,8 @@ no logical session timeout. This negotiation does not claim full API support.
   ordered/unordered batches and write counts. Each document deletion commits
   separately; generation checks prevent resuming in a recreated collection.
 - `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, `$inc`,
-  `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$bit`, dotted
+  `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$bit`, `$push`, `$addToSet`,
+  `$pop`, `$pull`, `$pullAll`, dotted
   object and array paths, positional `$`, and upserts. Replies report matched
   and modified counts, inserted identifiers and indexed statement errors.
   Each document change commits atomically. Earlier successful documents remain
@@ -117,6 +118,13 @@ no logical session timeout. This negotiation does not claim full API support.
   Current-date updates generate dates or timestamps and count as writes even
   when the date's milliseconds are unchanged. A local timestamp counter spans
   connections and retains consumed ticks after a failed document update.
+- Array pushes accept `$each`, `$position`, `$sort` and `$slice`, applying
+  insertion, sorting and slicing in that order. Add-to-set preserves existing
+  values and appends the first representative of each new value, using exact
+  BSON equality. Pull supports literal values, object predicates and the
+  implemented value predicates. Array removals retain the order of survivors.
+  Sorting a nonempty array counts as a write even when its bytes stay equal.
+  Tests check sort-key order and membership when equal keys have no fixed order.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
   databases. Listings use the query matcher over catalog metadata and preserve
@@ -127,7 +135,7 @@ no logical session timeout. This negotiation does not claim full API support.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, index hints,
-remaining update operators, pipeline updates, secondary indexes, aggregation,
+filtered and all-element array paths, pipeline updates, secondary indexes, aggregation,
 sessions, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further

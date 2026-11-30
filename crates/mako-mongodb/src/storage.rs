@@ -871,6 +871,83 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec;
+
+    #[test]
+    fn array_noops_forced_writes_and_failures_preserve_durable_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = doc! { "_id": 1, "a": [1_i64, 2], "empty": [], "z": 1 };
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "rows", &original))
+                .unwrap();
+            let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+            let mut position = store.database.applied().unwrap().index;
+            for (document, modified) in [
+                (doc! { "$push": { "a": { "$each": [] } } }, false),
+                (doc! { "$push": { "a": { "$each": [], "$sort": 1 } } }, true),
+                (
+                    doc! { "$push": { "empty": { "$each": [], "$sort": 1 } } },
+                    false,
+                ),
+                (
+                    doc! { "$push": { "empty": { "$each": [1], "$slice": 0 } } },
+                    true,
+                ),
+                (doc! { "$addToSet": { "a": { "$each": [1, 2.0] } } }, false),
+                (doc! { "$pop": { "empty": -1 } }, false),
+                (doc! { "$pull": { "a": { "$gt": 3 } } }, false),
+                (doc! { "$pullAll": { "a": [3, 4] } }, false),
+            ] {
+                let update = Update::parse(&Bson::Document(document), false).unwrap();
+                let step = store
+                    .transaction(&mut worker, |tx| {
+                        tx.update_next("test", "rows", None, &query, &update, false)
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(step.modified, modified);
+                position += u64::from(modified);
+                assert_eq!(store.database.applied().unwrap().index, position);
+            }
+            for operation in [
+                doc! { "$push": { "a": 3 } },
+                doc! { "$addToSet": { "a": 3 } },
+                doc! { "$pop": { "a": -1 } },
+                doc! { "$pull": { "a": { "$gt": 0 } } },
+                doc! { "$pullAll": { "a": [1, 2] } },
+            ] {
+                let mut document = operation;
+                document.insert("$set", doc! { "z.x": 2 });
+                let update = Update::parse(&Bson::Document(document), false).unwrap();
+                let failed = store.transaction(&mut worker, |tx| {
+                    tx.update_next("test", "rows", None, &query, &update, false)
+                });
+                assert_eq!(failed.err().unwrap().code, 28);
+                assert_eq!(store.database.applied().unwrap().index, position);
+            }
+            let updated = store
+                .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                codec::encode(&updated).unwrap(),
+                codec::encode(&original).unwrap()
+            );
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let reopened = store
+            .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            codec::encode(&reopened).unwrap(),
+            codec::encode(&original).unwrap()
+        );
+    }
 
     #[test]
     fn current_date_commits_even_when_milliseconds_are_unchanged() {

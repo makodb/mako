@@ -438,8 +438,33 @@ Mako operation has actually completed.
   tests, 16 STO tests, 28 RocksDB adapter tests, all differential matrices and
   four Node driver scenarios. Formatting and Clippy pass for all three crates.
   The compatibility gate remains incomplete.
-- Current next work: array mutation operators and their modifiers.
-  Continue array filters, update pipelines and command-option support.
+- Added `$push`, `$addToSet`, `$pop`, `$pull` and `$pullAll`, plus `$each`,
+  `$position`, `$slice` and `$sort`. Push inserts, sorts and slices in a fixed
+  sequence regardless of modifier field order. Set membership shares the exact
+  BSON equality encoding, preserving existing duplicates, numeric widths and
+  the first representation of each appended value.
+- Pull distinguishes literal values, object predicates and value predicates.
+  It reuses the query matcher with parser restrictions for special query
+  features. Root `$ref`, `$id` and `$db` predicates compare their values literally,
+  including objects that contain operator-looking fields.
+- Array removals skip root-dollar storage validation while retaining immutable
+  identifier checks. Push tracks forced writes separately from forced validation:
+  sorting an empty array validates the field but leaves the document unmodified,
+  while sorting a nonempty array counts as modified even if its bytes stay equal.
+  Native storage tests check commit positions, failure rollback and durable reopen.
+- Passed 3,279 array-update reference comparisons covering parsing, combined
+  modifiers, nested paths, positional updates, upserts, immutable fields,
+  multi-document failures, stored BSON and write counts. Larger cases check
+  deduplication/removal and exact 16 MiB documents, including rejection of an
+  oversized result without changing the committed value. Large sorts with equal
+  keys check ordering and BSON membership because tie order is unspecified.
+  Twenty update operators/modifiers now have partial support. Collation,
+  remaining pull predicates, full parser/error ordering and resource audits remain.
+- The full container suite passes 43 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB adapter tests, all earlier differential matrices, 3,279 array-update
+  comparisons and four Node driver scenarios. Formatting and Clippy pass for
+  all three crates. The compatibility gate remains incomplete.
+- Current next work: array filters, update pipelines and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
