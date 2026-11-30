@@ -1,7 +1,11 @@
 //! Client ownership of SQL membership between transactions, without data pins.
 use crate::{storage::ConnectionAuthority, wire::*};
 use parking_lot::Mutex;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+use sto_core::protocol::write_reservations::Scope;
 use sto_core::protocol::{journal::Outcome, remote::RemoteConnections};
 
 enum Phase {
@@ -14,6 +18,7 @@ struct State {
     resources: Option<(RemoteConnections, ConnectionAuthority)>,
 }
 pub struct RetainedConnection {
+    scope: Scope,
     state: Mutex<State>,
     timeout: Duration,
 }
@@ -22,8 +27,10 @@ impl RetainedConnection {
         remotes: RemoteConnections,
         authority: ConnectionAuthority,
         timeout: Duration,
+        scope: Scope,
     ) -> Self {
         Self {
+            scope,
             state: Mutex::new(State {
                 phase: Phase::Pending,
                 resources: Some((remotes, authority)),
@@ -83,6 +90,32 @@ impl RetainedConnection {
             }
             Err(error) => Err(Self::fail(&mut state, error)),
         }
+    }
+    pub(crate) fn exclusion_sources(
+        &self,
+        scope: &Scope,
+        owners: &[u32],
+    ) -> Result<BTreeMap<u32, ConnectionLeaseId>> {
+        if self.scope != *scope {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "connection source scope changed",
+            ));
+        }
+        let mut state = self.state.lock();
+        Self::ready(&state)?;
+        let sources = state
+            .resources
+            .as_ref()
+            .expect("live connection")
+            .0
+            .source_leases(owners)?;
+        Self::operate(
+            &mut state,
+            ConnectionLeaseAction::Check,
+            Instant::now() + self.timeout,
+        )?;
+        Ok(sources)
     }
     pub fn check(&self) -> Result<()> {
         let mut state = self.state.lock();

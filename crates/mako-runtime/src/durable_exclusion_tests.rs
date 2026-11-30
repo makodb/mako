@@ -43,6 +43,8 @@ fn pending_exclusion_cannot_lock_prepare_or_cancel_before_physical_abort() {
         promotion_pending: false,
         exclusion: Some(gate),
         exclusion_source: None,
+        connection_exclusion: None,
+        connection_source: None,
     };
     assert_eq!(
         claims
@@ -95,7 +97,7 @@ fn pending_exclusion_cannot_lock_prepare_or_cancel_before_physical_abort() {
     );
     // Authority reentry retains the same frozen ownership, including the gate.
     claims.begin_recovery().unwrap();
-    let restored = claims.restore(origin(1), c.clone(), true).unwrap();
+    let restored = claims.restore(origin(1), c.clone(), true, false).unwrap();
     assert_eq!(restored.id, held.id);
     assert_eq!(restored.exclusion, held.exclusion);
     claims.finish_recovery().unwrap();
@@ -127,10 +129,10 @@ fn exclusion_restore_capacity_failure_keeps_all_admission_closed() {
     let mut other = claim(Mode::Reserved);
     other.scope =
         sto_core::protocol::write_reservations::Scope::new(1, b"other/".to_vec()).unwrap();
-    claims.restore(origin(3), other, true).unwrap();
+    claims.restore(origin(3), other, true, false).unwrap();
     assert_eq!(
         claims
-            .restore(origin(1), claim(Mode::Reserved), true)
+            .restore(origin(1), claim(Mode::Reserved), true, false)
             .err()
             .unwrap()
             .code,
@@ -151,7 +153,7 @@ fn exclusion_restore_rejects_shared_writer_without_opening_recovery() {
     let claims = Claims::new(0).unwrap();
     assert_eq!(
         claims
-            .restore(origin(1), claim(Mode::Shared), true)
+            .restore(origin(1), claim(Mode::Shared), true, false)
             .err()
             .unwrap()
             .code,
@@ -170,7 +172,7 @@ fn wrong_completion_identity_keeps_exclusion_and_fences_admission() {
     let protection = node.store.protect().unwrap();
     claims.begin_recovery().unwrap();
     let held = claims
-        .restore(origin(1), claim(Mode::Reserved), true)
+        .restore(origin(1), claim(Mode::Reserved), true, false)
         .unwrap();
     claims.finish_recovery().unwrap();
     assert!(claims.finish(&held, origin(2)).is_err());
@@ -185,3 +187,6 @@ fn wrong_completion_identity_keeps_exclusion_and_fences_admission() {
     assert_eq!(claims.registry.lock().readers.gate_count(), 0);
     assert!(claims.finish_recovery().is_err());
 }
+
+#[path = "durable_connection_exclusion_tests.rs"]
+mod connections;

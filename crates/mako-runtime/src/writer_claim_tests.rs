@@ -255,7 +255,7 @@ fn partial_admission(capacity: bool) {
         assert!(node.store.writer_claims.registry.lock().writers.is_empty());
         let entry = node.store.journal.lookup(id).unwrap().unwrap();
         assert_eq!(
-            entry.participant.unwrap().writer,
+            entry.participant.as_ref().unwrap().writer,
             Some(claim(Mode::Reserved))
         );
     }
@@ -643,6 +643,17 @@ fn restored_exclusion_blocks_readers_until_confirmed_commit() {
 }
 
 fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
+    restored_connection_ownership(exclusive, false, outcome);
+}
+#[test]
+fn restored_connection_exclusion_waits_for_physical_abort() {
+    restored_connection_ownership(true, true, Outcome::Abort);
+}
+#[test]
+fn restored_connection_exclusion_waits_for_physical_commit() {
+    restored_connection_ownership(true, true, Outcome::Commit);
+}
+fn restored_connection_ownership(exclusive: bool, connections: bool, outcome: Outcome) {
     let disks = [Disk::new(), Disk::new()];
     let participant = Node::open(&disks[0].0, 0, true);
     let coordinator = Node::open(&disks[1].0, 1, true);
@@ -695,7 +706,11 @@ fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
         .journal
         .apply(&Record::Begin(transaction.clone()))
         .unwrap();
-    let prepared = if exclusive {
+    let prepared = if connections {
+        Record::PrepareConnectionExclusive {
+            transaction: transaction.clone(), rows: vec![], writer: claim(Mode::Reserved),
+        }
+    } else if exclusive {
         Record::PrepareExclusive {
             transaction: transaction.clone(),
             rows: vec![],
@@ -728,6 +743,7 @@ fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
         }
     };
     check_reader(exclusive);
+    assert_eq!(participant.store.writer_claims.registry.lock().connections.gate_count(), usize::from(connections));
     let mut client = participant.client(0, BTreeMap::new());
     let mut worker = participant.store.database.worker().unwrap();
     let mut tx = client
@@ -782,6 +798,7 @@ fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
         Admission::WriterBusy
     );
     check_reader(exclusive);
+    assert_eq!(participant.store.writer_claims.registry.lock().connections.gate_count(), usize::from(connections));
     unavailable.store(false, Ordering::Release);
     let Reply::Transaction(reply) = participant.call(Message::Transaction(TransactionRequest {
         id: transaction.id,
@@ -818,6 +835,7 @@ fn restored_empty_ownership(exclusive: bool, outcome: Outcome) {
         0
     );
     check_reader(false);
+    assert_eq!(participant.store.writer_claims.registry.lock().connections.gate_count(), 0);
     proxy.shutdown();
 }
 
@@ -831,6 +849,13 @@ fn lost_prepare_claim(promote: bool) {
 }
 
 fn lost_prepare_claim_with_exclusion(promote: bool, exclusive: bool) {
+    lost_prepare_claim_with_connections(promote, exclusive, false);
+}
+#[test]
+fn lost_prepare_retains_both_exclusion_domains_until_original_resolution() {
+    lost_prepare_claim_with_connections(true, true, true);
+}
+fn lost_prepare_claim_with_connections(promote: bool, exclusive: bool, connections: bool) {
     let disks = [Disk::new(), Disk::new()];
     let nodes = [
         Node::open(&disks[0].0, 0, true),
@@ -888,7 +913,7 @@ fn lost_prepare_claim_with_exclusion(promote: bool, exclusive: bool) {
     }
     if exclusive {
         assert_eq!(
-            tx.exclude_readers().unwrap(),
+            if connections { tx.exclude_connections().unwrap() } else { tx.exclude_readers().unwrap() },
             sto_core::protocol::reader_exclusion::Admission::Granted
         );
     }
@@ -927,9 +952,11 @@ fn lost_prepare_claim_with_exclusion(promote: bool, exclusive: bool) {
         usize::from(exclusive)
     );
     assert_eq!(
-        entry.participant.unwrap().writer,
+        entry.participant.as_ref().unwrap().writer,
         Some(claim(Mode::Reserved))
     );
+    assert_eq!(entry.participant.as_ref().unwrap().connection_exclusion, connections);
+    assert_eq!(nodes[1].store.writer_claims.registry.lock().connections.gate_count(), usize::from(connections));
     let mut other = nodes[0].client(1, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
     let mut next = other.begin(nodes[0].store.clone(), &mut worker).unwrap();
     if promote || exclusive {
@@ -953,6 +980,7 @@ fn lost_prepare_claim_with_exclusion(promote: bool, exclusive: bool) {
             Outcome::Abort
         );
         for node in &nodes {
+            assert_eq!(node.store.writer_claims.registry.lock().connections.gate_count(), 0);
             assert!(node.store.writer_claims.registry.lock().writers.is_empty());
             assert_eq!(
                 node.store

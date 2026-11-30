@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 // Mainline v3 assigned historical-read tags where the SQL branch had already
 // added certified-view operations. Reject both predecessors before decoding.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const RPC_ID: i32 = 0x4d4b5201;
 /// Maximum encoded scan request; runtime asserts agreement with sharding.
 pub const SCAN_REQUEST_CAPACITY: usize = 3 * crate::limits::MAX_KEY + 4096;
@@ -297,6 +297,11 @@ pub enum Action {
     ExportConnectionLease {
         owner: u32,
     },
+    ExcludeConnections {
+        owner: u32,
+        scope: crate::protocol::write_reservations::Scope,
+        source: Option<ConnectionLeaseId>,
+    },
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -330,6 +335,8 @@ impl Action {
             }
             Self::Install { timestamp } => timestamp.is_valid(),
             Self::ExcludeReaders { owner, source, .. } => source.is_none_or(|source|
+                source.owner == *owner && source.incarnation != 0 && source.serial != 0),
+            Self::ExcludeConnections { owner, source, .. } => source.is_none_or(|source|
                 source.owner == *owner && source.incarnation != 0 && source.serial != 0),
             _ => true,
         }
@@ -412,6 +419,7 @@ pub enum Value {
     WriterClaim(crate::protocol::write_reservations::Acquisition),
     ReaderExclusion(crate::protocol::reader_exclusion::Admission),
     ConnectionLease(ConnectionLeaseId),
+    ConnectionExclusion(crate::protocol::reader_exclusion::Admission),
 }
 
 /// A distinct identity domain from retained data views. Servers use a separate

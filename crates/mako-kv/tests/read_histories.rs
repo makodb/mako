@@ -1555,3 +1555,6 @@ fn independently_admitted_successors_preserve_occ_without_reserving_one_writer()
     assert_eq!(check.get(2, b"dependent").unwrap(), None);
     check.commit().unwrap();
 }
+
+#[path = "support/connection_exclusion.rs"]
+mod connection_exclusion;

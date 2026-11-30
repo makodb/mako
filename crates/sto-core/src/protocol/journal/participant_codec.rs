@@ -2,6 +2,7 @@
 //! Tags 0/1/2 keep their old bytes. Tag 2 adds a writer claim after the original
 //! payload; tag 3 additionally records granted reader exclusion. Older readers
 //! reject unfamiliar tags rather than silently dropping required ownership.
+//! Tag 4 adds connection exclusion and always implies reader exclusion.
 //! This also works inside checkpoint maps and vectors: no EOF-based fallback.
 use super::{Outcome, Participant};
 use crate::protocol::{redo::Row, wire::GatewayReceipt};
@@ -29,7 +30,9 @@ pub(super) fn serialize<S: Serializer>(
         return tuple.end();
     };
     let mut tuple = serializer.serialize_tuple(if p.writer.is_some() { 3 } else { 2 })?;
-    tuple.serialize_element(&if p.reader_exclusion {
+    tuple.serialize_element(&if p.connection_exclusion {
+        4u8
+    } else if p.reader_exclusion {
         3u8
     } else if p.writer.is_some() {
         2u8
@@ -72,7 +75,7 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                 .ok_or_else(|| A::Error::custom("missing participant tag"))?;
             match tag {
                 0 => Ok(None),
-                1..=3 => {
+                1..=4 => {
                     let p: LegacyParticipant = seq
                         .next_element()?
                         .ok_or_else(|| A::Error::custom("missing participant"))?;
@@ -92,7 +95,8 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                         outcome: p.outcome,
                         receipt: p.receipt,
                         writer,
-                        reader_exclusion: tag == 3,
+                        reader_exclusion: tag >= 3,
+                        connection_exclusion: tag == 4,
                     };
                     if !valid(&participant) {
                         return Err(A::Error::custom("invalid prepared ownership metadata"));
@@ -106,11 +110,11 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
     deserializer.deserialize_tuple(3, Decode)
 }
 
-fn valid(p: &Participant) -> bool {
+pub(super) fn valid(p: &Participant) -> bool {
     let writer_valid = p.writer.is_none() || (p.rows.is_some() && p.receipt.is_none());
     let exclusion_valid = !p.reader_exclusion
         || p.writer.as_ref().is_some_and(|writer| {
             writer.mode == crate::protocol::write_reservations::Mode::Reserved
         });
-    writer_valid && exclusion_valid
+    writer_valid && exclusion_valid && (!p.connection_exclusion || p.reader_exclusion)
 }

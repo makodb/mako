@@ -122,6 +122,13 @@ pub enum Record {
         rows: Vec<Row>,
         writer: crate::protocol::write_reservations::Claim,
     },
+    /// Reserved writer with both actual-reader and connection exclusion.
+    /// The participant must freeze all three before acknowledging this record.
+    PrepareConnectionExclusive {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writer: crate::protocol::write_reservations::Claim,
+    },
 }
 impl Record {
     pub fn transaction(&self) -> &Transaction {
@@ -130,6 +137,7 @@ impl Record {
             | Self::Prepare { transaction, .. }
             | Self::PrepareWriter { transaction, .. }
             | Self::PrepareExclusive { transaction, .. }
+            | Self::PrepareConnectionExclusive { transaction, .. }
             | Self::Decide { transaction, .. }
             | Self::Complete { transaction, .. } => transaction,
         }
@@ -138,20 +146,27 @@ impl Record {
         match self {
             Self::Prepare { rows, .. }
             | Self::PrepareWriter { rows, .. }
-            | Self::PrepareExclusive { rows, .. } => Some(rows),
+            | Self::PrepareExclusive { rows, .. }
+            | Self::PrepareConnectionExclusive { rows, .. } => Some(rows),
             _ => None,
         }
     }
     pub fn writer(&self) -> Option<&crate::protocol::write_reservations::Claim> {
         match self {
-            Self::PrepareWriter { writer, .. } | Self::PrepareExclusive { writer, .. } => {
-                Some(writer)
-            }
+            Self::PrepareWriter { writer, .. }
+            | Self::PrepareExclusive { writer, .. }
+            | Self::PrepareConnectionExclusive { writer, .. } => Some(writer),
             _ => None,
         }
     }
     pub fn excludes_readers(&self) -> bool {
-        matches!(self, Self::PrepareExclusive { .. })
+        matches!(
+            self,
+            Self::PrepareExclusive { .. } | Self::PrepareConnectionExclusive { .. }
+        )
+    }
+    pub fn excludes_connections(&self) -> bool {
+        matches!(self, Self::PrepareConnectionExclusive { .. })
     }
     fn receipt(&self) -> Option<&crate::protocol::wire::GatewayReceipt> {
         match self {
@@ -171,6 +186,8 @@ pub struct Participant {
     pub writer: Option<crate::protocol::write_reservations::Claim>,
     #[serde(default)]
     pub reader_exclusion: bool,
+    #[serde(default)]
+    pub connection_exclusion: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -200,6 +217,13 @@ pub struct Transition {
 /// Check a journal result after a compare-and-set race. A conflicting command
 /// may consume a log position while the earlier transaction decision wins.
 pub fn acknowledge(record: &Record, entry: &Entry) -> Result<()> {
+    if entry
+        .participant
+        .as_ref()
+        .is_some_and(|p| !participant_codec::valid(p))
+    {
+        return Err(invalid("invalid prepared ownership metadata"));
+    }
     if entry.transaction != *record.transaction() {
         return Err(conflict("transaction ID belongs to another descriptor"));
     }
@@ -207,13 +231,17 @@ pub fn acknowledge(record: &Record, entry: &Entry) -> Result<()> {
         Record::Begin(_) => entry.begun,
         Record::Prepare { rows, .. }
         | Record::PrepareWriter { rows, .. }
-        | Record::PrepareExclusive { rows, .. } => entry.participant.as_ref().is_some_and(|p| {
-            p.rows.as_ref() == Some(rows)
-                && p.receipt.as_ref() == record.receipt()
-                && p.writer.as_ref() == record.writer()
-                && p.reader_exclusion == record.excludes_readers()
-                && p.outcome != Some(Outcome::Abort)
-        }),
+        | Record::PrepareExclusive { rows, .. }
+        | Record::PrepareConnectionExclusive { rows, .. } => {
+            entry.participant.as_ref().is_some_and(|p| {
+                p.rows.as_ref() == Some(rows)
+                    && p.receipt.as_ref() == record.receipt()
+                    && p.writer.as_ref() == record.writer()
+                    && p.reader_exclusion == record.excludes_readers()
+                    && p.connection_exclusion == record.excludes_connections()
+                    && p.outcome != Some(Outcome::Abort)
+            })
+        }
         Record::Decide { outcome, .. } => entry.decision == Some(*outcome),
         Record::Complete { outcome, .. } => {
             entry.participant.as_ref().and_then(|p| p.outcome) == Some(*outcome)
@@ -275,6 +303,12 @@ pub fn transition(
     if prior.is_some_and(|entry| entry.transaction != *transaction) {
         return Err(conflict("transaction ID reused with different descriptor"));
     }
+    if prior
+        .and_then(|entry| entry.participant.as_ref())
+        .is_some_and(|p| !participant_codec::valid(p))
+    {
+        return Err(invalid("invalid prepared ownership metadata"));
+    }
     let mut entry = prior.cloned().unwrap_or_else(|| Entry {
         transaction: transaction.clone(),
         begun: false,
@@ -291,7 +325,8 @@ pub fn transition(
         }
         Record::Prepare { rows, .. }
         | Record::PrepareWriter { rows, .. }
-        | Record::PrepareExclusive { rows, .. } => {
+        | Record::PrepareExclusive { rows, .. }
+        | Record::PrepareConnectionExclusive { rows, .. } => {
             let receipt = record.receipt();
             if let Some(receipt) = receipt {
                 receipt.validate()?;
@@ -324,6 +359,7 @@ pub fn transition(
                     || participant.receipt.as_ref() != receipt
                     || participant.writer.as_ref() != record.writer()
                     || participant.reader_exclusion != record.excludes_readers()
+                    || participant.connection_exclusion != record.excludes_connections()
                 {
                     return Err(conflict(
                         "prepared intent changed or transaction was aborted",
@@ -342,6 +378,7 @@ pub fn transition(
                     receipt: receipt.cloned(),
                     writer: record.writer().cloned(),
                     reader_exclusion: record.excludes_readers(),
+                    connection_exclusion: record.excludes_connections(),
                 });
             }
         }
@@ -370,6 +407,7 @@ pub fn transition(
                 receipt: None,
                 writer: None,
                 reader_exclusion: false,
+                connection_exclusion: false,
             });
             if let Some(saved) = participant.outcome {
                 if saved != *outcome {

@@ -536,6 +536,8 @@ enum Command {
     AdmitScoped(sto_core::protocol::write_reservations::Claim),
     BindExclusionSource(Arc<mako_runtime::retained_client::RetainedReadView>),
     ExcludeReaders,
+    BindConnectionSource(Arc<mako_runtime::retained_connection::RetainedConnection>),
+    ExcludeConnections,
     ExportReadView,
     ExportConnection,
     Get(u64, Vec<u8>),
@@ -706,6 +708,15 @@ impl Session for NativeSession {
             _ => unreachable!(),
         }
     }
+    fn exclude_connections(&mut self) -> Result<crate::ReaderExclusion> {
+        if !matches!(self.access, TableScope::Sql(_)) || self.admitted != Some(WriteMode::Reserved) {
+            return Err(Error::invalid("connection exclusion requires a Reserved SQL session").with_transaction(self.id));
+        }
+        match self.call(Command::ExcludeConnections)? {
+            Response::Exclusion(admission) => Ok(admission),
+            _ => unreachable!(),
+        }
+    }
     fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
         self.ensure_sql_read_view()?;
         if let Some(view) = &self.exported {
@@ -736,7 +747,8 @@ impl Session for NativeSession {
         self.readers.register_connection(&inner)?;
         let connection = Arc::new(NativeConnection {
             inner,
-            _shared: self.shared.clone(),
+            shared: self.shared.clone(),
+            access: self.access.clone(),
             _maintenance: self.readers.clone(),
             _cleanup: self._cleanup.clone(),
             id: self.id,
@@ -1002,6 +1014,8 @@ fn serve(
             Command::AdmitScoped(claim) => tx.admit_scoped_write(claim).map(Response::Admission),
             Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit),
             Command::ExcludeReaders => tx.exclude_readers().map(Response::Exclusion),
+            Command::BindConnectionSource(source) => tx.bind_connection_source(source).map(|()| Response::Unit),
+            Command::ExcludeConnections => tx.exclude_connections().map(Response::Exclusion),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::ExportConnection => tx.export_connection().map(Response::Connection),
             Command::Get(t, k) => tx

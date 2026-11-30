@@ -2,15 +2,15 @@
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
-fn v5_envelopes_preserve_tags_and_reject_older_versions() {
-    let status = [5, 0, 0, 0, 1, 0, 0, 0];
+fn v6_envelopes_preserve_tags_and_reject_older_versions() {
+    let status = [6, 0, 0, 0, 1, 0, 0, 0];
     assert!(matches!(
         wire::decode::<Message>(&status).unwrap(),
         Message::ReplicaStatus
     ));
     assert_eq!(wire::encode(&Message::ReplicaStatus).unwrap(), status);
     let open = [
-        5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
+        6, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert!(matches!(
         wire::decode::<Message>(&open).unwrap(),
@@ -28,9 +28,9 @@ fn v5_envelopes_preserve_tags_and_reject_older_versions() {
         open
     );
     let mut future = status;
-    future[0] = 6;
+    future[0] = 7;
     let mut old = status;
-    for version in [2, 3, 4] {
+    for version in [2, 3, 4, 5] {
         old[0] = version;
         assert!(wire::decode::<Message>(&old).is_err());
     }
@@ -108,17 +108,17 @@ fn writer_claim_actions_append_tags_and_reject_invalid_claim_metadata() {
 fn retained_view_variants_append_without_retagging_existing_transaction_operations() {
     use wire::{Action, TransactionAction, Value};
     for (action, tag) in [(Action::Abort, 7), (Action::Begin, 8)] {
-        let bytes = [5, 0, 0, 0, tag, 0, 0, 0];
+        let bytes = [6, 0, 0, 0, tag, 0, 0, 0];
         assert_eq!(wire::encode(&action).unwrap(), bytes);
         assert_eq!(wire::decode::<Action>(&bytes).unwrap(), action);
     }
     assert_eq!(
         wire::encode(&TransactionAction::Lock).unwrap(),
-        [5, 0, 0, 0, 0, 0, 0, 0]
+        [6, 0, 0, 0, 0, 0, 0, 0]
     );
     let timestamp = sto_core::clock::MakoTimestamp::new(10, 11, 12).unwrap();
     let encoded = wire::encode(&Value::Timestamp(timestamp)).unwrap();
-    assert_eq!(&encoded[..8], &[5, 0, 0, 0, 4, 0, 0, 0]);
+    assert_eq!(&encoded[..8], &[6, 0, 0, 0, 4, 0, 0, 0]);
     assert_eq!(&encoded[8..], &timestamp.to_be_bytes());
     assert_eq!(
         wire::decode::<Value>(&encoded).unwrap(),
@@ -172,7 +172,7 @@ fn owned_view_envelopes_append_tags_and_bound_their_requests() {
     };
     assert_eq!(
         wire::encode(&Action::Heartbeat { owner: 5 }).unwrap(),
-        [5, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
+        [6, 0, 0, 0, 11, 0, 0, 0, 5, 0, 0, 0]
     );
     let export = Action::ExportReadView { owner: 3 };
     let bytes = wire::encode(&export).unwrap();
@@ -257,7 +257,7 @@ fn completed_view_facts_append_tags_without_retagging_old_reads() {
     assert_eq!(wire::decode::<ReadViewValue>(&bytes).unwrap(), value);
     assert_eq!(
         wire::encode(&ReadViewValue::Done).unwrap(),
-        [5, 0, 0, 0, 0, 0, 0, 0]
+        [6, 0, 0, 0, 0, 0, 0, 0]
     );
 }
 

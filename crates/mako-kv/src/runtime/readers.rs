@@ -5,12 +5,42 @@ use mako_runtime::retained_connection::RetainedConnection;
 
 pub(super) struct NativeConnection {
     pub inner: Arc<RetainedConnection>,
-    pub _shared: Arc<Shared>,
+    pub shared: Arc<Shared>,
+    pub access: TableScope,
     pub _maintenance: Arc<ReadMaintenance>,
     pub _cleanup: Arc<Cleanup>,
     pub id: TransactionId,
 }
 impl ConnectionLease for NativeConnection {
+    fn begin_session(&self) -> Result<Box<dyn Session>> {
+        self.check()?;
+        let mut candidate = begin_access(
+            &self.shared,
+            &self._cleanup,
+            &self._maintenance,
+            self.access.clone(),
+        )?;
+        let id = candidate.id();
+        let bound = candidate.capture_read_view().and_then(|()| {
+            let Response::Unit =
+                candidate.call(Command::BindConnectionSource(self.inner.clone()))?
+            else {
+                unreachable!("connection binding result")
+            };
+            Ok(())
+        });
+        match bound {
+            Ok(()) => Ok(candidate),
+            Err(operation) => match candidate.rollback() {
+                Ok(()) => Err(operation),
+                Err(cleanup) => Err(Error::new(
+                    cleanup.kind(),
+                    format!("connection candidate failed: {operation}; cleanup failed: {cleanup}"),
+                )
+                .with_transaction(id)),
+            },
+        }
+    }
     fn check(&self) -> Result<()> {
         self.inner
             .check()

@@ -81,10 +81,11 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     // Claim-bearing empty prepares use the same production journal in all
     // three backends. No row mutation is needed to hold an explicit writer.
     let mut attempt = transaction.id.attempt;
-    for (mode, exclusive) in [
-        (Mode::Shared, false),
-        (Mode::Reserved, false),
-        (Mode::Reserved, true),
+    for (mode, exclusive, connections) in [
+        (Mode::Shared, false, false),
+        (Mode::Reserved, false, false),
+        (Mode::Reserved, true, false),
+        (Mode::Reserved, true, true),
     ] {
         for outcome in [Outcome::Commit, Outcome::Abort] {
             attempt += 1;
@@ -95,7 +96,11 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
                 scope: Scope::new(1, b"db/".to_vec()).unwrap(),
                 mode,
             };
-            let prepare = if exclusive {
+            let prepare = if connections {
+                Record::PrepareConnectionExclusive {
+                    transaction: tx.clone(), rows: vec![], writer: writer.clone(),
+                }
+            } else if exclusive {
                 Record::PrepareExclusive {
                     transaction: tx.clone(),
                     rows: vec![],
@@ -115,6 +120,7 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
                 saved.participant.as_ref().unwrap().reader_exclusion,
                 exclusive
             );
+            assert_eq!(saved.participant.as_ref().unwrap().connection_exclusion, connections);
             assert_eq!(log.apply(&prepare).unwrap(), saved);
             assert!(
                 log.apply(&Record::Prepare {
@@ -140,11 +146,12 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
                 finished.participant.as_ref().unwrap().reader_exclusion,
                 exclusive
             );
+            assert_eq!(finished.participant.as_ref().unwrap().connection_exclusion, connections);
             assert_eq!(log.apply(&complete).unwrap(), finished);
             assert_eq!(log.lookup(tx.id).unwrap(), Some(finished));
         }
     }
-    assert_eq!(log.entries().unwrap().len(), 7);
+    assert_eq!(log.entries().unwrap().len(), 9);
 }
 
 use sto_core::clock::distributed::CommitTime;

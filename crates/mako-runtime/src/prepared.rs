@@ -278,7 +278,9 @@ impl NativeEngine {
             if self.receipt.is_some() {
                 return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
             }
-            if held.exclusion.is_some() {
+            if held.connection_exclusion.is_some() {
+                Record::PrepareConnectionExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+            } else if held.exclusion.is_some() {
                 Record::PrepareExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
             } else {
                 Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
@@ -398,6 +400,9 @@ impl NativeEngine {
         }
         let store = self.store()?;
         let prepared = entry.participant.expect("unresolved participant");
+        if prepared.connection_exclusion && !prepared.reader_exclusion {
+            return Err(Error::new(ErrorCode::Invalid, "saved connection exclusion has no reader exclusion"));
+        }
         if prepared.reader_exclusion && prepared.writer.as_ref().is_none_or(|claim|
             claim.mode != sto_core::protocol::write_reservations::Mode::Reserved)
         {
@@ -409,10 +414,16 @@ impl NativeEngine {
             .fetch_max(transaction.commit_time.term().get(), Ordering::AcqRel);
         if self.retained {
             if self.transaction.as_ref() == Some(&transaction) {
+                if self.writer_claim.as_ref().map(|held| &held.claim) != prepared.writer.as_ref()
+                    || self.writer_claim.as_ref().is_some_and(|held| held.exclusion.is_some()) != prepared.reader_exclusion
+                    || self.writer_claim.as_ref().is_some_and(|held| held.connection_exclusion.is_some()) != prepared.connection_exclusion
+                {
+                    return Err(Error::new(ErrorCode::Unknown, "saved prepared ownership differs from retained ownership"));
+                }
                 // Reacquire authority for a new term without dropping locks.
                 self.protection = Some(store.protect_recovered()?);
                 self.writer_claim = prepared.writer.clone()
-                    .map(|claim| store.writer_claims.restore(self.writer_origin(), claim, prepared.reader_exclusion)).transpose()?;
+                    .map(|claim| store.writer_claims.restore(self.writer_origin(), claim, prepared.reader_exclusion, prepared.connection_exclusion)).transpose()?;
                 return Ok(());
             }
             self.abort_unprepared()?;
@@ -423,7 +434,7 @@ impl NativeEngine {
             participant_lease: transaction.member(store.owner).expect("recovered member").lease,
             term: transaction.commit_time.term().get(),
         };
-        let writer_claim = prepared.writer.clone().map(|claim| store.writer_claims.restore(origin, claim, prepared.reader_exclusion)).transpose()?;
+        let writer_claim = prepared.writer.clone().map(|claim| store.writer_claims.restore(origin, claim, prepared.reader_exclusion, prepared.connection_exclusion)).transpose()?;
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self
             .worker
@@ -670,7 +681,7 @@ impl ParticipantEngine for NativeEngine {
                         if let Some(held) = &self.writer_claim {
                             if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
                         } else {
-                            self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None });
+                            self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, connection_exclusion: None, connection_source: None });
                         }
                     }
                     protection.check()?;
@@ -695,6 +706,25 @@ impl ParticipantEngine for NativeEngine {
                 let admission = store.writer_claims.exclude(held, origin, *source, reader.as_deref(), protection)?;
                 protection.check()?;
                 Ok(Value::ReaderExclusion(admission))
+            })()
+        } else if let Action::ExcludeConnections { owner, scope, source } = &request.action {
+            (|| {
+                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.scope() != scope) {
+                    return Err(Error::new(ErrorCode::Invalid, "connection exclusion requires its original scoped capture"));
+                }
+                let held = self.writer_claim.as_mut().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection exclusion requires a writer"))?;
+                if held.claim.scope != *scope {
+                    return Err(Error::new(ErrorCode::Invalid, "connection exclusion scope changed"));
+                }
+                // Completed membership is borrowed before entering Claims. A
+                // retained gate keeps the exact exemption after lease closure.
+                let connection = if held.connection_exclusion.is_none() {
+                    source.map(|id| store.connections.get(id)).transpose()?
+                } else { None };
+                let claim = connection.as_ref().map(|connection| connection.claim());
+                let admission = store.writer_claims.exclude_connections(held, origin, *source, claim, protection)?;
+                protection.check()?;
+                Ok(Value::ConnectionExclusion(admission))
             })()
         } else if let Action::PromoteWriter { owner, claim } = &request.action {
             if *owner != store.owner || !self.captured_view
@@ -1173,7 +1203,7 @@ fn execute(
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
         Action::ExportConnectionLease { .. } => Err(Error::new(ErrorCode::Invalid, "connection export requires its owning participant")),
-        Action::CaptureScopedReadView { .. } | Action::ExcludeReaders { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
+        Action::CaptureScopedReadView { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
         Action::AcquireWriter { .. } | Action::CancelWriter { .. }
         | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }
         | Action::RevertWriterPromotion { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),

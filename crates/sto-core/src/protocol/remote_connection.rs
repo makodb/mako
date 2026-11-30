@@ -7,6 +7,57 @@ pub struct RemoteConnections {
     timeout: Duration,
 }
 impl Remotes {
+    /// Ask every original owner, retaining partial exclusion on a typed refusal.
+    /// The native caller supplies live Reserved ownership and preserves this
+    /// transaction on Pending/Capacity. Errors require original-ID cleanup.
+    pub fn exclude_connections(
+        &mut self,
+        owners: &[u32],
+        scope: &crate::protocol::write_reservations::Scope,
+        sources: Option<&BTreeMap<u32, ConnectionLeaseId>>,
+    ) -> Result<crate::protocol::reader_exclusion::Admission> {
+        use crate::protocol::reader_exclusion::Admission;
+        if owners.is_empty()
+            || owners != self.owners()
+            || sources.is_some_and(|sources| {
+                sources.keys().copied().collect::<Vec<_>>() != owners
+                    || sources.iter().any(|(&owner, id)| {
+                        id.owner != owner || id.incarnation == 0 || id.serial == 0
+                    })
+            })
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "connection exclusion membership or source changed",
+            ));
+        }
+        let mut admission = Admission::Granted;
+        for &owner in owners {
+            let Value::ConnectionExclusion(reply) = self.call(
+                owner,
+                Action::ExcludeConnections {
+                    owner,
+                    scope: scope.clone(),
+                    source: sources.and_then(|sources| sources.get(&owner)).copied(),
+                },
+            )?
+            else {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "missing connection exclusion reply",
+                ));
+            };
+            match reply {
+                Admission::Capacity => admission = Admission::Capacity,
+                Admission::Pending if admission != Admission::Capacity => {
+                    admission = Admission::Pending
+                }
+                _ => (),
+            }
+        }
+        Ok(admission)
+    }
+
     pub fn export_connections(&mut self, owners: &[u32]) -> Result<RemoteConnections> {
         if owners.is_empty() || owners != self.owners() {
             return Err(Error::new(
@@ -39,6 +90,21 @@ impl Remotes {
     }
 }
 impl RemoteConnections {
+    /// Original completed membership identities, never replacement owners.
+    pub fn source_leases(&self, owners: &[u32]) -> Result<BTreeMap<u32, ConnectionLeaseId>> {
+        if owners.is_empty() || self.peers.keys().copied().collect::<Vec<_>>() != owners {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "connection source membership changed",
+            ));
+        }
+        Ok(self
+            .peers
+            .iter()
+            .map(|(&owner, (_, id))| (owner, *id))
+            .collect())
+    }
+
     pub fn all(&self, action: ConnectionLeaseAction, deadline: Instant) -> Result<()> {
         let mut failure = None;
         for (index, (endpoint, id)) in self.peers.values().enumerate() {

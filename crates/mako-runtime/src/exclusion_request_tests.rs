@@ -640,3 +640,6 @@ fn a_late_exclusion_reply_cannot_restore_expired_gates_or_release_their_successo
     }
     proxy.shutdown();
 }
+
+#[path = "connection_exclusion_tests.rs"]
+mod connection_exclusion;

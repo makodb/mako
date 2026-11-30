@@ -18,6 +18,10 @@ pub(crate) struct Connection {
     claim: Arc<ConnectionClaim>,
 }
 impl Connection {
+    pub(crate) fn claim(&self) -> &ConnectionClaim {
+        &self.claim
+    }
+
     fn check(&self) -> Result<()> {
         self.authority.check()?;
         self.claim.check()?;

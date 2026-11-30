@@ -112,6 +112,13 @@ impl StagedSession {
         let inner = backend.begin_sql_scoped(scope.clone())?;
         Self::capture_scoped(inner, limits, Some(scope))
     }
+    pub fn begin_connection(
+        source: &dyn crate::ConnectionLease,
+        scope: SqlScope,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::capture_scoped(source.begin_session()?, limits, Some(scope))
+    }
     fn capture_scoped(
         inner: Box<dyn Session>,
         limits: Limits,
@@ -191,6 +198,15 @@ impl StagedSession {
         }
         self.admit_write_mode(WriteMode::Reserved)?;
         self.call(|inner| inner.exclude_readers())
+    }
+    /// Hold both reader and connection exclusion in this original attempt.
+    pub fn exclude_connections(&mut self) -> Result<crate::ReaderExclusion> {
+        self.healthy()?;
+        if self.scope.is_none() {
+            return Err(Error::unsupported("connection exclusion requires a SQL scope").with_transaction(self.id));
+        }
+        self.admit_write_mode(WriteMode::Reserved)?;
+        self.call(|inner| inner.exclude_connections())
     }
     fn check_point(&self, table: u64, key: &[u8]) -> Result<()> {
         if let Some(scope) = &self.scope {

@@ -66,6 +66,12 @@ pub trait ReadView: Send + Sync {
 /// source completion and lost authority permanently fail the original handle.
 /// Runtime providers maintain finite server leases until the last Arc drops.
 pub trait ConnectionLease: Send + Sync {
+    /// Capture a fresh transaction in this connection's exact runtime/scope,
+    /// bound to its completed membership. This does not reuse the old snapshot
+    /// or admit a writer. A failed candidate leaves a valid source usable.
+    fn begin_session(&self) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported("connection-bound sessions are unsupported"))
+    }
     fn check(&self) -> Result<()>;
     fn outcome(&self) -> Result<Outcome>;
 }
@@ -158,6 +164,11 @@ pub trait Session: Send {
     /// terminal reply invalidates it even if later resolution finds Commit.
     fn export_read_view(&mut self) -> Result<std::sync::Arc<dyn ReadView>> {
         Err(Error::unsupported("owned read views are unsupported"))
+    }
+    /// Require a Reserved SQL writer and exclude both actual readers and idle
+    /// connection membership. Typed refusal retains every acquired gate.
+    fn exclude_connections(&mut self) -> Result<ReaderExclusion> {
+        Err(Error::unsupported("connection exclusion is unsupported"))
     }
     /// Export from this certified SQL capture before native writes. Duplicate
     /// calls share one owner. Only confirmed completion activates that owner.

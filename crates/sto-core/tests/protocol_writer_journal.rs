@@ -538,7 +538,7 @@ fn truncated_or_unknown_extended_metadata_is_never_accepted() {
     for cut in 0..exclusive.len() {
         assert!(wire::decode::<Entry>(&exclusive[..cut]).is_err());
     }
-    for tag in 4..=255u8 {
+    for tag in 5..=255u8 {
         let mut bad = bytes.clone();
         bad[prefix.len()] = tag;
         assert!(wire::decode::<Entry>(&bad).is_err());
@@ -780,3 +780,6 @@ fn prior_writer_readers_reject_exclusion_but_keep_every_older_writer_encoding() 
             .is_err()
     );
 }
+
+#[path = "protocol_support/connection_exclusion_journal.rs"]
+mod connection_exclusion;

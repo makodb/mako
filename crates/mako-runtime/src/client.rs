@@ -14,6 +14,8 @@ use sto_core::protocol::{
 };
 
 pub use crate::wire::Target;
+#[path = "connection_exclusion_client.rs"]
+mod connection_exclusion_client;
 
 pub struct Client {
     network: Arc<Network>,
@@ -176,6 +178,7 @@ impl Client {
             read_view: None,
             read_scope: None,
             exclusion_source: None,
+            connection_source: None,
             read_view_requested: false,
             exported_read_view: None,
             exported_connection: None,
@@ -316,6 +319,7 @@ pub struct Transaction<'client, 'worker> {
     read_view: Option<Vec<u32>>,
     read_scope: Option<sto_core::protocol::write_reservations::Scope>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
+    connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
     exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
@@ -336,7 +340,7 @@ impl Transaction<'_, '_> {
             let owners = this.read_view.as_ref().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection export requires a certified view"))?;
             let authority = this.store.connection_authority(this.protection.as_ref().expect("transaction epoch"))?;
             let remotes = this.remotes.export_connections(owners)?;
-            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout));
+            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout, this.read_scope.as_ref().expect("captured SQL scope").clone()));
             this.exported_connection = Some(connection.clone());
             Ok(connection)
         })

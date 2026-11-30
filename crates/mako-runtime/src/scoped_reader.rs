@@ -104,6 +104,7 @@ impl Reader {
                 Err(outside())
             }
             Action::CaptureScopedReadView { scope, .. } | Action::ExcludeReaders { scope, .. }
+                | Action::ExcludeConnections { scope, .. }
                 if *scope != self.scope =>
             {
                 Err(outside())

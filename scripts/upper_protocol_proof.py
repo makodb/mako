@@ -22,9 +22,9 @@ ADAPTERS = {
     'crates/mako-runtime/src/scoped_reader.rs': ['claims: Arc<Claims>', 'id: ReaderId', 'origin: Origin', 'self.claims.check_reader(self.id, self.origin)', 'self.claims.release_reader(self.id, self.origin)', 'key.starts_with(self.scope.prefix())', 'table.warehouse == 0', 'BoundRequest::decode(request)', 'claim.scope != *self.scope()', 'pub(super) fn source_under(', 'registry.completed_source(self.id, self.origin, scope, true, true)', 'Action::ExcludeReaders { scope, .. }'],
     'crates/sto-core/src/protocol/reader_exclusion.rs': ['core::blocks_new_reader(', 'core::may_capture(', 'core::may_exempt(', 'core::may_request(', 'core::is_foreign_reader(', 'core::may_grant(', 'core::may_prepare(', 'core::may_release(', 'allocate(self.next, self.readers.len(), self.reader_capacity)', 'allocate(self.next, self.gates.len(), self.gate_capacity)', 'source.id == self.reader_id(**serial)', 'gate.source != source', 'if !self.readers.is_empty()', 'reader.origin != origin', 'gate.origin != origin', 'id.owner, id.incarnation, id.serial', 'self.recovery = Recovery::Failed', 'Recovery::Loading', 'pub fn begin_recovery('],
     'crates/sto-core/src/protocol/journal.rs': ['mod participant_codec;', '#[serde(with = "participant_codec")]', 'Record::PrepareWriter { rows, .. }', 'Record::PrepareExclusive { rows, .. }', 'p.reader_exclusion == record.excludes_readers()', 'participant.reader_exclusion != record.excludes_readers()', 'reader_exclusion: record.excludes_readers()', 'reader_exclusion: false', 'writer.mode != crate::protocol::write_reservations::Mode::Reserved', 'p.writer.as_ref() == record.writer()', 'participant.writer.as_ref() != record.writer()', 'writer: record.writer().cloned()', 'writer: None', 'core::finish(', 'core::retains_protection('],
-    'crates/sto-core/src/protocol/journal/participant_codec.rs': ['serializer.serialize_tuple(1)?', 'tuple.serialize_element(&0u8)?', 'if p.reader_exclusion { 3u8 } else if p.writer.is_some() { 2u8 } else { 1u8 }', 'tuple.serialize_element(writer)?', 'p.rows.is_none() || p.receipt.is_some()', 'deserializer.deserialize_tuple(3, Decode)', '0 => Ok(None)', '1..=3 =>', 'if tag >= 2', 'reader_exclusion: tag == 3', '!valid(&participant)', 'p.writer.is_none() || (p.rows.is_some() && p.receipt.is_none())', 'writer.mode == crate::protocol::write_reservations::Mode::Reserved', 'unknown participant tag'],
+    'crates/sto-core/src/protocol/journal/participant_codec.rs': ['serializer.serialize_tuple(1)?', 'tuple.serialize_element(&0u8)?', 'if p.connection_exclusion { 4u8 } else if p.reader_exclusion { 3u8 } else if p.writer.is_some() { 2u8 } else { 1u8 }', 'tuple.serialize_element(writer)?', 'p.rows.is_none() || p.receipt.is_some()', 'deserializer.deserialize_tuple(3, Decode)', '0 => Ok(None)', '1..=4 =>', 'if tag >= 2', 'reader_exclusion: tag >= 3', 'connection_exclusion: tag == 4', '(!p.connection_exclusion || p.reader_exclusion)', '!valid(&participant)', 'p.writer.is_none() || (p.rows.is_some() && p.receipt.is_none())', 'writer.mode == crate::protocol::write_reservations::Mode::Reserved', 'unknown participant tag'],
     'crates/sto-core/src/protocol/write_reservations.rs': ['core::overlaps(', 'core::compatible(', 'core::stronger(', 'core::may_change(', 'core::may_promote(', 'core::may_confirm_promotion(', 'core::may_revert_promotion(', 'core::promotion_is_final(', 'allocate(self.next, self.entries.len() - 1, self.capacity)', 'self.entries.remove(&id.serial)', 'entry.promotion = Promotion::Pending', 'entry.promotion = Promotion::Confirmed', 'entry.promotion = Promotion::Reverted', 'core::prepare(', 'core::renew(', 'core::uncertain(', 'core::may_cancel(', 'core::may_expire(', 'core::may_finish(', 'allocate(self.next, self.entries.len(), self.capacity)', 'Recovery::Loading', 'pub fn begin_recovery(', 'entry.lease.phase != Phase::Active', 'self.recovery = Recovery::Failed', 'if !self.is_ready()', 'entry.origin != origin', 'id.owner != self.owner', 'self.entries.insert(', 'pub fn check_reserved(', 'entry.scope != *scope', 'entry.mode != Mode::Reserved', '!core::promotion_is_final(entry.promotion)', '!core::may_change(entry.lease, id.incarnation, id.serial, now, healthy)'],
-    'crates/mako-runtime/src/writer_claims.rs': ['registry: Mutex<State>', 'writers: Registry', 'readers: reader_exclusion::Registry', 'guards: BTreeMap<u64, Weak<Reader>>', 'state.readers.acquire_reader(', 'prior.upgrade()', 'Arc::downgrade(&reader)', 'state.readers.release_reader(id, origin, true)', 'state.readers.check_reader(', 'state.readers.begin_recovery()', 'state.readers.finish_recovery()', 'Registry::new(', 'crate::receiver::fresh_lease()', 'crate::prepared::IDLE_MILLIS', 'self.registry.lock()', 'self.started.elapsed()', 'protection.check()', 'r.acquire(', 'r.promote(', 'r.confirm_promotion(', 'r.revert_promotion(', 'held.id = id', 'held.promotion_pending = true', 'held.promotion_pending = false', 'r.renew(', 'state.writers.prepare(', 'state.readers.prepare(', 'state.readers.restore(', 'state.readers.finish(gate, origin, true)', 'state.failure = Some(error.clone())', 'held.exclusion', 'saved.phase != Phase::Active', 'saved.phase == Phase::Uncertain', 'cancel_before_effects(', 'finish(held.id, origin, true)', 'begin_recovery()', 'finish_recovery()', '.restore(origin, claim.scope.clone(), claim.mode)', 'pub(crate) fn exclude(', '.check_reserved(held.id, origin, &held.claim.scope, now, true)?', 'held.exclusion_source != source', 'state.readers.advance(gate, origin, true, true)?', 'reader.source_under(&state.readers, &held.claim.scope)?', '.request(origin, held.claim.scope.clone(), exemption, true, true)?', 'held.exclusion = Some(gate)', 'held.exclusion_source = source', 'Exclusion::Capacity => Ok(Admission::Capacity)'],
+    'crates/mako-runtime/src/writer_claims.rs': ['registry: Mutex<State>', 'writers: Registry', 'readers: reader_exclusion::Registry', 'guards: BTreeMap<u64, Weak<Reader>>', 'state.readers.acquire_reader(', 'prior.upgrade()', 'Arc::downgrade(&reader)', 'state.readers.release_reader(id, origin, true)', 'state.readers.check_reader(', 'state.readers.begin_recovery()', 'state.readers.finish_recovery()', 'Registry::new(', 'crate::receiver::fresh_lease()', 'crate::prepared::IDLE_MILLIS', 'self.registry.lock()', 'self.started.elapsed()', 'protection.check()', 'r.acquire(', 'r.promote(', 'r.confirm_promotion(', 'r.revert_promotion(', 'held.id = id', 'held.promotion_pending = true', 'held.promotion_pending = false', 'r.renew(', 'state.writers.prepare(', 'registry.prepare(gate, origin, true, true)?', '(held.exclusion, &mut state.readers)', '(held.connection_exclusion, &mut state.connections)', 'state.readers.restore(', 'state.readers.finish(gate, origin, true)', 'state.failure = Some(error.clone())', 'held.exclusion', 'saved.phase != Phase::Active', 'saved.phase == Phase::Uncertain', 'cancel_before_effects(', 'finish(held.id, origin, true)', 'begin_recovery()', 'finish_recovery()', '.restore(origin, claim.scope.clone(), claim.mode)', 'pub(crate) fn exclude(', '.check_reserved(held.id, origin, &held.claim.scope, now, true)?', 'held.exclusion_source != source', 'state.readers.advance(gate, origin, true, true)?', 'reader.source_under(&state.readers, &held.claim.scope)?', '.request(origin, held.claim.scope.clone(), exemption, true, true)?', 'held.exclusion = Some(gate)', 'held.exclusion_source = source', 'Exclusion::Capacity => Ok(Admission::Capacity)'],
     'crates/mako-kv/src/scope.rs': ['write_reservations::Scope::new(', 'key.starts_with(self.prefix())', 'self.end().as_ref() == Some(key)', 'WriteAdmission::WriterBusy', 'WriteAdmission::SnapshotChanged', 'WriteAdmission::Capacity'],
     'crates/mako-kv/src/staged.rs': ['inner.sql_scope() != expected', 'inner.rollback().err().unwrap_or(error).with_transaction(id)', 'scope.check_point(table, key)', 'scope.check_range(table, lower, upper)', 'inner.admit_write_mode(mode)', 'crate::scope::admission_result(admission)', 'self.write_mode = Some(mode)', 'pub fn exclude_readers(', 'self.admit_write_mode(WriteMode::Reserved)?', 'inner.exclude_readers()'],
     'crates/mako-kv/src/staged/retained.rs': ['export_read_view()', 'inner.commit()', 'inner.rollback()', 'base.outcome()', 'self.changes.clear()', 'self.advance()', 'self.base.check()', 'self.base.begin_successor_mode(mode)?', 'StagedSession::capture_scoped(inner, self.state.limits, self.state.scope.clone())?', 'candidate.write_mode = Some(mode)', 'ErrorKind::UnknownCommit => None', 'ErrorKind::CommittedFailure => Some(Outcome::Commit)'],
@@ -43,7 +43,7 @@ ADAPTERS = {
     'crates/mako-runtime/src/migration_ranges.rs': ['impl contract::RangeLocks for Provider', 'impl contract::RangeGuard for Guard', 'self.inner.enter()', 'active.io.point(', 'active.io.range('],
     'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)'],
     'src/cluster/runtime.rs': ['self.host.acquire_range(plan)', 'self.host.reset_ranges()', 'guard.drained()', 'guard.finish()'],
-    'crates/mako-rocksdb/src/runtime.rs': ['RuntimeBackend::open_config_checked(', 'self.0.begin()', 'self.0.resolve(id)'],
+    'crates/mako-rocksdb/src/runtime.rs': ['RuntimeBackend::open_config_checked_with_peers(', 'self.0.begin()', 'self.0.resolve(id)'],
     'crates/mako-kv/src/runtime.rs': ['Command::CaptureReadView(scope)', 'scope.claim(crate::WriteMode::Shared).scope', 'tx.capture_scoped_read_view(scope)', 'client.begin(', '_cleanup: Arc<Cleanup>', '_cleanup: self._cleanup.clone()', '_cleanup: cleanup.clone()', 'begin_access(&self.shared, &self._cleanup, &self.readers, access)', 'self.begin_sql_scoped(SqlScope::new(table, Vec::new())?)', 'self.ensure_sql_read_view()?', 'self.admit_sql_mutation()?', 'self.call(Command::AdmitScoped(scope.claim(mode)))?', 'tx.admit_scoped_write(claim)', 'self.access.point(', 'self.access.range(', 'tx.get_routed(', 'tx.mutate_routed(', 'tx.scan_routed(', 'tx.commit()', 'client::resolve_transaction(', 'Command::ExcludeReaders => tx.exclude_readers().map(Response::Exclusion)', 'Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit)'],
     'crates/sto-masstree-api/src/native.rs': [
         'self.worker.phase(ParticipantPhase::Collecting)',
@@ -185,6 +185,76 @@ ADAPTERS['crates/mako-kv/src/runtime.rs'].extend([
 ADAPTERS['crates/mako-kv/src/runtime/readers.rs'].extend([
     'Weak<RetainedConnection>', 'ConnectionLease for NativeConnection',
     'Maintained::Connection', 'connection.maintain(deadline)',
+])
+
+# Both exclusion registries use the same verified decisions. Their native
+# composition, freeze order and original-source binding remain trusted and
+# have separate failure/recovery histories. These checks locate that code.
+ADAPTERS.update({
+    'crates/mako-runtime/src/connection_exclusion.rs': [
+        'held.claim.mode != Mode::Reserved || held.promotion_pending',
+        'state.readers.state(actual, origin)?', 'actual.phase != Phase::Active',
+        'held.connection_source != source',
+        'state.connections.advance(gate, origin, true, true)?',
+        'connection.source_under(&state.connections, &held.claim.scope)?',
+        'state.connections.request(origin, held.claim.scope.clone(), exemption, true, true,)?',
+        'held.connection_exclusion = Some(gate)', 'held.connection_source = source',
+    ],
+    'crates/mako-runtime/src/connection_exclusion_client.rs': [
+        'Arc::ptr_eq(prior, &source)', 'this.accessed || this.writes || this.writer_claim.is_some()',
+        'source.exclusion_sources(scope, owners)?', 'this.connection_source = Some((source, sources))',
+        'let readers = self.exclude_readers()?', 'readers != Admission::Granted',
+        'this.remotes.exclude_connections(owners, scope, sources)?',
+        'started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2)',
+    ],
+})
+ADAPTERS['crates/sto-core/src/protocol/journal.rs'].extend([
+    'Record::PrepareConnectionExclusive { rows, .. }',
+    'p.connection_exclusion == record.excludes_connections()',
+    'participant.connection_exclusion != record.excludes_connections()',
+    'connection_exclusion: record.excludes_connections()', 'connection_exclusion: false',
+    '!participant_codec::valid(p)',
+])
+ADAPTERS['crates/mako-runtime/src/writer_claims.rs'].extend([
+    'self.connection_exclusion.is_some() && self.exclusion.is_none()',
+    'held.check_exclusion_shape()?', 'connection_exclusion && !reader_exclusion',
+    'state.connections.restore(origin, claim.scope.clone())?',
+    'state.connections.state(gate, origin)?', 'state.connections.finish(gate, origin, true)?',
+])
+ADAPTERS['crates/mako-runtime/src/scoped_connection.rs'].append(
+    'registry.completed_source(self.id, self.origin, scope, true, true)')
+ADAPTERS['crates/mako-runtime/src/scoped_reader.rs'].append('Action::ExcludeConnections { scope, .. }')
+ADAPTERS['crates/mako-runtime/src/prepared.rs'].extend([
+    'Record::PrepareConnectionExclusive', 'prepared.connection_exclusion && !prepared.reader_exclusion',
+    'prepared.reader_exclusion, prepared.connection_exclusion',
+    'held.connection_exclusion.is_some()', 'saved prepared ownership differs from retained ownership',
+    'source.map(|id| store.connections.get(id)).transpose()?', 'connection.claim()',
+    'store.writer_claims.exclude_connections(held, origin, *source, claim, protection)?',
+])
+ADAPTERS['crates/mako-runtime/src/retained_connection.rs'].extend([
+    'self.scope != *scope', '.source_leases(owners)?',
+    'Self::operate(&mut state, ConnectionLeaseAction::Check, Instant::now() + self.timeout,)?',
+])
+ADAPTERS['crates/sto-core/src/protocol/remote_connection.rs'].extend([
+    'sources.keys().copied().collect::<Vec<_>>() != owners',
+    'Value::ConnectionExclusion(reply)', 'Action::ExcludeConnections',
+    'Admission::Capacity => admission = Admission::Capacity',
+    'Admission::Pending if admission != Admission::Capacity',
+    'self.peers.keys().copied().collect::<Vec<_>>() != owners',
+])
+ADAPTERS['crates/sto-core/src/protocol/wire.rs'].extend([
+    'pub const VERSION: u32 = 6', 'ExcludeConnections {', 'ConnectionExclusion(',
+])
+ADAPTERS['crates/mako-kv/src/runtime.rs'].extend([
+    'self.admitted != Some(WriteMode::Reserved)', 'tx.bind_connection_source(source)',
+    'tx.exclude_connections().map(Response::Exclusion)',
+])
+ADAPTERS['crates/mako-kv/src/runtime/readers.rs'].extend([
+    'fn begin_session(', 'Command::BindConnectionSource(self.inner.clone())',
+])
+ADAPTERS['crates/mako-kv/src/staged.rs'].extend([
+    'Self::capture_scoped(source.begin_session()?, limits, Some(scope))',
+    'inner.exclude_connections()',
 ])
 
 def audit_file(path, source):

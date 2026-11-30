@@ -275,10 +275,11 @@ fn position(index: u64) -> Position {
 #[test]
 fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
     use sto_core::protocol::write_reservations::{Claim, Mode, Scope};
-    for (mode, exclusive) in [
-        (Mode::Shared, false),
-        (Mode::Reserved, false),
-        (Mode::Reserved, true),
+    for (mode, exclusive, connections) in [
+        (Mode::Shared, false, false),
+        (Mode::Reserved, false, false),
+        (Mode::Reserved, true, false),
+        (Mode::Reserved, true, true),
     ] {
         for empty in [false, true] {
             for outcome in [Outcome::Commit, Outcome::Abort] {
@@ -310,7 +311,11 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                 } else {
                     vec![row(1, b"db/key", Some(b"v"), commit(40))]
                 };
-                let prepare = if exclusive {
+                let prepare = if connections {
+                    Record::PrepareConnectionExclusive {
+                        transaction: tx.clone(), rows: redo.clone(), writer: writer.clone(),
+                    }
+                } else if exclusive {
                     Record::PrepareExclusive {
                         transaction: tx.clone(),
                         rows: redo.clone(),
@@ -343,6 +348,7 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                         entry.participant.as_ref().unwrap().reader_exclusion,
                         exclusive
                     );
+                    assert_eq!(entry.participant.as_ref().unwrap().connection_exclusion, connections);
                     saved = entry;
                     db.create_checkpoint(&checkpoint, position(2)).unwrap();
                 }
@@ -385,6 +391,7 @@ fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
                         pending.participant.as_ref().unwrap().reader_exclusion,
                         exclusive
                     );
+                    assert_eq!(pending.participant.as_ref().unwrap().connection_exclusion, connections);
                     assert_eq!(pending.participant.unwrap().writer, Some(writer.clone()));
                     let complete = Record::Complete {
                         transaction: tx.clone(),

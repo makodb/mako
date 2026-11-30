@@ -804,10 +804,18 @@ loss. The [embedded replica integration](../testing/turso-sql/embedded-mainline.
 then merges mainline `8fbd65013`, shares its replica controls through `mako-kv`
 and fixes a Masstree bookkeeping limit that broke 10,000-key atomic batches.
 It passes all 65 facade cases, strict runtime/KV/facade Clippy and focused KV/SQL
-histories on both engines. Next, bind connection exclusion to durable
-prepare/recovery, then implement frontend runtime policy changes while distinguishing cached mode, durable policy
-and WAL membership. Full sanitizer coverage, distributed SQL recovery and the
-remaining phase 4 lifecycle checks stay open.
+histories on both engines. The
+[connection-exclusion checkpoint](../testing/turso-sql/connection-exclusion.md)
+then binds both exclusion domains to durable prepare, recovery and physical
+completion. A fresh transaction can exempt its original completed connection
+without inheriting the connection's old read view. It passes 131 runtime cases
+plus two added binding/capacity histories, 37 focused protocol cases, all 83 KV
+and 78 SQL histories on both engines, six differential cases and each CLI suite.
+Its upper gate passes all 116 stages in 216.464 seconds. Mainline remains at
+the already merged `8fbd65013` after a fresh fetch. Frontend runtime policy
+changes are next, with cached mode, durable policy and WAL membership tracked
+separately. Full sanitizer coverage, distributed SQL recovery and the remaining
+phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

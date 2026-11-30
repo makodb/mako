@@ -36,7 +36,31 @@ pub(crate) struct Held {
     pub promotion_pending: bool,
     pub exclusion: Option<GateId>,
     pub exclusion_source: Option<sto_core::protocol::read_lease::Id>,
+    pub connection_exclusion: Option<GateId>,
+    pub connection_source: Option<ConnectionLeaseId>,
 }
+impl Held {
+    fn check_exclusion_shape(&self) -> Result<()> {
+        if self.connection_exclusion.is_some() && self.exclusion.is_none() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "connection exclusion requires reader exclusion",
+            ));
+        }
+        if (self.exclusion.is_some() || self.connection_exclusion.is_some())
+            && (self.claim.mode != Mode::Reserved || self.promotion_pending)
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "exclusion has no final Reserved writer",
+            ));
+        }
+        Ok(())
+    }
+}
+#[path = "connection_exclusion.rs"]
+mod connection_exclusion;
+
 pub(crate) struct Claims {
     started: Instant,
     registry: Mutex<State>,
@@ -97,9 +121,16 @@ impl Claims {
         origin: Origin,
         claim: Claim,
         reader_exclusion: bool,
+        connection_exclusion: bool,
     ) -> Result<Held> {
         self.with_state(|state, _| {
             let result = (|| {
+                if connection_exclusion && !reader_exclusion {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "connection exclusion requires reader exclusion",
+                    ));
+                }
                 if reader_exclusion && claim.mode != Mode::Reserved {
                     return Err(Error::new(
                         ErrorCode::Invalid,
@@ -114,12 +145,19 @@ impl Claims {
                 } else {
                     None
                 };
+                let connection_exclusion = if connection_exclusion {
+                    Some(state.connections.restore(origin, claim.scope.clone())?)
+                } else {
+                    None
+                };
                 Ok(Held {
                     id,
                     claim,
                     promotion_pending: false,
                     exclusion,
                     exclusion_source: None,
+                    connection_exclusion,
+                    connection_source: None,
                 })
             })();
             if let Err(error) = &result {
@@ -158,7 +196,7 @@ impl Claims {
         protection: &Protection,
     ) -> Result<Acquisition> {
         protection.check()?;
-        if held.exclusion.is_some() {
+        if held.exclusion.is_some() || held.connection_exclusion.is_some() {
             return Err(Error::new(
                 ErrorCode::Conflict,
                 "reader exclusion fixes Reserved ownership",
@@ -192,7 +230,7 @@ impl Claims {
         protection: &Protection,
     ) -> Result<()> {
         protection.check()?;
-        if held.exclusion.is_some() {
+        if held.exclusion.is_some() || held.connection_exclusion.is_some() {
             return Err(Error::new(
                 ErrorCode::Conflict,
                 "reader exclusion fixes Reserved ownership",
@@ -279,25 +317,40 @@ impl Claims {
     ) -> Result<()> {
         protection.check()?;
         self.with_state(|state, now| {
-            if let Some(gate) = held.exclusion {
-                if held.claim.mode != Mode::Reserved || held.promotion_pending {
-                    return Err(Error::new(
-                        ErrorCode::Invalid,
-                        "reader exclusion has no final Reserved writer",
-                    ));
-                }
-                let saved = state.readers.state(gate, origin)?;
-                if !saved.granted || saved.phase == Phase::Uncertain {
-                    return Err(Error::new(
-                        ErrorCode::Busy,
-                        "reader exclusion is not granted",
-                    ));
-                }
-                if saved.phase != Phase::Prepared {
-                    state.readers.prepare(gate, origin, true, true)?;
+            held.check_exclusion_shape()?;
+            // Refusal must not freeze just one domain. Validate all gates
+            // before changing writer or exclusion ownership.
+            for (gate, registry) in [
+                (held.exclusion, &state.readers),
+                (held.connection_exclusion, &state.connections),
+            ] {
+                if let Some(gate) = gate {
+                    let saved = registry.state(gate, origin)?;
+                    if !saved.granted || saved.phase == Phase::Uncertain {
+                        return Err(Error::new(ErrorCode::Busy, "exclusion is not granted"));
+                    }
                 }
             }
-            state.writers.prepare(held.id, origin, now, true)
+            // A failed writer prepare has not changed ownership. Once it
+            // succeeds, any later failure fences all admission until repair.
+            state.writers.prepare(held.id, origin, now, true)?;
+            let result: Result<()> = (|| {
+                for (gate, registry) in [
+                    (held.exclusion, &mut state.readers),
+                    (held.connection_exclusion, &mut state.connections),
+                ] {
+                    if let Some(gate) = gate {
+                        if registry.state(gate, origin)?.phase != Phase::Prepared {
+                            registry.prepare(gate, origin, true, true)?;
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = &result {
+                state.failure = Some(error.clone());
+            }
+            result
         })
     }
     pub(crate) fn before_lock(
@@ -308,27 +361,29 @@ impl Claims {
     ) -> Result<()> {
         protection.check()?;
         self.with_state(|state, now| {
+            held.check_exclusion_shape()?;
             state
                 .writers
                 .renew(held.id, origin, now, LEASE_MILLIS, true)?;
-            if let Some(gate) = held.exclusion {
-                let saved = state.readers.state(gate, origin)?;
-                if held.claim.mode != Mode::Reserved
-                    || held.promotion_pending
-                    || !saved.granted
-                    || saved.phase != Phase::Active
-                {
-                    return Err(Error::new(
-                        ErrorCode::Busy,
-                        "reader exclusion must be granted before locking",
-                    ));
+            for (gate, registry) in [
+                (held.exclusion, &state.readers),
+                (held.connection_exclusion, &state.connections),
+            ] {
+                if let Some(gate) = gate {
+                    let saved = registry.state(gate, origin)?;
+                    if !saved.granted || saved.phase != Phase::Active {
+                        return Err(Error::new(
+                            ErrorCode::Busy,
+                            "exclusion must be granted before locking",
+                        ));
+                    }
                 }
             }
             Ok(())
         })
     }
     pub(crate) fn cancel(&self, held: &Held, origin: Origin, before_effects: bool) -> Result<()> {
-        if held.exclusion.is_some() {
+        if held.exclusion.is_some() || held.connection_exclusion.is_some() {
             return Err(Error::new(
                 ErrorCode::Conflict,
                 "reader exclusion requires physical abort",
@@ -350,8 +405,12 @@ impl Claims {
     pub(crate) fn finish(&self, held: &Held, origin: Origin) -> Result<()> {
         let mut state = self.registry.lock();
         let result = (|| {
+            held.check_exclusion_shape()?;
             if let Some(gate) = held.exclusion {
                 state.readers.state(gate, origin)?;
+            }
+            if let Some(gate) = held.connection_exclusion {
+                state.connections.state(gate, origin)?;
             }
             if !state.writers.finish(held.id, origin, true)? {
                 return Err(Error::new(
@@ -364,6 +423,14 @@ impl Claims {
                     return Err(Error::new(
                         ErrorCode::Fatal,
                         "completed participant lost reader exclusion",
+                    ));
+                }
+            }
+            if let Some(gate) = held.connection_exclusion {
+                if !state.connections.finish(gate, origin, true)? {
+                    return Err(Error::new(
+                        ErrorCode::Fatal,
+                        "completed participant lost connection exclusion",
                     ));
                 }
             }
