@@ -9,6 +9,10 @@ pub const OP_REPLY: i32 = 1;
 pub const OP_QUERY: i32 = 2004;
 pub const OP_MSG: i32 = 2013;
 
+// MongoDB's BSONObjMaxWireMessageSize allows command metadata around a full
+// user document. The storage layer checks the separate 16 MiB document limit.
+const MAX_WIRE_BSON_BYTES: usize = MAX_BSON_BYTES + 32 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyKind {
     Message,
@@ -231,7 +235,7 @@ impl<'a> Input<'a> {
             return Err(invalid("truncated BSON length"));
         }
         let length = i32::from_le_bytes(self.0[..4].try_into().unwrap());
-        if !(5..=MAX_BSON_BYTES as i32).contains(&length) {
+        if !(5..=MAX_WIRE_BSON_BYTES as i32).contains(&length) {
             return Err(invalid("invalid BSON length"));
         }
         let bytes = self.take(length as usize)?;

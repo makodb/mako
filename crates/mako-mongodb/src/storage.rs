@@ -101,6 +101,11 @@ pub struct DocumentTransaction<'worker> {
     table: u64,
 }
 
+pub struct ScanBatch {
+    pub rows: Vec<(Vec<u8>, Document)>,
+    pub has_more: bool,
+}
+
 impl DocumentTransaction<'_> {
     pub fn create_collection(&mut self, database: &str, collection: &str) -> Result<()> {
         let key = catalog_key(database, collection)?;
@@ -206,32 +211,85 @@ impl DocumentTransaction<'_> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(Vec::new());
         };
-        let prefix = document_key(&namespace, &[]);
-        let mut upper = prefix.clone();
-        // The first byte is the record kind, so a finite successor always exists.
-        while upper.last() == Some(&255) {
-            upper.pop();
-        }
-        *upper.last_mut().unwrap() += 1;
-        let start = match after {
-            Some(key) if key.starts_with(&prefix) => {
-                let mut next = key.to_vec();
-                next.push(0);
-                next
-            }
-            Some(_) => {
-                return Err(Error::bad_value(
-                    "cursor continuation belongs to another collection",
-                ))
-            }
-            None => prefix,
-        };
+        let (start, upper) = scan_range(&namespace, after)?;
         self.inner
             .scan(self.table, &start, Some(&upper), limit)?
             .into_iter()
             .map(|(key, value)| Ok((key, decode_document(value)?)))
             .collect()
     }
+
+    /// Read a cursor batch without asking STO to materialize the whole result.
+    /// Fetching one raw row at a time bounds retained data to the batch plus
+    /// one candidate document, even when the collection spans many MiB.
+    pub fn scan_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<ScanBatch> {
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(ScanBatch {
+                rows: Vec::new(),
+                has_more: false,
+            });
+        };
+        let (mut start, upper) = scan_range(&namespace, after)?;
+        let mut rows = Vec::new();
+        let mut bytes = 0usize;
+        loop {
+            let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
+            else {
+                return Ok(ScanBatch {
+                    rows,
+                    has_more: false,
+                });
+            };
+            if value.len() > MAX_BSON_BYTES {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "stored document exceeds 16 MiB",
+                ));
+            }
+            if rows.len() == limit || bytes + value.len() > MAX_BSON_BYTES {
+                // Do not advance past a row that belongs in the next batch.
+                return Ok(ScanBatch {
+                    rows,
+                    has_more: true,
+                });
+            }
+            bytes += value.len();
+            start = key.clone();
+            start.push(0);
+            rows.push((key, decode_document(value)?));
+        }
+    }
+}
+
+fn scan_range(namespace: &[u8; 12], after: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>)> {
+    let prefix = document_key(namespace, &[]);
+    let mut upper = prefix.clone();
+    // The first byte is the record kind, so a finite successor always exists.
+    while upper.last() == Some(&255) {
+        upper.pop();
+    }
+    *upper.last_mut().unwrap() += 1;
+    let start = match after {
+        Some(key) if key.starts_with(&prefix) => {
+            let mut next = key.to_vec();
+            next.push(0);
+            next
+        }
+        Some(_) => {
+            return Err(Error::bad_value(
+                "cursor continuation belongs to another collection",
+            ))
+        }
+        None => prefix,
+    };
+    Ok((start, upper))
 }
 
 fn catalog_key(database: &str, collection: &str) -> Result<Vec<u8>> {

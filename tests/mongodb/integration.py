@@ -12,7 +12,7 @@ import tempfile
 import time
 
 import pymongo
-from bson import Binary, Decimal128, Int64, ObjectId, Regex, Timestamp
+from bson import BSON, Binary, Decimal128, Int64, ObjectId, Regex, Timestamp
 from datetime import datetime
 from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
@@ -149,6 +149,52 @@ def document_cases(addresses):
     return len(summaries)
 
 
+def boundary_cases(addresses):
+    maximum = 16 * 1024 * 1024
+    summaries = []
+    # Run the reference first so a Mako failure still follows observed behavior.
+    for address in reversed(addresses):
+        with client(address) as connection:
+            database = connection.boundaries
+            collection = database.full_size
+            document = {"_id": 1, "payload": ""}
+            document["payload"] = "x" * (maximum - len(BSON.encode(document)))
+            assert len(BSON.encode(document)) == maximum
+            collection.insert_one(document)
+            assert collection.find_one({"_id": 1}) == document
+            assert list(collection.find({}).batch_size(100)) == [document]
+            # Command-body form needs room for its envelope around the document.
+            document["_id"] = 2
+            result = database.command({"insert": "full_size", "documents": [document]})
+            assert result["n"] == 1
+            assert collection.find_one({"_id": 2}) == document
+            oversized = {"_id": 3, "payload": document["payload"] + "x"}
+            result = database.command({"insert": "full_size", "documents": [oversized]})
+            assert result["n"] == 0
+            assert result["writeErrors"][0]["code"] == 10334, result
+            assert collection.find_one({"_id": 3}) is None
+            assert connection.admin.command("ping")["ok"] == 1
+            batch_collection = database.large_batches
+            for identifier in range(4):
+                batch_collection.insert_one({"_id": identifier, "payload": "y" * (9 * 1024 * 1024)})
+            batches = []
+            response = database.command({"find": "large_batches", "batchSize": 100})
+            while True:
+                cursor = response["cursor"]
+                batch = cursor.get("firstBatch", cursor.get("nextBatch"))
+                batches.append([document["_id"] for document in batch])
+                assert sum(len(BSON.encode(document)) for document in batch) <= maximum
+                if not cursor["id"]:
+                    break
+                response = database.command({"getMore": Int64(cursor["id"]), "collection": "large_batches", "batchSize": 100})
+            assert sorted(identifier for batch in batches for identifier in batch) == list(range(4))
+            # A server may discover EOF with a final empty getMore batch or
+            # close the cursor after looking ahead. Both exhaust the same rows.
+            summaries.append({"full_size": len(BSON.encode(document)), "batch_sizes": sorted(len(batch) for batch in batches if batch)})
+    assert summaries[0] == summaries[1], summaries
+    return len(summaries)
+
+
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("integration tests require a container")
@@ -157,6 +203,8 @@ def main():
     paths = json.loads((target / "mongo-tools/paths.json").read_text())
     results = target / "mongodb-results"
     results.mkdir(exist_ok=True)
+    # A failed run must not leave an older passing report as its result.
+    (results / "integration.json").unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="mongodb-compat-") as temporary:
         data = Path(temporary) / "reference"
         data.mkdir()
@@ -178,13 +226,15 @@ def main():
                     wait_ready(addresses[1], reference)
                     cases = protocol_cases(addresses)
                     document_checks = document_cases(addresses)
+                    boundary_checks = boundary_cases(addresses)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
                               "python_protocol_cases": cases, "python_document_scenarios": document_checks,
+                              "python_boundary_scenarios": boundary_checks,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips and cursors"}
+                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors and document/batch byte boundaries"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

@@ -1,7 +1,7 @@
 use bson::{doc, Document};
 use mako_mongodb::{
     wire::{self, ReplyKind, OP_MSG, OP_QUERY},
-    MAX_MESSAGE_BYTES,
+    MAX_BSON_BYTES, MAX_MESSAGE_BYTES,
 };
 use std::io::Cursor;
 
@@ -145,4 +145,15 @@ fn deeply_nested_input_is_rejected_before_owned_bson_decoding() {
     payload.extend(document);
     let error = wire::decode(&frame(OP_MSG, &payload)).unwrap_err();
     assert!(error.to_string().contains("nesting"));
+}
+
+#[test]
+fn command_metadata_allowance_has_a_separate_bounded_size() {
+    let mut command = doc! { "ping": 1, "$db": "admin", "padding": "" };
+    let overhead = bson::to_vec(&command).unwrap().len();
+    let padding = MAX_BSON_BYTES + 32 * 1024 - overhead;
+    command.insert("padding", "x".repeat(padding));
+    assert!(wire::decode(&message(command.clone(), 0)).is_ok());
+    command.insert("padding", "x".repeat(padding + 1));
+    assert!(wire::decode(&message(command, 0)).is_err());
 }

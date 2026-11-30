@@ -1,5 +1,13 @@
 use bson::{doc, Bson};
-use mako_mongodb::{error::Error, storage::Store};
+use mako_mongodb::{error::Error, storage::Store, MAX_BSON_BYTES};
+
+fn sized_document(id: i32, bytes: usize) -> bson::Document {
+    let mut document = doc! { "_id": id, "payload": "" };
+    let overhead = bson::to_vec(&document).unwrap().len();
+    document.insert("payload", "x".repeat(bytes - overhead));
+    assert_eq!(bson::to_vec(&document).unwrap().len(), bytes);
+    document
+}
 
 #[test]
 fn documents_catalog_and_numeric_id_uniqueness_are_durable() {
@@ -111,4 +119,68 @@ fn concurrent_inserts_enforce_one_unique_identifier() {
             .sum::<usize>()
     });
     assert_eq!(successes, 1);
+}
+
+#[test]
+fn full_size_document_survives_reopen_and_oversize_insert_leaves_no_collection() {
+    let directory = tempfile::tempdir().unwrap();
+    let document = sized_document(1, MAX_BSON_BYTES);
+    {
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| tx.insert("test", "full", &document))
+            .unwrap();
+        let oversized = sized_document(2, MAX_BSON_BYTES + 1);
+        let error = store
+            .transaction(&mut worker, |tx| tx.insert("test", "oversized", &oversized))
+            .unwrap_err();
+        assert_eq!(error.code, 10334);
+        store
+            .transaction(&mut worker, |tx| tx.create_collection("test", "oversized"))
+            .unwrap();
+    }
+    let store = Store::open(directory.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    let actual = store
+        .transaction(&mut worker, |tx| tx.get("test", "full", &Bson::Int32(1)))
+        .unwrap();
+    assert_eq!(actual.as_ref(), Some(&document));
+    let scanned = store
+        .transaction(&mut worker, |tx| tx.scan_batch("test", "full", None, 100))
+        .unwrap();
+    assert_eq!(scanned.rows.len(), 1);
+    assert_eq!(scanned.rows[0].1, document);
+    assert!(!scanned.has_more);
+}
+
+#[test]
+fn cursor_byte_limit_is_inclusive_and_continuation_does_not_skip_a_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    for id in 0..3 {
+        let document = sized_document(id, MAX_BSON_BYTES / 2);
+        store
+            .transaction(&mut worker, |tx| tx.insert("test", "items", &document))
+            .unwrap();
+    }
+    let first = store
+        .transaction(&mut worker, |tx| tx.scan_batch("test", "items", None, 100))
+        .unwrap();
+    assert_eq!(first.rows.len(), 2);
+    assert!(first.has_more);
+    let second = store
+        .transaction(&mut worker, |tx| {
+            tx.scan_batch("test", "items", Some(&first.rows[1].0), 100)
+        })
+        .unwrap();
+    assert_eq!(second.rows.len(), 1);
+    assert_eq!(second.rows[0].1.get_i32("_id").unwrap(), 2);
+    assert!(!second.has_more);
+    let limited = store
+        .transaction(&mut worker, |tx| tx.scan_batch("test", "items", None, 1))
+        .unwrap();
+    assert_eq!(limited.rows.len(), 1);
+    assert!(limited.has_more);
 }

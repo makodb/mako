@@ -254,17 +254,16 @@ impl Context {
         if size == 0 {
             return Ok((Vec::new(), cursor.remaining != Some(0)));
         }
-        let rows = self.engine.store.transaction(&mut self.worker, |tx| {
-            tx.scan(
+        let scanned = self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.scan_batch(
                 &cursor.database,
                 &cursor.collection,
                 cursor.after.as_deref(),
-                size + 1,
+                size,
             )
         })?;
-        let has_more = rows.len() > size;
-        let mut batch = Vec::with_capacity(rows.len().min(size));
-        for (key, document) in rows.into_iter().take(size) {
+        let mut batch = Vec::with_capacity(scanned.rows.len());
+        for (key, document) in scanned.rows {
             cursor.after = Some(key);
             batch.push(document);
         }
@@ -272,7 +271,7 @@ impl Context {
             *remaining -= batch.len();
         }
         cursor.touched = Instant::now();
-        Ok((batch, has_more && cursor.remaining != Some(0)))
+        Ok((batch, scanned.has_more && cursor.remaining != Some(0)))
     }
 
     fn get_more(&mut self, command: &Document) -> Result<Document> {

@@ -36,8 +36,7 @@ or advertised wire version does not establish complete compatibility.
   Advertise only implemented topology, session, authentication, and compression
   capabilities. Do not emulate a replica set by inventing successful replies.
 - Pin a public MongoDB 8.0 reference release and its artifact digest, plus exact
-  driver dependencies. The initially proposed 8.0.38 must be verified available
-  in the test environment before a reference pin is recorded as tested.
+  driver dependencies. MongoDB 8.0.38 is verified and used by the container suite.
 - Run tests in containers as required by `CLAUDE.md`. Keep downloads, data files,
   and build caches outside tracked source files.
 
@@ -47,7 +46,7 @@ or advertised wire version does not establish complete compatibility.
 | --- | --- | --- | --- |
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
-| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Initial subset passes; document-size, batch-byte and identifier gaps remain |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Initial subset and byte boundaries pass; identifier and collection lifecycle gaps remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
@@ -64,13 +63,22 @@ a stage passes; do not stop at the first usable subset.
 ## Important storage constraints
 
 The existing `mako-engine-api` facade permits 1 MiB values and a weighted
-512-item transaction budget. The selected `sto-rocksdb` path instead permits
-16 MiB encoded commands and 100,000 operations. Neither bound automatically
-implements MongoDB's 16 MiB document limit: document/index/catalog framing adds
-bytes, and bulk requests need independent per-document semantics. Exact-size
-boundary tests must drive a storage framing or limit change before this gap can
-be closed. Scans must paginate without assuming an entire collection fits one
-transaction or response.
+512-item transaction budget. The selected `sto-rocksdb` path permits 100,000
+operations. Its encoded command allowance has increased from 16 to 32 MiB so
+a 16 MiB user document fits with record and catalog framing. Codec tests check
+the exact command boundary, and document tests cover exact-size persistence,
+reopen, and oversized rejection. Bulk inserts use per-document transactions.
+
+Cursor batches collect at most 16 MiB of document bytes using single-row STO
+scans in one transaction. An unreturned candidate does not advance continuation.
+The differential suite permits an empty terminal batch because servers can
+discover EOF either through lookahead or on the next request. All returned
+documents and byte bounds are checked.
+
+STO's 1 MiB key limit still restricts large identifiers. `raft-host` admits
+8 MiB commands and the RocksDB Raft service has its own transport bound. These
+remain explicit gaps for indexes and distributed full-size document support.
+The larger local command allowance does not change those transport contracts.
 
 The STO worker and transaction lifetimes constrain session ownership. Use
 bounded workers and keep transactions on their owning lane. Long-lived cursors
@@ -98,6 +106,7 @@ Mako operation has actually completed.
 - [MongoDB 8.0 operators](https://www.mongodb.com/docs/v8.0/reference/operator/)
 - [MongoDB 8.0 limits](https://www.mongodb.com/docs/v8.0/reference/limits/)
 - [MongoDB driver specifications](https://github.com/mongodb/specifications)
+- [MongoDB 8.0 BSON envelope limits](https://github.com/mongodb/mongo/blob/v8.0/src/mongo/bson/util/builder.h)
 - [MongoDB 8.0 releases](https://www.mongodb.com/docs/manual/release-notes/8.0/)
 
 ## Progress
@@ -117,6 +126,15 @@ Mako operation has actually completed.
   and four Node driver scenarios covering ordinary and Stable API connections.
   Document scenarios cover BSON types, ordered/unordered insert results, point
   reads/deletes, pagination, limits, cursor cleanup, and duplicate keys.
-- Current next work: complete byte-bounded document/cursor handling, expand BSON
-  identifier equality, add collection lifecycle commands, then predicates,
-  projection and updates. Keep extending differential cases alongside each change.
+- Closed the initial document/batch byte gaps. MongoDB 8.0.38 and Mako pass
+  exact 16 MiB inserts through document sequences and command-body arrays,
+  point reads, scans, oversized write errors, and four 9 MiB documents fetched
+  across batches. The local full-size document also survives a durable reopen.
+- The container suite now includes STO's 15 codec/behavior tests because the
+  shared command allowance changed. Package formatting and Clippy checks pass.
+- The MongoDB crate now passes 18 Rust tests, including full-size storage and
+  bounded command-envelope cases. The differential suite has two additional
+  boundary scenarios, one for each endpoint.
+- Current next work: expand BSON identifier equality and index key size support,
+  add collection lifecycle commands, then predicates, projection and updates.
+  Keep extending differential cases alongside each change.

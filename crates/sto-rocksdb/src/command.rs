@@ -3,7 +3,10 @@ use crate::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const MAX_COMMAND_BYTES: usize = 16 * 1024 * 1024;
+/// Includes the complete redo envelope, keys, values and catalog mutations.
+/// A maximum-size 16 MiB BSON value must fit with this framing. Transport
+/// admission limits remain separate; increasing this bound does not change Raft.
+pub const MAX_COMMAND_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_KEY_BYTES: usize = 1024 * 1024;
 pub const MAX_OPERATIONS: usize = 100_000;
 const MAGIC: &[u8; 8] = b"STORDB01";

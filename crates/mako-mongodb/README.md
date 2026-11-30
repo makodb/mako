@@ -61,9 +61,10 @@ no logical session timeout. This negotiation does not claim full API support.
 - `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32 and Int64 identifiers share equality while the
-  stored document retains its original BSON type.
+  stored document retains its original BSON type. Exact 16 MiB documents with
+  small identifiers pass storage, restart, and driver tests.
 - `find` with an empty filter or literal `_id` equality, collection scan cursors,
-  batch sizes, limits, `getMore`, and `killCursors`.
+  document and byte batch limits, query limits, `getMore`, and `killCursors`.
 - `delete` with literal `_id` equality, ordered/unordered batches, and write counts.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
@@ -71,9 +72,9 @@ no logical session timeout. This negotiation does not claim full API support.
 Unsupported query shapes and options return errors. Numeric Decimal128/Double
 and object-valued identifiers, updates, secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
-and distributed execution remain pending. Full-size documents and byte-bounded
-cursor batches also need storage framing changes. Read preferences currently
-cover only the mode field on the standalone endpoint.
+and distributed execution remain pending. Large identifiers still meet STO's
+1 MiB key limit; they need a different index representation. Read preferences
+currently cover only the mode field on the standalone endpoint.
 
 ## Storage and connection ownership
 
@@ -82,6 +83,13 @@ Collection identifiers separate namespaces; creation and document changes share
 a transaction. Committed changes use the existing STO prepare/certify/apply
 protocol and synchronous RocksDB persistence. Local command transactions currently
 share a gate, which favors correctness during implementation and limits throughput.
+
+STO's encoded command allowance is 32 MiB, including record and catalog framing.
+User documents remain limited to 16 MiB. Cursor reads collect at most 16 MiB of
+document bytes and examine one candidate row at a time, leaving an unreturned
+row for the next batch. Command BSON permits 32 KiB of envelope overhead.
+Raft transport limits are separate and still need work before distributed
+full-size document support can be claimed.
 
 Each accepted connection owns its STO worker. The listener limits active
 connections; idle sockets have a timeout. Server shutdown closes live sockets

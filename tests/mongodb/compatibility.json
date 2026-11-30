@@ -271,7 +271,6 @@
         "projection",
         "sort",
         "skip",
-        "byte-bounded batches",
         "read concern",
         "zero-size point-query batch"
       ],
@@ -359,7 +358,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/insert/",
       "gaps": [
-        "full-size document boundary",
+        "identifiers exceeding the STO key size limit",
         "complex and floating-point _id equality",
         "write concern variants",
         "validation bypass",
@@ -718,7 +717,6 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getMore/",
       "status": "partial",
       "gaps": [
-        "byte-bounded batches",
         "awaitData",
         "tailable cursors",
         "session ownership",
