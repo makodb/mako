@@ -509,3 +509,51 @@ fn sqlite_integrity_checks_follow_private_schema_and_index_changes() {
         None,
     );
 }
+
+#[test]
+fn without_rowid_key_affinity_constraints_and_schema_rollback_match_sqlite() {
+    compare(
+        &[
+            "CREATE TABLE ids(id INTEGER PRIMARY KEY)",
+            "INSERT INTO ids VALUES(41)",
+            "CREATE TABLE t(payload TEXT NOT NULL CHECK(length(payload)>0), a TEXT COLLATE NOCASE, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID",
+            "BEGIN",
+            "INSERT INTO t VALUES(123,'Alpha','2'),(456,'beta','10')",
+            "SELECT payload,typeof(payload),a,typeof(a),b,typeof(b) FROM t ORDER BY b DESC,a",
+            "SELECT last_insert_rowid(),changes()",
+            "INSERT INTO t VALUES('duplicate','ALPHA',2)",
+            "INSERT INTO t VALUES('missing',NULL,3)",
+            "INSERT OR IGNORE INTO t VALUES('ignored','ALPHA','2'),('third','gamma',3)",
+            "SELECT count(*),changes() FROM t",
+            "SAVEPOINT s",
+            "INSERT INTO t VALUES('discard','delta',4)",
+            "ALTER TABLE t ADD COLUMN discarded DEFAULT 9",
+            "ROLLBACK TO s",
+            "RELEASE s",
+            "ALTER TABLE t ADD COLUMN score INTEGER DEFAULT 7 CHECK(b>0)",
+            "SELECT payload,b,score,typeof(b),typeof(score) FROM t ORDER BY b DESC,a",
+            "PRAGMA integrity_check",
+            "COMMIT",
+            "SELECT rowid FROM t",
+            "SELECT discarded FROM t",
+            "BEGIN",
+            "DROP TABLE t",
+            "ROLLBACK",
+            "SELECT count(*),sum(score) FROM t",
+            "PRAGMA quick_check",
+            "CREATE TABLE u(payload TEXT,k TEXT COLLATE BINARY,PRIMARY KEY(k COLLATE NOCASE DESC)) WITHOUT ROWID",
+            "INSERT INTO u VALUES('first','a'),('second','B')",
+            "INSERT OR IGNORE INTO u VALUES('duplicate','A')",
+            "SELECT count(*) FROM u",
+            "SELECT k FROM u ORDER BY k",
+            "SELECT k FROM u ORDER BY k COLLATE NOCASE",
+            "SELECT k FROM u WHERE k='A'",
+            "SELECT k FROM u WHERE k COLLATE NOCASE='A'",
+            "ALTER TABLE u ADD COLUMN marker DEFAULT 'new'",
+            "INSERT OR IGNORE INTO u(payload,k) VALUES('again','A')",
+            "SELECT k,marker FROM u ORDER BY k",
+            "PRAGMA integrity_check",
+        ],
+        None,
+    );
+}

@@ -21,7 +21,7 @@ pub(crate) struct Cursor {
 impl Cursor {
     pub fn new(session: Arc<Session>, tree: i64, kind: Tree) -> Self {
         let info = match kind {
-            Tree::Index { info } => Some(info),
+            Tree::Index { info } | Tree::WithoutRowid { info, .. } => Some(info),
             _ => None,
         };
         Self {

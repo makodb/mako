@@ -77,6 +77,12 @@ suspension. Preparing the flag setter changes its value; executing it expires
 prepared statements, as in SQLite. Boolean token conversion now matches SQLite,
 including fractional prefixes, signed arguments, hexadecimal values and byte
 truncation. Native storage retains its existing preparation checks.
+The twenty-third validates logical objects before SQL integrity checks.
+The twenty-fourth routes WITHOUT ROWID primary trees through logical cursors,
+reuses primary-key collation/order metadata, and distinguishes full row records
+from secondary-index records in integrity checks. Record affinities now follow
+stored column order. This enables basic inserts, reads and schema changes;
+UPDATE, DELETE, secondary indexes, UPSERT and foreign keys remain unfinished.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

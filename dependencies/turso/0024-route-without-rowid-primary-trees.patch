@@ -1,0 +1,379 @@
+diff --git a/core/database.rs b/core/database.rs
+index bf34aea61..4f27e0b0a 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -1037,7 +1037,7 @@ impl Database {
+         let db = Self::open(
+             Arc::new(crate::MemoryIO::new()),
+             ":memory:",
+-            OpenOptions::new(dialect),
++            OpenOptions::new(dialect).db_opts(DatabaseOpts::new().with_without_rowid(true)),
+         )?;
+         db.logical_backend
+             .set(backend)
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index 23e01b841..bcd3f8330 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -1395,20 +1395,7 @@ impl BTreeCursor {
+
+     /// The key of a WITHOUT ROWID table: its primary key columns.
+     fn without_rowid_index_info(table: &BTreeTable) -> Arc<IndexInfo> {
+-        let key_info = table.primary_key_columns.iter().map(|(col_name, order)| {
+-            let (_, column) = table
+-                .get_column(col_name)
+-                .expect("WITHOUT ROWID primary key column should exist");
+-            crate::types::KeyInfo {
+-                sort_order: *order,
+-                collation: column.collation(),
+-                nulls_order: None,
+-            }
+-        });
+-        Arc::new(
+-            IndexInfo::new(key_info, false, table.primary_key_columns.len(), true)
+-                .expect(crate::alloc::ALLOC_ERR_MSG),
+-        )
++        Arc::new(IndexInfo::new_from_primary_key(table).expect(crate::alloc::ALLOC_ERR_MSG))
+     }
+
+     pub fn new_index(
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 4097559d8..eeb8937bc 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -17,8 +17,32 @@ pub use crate::vdbe::insn::Cookie;
+
+ #[derive(Clone, Debug)]
+ pub enum Tree {
+-    Table { columns: usize },
+-    Index { info: Arc<IndexInfo> },
++    Table {
++        columns: usize,
++    },
++    Index {
++        info: Arc<IndexInfo>,
++    },
++    /// Full records ordered only by their primary-key prefix. Older records
++    /// can omit columns added later by ALTER TABLE.
++    WithoutRowid {
++        info: Arc<IndexInfo>,
++        columns: usize,
++    },
++}
++
++impl Tree {
++    pub(crate) fn from_table(table: &crate::schema::BTreeTable) -> Result<Self> {
++        let columns = table.columns().len();
++        Ok(if table.has_rowid {
++            Self::Table { columns }
++        } else {
++            Self::WithoutRowid {
++                info: Arc::new(IndexInfo::new_from_primary_key(table)?),
++                columns,
++            }
++        })
++    }
+ }
+
+ /// Intent for the main logical database. Explicit modes must retain their
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 27cdc04af..71dccd5a6 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -923,7 +923,13 @@ pub fn translate_insert(
+     // Create and insert the record
+     emit_make_record(
+         program,
+-        insertion.col_mappings.iter().map(|m| m.column),
++        // Registers follow record order, which puts WITHOUT ROWID primary-key
++        // columns first. Affinities must describe those same stored columns.
++        (0..insertion.num_non_virtual_cols).map(|physical| {
++            ctx.table
++                .column_at_physical_offset(physical)
++                .expect("stored insertion column should exist")
++        }),
+         insertion.base_reg,
+         insertion.record_register(),
+     );
+diff --git a/core/translate/integrity_check.rs b/core/translate/integrity_check.rs
+index 9720ab201..d9a8962b2 100644
+--- a/core/translate/integrity_check.rs
++++ b/core/translate/integrity_check.rs
+@@ -840,17 +840,7 @@ fn logical_roots(schema: &Schema) -> Result<Vec<(i64, crate::storage::logical::T
+             if table.root_page <= 0 {
+                 continue;
+             }
+-            if !table.has_rowid {
+-                return Err(crate::LimboError::InvalidArgument(
+-                    "logical WITHOUT ROWID integrity check is not implemented".into(),
+-                ));
+-            }
+-            roots.push((
+-                table.root_page,
+-                LogicalTree::Table {
+-                    columns: table.columns().len(),
+-                },
+-            ));
++            roots.push((table.root_page, LogicalTree::from_table(table)?));
+             for index in schema.indices_including_backing(namespace, &table.name) {
+                 if index.root_page > 0 {
+                     roots.push((
+diff --git a/core/types.rs b/core/types.rs
+index b89811798..2d266081c 100644
+--- a/core/types.rs
++++ b/core/types.rs
+@@ -2786,6 +2786,35 @@ impl IndexInfo {
+         })
+     }
+
++    /// Only primary-key fields order a WITHOUT ROWID table's full records.
++    pub fn new_from_primary_key(
++        table: &crate::schema::BTreeTable,
++    ) -> Result<Self, TryReserveError> {
++        let constraint_columns = table
++            .unique_sets
++            .iter()
++            .find(|set| set.is_primary_key)
++            .map_or(&[][..], |set| set.columns.as_slice());
++        let key_info = table
++            .primary_key_columns
++            .iter()
++            .enumerate()
++            .map(|(i, (name, order))| {
++                let (_, column) = table
++                    .get_column(name)
++                    .expect("WITHOUT ROWID primary key column should exist");
++                KeyInfo {
++                    sort_order: *order,
++                    collation: constraint_columns
++                        .get(i)
++                        .and_then(|c| c.collation)
++                        .map_or_else(|| column.collation(), CollationSeq::Text),
++                    nulls_order: constraint_columns.get(i).and_then(|c| c.nulls_order),
++                }
++            });
++        Self::new(key_info, false, table.primary_key_columns.len(), true)
++    }
++
+     pub fn new_from_index(index: &Index) -> Result<Self, TryReserveError> {
+         Self::new_from_index_in(index, TursoAllocator)
+     }
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 3cd69d65c..2637547c7 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -21466,9 +21466,7 @@ mod tests {
+ fn logical_tree_kind(cursor_type: &CursorType) -> Result<crate::storage::logical::Tree> {
+     use crate::storage::logical::Tree;
+     match cursor_type {
+-        CursorType::BTreeTable(table) if table.has_rowid => Ok(Tree::Table {
+-            columns: table.columns().len(),
+-        }),
++        CursorType::BTreeTable(table) => Tree::from_table(table),
+         CursorType::BTreeIndex(index) => Ok(Tree::Index {
+             info: Arc::new(IndexInfo::new_from_index(index)?),
+         }),
+diff --git a/docs/sql-reference/statements/create-table.mdx b/docs/sql-reference/statements/create-table.mdx
+index 058e1a41c..3312669b3 100644
+--- a/docs/sql-reference/statements/create-table.mdx
++++ b/docs/sql-reference/statements/create-table.mdx
+@@ -59,6 +59,8 @@ FOREIGN KEY (column-name [, column-name ...]) REFERENCES foreign-table [(column-
+
+ When several table options are given (for example `STRICT, WITHOUT ROWID`), they are separated by commas, and a comma must be followed by another option.
+
++A `WITHOUT ROWID` table stores primary-key columns first. Each column retains its declared type affinity regardless of that storage order. For example, an `INTEGER` key declared after a `TEXT` payload still stores numeric input as an integer. A COLLATE clause on the primary-key constraint controls key ordering and uniqueness; it does not change the column's default collation in other expressions.
++
+ ## Column Definitions
+
+ Each column definition specifies a column name, an optional type, and zero or more column constraints.
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-primary-key-collation.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-primary-key-collation.sqltest
+new file mode 100644
+index 000000000..b30853904
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-primary-key-collation.sqltest
+@@ -0,0 +1,20 @@
++@database :memory:
++
++test without-rowid-primary-key-collation-overrides-column-for-uniqueness {
++    CREATE TABLE t(payload TEXT, k TEXT COLLATE BINARY, PRIMARY KEY(k COLLATE NOCASE DESC)) WITHOUT ROWID;
++    INSERT INTO t VALUES('first','a'),('second','B');
++    INSERT OR IGNORE INTO t VALUES('duplicate','A');
++    SELECT count(*) FROM t;
++    SELECT k FROM t ORDER BY k;
++    SELECT k FROM t ORDER BY k COLLATE NOCASE;
++    SELECT k FROM t WHERE k='A';
++    SELECT k FROM t WHERE k COLLATE NOCASE='A';
++}
++expect {
++    2
++    B
++    a
++    a
++    B
++    a
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-record-affinity.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-record-affinity.sqltest
+new file mode 100644
+index 000000000..42563e476
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-record-affinity.sqltest
+@@ -0,0 +1,30 @@
++@database :memory:
++
++test without-rowid-record-affinity-follows-primary-key-order {
++    CREATE TABLE t(payload TEXT, a TEXT COLLATE NOCASE, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES(123,'Alpha','2'),(456,'beta','10');
++    SELECT payload,typeof(payload),a,typeof(a),b,typeof(b) FROM t ORDER BY b DESC,a;
++}
++expect {
++    456|text|beta|text|10|integer
++    123|text|Alpha|text|2|integer
++}
++
++test without-rowid-record-affinity-keeps-duplicate-key-comparisons {
++    CREATE TABLE t(payload TEXT, a TEXT COLLATE NOCASE, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES('first','Alpha',2);
++    INSERT OR IGNORE INTO t VALUES('ignored','ALPHA','2');
++    SELECT payload,a,b,typeof(b) FROM t;
++}
++expect {
++    first|Alpha|2|integer
++}
++
++test without-rowid-record-affinity-leaves-blob-payload-unconverted {
++    CREATE TABLE t(payload BLOB, sequence INTEGER, name TEXT, PRIMARY KEY(name,sequence DESC)) WITHOUT ROWID;
++    INSERT INTO t VALUES(x'0020ff','42',7);
++    SELECT hex(payload),typeof(payload),sequence,typeof(sequence),name,typeof(name) FROM t;
++}
++expect {
++    0020FF|blob|42|integer|7|text
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 6de6ce513..2b9263f03 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -300,7 +300,7 @@ impl Session for ModelSession {
+                 self.event("table_cursor")?;
+                 None
+             }
+-            Tree::Index { info } => {
++            Tree::Index { info } | Tree::WithoutRowid { info, .. } => {
+                 self.event("index_cursor")?;
+                 Some(info)
+             }
+@@ -595,7 +595,9 @@ impl CursorTrait for ModelCursor {
+         if !self.valid || self.null {
+             return Ok(IOResult::Done(None));
+         }
+-        let rowid = if self.info.is_some() {
++        let rowid = if self.info.as_ref().is_some_and(|info| !info.has_rowid) {
++            None
++        } else if self.info.is_some() {
+             self.record
+                 .as_ref()
+                 .unwrap()
+@@ -4005,3 +4007,104 @@ fn logical_integrity_resumes_io_once_and_releases_abandoned_read() {
+         conn.execute("INSERT INTO t VALUES(2)").unwrap();
+     }
+ }
++
++#[test]
++fn logical_without_rowid_primary_keys_keep_payload_order_and_schema_rollback() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE ids(id INTEGER PRIMARY KEY); INSERT INTO ids VALUES(41)")
++        .unwrap();
++    conn.execute("BEGIN; CREATE TABLE t(payload TEXT NOT NULL CHECK(length(payload)>0), a TEXT COLLATE NOCASE, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID; INSERT INTO t VALUES('low','beta',1),('high','Alpha',2),('middle','zeta',2)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT last_insert_rowid()"),
++        vec![vec![Integer(41)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT payload,a,b FROM t ORDER BY b DESC,a"),
++        vec![
++            vec![Text("high".into()), Text("Alpha".into()), Integer(2)],
++            vec![Text("middle".into()), Text("zeta".into()), Integer(2)],
++            vec![Text("low".into()), Text("beta".into()), Integer(1)]
++        ]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT payload FROM t WHERE b=2 AND a>'alpha' ORDER BY a"
++        ),
++        vec![vec![Text("middle".into())]]
++    );
++    let error = conn
++        .execute("INSERT INTO t VALUES('duplicate','ALPHA',2)")
++        .unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 19);
++    assert!(error.to_string().contains("UNIQUE constraint failed"));
++    let error = conn
++        .execute("INSERT INTO t VALUES('missing',NULL,3)")
++        .unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 19);
++    assert!(error.to_string().contains("NOT NULL constraint failed"));
++    conn.execute("SAVEPOINT s; INSERT INTO t VALUES('discard','x',3); ALTER TABLE t ADD COLUMN discarded DEFAULT 9; ROLLBACK TO s; RELEASE s; ALTER TABLE t ADD COLUMN score INTEGER DEFAULT 7 CHECK(b>0)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT payload,score FROM t ORDER BY b,a DESC"),
++        vec![
++            vec![Text("low".into()), Integer(7)],
++            vec![Text("middle".into()), Integer(7)],
++            vec![Text("high".into()), Integer(7)]
++        ]
++    );
++    for pragma in ["integrity_check", "quick_check"] {
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, &format!("PRAGMA {pragma}")),
++            vec![vec![Text("ok".into())]]
++        );
++    }
++    conn.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT count(*),sum(score) FROM t"),
++        vec![vec![Integer(3), Integer(21)]]
++    );
++    assert!(reopened.prepare("SELECT rowid FROM t").is_err());
++    assert!(reopened.prepare("SELECT discarded FROM t").is_err());
++    conn.execute("BEGIN; DROP TABLE t; ROLLBACK").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![Integer(3)]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_primary_key_collation_can_override_the_column() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(payload TEXT, k TEXT COLLATE BINARY, PRIMARY KEY(k COLLATE NOCASE DESC)) WITHOUT ROWID; INSERT INTO t VALUES('first','a'),('second','B'); INSERT OR IGNORE INTO t VALUES('duplicate','A')").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![Integer(2)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM t ORDER BY k"),
++        vec![vec![Text("B".into())], vec![Text("a".into())]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM t ORDER BY k COLLATE NOCASE"),
++        vec![vec![Text("a".into())], vec![Text("B".into())]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM t WHERE k='A'"),
++        Vec::<Vec<rusqlite::types::Value>>::new()
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM t WHERE k COLLATE NOCASE='A'"),
++        vec![vec![Text("a".into())]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}

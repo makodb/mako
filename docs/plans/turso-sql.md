@@ -912,7 +912,16 @@ repeated base-scan work. Both engines pass 126 native SQL cases, nine differenti
 cases, replica/distributed recovery, 86 shared-KV histories, CLI checks and an
 88-case focused corpus slice. The shared models, Rocks transaction component
 and native Rocks facade also pass. Continue the Mako corpus and preserve its
-next failure. Keep physical-file tests, frontend gaps and Mako storage failures
+next failure. The continuation passes 191 cases and reaches the disabled
+WITHOUT ROWID feature. The
+[primary-tree checkpoint](../testing/turso-sql/without-rowid-primary-trees.md)
+now routes those tables through logical cursors and fixes record affinity order
+and primary-key collation overrides. Its 90 model tests, 1,874 core tests and
+23,404 native Turso corpus cases pass. Both Mako engines pass focused native and
+SQLite differential histories plus 125 corpus cases. UPDATE, DELETE, secondary
+indexes, UPSERT and foreign keys on these tables remain explicit frontend gaps. Complete those
+operations before claiming WITHOUT ROWID compatibility. Keep physical-file tests,
+frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.

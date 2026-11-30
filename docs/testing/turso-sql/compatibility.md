@@ -142,8 +142,13 @@ verification has a bounded reference budget; full coverage remains open. The
 4,000-row aggregate failure and repeated base-scan work. Both engines pass 126
 native SQL cases, nine differential cases, recovery/CLI checks, 86 shared-KV
 histories and 88 focused corpus cases. These do not establish complete SQL or
-capacity compatibility. Unsupported
-fixture forms, TEMP,
+capacity compatibility. The
+[WITHOUT ROWID primary-tree checkpoint](without-rowid-primary-trees.md) adds
+logical primary trees and fixes affinity order and key collation overrides.
+Both engines pass two focused native histories, one SQLite differential history
+and 125 corpus cases. The 90-case logical model and full native Turso regression
+suites also pass. Mutation operations and secondary indexes on WITHOUT ROWID
+tables remain unfinished. Unsupported fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
 applicable corpus remain open.
 Snapshot-only tests are excluded by the upstream testing guide's

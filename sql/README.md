@@ -25,7 +25,8 @@ provides the [embedded `mako_sql` command](mako-sql-cli/README.md). Use
 
 The test-only `mako-sql-corpus` package runs the upstream SQL test DSL through
 `mako_sql::Database` and native Mako storage. `bash ci/sql.sh mako-corpus` selects
-the full upstream corpus; optional paths after `mako-corpus` select a recorded
+the full upstream corpus and Mako-owned SQL regressions; optional paths after
+`mako-corpus` select a recorded
 slice relative to Turso's `sqlite/conformance` directory. Set
 `MAKO_SQL_CORPUS_ROOT` to retain the durable node and per-database SQL traces.
 The runner supports fresh writable and read-only memory/temp configurations as

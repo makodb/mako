@@ -15,7 +15,7 @@ impl Session {
                     *id,
                     match tree {
                         Tree::Table { .. } => Kind::Table,
-                        Tree::Index { .. } => Kind::Index,
+                        Tree::Index { .. } | Tree::WithoutRowid { .. } => Kind::Index,
                     },
                 )
             })
@@ -31,7 +31,7 @@ impl Session {
                         right,
                         match descriptors[&id] {
                             Tree::Table { .. } => None,
-                            Tree::Index { info } => Some(info),
+                            Tree::Index { info } | Tree::WithoutRowid { info, .. } => Some(info),
                         },
                     )
                 },
@@ -58,7 +58,7 @@ fn validate(record: &Record, tree: &Tree) -> Result<()> {
             mako_sql_storage::decode_rowid::<Failure>(&record.key).map_err(crate::kv::sql_error)?;
             &record.value
         }
-        Tree::Index { .. } => {
+        Tree::Index { .. } | Tree::WithoutRowid { .. } => {
             if !record.value.is_empty() {
                 return Err(LimboError::Corrupt("index has separate row payload".into()));
             }
@@ -80,6 +80,10 @@ fn validate(record: &Record, tree: &Tree) -> Result<()> {
         // column defaults when it checks these records against the schema.
         Tree::Table { columns: expected } => columns > 0 && columns <= *expected,
         Tree::Index { info } => columns == info.num_cols && (!info.has_rowid || integer_rowid),
+        Tree::WithoutRowid {
+            info,
+            columns: expected,
+        } => columns >= info.num_cols && columns <= *expected,
     };
     if !valid {
         return Err(LimboError::Corrupt(

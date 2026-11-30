@@ -129,7 +129,8 @@ case "${1:-core}" in
         fi
         paths=("${@:2}")
         if [[ ${#paths[@]} == 0 ]]; then
-            paths=(sqlite-sqltests turso-sqltests ../../testing/shared-sqltests)
+            paths=(sqlite-sqltests turso-sqltests ../../testing/shared-sqltests
+                ../../../../sql/mako-sql-corpus/sqltests)
         fi
         run mako-conformance conformance "$CARGO_TARGET_DIR/debug/mako_sqltest" run \
             "${paths[@]}" --backend mako --jobs 1 --snapshot-mode no --snapshot-filter __never__

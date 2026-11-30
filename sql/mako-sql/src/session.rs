@@ -636,7 +636,7 @@ impl logical::Session for Session {
     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn logical::CursorTrait>> {
         let expected = match kind {
             Tree::Table { .. } => Kind::Table,
-            Tree::Index { .. } => Kind::Index,
+            Tree::Index { .. } | Tree::WithoutRowid { .. } => Kind::Index,
         };
         let stored = self.read(|s, catalog| catalog.tree(tree).kind(s))?;
         if stored != expected {
