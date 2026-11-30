@@ -552,8 +552,18 @@ binds original sources to durable prepare and recovery. The
 then connects that ownership to Turso's journal callback and schema probes.
 Both engines pass all 92 native SQL histories, six differential cases and the
 CLI suites; the pinned oracle asserts 96 transition histories. Cached mode,
-durable policy and WAL membership have separate lifetimes. OFF and abbreviated
-mode-name handling remain next, with Mako retaining its transaction durability.
+durable policy and WAL membership have separate lifetimes. The
+[journal-options checkpoint](../testing/turso-sql/journal-options.md) adds OFF,
+case-insensitive prefixes, empty strings and numeric requests. Both engines
+pass 100 SQL histories, six differential cases and the CLI suites. Its SQLite
+oracle asserts 215 histories. OFF retains Mako's durable transaction contract;
+SQLite's undefined OFF rollback paths have separate Mako atomicity tests.
+The same checkpoint fixes per-transaction thread creation in shared KV after
+a long-lived SQL database exhausted Masstree thread registrations. Persistent
+coordinator threads preserve per-attempt native cleanup and saved outcome
+identity. Both engines pass 85 KV histories in each dependency graph, and all
+65 Rocks API cases pass. Distributed frontend recovery and original-outcome
+resolution are next.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes
@@ -820,8 +830,14 @@ then qualifies that ownership through the frontend. Both engines pass 92 SQL
 histories, six differential cases and each CLI suite. The 96-history SQLite
 oracle, 26 storage cases, 71 frontend model cases, 1,874 core cases and 23,360
 upstream SQL corpus cases pass, with nine core ignores and 873 corpus skips.
-OFF and SQLite request normalization are next. Full sanitizer coverage,
-distributed SQL recovery and the remaining phase 4 lifecycle checks stay open.
+The [journal-options checkpoint](../testing/turso-sql/journal-options.md)
+then passes 100 SQL histories and six differential cases on each engine, both
+CLI suites and 215 SQLite reference histories. Turso passes 72 model cases,
+1,874 core cases and 23,360 corpus cases, with the same ignores and skips.
+Next, qualify distributed frontend connections through participant/leader
+replacement and resolve original transaction outcomes without replay. Full
+sanitizer coverage, broader SQL recovery and the remaining phase 4 lifecycle
+checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

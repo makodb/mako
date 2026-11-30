@@ -5,6 +5,7 @@ use crate::{
 };
 mod readers;
 mod replication;
+mod workers;
 use crate::{MembershipChange, ReplicaPeer, ReplicaStatus};
 #[cfg(feature = "test-hooks")]
 #[doc(hidden)]
@@ -90,6 +91,7 @@ impl RuntimeBackend {
         let (owner, node) = NodeOwner::start(config.clone())?;
         let lanes = vec![Lane::Free; config.workers as usize];
         let shared = Arc::new(Shared {
+            workers: workers::Workers::new(lanes.len()),
             node,
             _owner: owner,
             config,
@@ -136,12 +138,14 @@ enum Lane {
     Free,
     Starting,
     Active,
-    // The body ended, but its owned command thread has not yet been joined.
+    // The body ended, but its caller has not received native cleanup completion.
     Finishing(TransactionId),
     Pending(TransactionId),
     Resolving,
 }
 struct Shared {
+    // Close and join idle workers before dropping the native runtime owner.
+    workers: workers::Workers,
     node: mako_runtime::node::Handle,
     _owner: NodeOwner,
     config: Config,
@@ -482,15 +486,11 @@ fn begin_access(
     };
     let (send, receive) = mpsc::sync_channel(1);
     let (ready, wait) = mpsc::sync_channel(1);
-    let worker_shared = shared.clone();
-    let thread = match thread::Builder::new()
-        .name(format!("mako-kv-{index}"))
-        .spawn(move || lane(worker_shared, index, receive, ready))
-    {
-        Ok(thread) => thread,
+    let done = match shared.workers.start(shared.clone(), index, receive, ready) {
+        Ok(done) => done,
         Err(error) => {
             shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
-            return Err(io_error(error));
+            return Err(error);
         }
     };
     match wait.recv() {
@@ -499,7 +499,7 @@ fn begin_access(
             index,
             id,
             send,
-            thread: Some(thread),
+            done: Some(done),
             readers: readers.clone(),
             _cleanup: cleanup.clone(),
             exported: None,
@@ -510,10 +510,12 @@ fn begin_access(
         })),
         failure => {
             drop(send);
-            let _ = thread.join();
+            let completed = shared.workers.finish(index, done);
             let mut lanes = shared.lanes.lock().expect("coordinator lanes");
             if let Lane::Finishing(id) = lanes[index] {
                 lanes[index] = Lane::Pending(id);
+            } else if completed && matches!(lanes[index], Lane::Starting) {
+                lanes[index] = Lane::Free;
             }
             Err(failure
                 .unwrap_or_else(|_| {
@@ -563,7 +565,7 @@ struct NativeSession {
     index: usize,
     id: TransactionId,
     send: SyncSender<Work>,
-    thread: Option<JoinHandle<()>>,
+    done: Option<Receiver<()>>,
     readers: Arc<ReadMaintenance>,
     _cleanup: Arc<Cleanup>,
     exported: Option<Arc<NativeReadView>>,
@@ -602,16 +604,17 @@ impl NativeSession {
     }
     fn finish(&mut self, command: Command) -> Result<()> {
         let result = self.call(command).map(|_| ());
-        if let Some(thread) = self.thread.take() {
-            if thread.join().is_err() {
+        if let Some(done) = self.done.take() {
+            if !self.shared.workers.finish(self.index, done) {
                 self.shared.lanes.lock().expect("coordinator lanes")[self.index] =
                     Lane::Pending(self.id);
                 self.invalidate_exports();
                 return Err(self.disconnected());
             }
         }
-        // Release only after the caller received the terminal result and joined
-        // the owner. A lost reply must never create a stream reuse window.
+        // Release only after the caller received the terminal result and the
+        // owner destroyed its client and native worker. A lost reply must never
+        // create a stream reuse window.
         self.shared.lanes.lock().expect("coordinator lanes")[self.index] = if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit)
         {
             Lane::Pending(self.id)
@@ -817,7 +820,7 @@ impl Session for NativeSession {
 }
 impl Drop for NativeSession {
     fn drop(&mut self) {
-        if self.thread.is_some() {
+        if self.done.is_some() {
             self.invalidate_exports();
             let _ = self.finish(Command::Abort);
         }
@@ -855,7 +858,6 @@ fn lane(
     let (mut client, mut worker) = match setup {
         Ok(value) => value,
         Err(error) => {
-            shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
             let _ = ready.send(Err(convert(error)));
             return;
         }
@@ -871,7 +873,7 @@ fn lane(
         } else if started {
             Lane::Active
         } else {
-            Lane::Free
+            Lane::Starting
         };
     }
     let result = result.map_err(|error| {
@@ -900,13 +902,13 @@ pub mod finishing_pause {
     struct Hook {
         id: TransactionId,
         reached: SyncSender<()>,
-        resume: Receiver<()>,
+        resume: Receiver<bool>,
     }
     static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
     pub struct Pause {
         id: TransactionId,
         reached: Receiver<()>,
-        resume: SyncSender<()>,
+        resume: SyncSender<bool>,
     }
     pub fn arm(id: TransactionId) -> Result<Pause> {
         let mut slot = HOOK.lock().expect("finishing pause");
@@ -932,6 +934,10 @@ pub mod finishing_pause {
                 .recv_timeout(Duration::from_secs(10))
                 .expect("terminal command did not reach pause");
         }
+        /// Unwind the owner after its terminal operation, before replying.
+        pub fn fail_worker(self) {
+            self.resume.send(false).expect("terminal worker stopped");
+        }
     }
     impl Drop for Pause {
         fn drop(&mut self) {
@@ -939,7 +945,7 @@ pub mod finishing_pause {
             if slot.as_ref().is_some_and(|hook| hook.id == self.id) {
                 slot.take();
             }
-            let _ = self.resume.try_send(());
+            let _ = self.resume.try_send(true);
         }
     }
     pub(super) fn after(id: TransactionId) {
@@ -955,9 +961,10 @@ pub mod finishing_pause {
             hook.reached
                 .send(())
                 .expect("finishing pause observer dropped");
-            hook.resume
+            let resume = hook.resume
                 .recv_timeout(Duration::from_secs(10))
                 .expect("finishing pause release deadline");
+            assert!(resume, "injected coordinator worker failure");
         }
     }
 }

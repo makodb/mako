@@ -12,6 +12,8 @@ mod successor;
 mod writer_scopes;
 #[path = "support/connection_leases.rs"]
 mod connection_leases;
+#[path = "support/worker_reuse.rs"]
+mod worker_reuse;
 
 #[test]
 fn child_node() {
@@ -1057,7 +1059,7 @@ fn automatic_cleanup_waits_for_the_terminal_owner_and_preserves_later_writes() {
     pause.wait_reached();
     let others: Vec<_> = (0..3).map(|_| cluster.backend.begin().unwrap()).collect();
     // The commit is saved, but its owner has not returned. Background cleanup
-    // must not release its slot before NativeSession joins that owner.
+    // must not release its slot before NativeSession receives owner cleanup.
     std::thread::sleep(Duration::from_millis(2200));
     assert!(matches!(cluster.backend.begin(), Err(e) if e.kind() == ErrorKind::Busy));
     let mut others = others.into_iter();

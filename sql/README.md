@@ -42,8 +42,8 @@ on reopen. SQL namespaces separate logical catalogs within the owned table.
 `initialize` creates metadata transactionally and preserves an existing policy.
 New databases default to WAL-compatible concurrency. To create a rollback-policy
 database, call `initialize_with_policy(JournalPolicy::Rollback)`. This explicit
-initializer verifies an existing policy and refuses a mismatch. Connections read
-the policy from Mako metadata before opening the frontend.
+initializer verifies an existing policy and refuses a mismatch. A connection's
+first schema probe loads the durable policy from Mako metadata.
 `connect` opens a SQL connection without starting another Mako runtime. The
 connection exposes Turso's preparation, binding, execution and row APIs.
 `Row::get` returns an argument error when a column index is outside the row.
@@ -82,12 +82,12 @@ An existing reader's failed EXCLUSIVE keeps pending exclusion until that reader
 finishes, including across read-only COMMIT or ROLLBACK.
 
 `PRAGMA journal_mode` reports `wal` for WAL databases. Rollback databases start
-with `delete` and allow connection-local `persist`, `truncate` and `memory` variants. A
+with `delete` and allow connection-local `persist`, `truncate`, `memory` and `off` variants. A
 new connection starts with `delete`; variant changes survive transaction rollback.
 Once a transaction has modified storage, SQLite-compatible mode requests return
 the current mode without changing it, even after savepoint undo. An empty writer
-or unchanged row update can still change a rollback variant. Unknown modes also
-return the current mode. Same-policy requests preserve transaction state and readers.
+or unchanged row update can still change a rollback variant. Case-insensitive prefixes select a mode, and an empty string selects `delete`.
+Unknown strings and numeric arguments return the current mode. Same-policy requests preserve transaction state and readers.
 An unfinished journal-mode result cursor holds later implicit reads and writes
 open on the connection. The last such cursor commits deferred writes on Done,
 reset or close. COMMIT, SAVEPOINT and RELEASE return BUSY while it remains open;
@@ -102,16 +102,18 @@ first result row owns a private header transaction until statement completion;
 joined writes share that transaction. Rollback can leave a cached mode that
 differs from the durable header until actual storage access refreshes it.
 The [transition qualification](../docs/testing/turso-sql/journal-transitions.md)
-records these lifetimes and original connection-lease ownership. OFF and
-abbreviated mode names remain unsupported. Mako's configured transaction log
-owns durability; no SQLite WAL or Turso pager stores authoritative user data.
+records these lifetimes and original connection-lease ownership. The
+[journal-options qualification](../docs/testing/turso-sql/journal-options.md)
+adds OFF, abbreviated names and numeric arguments. OFF retains Mako's durable
+atomic commit, rollback and recovery guarantees. Mako's configured transaction
+log owns durability; no SQLite WAL or Turso pager stores authoritative user data.
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
 
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- OFF, abbreviated journal-mode names and remaining cancellation cases.
+- Defensive connection configuration and remaining cancellation cases.
 - Broader two-engine recovery, sanitizer coverage and writer scaling.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.

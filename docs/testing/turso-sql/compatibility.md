@@ -40,7 +40,7 @@ It records every feature row from the pinned `COMPAT.md`, including entries
 claimed as supported. Mako statuses are `unqualified` where native coverage has
 not started and `partial` where the linked histories cover some behavior. No
 row is marked fully qualified. In particular, the transaction rows still need
-OFF, abbreviated journal-mode requests and broader distributed recovery
+defensive connection configuration and broader distributed recovery
 qualification. Initial
 [concurrent schema and uniqueness histories](schema-races.md) now pass; these
 cover selected interleavings and do not close the DDL/index corpus.
@@ -85,7 +85,11 @@ suites on both engines, plus 68 frontend model cases. The
 switching with separate cached mode, durable policy and original connection
 membership. It passes 92 SQL histories and six differential cases per engine,
 both CLI suites, 71 frontend model cases and 96 SQLite reference histories.
-OFF and abbreviated mode-name handling remain unsupported.
+The [journal-options checkpoint](journal-options.md) adds OFF, prefixes,
+empty-string selection and numeric arguments. It passes 100 SQL histories and
+six differential cases per engine, both CLI suites, 72 frontend model cases
+and 215 SQLite reference histories. OFF retains Mako's atomicity and durability.
+Defensive configuration and distributed frontend recovery remain open.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

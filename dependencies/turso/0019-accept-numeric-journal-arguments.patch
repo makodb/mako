@@ -1,0 +1,89 @@
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 6cd02ff6a..a5a67cb2e 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -420,9 +420,31 @@ fn update_pragma(
+         }
+         PragmaName::JournalMode => {
+             // For JournalMode, when setting a value, we use the opcode
+-            let mode_str = match value {
++            // Numeric arguments are mode names, not expressions to evaluate.
++            // Keep their spelling, including overflow-sized exponents, so the
++            // selected backend can treat unrecognized names as mode queries.
++            let mode_str = match &value {
+                 Expr::Name(name) => name.as_str().to_string(),
+-                Expr::Literal(Literal::Keyword(ref kw)) => kw.clone(),
++                Expr::Literal(Literal::Keyword(kw)) => kw.clone(),
++                Expr::Literal(Literal::Numeric(number)) => number.to_string(),
++                Expr::Unary(op, inner)
++                    if matches!(
++                        op,
++                        ast::UnaryOperator::Positive | ast::UnaryOperator::Negative
++                    ) =>
++                {
++                    match inner.as_ref() {
++                        Expr::Literal(Literal::Numeric(number)) => format!(
++                            "{}{number}",
++                            if matches!(op, ast::UnaryOperator::Negative) {
++                                "-"
++                            } else {
++                                "+"
++                            }
++                        ),
++                        _ => parse_string(&value)?,
++                    }
++                }
+                 _ => parse_string(&value)?,
+             };
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index cc8038c82..b1313608f 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -3318,3 +3318,46 @@ fn logical_journal_provider_write_keeps_joined_readers_after_commit() {
+         vec![vec![rusqlite::types::Value::Integer(3)]]
+     );
+ }
++
++#[test]
++fn logical_numeric_journal_requests_reach_provider_at_step_without_evaluation() {
++    let model = Model::new();
++    *model.journal_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); BEGIN; INSERT INTO t VALUES(7)")
++        .unwrap();
++    let version = model.store.lock().unwrap().version;
++    let state = conn.get_tx_state();
++    let mut expected = Vec::new();
++    for request in [
++        "0", "1", "-1", "+2", "1.5", "0x1", "1e9999", "-1e9999", "ON", "TRUE",
++    ] {
++        for sql in [
++            format!("PRAGMA journal_mode={request}"),
++            format!("PRAGMA main.journal_mode({request})"),
++        ] {
++            let mut s = conn.prepare(&sql).unwrap();
++            assert_eq!(
++                model.journal_calls.lock().unwrap().as_ref().unwrap(),
++                &expected
++            );
++            assert!(matches!(s.step().unwrap(), turso_core::StepResult::Row));
++            assert_eq!(s.row().unwrap().get::<String>(0).unwrap(), "provider");
++            assert!(matches!(s.step().unwrap(), turso_core::StepResult::Done));
++            drop(s);
++            expected.push(Some(request.to_owned()));
++            assert_eq!(
++                model.journal_calls.lock().unwrap().as_ref().unwrap(),
++                &expected
++            );
++            assert_eq!(conn.get_tx_state(), state);
++            assert!(!conn.get_auto_commit());
++            assert_eq!(model.store.lock().unwrap().version, version);
++        }
++    }
++    conn.execute("ROLLBACK").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}

@@ -4,6 +4,8 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/journal_options.rs"]
+mod journal_options;
 #[path = "support/journal_policy.rs"]
 mod journal_policy;
 #[path = "support/journal_transitions.rs"]
@@ -20,6 +22,8 @@ mod successor;
 mod support;
 #[path = "support/transaction_modes.rs"]
 mod transaction_modes;
+#[path = "support/worker_reuse.rs"]
+mod worker_reuse;
 impl Backend for support::Cluster {
     fn ready(&self) -> bool {
         self.backend.ready()

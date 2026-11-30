@@ -47,8 +47,6 @@ fn sql_native_journal_controls_fail_before_changing_a_reserved_transaction() {
         "PRAGMA wal_autocheckpoint=1",
         "PRAGMA synchronous",
         "PRAGMA synchronous=OFF",
-        "PRAGMA journal_mode=MVCC",
-        "PRAGMA journal_mode=experimental_mvcc",
         "PRAGMA wal_checkpoint",
     ] {
         assert!(

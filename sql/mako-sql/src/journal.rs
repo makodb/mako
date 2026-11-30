@@ -93,14 +93,22 @@ impl Session {
             mode,
             transaction: JournalTransaction::Unchanged,
         };
-        let recognized = requested.is_some_and(|r| {
-            ["delete", "truncate", "persist", "wal", "memory", "off"]
-                .iter()
-                .any(|m| r.eq_ignore_ascii_case(m))
+        // SQLite accepts case-insensitive prefixes in this order. The empty
+        // string selects DELETE; unknown names query the current mode. This
+        // normalization stays in the logical backend, outside native MVCC.
+        let requested = requested.and_then(|request| {
+            ["delete", "persist", "off", "truncate", "memory", "wal"]
+                .into_iter()
+                .find(|mode| {
+                    mode.get(..request.len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(request))
+                })
         });
         // SQLite ignores recognized requests after a real modification, even
         // if that modification was later undone by a savepoint.
-        if recognized && matches!(&state.source, Source::Active(writer) if writer.is_modified()) {
+        if requested.is_some()
+            && matches!(&state.source, Source::Active(writer) if writer.is_modified())
+        {
             return Ok(unchanged(current));
         }
         let rollback = requested.and_then(RollbackMode::parse);
@@ -115,14 +123,6 @@ impl Session {
         };
         if requested.eq_ignore_ascii_case(current) {
             return Ok(unchanged(current));
-        }
-        if ["off", "mvcc", "experimental_mvcc"]
-            .iter()
-            .any(|m| requested.eq_ignore_ascii_case(m))
-        {
-            return Err(LimboError::InvalidArgument(
-                "Mako SQL does not yet support this journal policy".into(),
-            ));
         }
         let target = if requested.eq_ignore_ascii_case("wal") {
             JournalPolicy::Wal

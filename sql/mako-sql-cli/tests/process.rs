@@ -512,3 +512,42 @@ fn journal_policy_transitions_persist_across_processes_and_refuse_active_transac
     out.success();
     assert_eq!(out.rows(), vec![json!(["wal"]), json!([1]), json!([2])]);
 }
+
+#[test]
+fn journal_off_remains_local_and_keeps_mako_durability_after_process_death() {
+    let mut f = Fixture::new();
+    let mut shell = f.spawn(true, &["--init"]);
+    shell.ready();
+    shell.statement("CREATE TABLE t(v);");
+    assert_eq!(
+        shell.statement("PRAGMA main.journal_mode('o');").0,
+        vec![json!(["off"])]
+    );
+    shell.statement("INSERT INTO t VALUES(1);");
+    shell.statement("BEGIN;");
+    shell.statement("INSERT INTO t VALUES(99);");
+    shell.statement("CREATE TABLE private_schema(v);");
+    shell.kill();
+    f.configure(false);
+    let out = f.execute(false, "PRAGMA journal_mode; SELECT v FROM t; SELECT count(*) FROM sqlite_schema WHERE name='private_schema'; PRAGMA journal_mode='w'; PRAGMA journal_mode=mvcc;");
+    out.success();
+    assert_eq!(
+        out.rows(),
+        vec![
+            json!(["delete"]),
+            json!([1]),
+            json!([0]),
+            json!(["wal"]),
+            json!(["wal"])
+        ]
+    );
+    let out = f.execute(
+        false,
+        "PRAGMA journal_mode=''; PRAGMA journal_mode=OFF; INSERT INTO t VALUES(2);",
+    );
+    out.success();
+    assert_eq!(out.rows(), vec![json!(["delete"]), json!(["off"])]);
+    let out = f.execute(false, "PRAGMA journal_mode; SELECT v FROM t ORDER BY v;");
+    out.success();
+    assert_eq!(out.rows(), vec![json!(["delete"]), json!([1]), json!([2])]);
+}
