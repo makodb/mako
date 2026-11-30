@@ -1,6 +1,6 @@
 //! Owned logical redo with canonical HLC timestamps and separate epochs.
-use crate::protocol::wire::{Error, ErrorCode, Result, MAX_KEY, MAX_VALUE};
 use crate::clock::distributed::CommitTime;
+use crate::protocol::wire::{Error, ErrorCode, Result, MAX_KEY, MAX_VALUE};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

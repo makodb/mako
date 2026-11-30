@@ -1,6 +1,6 @@
 #![cfg(feature = "distributed")]
 
-use sto_core::clock::distributed::{DistributedTerm, CommitTime, MakoTimestamp};
+use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
 use sto_core::{
     AbortReason, CommitOutcome, Conflict, ParticipantError, ParticipantPhase, Runtime,
     RuntimeConfig, TxnCell, TxnCounter,
@@ -211,10 +211,18 @@ fn bootstrap_timestamps_cannot_install_a_live_transaction() {
     let cell = TxnCell::new(&runtime, 5).unwrap();
     let mut worker = runtime.attach().unwrap();
     let mut participant = worker.begin().unwrap().into_participant();
-    participant.with_transaction(|txn| cell.set(txn, 9)).unwrap();
+    participant
+        .with_transaction(|txn| cell.set(txn, 9))
+        .unwrap();
     participant.validate().unwrap();
-    for invalid in [CommitTime::ZERO, CommitTime::new(MakoTimestamp::ZERO, DistributedTerm::new(123).unwrap())] {
-        assert!(matches!(participant.install(invalid), Err(ParticipantError::InvalidUse(_))));
+    for invalid in [
+        CommitTime::ZERO,
+        CommitTime::new(MakoTimestamp::ZERO, DistributedTerm::new(123).unwrap()),
+    ] {
+        assert!(matches!(
+            participant.install(invalid),
+            Err(ParticipantError::InvalidUse(_))
+        ));
         assert_eq!(participant.phase(), ParticipantPhase::Validated);
     }
     participant.finish(false).unwrap();

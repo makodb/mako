@@ -797,8 +797,13 @@ impl Drop for Permit {
 impl<C: Into<Mode>> CommitLog for Log<C> {
     fn storage_property(&self, name: &str) -> Result<Option<u64>> {
         self.health()?;
-        self.binding.get().ok_or_else(|| storage("log not started"))?
-            .state.persistent.property_int_value(name).map_err(engine)
+        self.binding
+            .get()
+            .ok_or_else(|| storage("log not started"))?
+            .state
+            .persistent
+            .property_int_value(name)
+            .map_err(engine)
     }
     fn snapshot_get(
         &self,

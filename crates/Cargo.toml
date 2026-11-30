@@ -50,3 +50,7 @@ lto = false
 # "no edition found in workspace's manifest".
 [patch."https://github.com/verus-lang/verus"]
 vstd = { version = "=0.0.0-2026-08-02-0125" }
+
+# Upstream 0.25.0 plus the list_cf error-path allocation fix.
+[patch.crates-io]
+rocksdb = { path = "../third-party/rocksdb-rust" }

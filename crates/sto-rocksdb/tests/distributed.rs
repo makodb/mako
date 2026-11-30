@@ -262,5 +262,9 @@ fn materialization_rejects_gaps_overlap_and_hidden_intermediate_conflicts() {
     }
 }
 
-
-fn commit(physical: u64) -> CommitTime { CommitTime::new(MakoTimestamp::new((1 << 48) + physical, 123, 29).unwrap(), DistributedTerm::new(12345).unwrap()) }
+fn commit(physical: u64) -> CommitTime {
+    CommitTime::new(
+        MakoTimestamp::new((1 << 48) + physical, 123, 29).unwrap(),
+        DistributedTerm::new(12345).unwrap(),
+    )
+}

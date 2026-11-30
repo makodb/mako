@@ -1,6 +1,4 @@
 #![cfg(all(feature = "logging", feature = "rocksdb-engine"))]
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::distributed::DistributedTerm;
 use mako_runtime::{
     gateway_client::GatewayClient,
     manager::Connection,
@@ -10,6 +8,8 @@ use mako_runtime::{
     wire::{ReplicaSet, RouteRequest},
 };
 use std::{collections::BTreeMap, time::Duration};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
 #[path = "support/manager_process.rs"]
 mod manager_process;
 #[path = "support/node_process.rs"]

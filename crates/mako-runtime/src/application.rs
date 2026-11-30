@@ -3,13 +3,13 @@
 //! row map. Its position is volatile; after process loss it starts at the last
 //! checkpoint actually restored, regardless of any previous process's progress.
 use crate::wire::{Error, ErrorCode, GatewayReceipt, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
     redo::Row,
 };
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Position {
@@ -152,7 +152,8 @@ impl Index {
             return;
         }
         if let Some(entry) = change.entry {
-            sto_core::clock::distributed::global_distributed().observe(entry.transaction.commit_time.timestamp());
+            sto_core::clock::distributed::global_distributed()
+                .observe(entry.transaction.commit_time.timestamp());
             self.transactions.insert(entry.transaction.id, entry);
         }
         if let Some(receipt) = change.receipt {

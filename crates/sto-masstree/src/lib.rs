@@ -4,7 +4,7 @@
 //! C++ owns committed buffers, histories, lock words and publication. Rust owns
 //! transaction-local native handles and STO observations. There is no Rust row
 //! registry, value mirror, or alternative committed-value representation.
-use sto_core::clock::distributed::{DistributedTerm, CommitTime, MakoTimestamp};
+use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
 pub mod rows;
 use masstree::{Error as NativeError, NativeStatus, Runtime as NativeRuntime, Worker};
 pub use masstree::{KeyBound as ScanBound, ScanDirection};
@@ -1026,8 +1026,12 @@ impl Table {
         for row in chunk.entries {
             let key = row.key().to_vec();
             let read = selected(row.read(None, None, true).map_err(access)?);
-            let size = key.len().saturating_add(read.value.as_ref().map_or(0, |v| v.as_ref().len()));
-            if !records.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES {
+            let size = key
+                .len()
+                .saturating_add(read.value.as_ref().map_or(0, |v| v.as_ref().len()));
+            if !records.is_empty()
+                && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES
+            {
                 end = false;
                 break;
             }
@@ -1041,10 +1045,7 @@ impl Table {
         if records.is_empty() && !chunk.end {
             return Err(CapacityError::BufferLimit.into());
         }
-        Ok(CheckpointPage {
-            rows: records,
-            end,
-        })
+        Ok(CheckpointPage { rows: records, end })
     }
 }
 impl Adapter {

@@ -110,8 +110,12 @@ pub fn spawn_listening_with_env(config: &Config, env: &[(&str, &str)]) -> Child 
 fn spawn_until(config: &Config, env: &[(&str, &str)], marker: &'static str) -> Child {
     let file = config.directory.with_extension("json");
     std::fs::write(&file, serde_json::to_vec(config).unwrap()).unwrap();
-    let executable = option_env!("CARGO_BIN_EXE_mako_manager")
+    // Cross-package fixtures do not receive Cargo's compile-time bin variable.
+    // Fresh-process runners supply the actual artifact, including nightly's
+    // per-package output layout and sanitizer instrumentation.
+    let executable = std::env::var_os("CARGO_BIN_EXE_mako_manager")
         .map(std::path::PathBuf::from)
+        .or_else(|| option_env!("CARGO_BIN_EXE_mako_manager").map(std::path::PathBuf::from))
         .unwrap_or_else(|| {
             std::env::current_exe()
                 .unwrap()

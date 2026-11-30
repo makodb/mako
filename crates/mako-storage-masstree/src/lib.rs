@@ -2,10 +2,10 @@
 //! existing affine ownership and locks; this adapter introduces no raw lifetimes.
 #![forbid(unsafe_code)]
 
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
 use mako_storage_api as api;
 use std::{any::Any, ops::Bound, sync::Arc};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 use sto_masstree_api::native;
 
 pub fn error(e: native::Error) -> api::Error {
@@ -27,7 +27,8 @@ pub fn database() -> api::Result<api::Database> {
             max_items_per_txn: 20_000,
             max_locks_per_txn: 20_000,
             ..native::DatabaseConfig::default()
-        }).map_err(error)?,
+        })
+        .map_err(error)?,
     )))
 }
 struct Masstree(native::Database);

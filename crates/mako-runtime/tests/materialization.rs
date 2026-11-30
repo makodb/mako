@@ -504,7 +504,9 @@ fn bootstrap_rows_materialize_across_multiple_bounded_pages() {
     )
     .unwrap();
     let key = |n: u32| {
-        let mut key = vec![0; MAX_KEY];
+        // This fixture starts in Masstree, whose keys remain capped at 1 KiB
+        // even though the common wire contract permits larger RocksDB keys.
+        let mut key = vec![0; 1024];
         key[..4].copy_from_slice(&n.to_be_bytes());
         key
     };

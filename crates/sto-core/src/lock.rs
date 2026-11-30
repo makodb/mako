@@ -1036,9 +1036,7 @@ impl LockPlan {
     pub(crate) fn install_context_with_decision(
         &mut self,
         occ_commit_id: Option<OccCommitId>,
-        #[cfg(feature = "distributed")] commit_time: Option<
-            crate::clock::distributed::CommitTime,
-        >,
+        #[cfg(feature = "distributed")] commit_time: Option<crate::clock::distributed::CommitTime>,
         retain_locks: bool,
     ) -> Result<InstallContext<'_>, AdapterFault> {
         self.ensure_held(AdapterPhase::Install)?;

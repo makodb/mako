@@ -1,12 +1,12 @@
 //! Recovery regressions over the current protocol index and native RocksDB
 //! application contract. No historical row encoding participates in these tests.
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
-use sto_core::clock::distributed::DistributedTerm;
 use super::{Change, Index};
 use crate::{redo::Row, storage::engine, wire::Result};
 use mako_storage_api::{LogPosition, PersistentApplication};
 use std::{path::Path, sync::Arc};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::journal::{
     self, Entry, Member, Outcome, Record, Transaction, TransactionId,
 };
@@ -160,7 +160,10 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
             incarnation: 19,
             attempt: 1,
         },
-        commit_time: CommitTime::new(MakoTimestamp::new(40, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
+        commit_time: CommitTime::new(
+            MakoTimestamp::new(40, 0, 1).unwrap(),
+            DistributedTerm::new(0).unwrap(),
+        ),
         durable: true,
         members: vec![Member {
             owner: 0,
@@ -301,8 +304,12 @@ fn committed_rows_reopen_with_tombstones_and_checkpoint_generations() {
         db.apply(position(2), b"transaction one", &initial).unwrap(),
         initial
     );
-    db.apply(position(3), b"transaction two", &[row(1, b"a", None, commit(30))])
-        .unwrap();
+    db.apply(
+        position(3),
+        b"transaction two",
+        &[row(1, b"a", None, commit(30))],
+    )
+    .unwrap();
     db.apply(
         position(4),
         b"old source",
@@ -331,10 +338,18 @@ fn committed_rows_reopen_with_tombstones_and_checkpoint_generations() {
     assert_eq!(recovered.position().unwrap(), position(4));
     assert_eq!(all(&recovered), expected);
     recovered
-        .apply(position(3), b"transaction two", &[row(1, b"a", None, commit(30))])
+        .apply(
+            position(3),
+            b"transaction two",
+            &[row(1, b"a", None, commit(30))],
+        )
         .unwrap();
     assert!(recovered
-        .apply(position(3), b"changed identity", &[row(1, b"a", None, commit(30))])
+        .apply(
+            position(3),
+            b"changed identity",
+            &[row(1, b"a", None, commit(30))]
+        )
         .is_err());
     assert!(recovered
         .apply(
@@ -345,7 +360,9 @@ fn committed_rows_reopen_with_tombstones_and_checkpoint_generations() {
         .is_err());
 }
 
-
-
-
-fn commit(p: u64) -> CommitTime { CommitTime::new(MakoTimestamp::new(p, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()) }
+fn commit(p: u64) -> CommitTime {
+    CommitTime::new(
+        MakoTimestamp::new(p, 0, 1).unwrap(),
+        DistributedTerm::new(0).unwrap(),
+    )
+}

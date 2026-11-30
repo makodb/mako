@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 120
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -27,6 +28,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - run: bash ci/native_rust.sh compile
       - id: environment

@@ -61,7 +61,10 @@ pub struct Database {
 impl Database {
     pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
         self.ensure_serving()?;
-        self.rocks().native.property_int_value(name).map_err(Into::into)
+        self.rocks()
+            .native
+            .property_int_value(name)
+            .map_err(Into::into)
     }
     /// Open a WAL-enabled database with a persistent durability identity.
     /// `false` skips foreground write synchronization and can lose acknowledged

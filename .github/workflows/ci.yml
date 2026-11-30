@@ -34,6 +34,9 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/ci -p test_select_gates.py
           python3 -m unittest discover -s scripts/ci -p test_weekly_performance.py
+          python3 -m unittest discover -s scripts/ci -p test_test_inventory.py
+          python3 -m unittest discover -s scripts -p test_run_rust_sto_miri.py
+          python3 -m unittest discover -s scripts -p test_run_native_runners.py
       - id: select
         env:
           EVENT: ${{ github.event_name }}
@@ -48,6 +51,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -60,6 +64,8 @@ jobs:
           # Cargo resolves sibling workspace manifests even when only the pure
           # packages are selected. No lower implementation is built by this job.
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - name: Install pinned Rust
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Bootstrap downloads and compile, timed separately
@@ -80,6 +86,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -91,9 +98,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Configure component targets
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Configure storage test sources before compilation
+        run: cmake -S . -B build/storage-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DMAKO_STORAGE_TESTS_ONLY=ON
       - name: Shared transaction machinery without Masstree
         run: cmake --build build --target rust_sto_transaction_tests rust_support_tests --parallel 4
       - name: Independently compiled Masstree engine
@@ -108,6 +119,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -118,6 +130,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Compile audited component and run local tests
         run: bash ci/masstree_tx.sh
@@ -138,6 +152,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -155,6 +170,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - name: Install pinned Rust toolchain
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Qualify shared storage, replication and the distributed runtime
@@ -176,6 +193,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -188,6 +206,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - name: Install pinned Rust toolchain
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Install Rust workspace components
@@ -253,6 +273,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -262,6 +283,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - name: Install pinned Rust toolchain
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Test copied Rust, Lion and C kernel tree with CXX disabled
@@ -274,6 +297,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -283,6 +307,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
       - name: Install pinned Rust toolchain
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Verify production modules, independent models and negative controls
@@ -295,6 +321,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24@sha256:3bf4d101ad119672560a28c0c7eb5fbf5e36c1695437382f8393aa5e26644628
+      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -308,6 +335,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
 
       - name: Install pinned Miri toolchain
         shell: bash

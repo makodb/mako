@@ -1,7 +1,4 @@
 #![cfg(feature = "native-storage")]
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
-use sto_core::clock::distributed::DistributedTerm;
 use mako_runtime::{
     client::{Client, Target},
     receiver::RunningShard,
@@ -10,6 +7,9 @@ use mako_runtime::{
     wire::*,
 };
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 
 fn address() -> String {
     std::net::TcpListener::bind("127.0.0.1:0")
@@ -149,9 +149,14 @@ fn failed_abort_is_reported_as_unknown_and_fences_the_client_immediately() {
             let result = match request.action {
                 Action::Get { .. } => Ok(Value::Point {
                     value: Some(b"read".to_vec()),
-                    commit_time: CommitTime::new(MakoTimestamp::new(1, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
+                    commit_time: CommitTime::new(
+                        MakoTimestamp::new(1, 0, 1).unwrap(),
+                        DistributedTerm::new(0).unwrap(),
+                    ),
                 }),
-                Action::Timestamp => Ok(Value::Timestamp(sto_core::clock::MakoTimestamp::new(10,0,1).unwrap())),
+                Action::Timestamp => Ok(Value::Timestamp(
+                    sto_core::clock::MakoTimestamp::new(10, 0, 1).unwrap(),
+                )),
                 Action::Validate | Action::Abort => {
                     Err(Error::new(ErrorCode::Conflict, "injected phase rejection"))
                 }

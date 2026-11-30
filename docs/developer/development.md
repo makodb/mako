@@ -17,6 +17,9 @@ storage support files and builds the Rust applications with Cargo. The native
 archive is linked explicitly; first-party Rust archives must not bundle C++ objects.
 The maintained `rocksdb` crate builds its pinned native engine and compression
 codecs. Upstream dependency archives are audited separately from Mako code.
+The Rust wrapper is pinned to 0.25.0 with a documented
+[column-family listing error-path fix](../../third-party/rocksdb-rust/MAKO-PATCH.md).
+The native engine and codecs remain registry dependencies at the same versions.
 Do not point it at the container's older system RocksDB. A sanitizer override must
 provide matching 11.8.1 library and headers via `ROCKSDB_LIB_DIR` and
 `ROCKSDB_INCLUDE_DIR`.
@@ -91,6 +94,29 @@ compatibility target `rust_application_adapter_tests` delegates to this suite.
 
 ## Test selection
 
+Container CI runs `scripts/ci/prepare_checkout.sh` after checkout. It trusts
+only the resolved checkout path in Git's persistent job configuration and
+checks quarantine source references before compilation. Checkout actions can
+use temporary Git configuration that later container commands do not inherit.
+Storage tests configure before the component builds, so a removed source
+cannot first be discovered after a lengthy Rust build.
+
+Miri checks the native-free STO suites and the Masstree binding's pure Rust
+library tests. `scripts/run_rust_sto_miri.sh --inventory-only` compiles and
+checks the selected inventories without executing the test bodies. Both empty
+inventories and missing quarantine cases fail. Native transactional rows and
+their thin Rust adapter require the ASan/UBSan/TSan jobs; their disabled native
+libraries must not count as Miri coverage. The mixed local/ordered-version
+publication-failure case lives in `sto-masstree/tests/local_versions_native.rs`
+and retains its exact intentional-quarantine exception in the native inventory.
+Every other sanitizer test retains normal leak checking.
+
+Fresh-process runners forward Cargo's binary artifact paths through runtime
+`CARGO_BIN_EXE_*` variables. Cross-package fixtures use those paths when launching
+the manager, so they keep the selected instrumentation and work with nightly's
+per-package output directories. They must not guess an uninstrumented executable
+from another build tree.
+
 For distributed transaction, sharding and migration work, use:
 
 ```sh
@@ -153,6 +179,15 @@ the distributed RocksDB runtime suite, including one-shard transactions, leader
 loss, uncertain outcomes, snapshots and restart.
 For sanitizer qualification, use `scripts/ci/run_rust_sto_sanitizer.sh` and
 its checked-in workflow. Sanitizer builds require fresh output directories.
+Rust sanitizer targets use optimization level 1 with debug assertions and
+overflow checks enabled. This keeps maximum-size serialization within the
+unchanged protocol deadlines under instrumentation. The manifest records these
+settings. Migration shutdown tests reopen the native database after dropping
+the service, so a retained closed node cannot keep its metadata worker alive.
+CI containers reserve the same fixed listener bands as `docker_build.sh` from
+automatic ephemeral-port allocation. Otherwise, a probe of an offline Raft
+learner can consume its future listening port and make startup fail with
+`EADDRINUSE`. The ports remain available for explicit listener binds.
 
 CI selects component jobs from their source paths. Shared contract changes also
 select the real adapters and affected components. The full integration and

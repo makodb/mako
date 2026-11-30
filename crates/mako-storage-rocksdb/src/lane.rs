@@ -1,5 +1,5 @@
-use sto_core::clock::distributed::CommitTime;
 use super::*;
+use sto_core::clock::distributed::CommitTime;
 pub(super) struct Envelope {
     pub op: Op,
     pub reply: mpsc::SyncSender<api::Result<Response>>,
@@ -122,7 +122,10 @@ impl<'a> Attempt<'a> {
             _ => Err(api::Error::invalid("failed participant")),
         }
     }
-    fn rows(&self, commit_time: CommitTime) -> api::Result<(Vec<sto::distributed::Row>, Vec<api::RedoRow>)> {
+    fn rows(
+        &self,
+        commit_time: CommitTime,
+    ) -> api::Result<(Vec<sto::distributed::Row>, Vec<api::RedoRow>)> {
         if !self.validated
             || self.installed.is_some()
             || commit_time.term().get() != self.term
@@ -259,7 +262,11 @@ impl<'a> Attempt<'a> {
             }
             Op::Rows(time) => Ok(Response::Rows(self.rows(time)?.1)),
             Op::Install(timestamp) => {
-                let commit_time = CommitTime::new(timestamp, sto_core::clock::distributed::DistributedTerm::new(self.term).map_err(|e| api::Error::invalid(e.to_string()))?);
+                let commit_time = CommitTime::new(
+                    timestamp,
+                    sto_core::clock::distributed::DistributedTerm::new(self.term)
+                        .map_err(|e| api::Error::invalid(e.to_string()))?,
+                );
                 let (physical, _) = self.rows(commit_time)?;
                 let Phase::Prepared(prepared) = &mut self.phase else {
                     unreachable!()

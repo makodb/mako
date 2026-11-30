@@ -1,11 +1,11 @@
 //! Deterministic in-memory specification adapter for protocol/conformance tests.
 //! Coarse table predicates deliberately permit extra conflicts. This is not a
 //! production OCC implementation or a durable storage backend.
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
-use sto_core::clock::distributed::DistributedTerm;
 use super::*;
 use std::{collections::BTreeMap, sync::Mutex};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 
 type Key = (u64, Vec<u8>);
 #[derive(Clone, Default)]
@@ -297,7 +297,10 @@ impl ParticipantBackend for Guard<'_> {
             table: table_id,
             key: key.to_vec(),
             value: Some(value.to_vec()),
-            commit_time: CommitTime::new(MakoTimestamp::new(1, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
+            commit_time: CommitTime::new(
+                MakoTimestamp::new(1, 0, 1).unwrap(),
+                DistributedTerm::new(0).unwrap(),
+            ),
         }
         .validate()
         .map_err(|e| Error::invalid(e.to_string()))?;
@@ -371,7 +374,12 @@ impl ParticipantBackend for Guard<'_> {
                 if let Some(value) = value {
                     rows.insert(
                         key.clone(),
-                        (value.clone(), tree.rows.get(key).map_or(CommitTime::ZERO, |c| c.commit_time)),
+                        (
+                            value.clone(),
+                            tree.rows
+                                .get(key)
+                                .map_or(CommitTime::ZERO, |c| c.commit_time),
+                        ),
                     );
                 } else {
                     rows.remove(key);
@@ -455,7 +463,10 @@ impl ParticipantBackend for Guard<'_> {
     }
     fn prepared_rows(&mut self, commit_time: CommitTime) -> Result<Vec<RedoRow>> {
         let a = self.attempt()?;
-        if !a.validated || a.installed || commit_time.term().get() != a.term || commit_time.timestamp() <= a.dependency
+        if !a.validated
+            || a.installed
+            || commit_time.term().get() != a.term
+            || commit_time.timestamp() <= a.dependency
         {
             return Err(Error::invalid("invalid prepare"));
         }
@@ -480,7 +491,10 @@ impl ParticipantBackend for Guard<'_> {
                 "install without validation or ordered timestamp",
             ));
         }
-        let commit_time = CommitTime::new(timestamp, DistributedTerm::new(a.term).map_err(|e| Error::invalid(e.to_string()))?);
+        let commit_time = CommitTime::new(
+            timestamp,
+            DistributedTerm::new(a.term).map_err(|e| Error::invalid(e.to_string()))?,
+        );
         let mut state = self.worker.state.lock().unwrap();
         let a = self.worker.attempt.as_mut().unwrap();
         for ((t, k), (_, value)) in &a.writes {

@@ -8,6 +8,7 @@ pub enum ErrorKind {
     InvalidArgument,
     NotSupported,
     IOError,
+    Corruption,
     Aborted,
     Incomplete,
     UnknownCommit,

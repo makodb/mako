@@ -557,6 +557,7 @@ impl Node {
         self.queue.lock().take();
         let threads = std::mem::take(&mut *self.threads.lock());
         for thread in threads { let _ = thread.join(); }
+        self.local.lock().participant.close();
     }
     pub fn ready(&self) -> bool {
         self.metadata_gate().is_ok() && self.data_ready.load(Ordering::Acquire) == Status::Ok as u32

@@ -392,7 +392,6 @@ impl Drop for SessionParticipant<'_> {
     }
 }
 
-
 fn time(p: u64) -> CommitTime {
     CommitTime::new(
         MakoTimestamp::new((1 << 52) + p, 711, 23).unwrap(),

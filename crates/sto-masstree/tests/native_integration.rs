@@ -4,9 +4,7 @@ use sto_core::{AbortReason, CommitOutcome, Conflict, Runtime, RuntimeConfig};
 use sto_masstree::{ScanBound, ScanDirection, ScanRequest, Table, TableConfig, Value};
 #[test]
 fn native_distributed_history_replay_and_retained_participant() {
-    use sto_core::clock::distributed::{
-        DistributedTerm, CommitTime, MakoTimestamp,
-    };
+    use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
     use sto_masstree::ReadVisibility;
 
     let decision = |base, term| {
@@ -55,7 +53,10 @@ fn native_distributed_history_replay_and_retained_participant() {
             .with_transaction(|txn| {
                 // The fused native read sees a locked row. The existing STO
                 // intent must still provide read-your-writes for both APIs.
-                assert_eq!(table.get(txn, &native_worker, b"key")?.unwrap().as_ref(), b"first");
+                assert_eq!(
+                    table.get(txn, &native_worker, b"key")?.unwrap().as_ref(),
+                    b"first"
+                );
                 let mut buffer = Vec::new();
                 assert!(table.get_into(txn, &native_worker, b"key", &mut buffer)?);
                 assert_eq!(buffer, b"first");

@@ -2,7 +2,10 @@
 //! Native ownership, error allocation and iterator lifetimes belong to upstream.
 #![forbid(unsafe_code)]
 
-use rocksdb::{DBRecoveryMode, DBWithThreadMode, MultiThreaded, FlushOptions, Options, WriteBatch, WriteOptions};
+use rocksdb::{
+    DBRecoveryMode, DBWithThreadMode, FlushOptions, MultiThreaded, Options, WriteBatch,
+    WriteOptions,
+};
 type DB = DBWithThreadMode<MultiThreaded>;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,9 +68,12 @@ impl RocksBlobs {
         Self::open_with_recovery(path, durability, true, false)
     }
 
-    fn open_with_recovery(path: &Path, durability: Durability, strict: bool, create: bool)
-        -> Result<Self, BlobError>
-    {
+    fn open_with_recovery(
+        path: &Path,
+        durability: Durability,
+        strict: bool,
+        create: bool,
+    ) -> Result<Self, BlobError> {
         let path = std::path::absolute(path)
             .map_err(|error| BlobError(format!("database absolute path: {error}")))?;
         // Keep the existing buffer, cache and background-thread defaults.
@@ -87,10 +93,14 @@ impl RocksBlobs {
         write.disable_wal(durability == Durability::None);
         let families = if path.join("CURRENT").exists() {
             DB::list_cf(&options, &path).map_err(error)?
-        } else { vec!["default".to_owned()] };
+        } else {
+            vec!["default".to_owned()]
+        };
         let db = DB::open_cf(&options, &path, families).map_err(error)?;
         Ok(Self {
-            path, db, write,
+            path,
+            db,
+            write,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
         })
@@ -151,16 +161,25 @@ impl RocksBlobs {
         DB::list_cf(&Options::default(), path).map_err(error)
     }
 
-    pub fn has_family(&self, name: &str) -> bool { self.db.cf_handle(name).is_some() }
+    pub fn has_family(&self, name: &str) -> bool {
+        self.db.cf_handle(name).is_some()
+    }
 
     /// Schema callers serialize creation. Existing families keep their options.
     pub fn ensure_family(&self, name: &str) -> Result<(), BlobError> {
-        if !self.has_family(name) { self.db.create_cf(name, &Options::default()).map_err(error)?; }
+        if !self.has_family(name) {
+            self.db
+                .create_cf(name, &Options::default())
+                .map_err(error)?;
+        }
         Ok(())
     }
 
     pub fn get_cf(&self, family: &str, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
-        let cf = self.db.cf_handle(family).ok_or_else(|| BlobError(format!("unknown family {family}")))?;
+        let cf = self
+            .db
+            .cf_handle(family)
+            .ok_or_else(|| BlobError(format!("unknown family {family}")))?;
         self.db.get_cf(&cf, key).map_err(error)
     }
 
@@ -168,7 +187,10 @@ impl RocksBlobs {
     pub fn write_families(&self, ops: &[(&str, BlobOp<'_>)]) -> Result<(), BlobError> {
         let mut batch = WriteBatch::default();
         for (name, op) in ops {
-            let cf = self.db.cf_handle(name).ok_or_else(|| BlobError(format!("unknown family {name}")))?;
+            let cf = self
+                .db
+                .cf_handle(name)
+                .ok_or_else(|| BlobError(format!("unknown family {name}")))?;
             match op {
                 BlobOp::Put { key, val } => batch.put_cf(&cf, key, val),
                 BlobOp::Delete { key } => batch.delete_cf(&cf, key),
@@ -216,7 +238,9 @@ impl Blobs for RocksBlobs {
     }
 
     fn write_batch(&self, ops: &[BlobOp<'_>]) -> Result<(), BlobError> {
-        if ops.is_empty() { return Ok(()); }
+        if ops.is_empty() {
+            return Ok(());
+        }
         let mut batch = WriteBatch::default();
         for op in ops {
             match op {
@@ -235,7 +259,10 @@ impl Blobs for RocksBlobs {
     }
 
     fn for_each_key(&self, f: &mut dyn FnMut(&[u8])) -> Result<(), BlobError> {
-        self.for_each_entry(&mut |key, _| { f(key); Ok(()) })
+        self.for_each_entry(&mut |key, _| {
+            f(key);
+            Ok(())
+        })
     }
 
     fn for_each_entry(&self, f: &mut EntryVisitor<'_>) -> Result<(), BlobError> {
@@ -245,16 +272,23 @@ impl Blobs for RocksBlobs {
         })
     }
 
-    fn for_each_entry_from(&self, start: &[u8], max_entries: usize,
-        visitor: &mut BoundedEntryVisitor<'_>) -> Result<(), BlobError>
-    {
-        if max_entries == 0 { return Ok(()); }
+    fn for_each_entry_from(
+        &self,
+        start: &[u8],
+        max_entries: usize,
+        visitor: &mut BoundedEntryVisitor<'_>,
+    ) -> Result<(), BlobError> {
+        if max_entries == 0 {
+            return Ok(());
+        }
         let mut iterator = self.db.raw_iterator();
         iterator.seek(start);
         let mut visited = 0;
         while let Some((key, value)) = iterator.item() {
             visited += 1;
-            if !visitor(key, value)? || visited == max_entries { break; }
+            if !visitor(key, value)? || visited == max_entries {
+                break;
+            }
             iterator.next();
         }
         iterator.status().map_err(error)
@@ -283,39 +317,78 @@ impl Snapshot {
     }
 
     pub fn get_cf(&self, family: &str, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
-        let cf = self.lease.borrow_owner().db.cf_handle(family)
+        let cf = self
+            .lease
+            .borrow_owner()
+            .db
+            .cf_handle(family)
             .ok_or_else(|| BlobError(format!("unknown family {family}")))?;
-        self.lease.borrow_dependent().get_cf(&cf, key).map_err(error)
+        self.lease
+            .borrow_dependent()
+            .get_cf(&cf, key)
+            .map_err(error)
     }
 
     /// Visit `[start, end)` in either direction, stopping on limit or callback.
-    pub fn scan(&self, start: &[u8], end: Option<&[u8]>, reverse: bool,
-        limit: usize, visitor: &mut BoundedEntryVisitor<'_>) -> Result<(), BlobError>
-    {
+    pub fn scan(
+        &self,
+        start: &[u8],
+        end: Option<&[u8]>,
+        reverse: bool,
+        limit: usize,
+        visitor: &mut BoundedEntryVisitor<'_>,
+    ) -> Result<(), BlobError> {
         self.scan_cf("default", start, end, reverse, limit, visitor)
     }
 
-    pub fn scan_cf(&self, family: &str, start: &[u8], end: Option<&[u8]>, reverse: bool,
-        limit: usize, visitor: &mut BoundedEntryVisitor<'_>) -> Result<(), BlobError>
-    {
-        if limit == 0 || end.is_some_and(|end| end <= start) { return Ok(()); }
-        let cf = self.lease.borrow_owner().db.cf_handle(family)
+    pub fn scan_cf(
+        &self,
+        family: &str,
+        start: &[u8],
+        end: Option<&[u8]>,
+        reverse: bool,
+        limit: usize,
+        visitor: &mut BoundedEntryVisitor<'_>,
+    ) -> Result<(), BlobError> {
+        if limit == 0 || end.is_some_and(|end| end <= start) {
+            return Ok(());
+        }
+        let cf = self
+            .lease
+            .borrow_owner()
+            .db
+            .cf_handle(family)
             .ok_or_else(|| BlobError(format!("unknown family {family}")))?;
         let mut iterator = self.lease.borrow_dependent().raw_iterator_cf(&cf);
         if reverse {
-            if let Some(end) = end { iterator.seek_for_prev(end); }
-            else { iterator.seek_to_last(); }
-        } else { iterator.seek(start); }
+            if let Some(end) = end {
+                iterator.seek_for_prev(end);
+            } else {
+                iterator.seek_to_last();
+            }
+        } else {
+            iterator.seek(start);
+        }
         let mut visited = 0;
         while let Some((key, value)) = iterator.item() {
-            if key < start || visited == limit { break; }
+            if key < start || visited == limit {
+                break;
+            }
             if end.is_some_and(|end| key >= end) {
-                if !reverse { break; }
+                if !reverse {
+                    break;
+                }
             } else {
                 visited += 1;
-                if !visitor(key, value)? { break; }
+                if !visitor(key, value)? {
+                    break;
+                }
             }
-            if reverse { iterator.prev(); } else { iterator.next(); }
+            if reverse {
+                iterator.prev();
+            } else {
+                iterator.next();
+            }
         }
         iterator.status().map_err(error)
     }

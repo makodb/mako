@@ -1,8 +1,8 @@
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
-use sto_core::clock::distributed::DistributedTerm;
 use mako_rocksdb_store::{BlobOp, Durability, RocksBlobs};
 use std::{path::Path, sync::Arc};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
+use sto_core::clock::MakoTimestamp;
 use sto_rocksdb::{
     distributed::{Prefix, Row},
     Database, Position, Table, METADATA_COLUMN_FAMILY,
@@ -78,13 +78,19 @@ fn native_families_round_trip_and_checkpoint_publication() {
                 table: 1,
                 key: b"\0\xff".to_vec(),
                 value: None,
-                commit_time: CommitTime::new(MakoTimestamp::new(1, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
+                commit_time: CommitTime::new(
+                    MakoTimestamp::new(1, 0, 1).unwrap(),
+                    DistributedTerm::new(0).unwrap(),
+                ),
             },
             Row {
                 table: 2,
                 key: b"\0\xff".to_vec(),
                 value: Some(b"updated".to_vec()),
-                commit_time: CommitTime::new(MakoTimestamp::new(1, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
+                commit_time: CommitTime::new(
+                    MakoTimestamp::new(1, 0, 1).unwrap(),
+                    DistributedTerm::new(0).unwrap(),
+                ),
             },
         ],
         &vec![(b"protocol".to_vec(), b"state".to_vec())],
@@ -216,8 +222,22 @@ fn unsupported_rows_reserved_families_and_wrong_schema_are_rejected() {
             db.write_families(&[(
                 "orders",
                 BlobOp::Put {
-                    key: &vec![b'k'; if case == "large-key" { sto_core::limits::MAX_KEY + 1 } else { 1 }],
-                    val: &vec![b'v'; if case == "large-value" { sto_core::limits::MAX_VALUE + 1 } else { 1 }],
+                    key: &vec![
+                        b'k';
+                        if case == "large-key" {
+                            sto_core::limits::MAX_KEY + 1
+                        } else {
+                            1
+                        }
+                    ],
+                    val: &vec![
+                        b'v';
+                        if case == "large-value" {
+                            sto_core::limits::MAX_VALUE + 1
+                        } else {
+                            1
+                        }
+                    ],
                 },
             )])
             .unwrap();
@@ -282,9 +302,6 @@ fn interrupted_adoption_resumes_and_keeps_native_data() {
     }
 }
 
-
-
-
 #[test]
 fn scalar_timestamp_metadata_is_rejected_without_changing_user_rows() {
     for format in [b"STORDB02".as_slice(), b"STORDBA2"] {
@@ -294,13 +311,34 @@ fn scalar_timestamp_metadata_is_rejected_without_changing_user_rows() {
         drop(db);
         let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
         raw.write_families(&[
-            (METADATA_COLUMN_FAMILY, BlobOp::Put { key: &[0, 0], val: format }),
-            ("default", BlobOp::Put { key: b"raw-key", val: b"raw-value" }),
-        ]).unwrap();
+            (
+                METADATA_COLUMN_FAMILY,
+                BlobOp::Put {
+                    key: &[0, 0],
+                    val: format,
+                },
+            ),
+            (
+                "default",
+                BlobOp::Put {
+                    key: b"raw-key",
+                    val: b"raw-value",
+                },
+            ),
+        ])
+        .unwrap();
         drop(raw);
         assert!(Database::open_distributed_with_tables(&path, 7, true, &schema()).is_err());
         let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
-        assert_eq!(raw.get_cf("default", b"raw-key").unwrap().as_deref(), Some(b"raw-value".as_slice()));
-        assert_eq!(raw.get_cf(METADATA_COLUMN_FAMILY, &[0, 0]).unwrap().as_deref(), Some(format));
+        assert_eq!(
+            raw.get_cf("default", b"raw-key").unwrap().as_deref(),
+            Some(b"raw-value".as_slice())
+        );
+        assert_eq!(
+            raw.get_cf(METADATA_COLUMN_FAMILY, &[0, 0])
+                .unwrap()
+                .as_deref(),
+            Some(format)
+        );
     }
 }

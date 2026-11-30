@@ -1,8 +1,8 @@
 #![cfg(mtree_native_integration)]
+use masstree::{Error, NativeStatus, Runtime, RuntimeConfig, ScanDirection, ScanRequest};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
-use masstree::{Error, NativeStatus, Runtime, RuntimeConfig, ScanDirection, ScanRequest};
 use sto_masstree::rows::{Rows, Value, Visibility};
 fn setup() -> (Runtime, masstree::Worker, Rows) {
     let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
@@ -183,7 +183,9 @@ fn atomic_owner_version_word_preserves_the_full_core_domain() {
     let value = Value::new(Some(b"last")).unwrap();
     let mut write = guard.prepare(&value).unwrap();
     let maximum = u64::MAX >> 16;
-    guard.install(&mut write, maximum, CommitTime::ZERO).unwrap();
+    guard
+        .install(&mut write, maximum, CommitTime::ZERO)
+        .unwrap();
     row.check(maximum, Some(65534)).unwrap();
     assert!(row.check(1, Some(65534)).is_err());
     guard.release(1).unwrap();
@@ -413,7 +415,8 @@ fn protocol_tickets_validate_table_lifetime_and_write_identity() {
         other.release_ticket(&mut ticket, 0),
         Err(Error::WrongRuntime)
     );
-    rows.install_ticket(&mut ticket, &mut write, 2, CommitTime::ZERO).unwrap();
+    rows.install_ticket(&mut ticket, &mut write, 2, CommitTime::ZERO)
+        .unwrap();
     rows.release_ticket(&mut ticket, 1).unwrap();
     assert!(rows.release_ticket(&mut ticket, 1).is_err());
     let pending = row.prepare(&value).unwrap();
@@ -576,6 +579,13 @@ fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
     assert_eq!(historical.value.bytes(), Some(b"remote-one".as_slice()));
 }
 
-
-fn stamp(physical: u64) -> MakoTimestamp { if physical == 0 { MakoTimestamp::ZERO } else { MakoTimestamp::new((1 << 48) + physical, 17, 3).unwrap() } }
-fn commit(physical: u64) -> CommitTime { CommitTime::new(stamp(physical), DistributedTerm::new(0).unwrap()) }
+fn stamp(physical: u64) -> MakoTimestamp {
+    if physical == 0 {
+        MakoTimestamp::ZERO
+    } else {
+        MakoTimestamp::new((1 << 48) + physical, 17, 3).unwrap()
+    }
+}
+fn commit(physical: u64) -> CommitTime {
+    CommitTime::new(stamp(physical), DistributedTerm::new(0).unwrap())
+}

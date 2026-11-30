@@ -5,9 +5,9 @@ use parking_lot::Mutex;
 use srpc::{
     client::Client,
     reactor::PollThread,
+    request_queue::{ByteBudget, BytePermit},
     serializable::{BinaryWriteArchive, BufferSource},
     server::{PendingRequestGuard, Request, Server, Service, WeakServerConnection},
-    request_queue::{ByteBudget, BytePermit},
 };
 use std::{
     collections::HashMap,
@@ -96,7 +96,10 @@ impl RpcServer {
         let address = CString::new(address)
             .map_err(|_| Error::new(ErrorCode::Invalid, "NUL in listen address"))?;
         let mut server = Server::new(Some(network.poll.clone()));
-        server.reg_service(Box::new(RpcService(Arc::new(handler), ByteBudget::new(128 << 20))));
+        server.reg_service(Box::new(RpcService(
+            Arc::new(handler),
+            ByteBudget::new(128 << 20),
+        )));
         // SAFETY: this NUL-terminated address stays alive throughout start.
         let status = unsafe { server.start(address.as_ptr()) };
         if status != 0 {
@@ -212,7 +215,9 @@ impl Network {
             || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
             || matches!(&message, Message::TransactionOutcome { resolve: true, .. });
         // Oversized local encoding cannot have sent an effect.
-        let _permit = self.payloads.reserve(wire::encoded_size(&message)?)
+        let _permit = self
+            .payloads
+            .reserve(wire::encoded_size(&message)?)
             .ok_or_else(|| Error::new(ErrorCode::Busy, "outbound RPC byte budget full"))?;
         let bytes = wire::encode(&message)?;
         let client = self.client(endpoint, deadline)?;
@@ -295,9 +300,12 @@ impl sto_core::protocol::contracts::Transport for Network {
 
 #[cfg(test)]
 mod tests {
-    use sto_core::clock::{distributed::{CommitTime, DistributedTerm}, MakoTimestamp};
     use super::*;
     use crate::wire::{Identity, Request, Response, Stream, TransactionRequest, Value};
+    use sto_core::clock::{
+        distributed::{CommitTime, DistributedTerm},
+        MakoTimestamp,
+    };
     #[test]
     fn connection_contention_respects_the_call_deadline() {
         let network = Arc::new(Network::default());
@@ -329,7 +337,9 @@ mod tests {
             };
             reply(Reply::Participant(Response {
                 identity: request.identity,
-                result: Ok(Value::Timestamp(MakoTimestamp::new(1 << 48, 42, 7).unwrap())),
+                result: Ok(Value::Timestamp(
+                    MakoTimestamp::new(1 << 48, 42, 7).unwrap(),
+                )),
             }));
         });
         let identity = Identity {
@@ -427,7 +437,10 @@ mod tests {
                 incarnation: 7,
                 attempt: 1,
             },
-            commit_time: CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), DistributedTerm::new(0).unwrap()),
+            commit_time: CommitTime::new(
+                MakoTimestamp::new(10, 0, 1).unwrap(),
+                DistributedTerm::new(0).unwrap(),
+            ),
             durable: false,
             members: vec![sto_core::protocol::journal::Member {
                 owner: 0,

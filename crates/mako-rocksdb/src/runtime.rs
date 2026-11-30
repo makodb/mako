@@ -715,6 +715,7 @@ fn convert(error: w::Error) -> Error {
         w::ErrorCode::RouteChanged => ErrorKind::TryAgain,
         w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
         w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure => ErrorKind::UnknownCommit,
+        w::ErrorCode::Corruption => ErrorKind::Corruption,
         _ => ErrorKind::IOError,
     };
     Error::new(kind, error.to_string())
@@ -729,6 +730,19 @@ static DROP_COMMIT_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn storage_corruption_survives_the_runtime_boundary() {
+        let error = storage::engine(mako_storage_api::Error {
+            kind: mako_storage_api::ErrorKind::Corruption,
+            message: "damaged block".into(),
+        });
+        assert_eq!(convert(error).kind(), ErrorKind::Corruption);
+        let error = storage::engine(mako_storage_api::Error {
+            kind: mako_storage_api::ErrorKind::Fatal,
+            message: "ordinary I/O failure".into(),
+        });
+        assert_eq!(convert(error).kind(), ErrorKind::IOError);
+    }
     #[test]
     fn lost_commit_reply_fences_stream_and_resolves_saved_decision() {
         let root =

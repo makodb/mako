@@ -1,16 +1,16 @@
 //! Engine-neutral storage effects for the sharding actor. The actor owns range
 //! policy; its range guard authorizes every mutation before the OCC + 2PC driver.
-use sto_core::clock::distributed::CommitTime;
 use crate::{
     migration::Schema,
     storage::{engine, CommitPermit, Store},
     wire::{Error, ErrorCode, Result, TableKey},
 };
+use mako_storage_api as api;
+use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::{
     commit::{self, Effects},
     journal::{self, Member, Outcome, Record, Transaction, TransactionId},
 };
-use mako_storage_api as api;
 const _: () = assert!(mako_sharding::wire::COPY_FRAME_BYTES + 256 < crate::wire::MAX_BYTES);
 use std::{
     io::Read,
@@ -312,9 +312,13 @@ impl Effects for One<'_, '_> {
             self.store.endpoint.read().clone().ok_or_else(|| {
                 Error::new(ErrorCode::Invalid, "migration storage endpoint missing")
             })?;
-        let origin = self.store.owner.checked_add(1)
+        let origin = self
+            .store
+            .owner
+            .checked_add(1)
             .ok_or_else(|| Error::new(ErrorCode::Capacity, "timestamp origin exhausted"))?;
-        let timestamp = timestamp.with_origin(origin)
+        let timestamp = timestamp
+            .with_origin(origin)
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid timestamp origin"))?;
         let term = sto_core::clock::distributed::DistributedTerm::new(self.term)
             .map_err(|e| Error::new(ErrorCode::Invalid, e.to_string()))?;

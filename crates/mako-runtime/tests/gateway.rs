@@ -1,5 +1,4 @@
 #![cfg(feature = "native-storage")]
-use sto_core::clock::distributed::CommitTime;
 use mako_runtime::gateway_client::GatewayClient;
 use mako_runtime::{
     gateway,
@@ -18,9 +17,10 @@ use std::{
     },
     time::Duration,
 };
+use sto_core::clock::distributed::CommitTime;
 
-use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 use parking_lot::Mutex;
+use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
 struct Log {
     entries: Mutex<BTreeMap<TransactionId, Entry>>,

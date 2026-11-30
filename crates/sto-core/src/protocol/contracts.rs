@@ -58,7 +58,10 @@ pub trait ParticipantEngine {
 /// Every backend owns its journal; callers never synthesize a memory fallback.
 pub trait CommitLog: crate::protocol::journal::Journal {
     fn storage_property(&self, _name: &str) -> Result<Option<u64>> {
-        Err(Error::new(ErrorCode::Invalid, "storage properties unavailable"))
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "storage properties unavailable",
+        ))
     }
     /// Read-only HLC access to committed application history. No global closed
     /// timestamp is implied. Callers retain authority and routing protection.

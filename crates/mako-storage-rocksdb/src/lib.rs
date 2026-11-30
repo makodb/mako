@@ -2,8 +2,6 @@
 //! Borrowed STO transactions remain in one owner thread through prepare and
 //! decision. Message passing needs neither raw lifetime extension nor unsafe code.
 #![forbid(unsafe_code)]
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
 use mako_storage_api as api;
 use std::{
     any::Any,
@@ -16,6 +14,8 @@ use std::{
     },
     thread,
 };
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 use sto_rocksdb as sto;
 mod lane;
 mod persistent;
@@ -29,6 +29,7 @@ pub(crate) fn error(e: sto::Error) -> api::Error {
             sto::Error::InvalidCommand(_)
             | sto::Error::InvalidState(_)
             | sto::Error::UnknownTable(_) => api::ErrorKind::InvalidUse,
+            sto::Error::Corruption(_) => api::ErrorKind::Corruption,
             _ => api::ErrorKind::Fatal,
         },
         message: e.to_string(),
@@ -47,15 +48,27 @@ struct Shared {
 impl Shared {
     fn timestamp(&self, dependency: MakoTimestamp) -> api::Result<MakoTimestamp> {
         let floor = dependency.max(self.db.distributed_clock().map_err(error)?);
-        sto_core::clock::distributed::global_distributed().reserve_after(floor).map_err(|e| api::Error { kind: api::ErrorKind::Capacity, message: e.to_string() })
+        sto_core::clock::distributed::global_distributed()
+            .reserve_after(floor)
+            .map_err(|e| api::Error {
+                kind: api::ErrorKind::Capacity,
+                message: e.to_string(),
+            })
     }
 }
 pub fn database(path: impl AsRef<Path>, owner: u64, durable: bool) -> api::Result<api::Database> {
     let db = sto::Database::open_distributed(path, owner, durable).map_err(error)?;
     wrap_database(db)
 }
-pub fn database_with_tables(path: impl AsRef<Path>, owner: u64, durable: bool, tables: &[sto::Table]) -> api::Result<api::Database> {
-    wrap_database(sto::Database::open_distributed_with_tables(path, owner, durable, tables).map_err(error)?)
+pub fn database_with_tables(
+    path: impl AsRef<Path>,
+    owner: u64,
+    durable: bool,
+    tables: &[sto::Table],
+) -> api::Result<api::Database> {
+    wrap_database(
+        sto::Database::open_distributed_with_tables(path, owner, durable, tables).map_err(error)?,
+    )
 }
 fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
     let next_table = db
@@ -67,7 +80,8 @@ fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| api::Error::invalid("table IDs exhausted"))?;
-    sto_core::clock::distributed::global_distributed().observe(db.distributed_clock().map_err(error)?);
+    sto_core::clock::distributed::global_distributed()
+        .observe(db.distributed_clock().map_err(error)?);
     Ok(api::Database::new(Rocks(Arc::new(Shared {
         db,
         next_table: AtomicU64::new(next_table),
@@ -84,8 +98,15 @@ pub fn backing(
         sto::Database::open_distributed(path, owner, durable).map_err(error)?,
     )))
 }
-pub fn backing_with_tables(path: impl AsRef<Path>, owner: u64, durable: bool, tables: &[sto::Table]) -> api::Result<Arc<dyn api::PersistentApplication>> {
-    Ok(Arc::new(persistent::Application(sto::Database::open_distributed_with_tables(path, owner, durable, tables).map_err(error)?)))
+pub fn backing_with_tables(
+    path: impl AsRef<Path>,
+    owner: u64,
+    durable: bool,
+    tables: &[sto::Table],
+) -> api::Result<Arc<dyn api::PersistentApplication>> {
+    Ok(Arc::new(persistent::Application(
+        sto::Database::open_distributed_with_tables(path, owner, durable, tables).map_err(error)?,
+    )))
 }
 /// The native handle also owns atomic protocol metadata/checkpoint operations.
 pub fn native_database(database: &api::Database) -> api::Result<Arc<sto::Database>> {

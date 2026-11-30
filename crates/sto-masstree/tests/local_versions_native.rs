@@ -8,6 +8,57 @@ fn committed(outcome: CommitOutcome) -> CommitInfo {
         _ => panic!("unexpected abort"),
     }
 }
+
+// The former Rust row registry tested this as a library quarantine case.
+// Exercise the same mixed-clock failure through the current native adapter.
+#[test]
+fn native_indeterminate_local_release_ignores_mixed_ordered_id() {
+    struct BrokenHook;
+    impl sto_core::CommitHook for BrokenHook {
+        fn reserve_upper_metadata(&mut self) -> Result<(), sto_core::CommitHookError> {
+            Ok(())
+        }
+        fn pre_install(&mut self) -> Result<(), sto_core::CommitHookError> {
+            Ok(())
+        }
+        fn post_install(&mut self) {
+            panic!("injected failure after mixed-clock publication");
+        }
+    }
+
+    let native = NativeRuntime::new(NativeConfig::new()).unwrap();
+    let native_worker = native.attach().unwrap();
+    let runtime = Runtime::new(RuntimeConfig::default()).unwrap();
+    let local = Table::new(
+        &runtime,
+        &native,
+        &native_worker,
+        TableConfig::new().with_record_local_versions(true),
+    )
+    .unwrap();
+    let cell = TxnCell::new(&runtime, 0_u64).unwrap();
+    let mut worker = runtime.attach().unwrap();
+    // Put the native row's local version ahead of the shared ordered clock.
+    for value in 0..16_u8 {
+        let mut txn = worker.begin().unwrap();
+        local
+            .put(&mut txn, &native_worker, b"row", &[value])
+            .unwrap();
+        assert_eq!(committed(txn.commit().unwrap()).occ_commit_id(), None);
+    }
+    let mut txn = worker.begin().unwrap();
+    local
+        .put(&mut txn, &native_worker, b"row", b"installed")
+        .unwrap();
+    cell.set(&mut txn, 7).unwrap();
+    assert!(matches!(
+        txn.commit_with_hook(&mut BrokenHook),
+        Err(sto_core::CommitFailure::Indeterminate(_))
+    ));
+    assert_eq!(runtime.health(), sto_core::RuntimeHealth::Indeterminate);
+    assert!(worker.begin().is_err());
+}
+
 #[test]
 fn native_local_versions_mix_with_ordered_tables_and_cells() {
     {

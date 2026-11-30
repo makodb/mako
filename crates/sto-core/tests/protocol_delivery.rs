@@ -1,9 +1,9 @@
 #[path = "protocol_support/mod.rs"]
 mod support;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use sto_core::protocol::{
     contracts::Transport, journal::MemoryLog, participant::Lane, remote::Remotes, wire::*,
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use support::*;
 
 fn remotes(network: Arc<Network>) -> Remotes {
@@ -40,7 +40,13 @@ fn lost_install_reply_replays_exact_receipt_without_repeating_effects() {
             Reply::Participant(Response { result: Ok(_), .. })
         ));
     }
-    let install = request(1, 3, Action::Install { timestamp: sto_core::clock::MakoTimestamp::new(20,0,1).unwrap() });
+    let install = request(
+        1,
+        3,
+        Action::Install {
+            timestamp: sto_core::clock::MakoTimestamp::new(20, 0, 1).unwrap(),
+        },
+    );
     net.fault(Delivery::DropReply);
     assert!(net
         .call(
@@ -58,7 +64,9 @@ fn lost_install_reply_replays_exact_receipt_without_repeating_effects() {
         Reply::Participant(Response { result: Ok(_), .. })
     ));
     let mut altered = install;
-    altered.action = Action::Install { timestamp: sto_core::clock::MakoTimestamp::new(21,0,1).unwrap() };
+    altered.action = Action::Install {
+        timestamp: sto_core::clock::MakoTimestamp::new(21, 0, 1).unwrap(),
+    };
     assert!(matches!(
         net.call("a", Message::Participant(altered), Duration::ZERO)
             .unwrap(),
@@ -149,7 +157,13 @@ fn uncertain_install_survives_lane_destruction_and_prevents_migration_drain() {
     lane.process(request(1, 2, Action::Validate))
         .result
         .unwrap();
-    let install = request(1, 3, Action::Install { timestamp: sto_core::clock::MakoTimestamp::new(20,0,1).unwrap() });
+    let install = request(
+        1,
+        3,
+        Action::Install {
+            timestamp: sto_core::clock::MakoTimestamp::new(20, 0, 1).unwrap(),
+        },
+    );
     let response = lane.process(install.clone());
     assert_eq!(
         response.result.as_ref().unwrap_err().code,

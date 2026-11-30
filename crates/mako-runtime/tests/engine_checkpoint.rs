@@ -1,5 +1,4 @@
 #![cfg(feature = "replication")]
-use sto_core::clock::distributed::CommitTime;
 use mako_runtime::{
     client::Client,
     log::LocalLog,
@@ -9,6 +8,7 @@ use mako_runtime::{
     wire::*,
 };
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use sto_core::clock::distributed::CommitTime;
 fn target() -> Target {
     Target {
         owner: 0,
@@ -153,7 +153,10 @@ impl sto_core::protocol::journal::Journal for InterruptedInstall {
     fn durable(&self) -> bool {
         self.log.durable()
     }
-    fn apply(&self, r: &sto_core::protocol::journal::Record) -> Result<sto_core::protocol::journal::Entry> {
+    fn apply(
+        &self,
+        r: &sto_core::protocol::journal::Record,
+    ) -> Result<sto_core::protocol::journal::Entry> {
         self.log.apply(r)
     }
     fn lookup(

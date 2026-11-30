@@ -18,8 +18,6 @@
 //! Native cursors never escape; an optional worker-owned RCU region may cover
 //! several synchronous accesses but must close before a wait or commit phase.
 #![allow(unsafe_code)]
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::MakoTimestamp;
 use masstree::ffi as mtree_sys;
 use masstree::{
     ffi::{self, status_result},
@@ -34,6 +32,8 @@ use std::{
     },
 };
 use std::{ffi::c_void, num::NonZeroUsize, ptr};
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::MakoTimestamp;
 
 #[repr(C)]
 #[derive(Default)]
@@ -1043,7 +1043,12 @@ impl Guard {
     pub fn prepare(&self, value: &Value) -> Result<Write, Error> {
         self.row.prepare_owned(self.owner, value)
     }
-    pub fn install(&mut self, write: &mut Write, version: u64, time: CommitTime) -> Result<(), Error> {
+    pub fn install(
+        &mut self,
+        write: &mut Write,
+        version: u64,
+        time: CommitTime,
+    ) -> Result<(), Error> {
         if !self.held || self.row.token() != write.row {
             return Err(Error::Native(NativeStatus::Invalid));
         }

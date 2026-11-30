@@ -22,6 +22,7 @@ pub enum ErrorCode {
     Unknown,
     CommittedFailure,
     Fatal,
+    Corruption,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Error {

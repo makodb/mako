@@ -1,7 +1,9 @@
 //! Owned Rust API. Storage callbacks and bytes cross only the native row ABI.
 use crate::owner::StoWorkerOwner;
 use std::{fmt, marker::PhantomData, ops::Bound, rc::Rc, sync::Arc};
-use sto_core::clock::distributed::{global_distributed, DistributedTerm, CommitTime, MakoTimestamp};
+use sto_core::clock::distributed::{
+    global_distributed, CommitTime, DistributedTerm, MakoTimestamp,
+};
 use sto_core::{
     AccessError, Active, CommitFailure, CommitOutcome, DefiniteOutcome, ParticipantError,
     ParticipantPhase,
@@ -175,8 +177,7 @@ impl Table {
         self.inner.seal_directory_structure().map_err(access)
     }
     pub fn advance_history_retention_floor(&self, base: MakoTimestamp) -> Result<()> {
-        self.inner
-            .advance_history_retention_floor(base);
+        self.inner.advance_history_retention_floor(base);
         Ok(())
     }
 }
@@ -334,7 +335,9 @@ impl Worker {
         self.idle()?;
         self.table(t)?;
         let time = commit_time;
-        if !time.is_valid() { return Err(invalid("invalid replay HLC")); }
+        if !time.is_valid() {
+            return Err(invalid("invalid replay HLC"));
+        }
         global_distributed().observe(time.timestamp());
         let value = value
             .map(Value::try_from_slice)
@@ -424,10 +427,7 @@ impl Worker {
         }
     }
     fn choose(&mut self, base: MakoTimestamp) -> Result<CommitTime> {
-        let time = CommitTime::new(
-            base,
-            self.protocol.term,
-        );
+        let time = CommitTime::new(base, self.protocol.term);
         if base <= self.protocol.dependency {
             return Err(invalid("decision does not exceed read dependency"));
         }
@@ -466,10 +466,7 @@ impl Worker {
                 disposition
             },
             phase: 0,
-            commit_time: self
-                .protocol
-                .decision
-                .unwrap_or_default(),
+            commit_time: self.protocol.decision.unwrap_or_default(),
             read_dependency: self.protocol.dependency,
             empty: true,
         };
@@ -729,16 +726,16 @@ impl Participant<'_> {
                 ParticipantPhase::Installed => 3,
                 ParticipantPhase::Finished => 0,
             },
-            commit_time: self
-                .worker
-                .protocol
-                .decision
-                .unwrap_or_default(),
+            commit_time: self.worker.protocol.decision.unwrap_or_default(),
             read_dependency: self.worker.protocol.dependency,
             empty,
         })
     }
-    pub fn visibility(&mut self, stable: [Option<MakoTimestamp>; 10], failed: Option<MakoTimestamp>) -> Result<()> {
+    pub fn visibility(
+        &mut self,
+        stable: [Option<MakoTimestamp>; 10],
+        failed: Option<MakoTimestamp>,
+    ) -> Result<()> {
         self.worker.phase(ParticipantPhase::Collecting)?;
         self.worker.protocol.visibility = ReadVisibility {
             current_term: self.worker.protocol.term,
@@ -857,13 +854,9 @@ impl Participant<'_> {
     }
     pub fn timestamp(&mut self) -> Result<MakoTimestamp> {
         if !self.worker.protocol.dependency.is_zero() {
-            global_distributed().observe(
-                self.worker.protocol.dependency,
-            );
+            global_distributed().observe(self.worker.protocol.dependency);
         }
-        global_distributed()
-            .reserve()
-            .map_err(invalid)
+        global_distributed().reserve().map_err(invalid)
     }
     pub fn validate(&mut self) -> Result<()> {
         self.worker.phase(ParticipantPhase::Collecting)?;

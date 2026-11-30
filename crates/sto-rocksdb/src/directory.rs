@@ -275,7 +275,9 @@ fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
             false,
             usize::MAX,
             &mut |key, value| {
-                if key.len() > sto_core::limits::MAX_KEY || value.len() > sto_core::limits::MAX_VALUE {
+                if key.len() > sto_core::limits::MAX_KEY
+                    || value.len() > sto_core::limits::MAX_VALUE
+                {
                     return Err(mako_rocksdb_store::BlobError(
                         "existing row exceeds Mako protocol limits".into(),
                     ));
@@ -340,7 +342,9 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
             false,
             usize::MAX,
             &mut |key, value| {
-                if key.len() > sto_core::limits::MAX_KEY || value.len() > sto_core::limits::MAX_VALUE {
+                if key.len() > sto_core::limits::MAX_KEY
+                    || value.len() > sto_core::limits::MAX_VALUE
+                {
                     return Err(mako_rocksdb_store::BlobError(
                         "existing row exceeds Mako protocol limits".into(),
                     ));

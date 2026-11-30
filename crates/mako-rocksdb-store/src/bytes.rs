@@ -157,6 +157,14 @@ pub type BoundedEntryVisitor<'a> = dyn FnMut(&[u8], &[u8]) -> Result<bool, BlobE
 #[derive(Debug, Clone)]
 pub struct BlobError(pub String);
 
+impl BlobError {
+    /// The native adapter prefixes RocksDB's status text with `rocksdb: `.
+    /// Match the status category only, never arbitrary diagnostic contents.
+    pub fn is_corruption(&self) -> bool {
+        self.0.starts_with("rocksdb: Corruption:")
+    }
+}
+
 impl std::fmt::Display for BlobError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "blob store error: {}", self.0)

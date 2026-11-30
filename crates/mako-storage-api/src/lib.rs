@@ -34,6 +34,7 @@ pub enum ErrorKind {
     CommittedFailure,
     InvalidUse,
     Fatal,
+    Corruption,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {

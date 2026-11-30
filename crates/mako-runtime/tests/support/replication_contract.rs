@@ -1,5 +1,3 @@
-use sto_core::clock::distributed::CommitTime;
-use sto_core::clock::distributed::DistributedTerm;
 use mako_runtime::{
     client::Client,
     log::{LocalLog, ReplicatedLog},
@@ -15,6 +13,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::DistributedTerm;
 
 struct Replica {
     log: Arc<ReplicatedLog>,
@@ -608,8 +608,8 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
 
 #[test]
 fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
-    use sto_core::protocol::journal::{self, Member, Outcome, Record, Transaction, TransactionId};
     use mako_runtime::receiver::RunningShard;
+    use sto_core::protocol::journal::{self, Member, Outcome, Record, Transaction, TransactionId};
     for saved in [Some(Outcome::Commit), None] {
         let root = tempfile::tempdir().unwrap();
         let peers = peers(3);

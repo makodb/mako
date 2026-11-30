@@ -1,12 +1,12 @@
 //! Immutable transaction identities and the journal shared by 2PC adapters.
 //! A journal acknowledgement means the selected durability policy is met.
 //! Errors may follow a saved record: resolve by reading or repeating that record.
+use crate::protocol::verified::two_phase::{self as core, Decision};
 use crate::protocol::{
     redo::Row,
     wire::{Error, ErrorCode, Result},
 };
 use bincode::Options;
-use crate::protocol::verified::two_phase::{self as core, Decision};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
