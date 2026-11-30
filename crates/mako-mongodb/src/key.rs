@@ -27,17 +27,22 @@ pub(crate) fn numeric_integer(value: &Bson) -> Result<Option<i64>> {
 }
 
 pub(crate) fn numeric_i32(value: &Bson) -> Result<Option<i32>> {
+    Ok(numeric_i64(value)?
+        .map(|value| value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32))
+}
+
+pub(crate) fn numeric_i64(value: &Bson) -> Result<Option<i64>> {
     Ok(Some(match value {
-        Bson::Int32(value) => *value,
-        Bson::Int64(value) => (*value).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-        Bson::Double(value) => *value as i32,
+        Bson::Int32(value) => i64::from(*value),
+        Bson::Int64(value) => *value,
+        Bson::Double(value) => *value as i64,
         Bson::Decimal128(value) => match Number::decimal(value)? {
             Number::Nan => 0,
             Number::Infinity(negative) => {
                 if negative {
-                    i32::MIN
+                    i64::MIN
                 } else {
-                    i32::MAX
+                    i64::MAX
                 }
             }
             Number::Finite {
@@ -58,18 +63,18 @@ pub(crate) fn numeric_i32(value: &Bson) -> Result<Option<i32>> {
                     rounded += 1u8;
                 }
                 let maximum = if negative {
-                    1u64 << 31
+                    1u64 << 63
                 } else {
-                    i32::MAX as u64
+                    i64::MAX as u64
                 };
                 if rounded >= BigUint::from(maximum) {
                     if negative {
-                        i32::MIN
+                        i64::MIN
                     } else {
-                        i32::MAX
+                        i64::MAX
                     }
                 } else {
-                    let magnitude = rounded.to_u32_digits().first().copied().unwrap_or(0) as i32;
+                    let magnitude = rounded.to_u64_digits().first().copied().unwrap_or(0) as i64;
                     if negative {
                         -magnitude
                     } else {

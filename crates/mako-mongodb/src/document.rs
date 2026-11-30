@@ -5,6 +5,7 @@ use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
 use crate::projection::Projection;
 use crate::query::Query;
+use crate::sort::{Sort, Sorted, Sorter};
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
@@ -35,6 +36,7 @@ struct Cursor {
     source: CursorSource,
     bytes: usize,
     remaining: Option<usize>,
+    skip: usize,
     touched: Instant,
 }
 
@@ -43,6 +45,12 @@ enum CursorSource {
         query: Query,
         projection: Box<Projection>,
         after: Option<Vec<u8>>,
+        sort: Option<Box<Sort>>,
+        allow_disk: bool,
+    },
+    Sorted {
+        rows: Sorted,
+        projection: Box<Projection>,
     },
     Catalog {
         snapshot: Snapshot,
@@ -55,6 +63,7 @@ impl Cursor {
             + match &self.source {
                 CursorSource::Data { after, .. } => after.as_ref().map_or(0, Vec::len),
                 CursorSource::Catalog { snapshot } => snapshot.retained_bytes(),
+                CursorSource::Sorted { rows, .. } => rows.retained_bytes(),
             }
     }
 
@@ -73,21 +82,64 @@ impl Cursor {
         if self.generation.is_none() {
             return Ok((Vec::new(), false));
         }
+        if let CursorSource::Data {
+            sort: Some(sort), ..
+        } = &self.source
+        {
+            sort.validate_collection()?;
+        }
         let size = self
             .remaining
             .map_or(batch_size, |remaining| remaining.min(batch_size));
         if size == 0 {
             return Ok((Vec::new(), self.remaining != Some(0)));
         }
+        if let CursorSource::Data {
+            sort,
+            query,
+            projection,
+            allow_disk,
+            ..
+        } = &mut self.source
+        {
+            if let Some(sort) = sort.take() {
+                let top = self
+                    .remaining
+                    .and_then(|limit| limit.checked_add(self.skip));
+                let mut sorter = Sorter::new(*sort, *allow_disk, top);
+                tx.sort_documents(
+                    &self.database,
+                    &self.collection,
+                    query,
+                    projection,
+                    &mut sorter,
+                )?;
+                let rows = sorter.finish()?;
+                let projection =
+                    std::mem::replace(projection, Box::new(Projection::parse(&Document::new())?));
+                self.source = CursorSource::Sorted { rows, projection };
+            }
+        }
+        if let CursorSource::Sorted { rows, projection } = &mut self.source {
+            let (batch, more) = rows.page(size, &mut self.skip, projection)?;
+            if let Some(remaining) = &mut self.remaining {
+                *remaining -= batch.len();
+            }
+            return Ok((batch, more && self.remaining != Some(0)));
+        }
         let CursorSource::Data {
             query,
             projection,
             after,
+            ..
         } = &mut self.source
         else {
             unreachable!()
         };
         if let Some(id) = query.point_id() {
+            if self.skip != 0 {
+                return Ok((Vec::new(), false));
+            }
             return Ok((
                 tx.get(&self.database, &self.collection, id)?
                     .into_iter()
@@ -96,13 +148,21 @@ impl Cursor {
                 false,
             ));
         }
-        let scanned = tx.select_batch(
+        let scanned = tx.scan_batch_with(
             &self.database,
             &self.collection,
             after.as_deref(),
             size,
-            query,
-            projection,
+            |document| {
+                if !query.matches(&document)? {
+                    return Ok(None);
+                }
+                if self.skip != 0 {
+                    self.skip -= 1;
+                    return Ok(None);
+                }
+                projection.apply(document).map(Some)
+            },
         )?;
         let mut batch = Vec::with_capacity(scanned.rows.len());
         for (key, document) in scanned.rows {
@@ -286,6 +346,7 @@ impl Context {
             source: CursorSource::Catalog { snapshot },
             bytes: 0,
             remaining: None,
+            skip: 0,
             touched: Instant::now(),
         };
         let (batch, more) = self.page(&mut cursor, batch_size)?;
@@ -395,6 +456,9 @@ impl Context {
                 "find",
                 "filter",
                 "projection",
+                "sort",
+                "skip",
+                "allowDiskUse",
                 "limit",
                 "batchSize",
                 "singleBatch",
@@ -408,8 +472,15 @@ impl Context {
             None => &empty,
             _ => return Err(type_error("filter", "object")),
         };
-        let limit = nonnegative(command, "limit", 0)?;
-        let batch_size = nonnegative(command, "batchSize", 101)?.min(MAX_BATCH);
+        let limit = find_count(command, "limit", 0)?;
+        let skip = find_count(command, "skip", 0)?;
+        let allow_disk = boolean(command, "allowDiskUse", true)?;
+        let sort = match command.get("sort") {
+            None => None,
+            Some(Bson::Document(spec)) => Sort::parse(spec)?,
+            _ => return Err(type_error("sort", "object")),
+        };
+        let batch_size = find_count(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
         let query = Query::parse(filter)?;
         let projection = match command.get("projection") {
@@ -417,7 +488,17 @@ impl Context {
             Some(Bson::Document(document)) => Projection::parse(document)?,
             _ => return Err(type_error("projection", "object")),
         };
-        let bytes = query.bytes + projection.bytes;
+        // The reference's literal _id fast path does not evaluate a sort.
+        // Explicit $eq and a nonzero skip still use the ordinary sort plan.
+        let literal_id = filter.get("_id").is_some_and(
+            |value| !matches!(value, Bson::Document(document) if document.contains_key("$eq")),
+        );
+        let sort = if skip == 0 && filter.len() == 1 && literal_id && query.point_id().is_some() {
+            None
+        } else {
+            sort
+        };
+        let bytes = query.bytes + projection.bytes + sort.as_ref().map_or(0, |sort| sort.bytes);
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
@@ -426,9 +507,12 @@ impl Context {
                 query,
                 projection: Box::new(projection),
                 after: None,
+                sort: sort.map(Box::new),
+                allow_disk,
             },
             bytes,
             remaining: (limit > 0).then_some(limit),
+            skip,
             touched: Instant::now(),
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
@@ -667,6 +751,16 @@ fn integer(document: &Document, field: &str, default: Option<i64>) -> Result<i64
         None if default.is_some() => Ok(default.unwrap()),
         _ => Err(type_error(field, "integer")),
     }
+}
+
+fn find_count(document: &Document, field: &str, default: usize) -> Result<usize> {
+    let value = match document.get(field) {
+        None | Some(Bson::Null | Bson::Undefined) => return Ok(default),
+        Some(value) => {
+            crate::key::numeric_i64(value)?.ok_or_else(|| type_error(field, "number"))?
+        }
+    };
+    usize::try_from(value).map_err(|_| Error::bad_value(format!("{field} must be nonnegative")))
 }
 
 fn nonnegative(document: &Document, field: &str, default: usize) -> Result<usize> {

@@ -12,6 +12,7 @@ mod key;
 mod projection;
 mod query;
 pub mod server;
+mod sort;
 pub mod storage;
 pub mod wire;
 

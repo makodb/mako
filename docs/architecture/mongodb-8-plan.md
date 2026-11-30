@@ -47,7 +47,7 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates and projections pass; remaining operators, sorting and mutations pending |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting and pagination pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Pending |
@@ -221,7 +221,30 @@ Mako operation has actually completed.
   gate. Positional projection, metadata, the full expression inventory and
   remaining parser/nesting cases remain explicit gaps. Intermediate expression
   size semantics need a wider audit as more expression operators are added.
-- Current next work: sorting, remaining predicates and projections, then updates.
+- Added compound BSON sorting, correlated keys from shared arrays, numeric array
+  positions and ambiguity errors. Sort planning checks the tested key-count
+  limit and preserves the reference's literal `_id` fast path. Find numeric
+  counts accept the tested floating-point and Decimal128 coercions.
+- Sorting now spills bounded runs to anonymous files and merges two runs at a
+  time. Small limits prune runs to `skip + limit` candidates. Tests exceed the
+  memory budget, check `allowDiskUse: false`, drain large byte-limited batches,
+  and verify collection-drop invalidation of materialized sorted cursors.
+- Simple field projections can precede a sort when they preserve its sort
+  fields. Other projections remain deferred; computed projections run after
+  skip and limit so excluded rows do not raise expression errors. Dotted and
+  computed projection planning, index-backed sorts and precise sort memory/error
+  behavior remain open, as do natural sorts, metadata sorts and collation.
+- The sort/pagination matrix now covers 678 cases against MongoDB 8.0.38,
+  including BSON ordering, numeric coercions, array keys, sort-field preservation
+  by projections, memory errors, spills and cursor continuation. Node driver
+  scenarios exercise sorting, skip, limit and `allowDiskUse` with plain and
+  Stable API connections. The crate has 31 Rust tests, alongside 16 STO tests.
+- Profiling the combined suite found repeated RocksDB seeks and decompression
+  in one-row scans during sorting. A native read-only visitor now streams the
+  collection through one iterator without retaining its values. Tests cover a
+  range larger than the materialized scan cap, early stop, phantom validation
+  and rejection of staged writes.
+- Current next work: remaining sort options, predicates and projections, then updates.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.
   Keep extending differential cases alongside each change.

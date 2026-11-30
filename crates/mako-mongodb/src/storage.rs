@@ -483,25 +483,41 @@ impl DocumentTransaction<'_> {
         })
     }
 
-    pub(crate) fn select_batch(
+    pub(crate) fn sort_documents(
         &mut self,
         database: &str,
         collection: &str,
-        after: Option<&[u8]>,
-        limit: usize,
         query: &Query,
         projection: &Projection,
-    ) -> Result<ScanBatch> {
-        self.scan_batch_with(database, collection, after, limit, |document| {
-            if query.matches(&document)? {
-                projection.apply(document).map(Some)
-            } else {
-                Ok(None)
-            }
-        })
+        sorter: &mut crate::sort::Sorter,
+    ) -> Result<()> {
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(());
+        };
+        let (start, upper) = scan_range(&namespace, None)?;
+        let mut result = Ok(());
+        self.inner
+            .visit_read_only(self.table, &start, Some(&upper), |_, value| {
+                result = (|| {
+                    if value.len() > MAX_BSON_BYTES {
+                        return Err(Error::new(
+                            1,
+                            "InternalError",
+                            "stored document exceeds 16 MiB",
+                        ));
+                    }
+                    let document = decode_document(value)?;
+                    if query.matches(&document)? {
+                        sorter.push(document, projection)?;
+                    }
+                    Ok(())
+                })();
+                result.is_ok()
+            })?;
+        result
     }
 
-    fn scan_batch_with(
+    pub(crate) fn scan_batch_with(
         &mut self,
         database: &str,
         collection: &str,

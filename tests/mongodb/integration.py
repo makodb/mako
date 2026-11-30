@@ -19,6 +19,7 @@ from pymongo.server_api import ServerApi
 from catalog_cases import catalog_cases, database_drop_cases
 from query_cases import query_cases
 from projection_cases import projection_cases
+from sort_cases import sort_cases
 
 
 @contextmanager
@@ -379,6 +380,7 @@ def main():
                     database_scenarios = database_drop_cases(addresses, client)
                     predicates = query_cases(addresses, client)
                     projections = projection_cases(addresses, client)
+                    sorts = sort_cases(addresses, client)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
@@ -392,8 +394,9 @@ def main():
                               "python_database_drop_scenarios": database_scenarios,
                               "python_query_cases": predicates,
                               "python_projection_cases": projections,
+                              "python_sort_cases": sorts,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates, projections, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates, projections, sorting and pagination, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

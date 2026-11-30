@@ -72,6 +72,11 @@ no logical session timeout. This negotiation does not claim full API support.
   paths, array elements, explicit array positions, null and missing fields.
   Cursors enforce document and byte batch limits, query limits, `getMore`,
   and `killCursors`. Simple `_id` equality keeps its direct lookup path.
+- Ascending and descending sorts use exact BSON comparisons, compound keys,
+  shared-array correlation and numeric array positions. `skip` counts matching
+  rows before projection; query limits apply after sorting and skipping.
+  Large sorts use anonymous temporary runs. `allowDiskUse: false` enforces a
+  memory budget, while small limits retain only the best candidates.
 - Projections include or exclude fields, traverse nested objects and arrays,
   and support find `$slice` and `$elemMatch`. Computed fields support field
   references, literals, arrays, object expressions and expression `$slice`.
@@ -90,7 +95,7 @@ no logical session timeout. This negotiation does not claim full API support.
 
 Unsupported query shapes and options return errors. Regex matching, `$type`,
 bitwise and geospatial predicates, positional projection, projection metadata,
-remaining expressions, sorting, updates,
+remaining expressions, natural and metadata sorts, updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Deprecated BSON wire cases and full
@@ -142,6 +147,22 @@ it does not round all values through a double. NaN predicate handling and
 deprecated binary subtype ordering have reference comparisons. Collation and
 the full BSON/parser audit remain open.
 
+Sorters read through one native snapshot iterator, retain bounded runs and
+merge two runs at a time. The read-only visitor preserves STO range validation. Disk-enabled sorts
+spill around 32 MiB; disabling disk use allows 100 MiB of accounted row/key
+storage before returning code 292. These estimates do not reproduce MongoDB's
+allocator accounting. Small limits prune each run and merge to `skip + limit`
+rows. Simple field projections can discard unused top-level fields when they
+preserve every sort field. Other projections keep the original row and execute
+only as results are requested. Dotted/computed projection planning, index-backed
+sorts and sort memory/error behavior still need an audit. Individual large
+records, key generation and merge inputs add working memory beyond the run
+budget, and the shared cursor registry has its own limit.
+Sorted cursors validate collection generations and release their files on
+exhaustion, cancellation, expiry or shutdown. Sorting currently holds the local
+storage gate while scanning and merging; query cancellation and distributed
+execution remain separate work.
+
 Identifiers larger than STO's 1 MiB key bound use a SHA-256 bucket and collision
 slot. Lookups compare the complete canonical identifier within that bucket,
 and insert/delete share the same storage transaction. A forced-collision test
@@ -156,7 +177,7 @@ collection incarnation before continuing; catalog cursors retain a snapshot.
 If a collection returns to its original namespace before `getMore`, a rename
 within the same database can preserve the cursor, matching the reference server.
 Cursors expire after ten minutes of inactivity. The registry permits 1,024
-cursors and 64 MiB of retained encoded data. Catalog snapshots stream into
+cursors and 64 MiB of accounted retained data. Catalog snapshots stream into
 anonymous temporary files and retain only a small read buffer between batches.
 They can exceed 16 MiB while each batch remains bounded. Cursor exhaustion,
 explicit cancellation, expiry and process exit release the temporary file.

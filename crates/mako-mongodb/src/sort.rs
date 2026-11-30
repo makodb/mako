@@ -1,0 +1,674 @@
+//! Find sort keys and bounded external sorting. Temporary runs are anonymous
+//! files; errors and cursor destruction release them through ordinary ownership.
+use crate::compare::compare;
+use crate::error::{Error, Result};
+use crate::expression::field_path;
+use crate::key::numeric_i32;
+use bson::{Bson, Document};
+use std::cmp::Ordering;
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
+
+const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
+const NULL: Bson = Bson::Null;
+const UNDEFINED: Bson = Bson::Undefined;
+
+pub(crate) struct Sort {
+    fields: Vec<(Vec<String>, bool)>,
+    pub bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Part<'a> {
+    value: &'a Bson,
+    path: &'a [String],
+    done: bool,
+}
+
+impl Sort {
+    pub fn parse(document: &Document) -> Result<Option<Self>> {
+        if document.is_empty() {
+            return Ok(None);
+        }
+        if document.contains_key("$natural") {
+            return Err(Error::unsupported("natural sort is not implemented"));
+        }
+        let mut fields = Vec::new();
+        for (name, direction) in document {
+            if let Bson::Document(metadata) = direction {
+                if metadata.get_str("$meta") == Ok("textScore") {
+                    return Err(Error::new(
+                        40218,
+                        "Location40218",
+                        "text score metadata is unavailable",
+                    ));
+                }
+                return Err(Error::unsupported("metadata sort is not implemented"));
+            }
+            let direction = numeric_i32(direction)?.ok_or_else(|| {
+                Error::new(15974, "Location15974", "sort direction must be numeric")
+            })?;
+            if direction != 1 && direction != -1 {
+                return Err(Error::new(
+                    15975,
+                    "Location15975",
+                    "sort direction must be 1 or -1",
+                ));
+            }
+            let path = field_path(name)?;
+            fields.push((path, direction == 1));
+        }
+        Ok(Some(Self {
+            fields,
+            bytes: bson::to_vec(document).map_err(bson_error)?.len(),
+        }))
+    }
+
+    pub fn validate_collection(&self) -> Result<()> {
+        if self.fields.len() > 32 {
+            return Err(Error::new(13103, "Location13103", "too many compound keys"));
+        }
+        Ok(())
+    }
+
+    fn key(&self, document: &Document) -> Result<Vec<Bson>> {
+        let parts = self
+            .fields
+            .iter()
+            .map(|(path, _)| Part {
+                value: document.get(&path[0]).unwrap_or(&NULL),
+                path: &path[1..],
+                done: false,
+            })
+            .collect();
+        let mut best = None;
+        self.visit(parts, &mut best)?;
+        Ok(best.unwrap().into_iter().cloned().collect())
+    }
+
+    fn visit<'a>(&self, mut parts: Vec<Part<'a>>, best: &mut Option<Vec<&'a Bson>>) -> Result<()> {
+        let mut array: Option<&Vec<Bson>> = None;
+        for part in &mut parts {
+            if part.done {
+                continue;
+            }
+            while let Some((head, tail)) = part.path.split_first() {
+                match part.value {
+                    Bson::Array(_) => break,
+                    Bson::Document(document) => {
+                        part.value = document.get(head).unwrap_or(&NULL);
+                        part.path = tail;
+                    }
+                    _ => {
+                        part.value = &NULL;
+                        part.path = &[];
+                        break;
+                    }
+                }
+            }
+            if let Bson::Array(values) = part.value {
+                if array.is_some_and(|previous| !std::ptr::eq(previous, values)) {
+                    return Err(Error::bad_value(
+                        "cannot sort with keys that are parallel arrays",
+                    ));
+                }
+                array = Some(values);
+            } else {
+                part.done = true;
+            }
+        }
+        let Some(array) = array else {
+            let key: Vec<_> = parts.iter().map(|part| part.value).collect();
+            let replace = match best.as_ref() {
+                None => true,
+                Some(previous) => self.compare_refs(&key, previous)? == Ordering::Less,
+            };
+            if replace {
+                *best = Some(key);
+            }
+            return Ok(());
+        };
+        if array.is_empty() {
+            for part in &mut parts {
+                if !part.done {
+                    part.value = if part.path.is_empty() {
+                        &UNDEFINED
+                    } else {
+                        &NULL
+                    };
+                    part.done = true;
+                }
+            }
+            return self.visit(parts, best);
+        }
+        // A numeric component selects a position only when that position
+        // exists. Object fields with the same name then make the path ambiguous.
+        for part in &parts {
+            if !part.done
+                && array_position(part.path, array).is_some()
+                && array.iter().any(|value| {
+                    value
+                        .as_document()
+                        .is_some_and(|document| document.contains_key(&part.path[0]))
+                })
+            {
+                return Err(Error::new(
+                    16746,
+                    "Location16746",
+                    "ambiguous numeric field name in array",
+                ));
+            }
+        }
+        let positions_only = parts
+            .iter()
+            .all(|part| part.done || array_position(part.path, array).is_some());
+        for value in array
+            .iter()
+            .take(if positions_only { 1 } else { array.len() })
+        {
+            let mut candidate = parts.clone();
+            for part in &mut candidate {
+                if !part.done {
+                    if let Some(index) = array_position(part.path, array) {
+                        part.value = &array[index];
+                        part.path = &part.path[1..];
+                        part.done = part.path.is_empty();
+                    } else {
+                        part.value = value;
+                        if part.path.is_empty() {
+                            // Only the first array level at a terminal path expands.
+                            part.done = true;
+                        } else if !matches!(value, Bson::Document(_)) {
+                            part.value = &NULL;
+                            part.done = true;
+                        }
+                    }
+                }
+            }
+            self.visit(candidate, best)?;
+        }
+        Ok(())
+    }
+
+    fn compare_refs(&self, left: &[&Bson], right: &[&Bson]) -> Result<Ordering> {
+        for ((left, right), (_, ascending)) in left.iter().zip(right).zip(&self.fields) {
+            let order = compare(left, right)?;
+            if order != Ordering::Equal {
+                return Ok(if *ascending { order } else { order.reverse() });
+            }
+        }
+        Ok(Ordering::Equal)
+    }
+
+    fn compare(&self, left: &Record, right: &Record) -> Result<Ordering> {
+        for ((left, right), (_, ascending)) in left.key.iter().zip(&right.key).zip(&self.fields) {
+            let order = compare(left, right)?;
+            if order != Ordering::Equal {
+                return Ok(if *ascending { order } else { order.reverse() });
+            }
+        }
+        Ok(Ordering::Equal)
+    }
+}
+
+fn array_position(path: &[String], array: &[Bson]) -> Option<usize> {
+    let head = path.first()?;
+    let index: usize = head.parse().ok()?;
+    (index < array.len() && index.to_string() == *head).then_some(index)
+}
+
+struct Record {
+    key: Vec<Bson>,
+    document: Vec<u8>,
+    bytes: usize,
+}
+
+impl Record {
+    fn new(
+        sort: &Sort,
+        document: Document,
+        projection: &crate::projection::Projection,
+    ) -> Result<Self> {
+        let key = sort.key(&document)?;
+        let document = if sort
+            .fields
+            .iter()
+            .all(|(path, _)| projection.preserves_sort_path(path))
+        {
+            projection.prune_for_sort(document)
+        } else {
+            document
+        };
+        let document = bson::to_vec(&document).map_err(bson_error)?;
+        let bytes = document.capacity()
+            + key.capacity() * std::mem::size_of::<Bson>()
+            + key.iter().map(heap_size).sum::<usize>()
+            + std::mem::size_of::<Self>();
+        Ok(Self {
+            key,
+            document,
+            bytes,
+        })
+    }
+}
+
+fn heap_size(value: &Bson) -> usize {
+    match value {
+        Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => value.capacity(),
+        Bson::Array(values) => {
+            values.capacity() * std::mem::size_of::<Bson>()
+                + values.iter().map(heap_size).sum::<usize>()
+        }
+        Bson::Document(value) => value
+            .iter()
+            .map(|(key, value)| key.capacity() + heap_size(value) + 128)
+            .sum(),
+        Bson::Binary(value) => value.bytes.capacity(),
+        // DbPointer keeps its namespace private in the BSON crate. Its wire
+        // size provides a conservative payload estimate without cloning it.
+        Bson::DbPointer(_) => crate::expression::value_size(value).unwrap_or(crate::MAX_BSON_BYTES),
+        Bson::RegularExpression(value) => value.pattern.capacity() + value.options.capacity(),
+        Bson::JavaScriptCodeWithScope(value) => {
+            value.code.capacity()
+                + value
+                    .scope
+                    .iter()
+                    .map(|(key, value)| key.capacity() + heap_size(value) + 128)
+                    .sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+pub(crate) struct Sorter {
+    sort: Sort,
+    records: Vec<Record>,
+    bytes: usize,
+    runs: Vec<Option<Run>>,
+    allow_disk: bool,
+    top: Option<usize>,
+    memory_limit: usize,
+}
+
+impl Sorter {
+    pub fn new(sort: Sort, allow_disk: bool, top: Option<usize>) -> Self {
+        Self {
+            sort,
+            records: Vec::new(),
+            bytes: 0,
+            runs: Vec::new(),
+            allow_disk,
+            top,
+            memory_limit: if allow_disk {
+                32 * 1024 * 1024
+            } else {
+                MEMORY_LIMIT
+            },
+        }
+    }
+
+    pub fn push(
+        &mut self,
+        document: Document,
+        projection: &crate::projection::Projection,
+    ) -> Result<()> {
+        let record = Record::new(&self.sort, document, projection)?;
+        self.bytes += record.bytes;
+        self.records.push(record);
+        if self.bytes > self.memory_limit {
+            self.order()?;
+            if self.bytes > self.memory_limit {
+                if !self.allow_disk {
+                    return Err(Error::new(
+                        292,
+                        "QueryExceededMemoryLimitNoDiskUseAllowed",
+                        "sort exceeded its memory limit without disk use",
+                    ));
+                }
+                self.spill()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn order(&mut self) -> Result<()> {
+        let mut error = None;
+        self.records
+            .sort_unstable_by(|left, right| match self.sort.compare(left, right) {
+                Ok(order) => order,
+                Err(problem) => {
+                    error = Some(problem);
+                    Ordering::Equal
+                }
+            });
+        if let Some(error) = error {
+            return Err(error);
+        }
+        if let Some(top) = self.top {
+            if self.records.len() > top {
+                self.records.truncate(top);
+                self.records.shrink_to_fit();
+            }
+        }
+        self.bytes = self.records.iter().map(|record| record.bytes).sum();
+        Ok(())
+    }
+
+    fn spill(&mut self) -> Result<()> {
+        let mut writer = RunWriter::new()?;
+        for record in self.records.drain(..) {
+            writer.push(&record)?;
+        }
+        self.records = Vec::new();
+        self.bytes = 0;
+        let mut run = writer.finish()?;
+        // Binary carry merging bounds open files to logarithmic in row count.
+        let mut level = 0;
+        loop {
+            if level == self.runs.len() {
+                self.runs.push(None);
+            }
+            match self.runs[level].take() {
+                None => {
+                    self.runs[level] = Some(run);
+                    break;
+                }
+                Some(previous) => {
+                    run = self.merge(previous, run)?;
+                    level += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn merge(&self, mut left: Run, mut right: Run) -> Result<Run> {
+        let mut writer = RunWriter::new()?;
+        let mut a = left.next()?;
+        let mut b = right.next()?;
+        while a.is_some() || b.is_some() {
+            if self.top.is_some_and(|top| writer.count >= top) {
+                break;
+            }
+            let from_left = match (&a, &b) {
+                (Some(a), Some(b)) => self.sort.compare(a, b)? != Ordering::Greater,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if from_left {
+                writer.push(a.as_ref().unwrap())?;
+                a = left.next()?;
+            } else {
+                writer.push(b.as_ref().unwrap())?;
+                b = right.next()?;
+            }
+        }
+        writer.finish()
+    }
+
+    pub fn finish(mut self) -> Result<Sorted> {
+        self.order()?;
+        if self.runs.is_empty() {
+            let documents: VecDeque<_> = self
+                .records
+                .into_iter()
+                .map(|record| record.document)
+                .collect();
+            let bytes = documents.iter().map(Vec::capacity).sum::<usize>()
+                + documents.capacity() * std::mem::size_of::<Vec<u8>>();
+            return Ok(Sorted {
+                source: Source::Memory { documents, bytes },
+                pending: None,
+            });
+        }
+        self.spill()?;
+        let mut result = None;
+        for index in 0..self.runs.len() {
+            if let Some(run) = self.runs[index].take() {
+                result = Some(match result {
+                    None => run,
+                    Some(previous) => self.merge(previous, run)?,
+                });
+            }
+        }
+        Ok(Sorted {
+            source: Source::Disk(result.unwrap()),
+            pending: None,
+        })
+    }
+}
+
+struct RunWriter {
+    writer: BufWriter<File>,
+    count: usize,
+}
+struct Run {
+    reader: BufReader<File>,
+    remaining: usize,
+}
+
+impl RunWriter {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            writer: BufWriter::new(tempfile::tempfile().map_err(io_error)?),
+            count: 0,
+        })
+    }
+    fn push(&mut self, record: &Record) -> Result<()> {
+        // Serialize borrowed values to avoid another copy of a large sort key.
+        let key = std::collections::BTreeMap::from([("k", &record.key)]);
+        let encoded = bson::to_vec(&key).map_err(bson_error)?;
+        self.writer.write_all(&encoded).map_err(io_error)?;
+        self.writer.write_all(&record.document).map_err(io_error)?;
+        self.count += 1;
+        Ok(())
+    }
+    fn finish(self) -> Result<Run> {
+        let mut file = self
+            .writer
+            .into_inner()
+            .map_err(|error| io_error(error.into_error()))?;
+        file.rewind().map_err(io_error)?;
+        Ok(Run {
+            reader: BufReader::new(file),
+            remaining: self.count,
+        })
+    }
+}
+
+impl Run {
+    fn next(&mut self) -> Result<Option<Record>> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        let encoded_key = read_bson(&mut self.reader, 32 * crate::MAX_BSON_BYTES + 1024)?;
+        let mut key: Document = bson::from_slice(&encoded_key).map_err(bson_error)?;
+        drop(encoded_key);
+        let Some(Bson::Array(key)) = key.remove("k") else {
+            return Err(Error::new(1, "InternalError", "invalid sort run key"));
+        };
+        let document = read_bson(&mut self.reader, crate::MAX_BSON_BYTES)?;
+        self.remaining -= 1;
+        Ok(Some(Record {
+            key,
+            document,
+            bytes: 0,
+        }))
+    }
+}
+
+fn read_bson(reader: &mut impl Read, maximum: usize) -> Result<Vec<u8>> {
+    let mut header = [0; 4];
+    reader.read_exact(&mut header).map_err(io_error)?;
+    let length = i32::from_le_bytes(header);
+    if length < 5 || length as usize > maximum {
+        return Err(Error::new(1, "InternalError", "invalid sort run length"));
+    }
+    let mut bytes = vec![0; length as usize];
+    bytes[..4].copy_from_slice(&header);
+    reader.read_exact(&mut bytes[4..]).map_err(io_error)?;
+    Ok(bytes)
+}
+
+pub(crate) struct Sorted {
+    source: Source,
+    pending: Option<Document>,
+}
+enum Source {
+    Memory {
+        documents: VecDeque<Vec<u8>>,
+        bytes: usize,
+    },
+    Disk(Run),
+}
+
+impl Sorted {
+    pub fn retained_bytes(&self) -> usize {
+        let source = match &self.source {
+            Source::Memory { bytes, .. } => *bytes,
+            Source::Disk(run) => run.reader.capacity(),
+        };
+        source
+            + self.pending.as_ref().map_or(0, |document| {
+                document
+                    .iter()
+                    .map(|(key, value)| key.capacity() + heap_size(value) + 128)
+                    .sum()
+            })
+    }
+    fn next(&mut self) -> Result<Option<Document>> {
+        let encoded = match &mut self.source {
+            Source::Memory { documents, bytes } => documents
+                .pop_front()
+                .inspect(|document| *bytes -= document.capacity()),
+            Source::Disk(run) => run.next()?.map(|record| record.document),
+        };
+        encoded
+            .map(|bytes| bson::from_slice(&bytes).map_err(bson_error))
+            .transpose()
+    }
+    fn has_more(&self) -> bool {
+        self.pending.is_some()
+            || match &self.source {
+                Source::Memory { documents, .. } => !documents.is_empty(),
+                Source::Disk(run) => run.remaining != 0,
+            }
+    }
+    pub fn page(
+        &mut self,
+        size: usize,
+        skip: &mut usize,
+        projection: &crate::projection::Projection,
+    ) -> Result<(Vec<Document>, bool)> {
+        let mut batch = Vec::new();
+        let mut bytes = 0;
+        while batch.len() < size && bytes < crate::MAX_BSON_BYTES {
+            let document = match self.pending.take() {
+                Some(document) => document,
+                None => {
+                    let Some(document) = self.next()? else {
+                        break;
+                    };
+                    if *skip != 0 {
+                        *skip -= 1;
+                        continue;
+                    }
+                    projection.apply(document)?
+                }
+            };
+            let length = bson::to_vec(&document).map_err(bson_error)?.len();
+            if !batch.is_empty() && bytes + length > crate::MAX_BSON_BYTES {
+                self.pending = Some(document);
+                break;
+            }
+            bytes += length;
+            batch.push(document);
+        }
+        Ok((batch, self.has_more()))
+    }
+}
+
+fn bson_error(error: impl std::fmt::Display) -> Error {
+    Error::new(1, "InternalError", error.to_string())
+}
+fn io_error(error: std::io::Error) -> Error {
+    Error::new(1, "InternalError", format!("sort temporary file: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::doc;
+
+    #[test]
+    fn multikey_correlation_and_parallel_arrays() {
+        let sort = Sort::parse(&doc! {"a.x":1,"a.y":-1}).unwrap().unwrap();
+        assert_eq!(
+            sort.key(&doc! {"a":[{"x":1,"y":8},{"x":2,"y":10}]})
+                .unwrap(),
+            vec![Bson::Int32(1), Bson::Int32(8)]
+        );
+        assert_eq!(
+            sort.key(&doc! {"a":[{"x":[1],"y":[2]}]}).unwrap_err().code,
+            2
+        );
+    }
+
+    #[test]
+    fn merge_runs_top_k_and_memory_limit() {
+        for allow_disk in [false, true] {
+            for top in [None, Some(3)] {
+                let sort = Sort::parse(&doc! {"v":1,"_id":-1}).unwrap().unwrap();
+                let mut sorter = Sorter::new(sort, allow_disk, top);
+                sorter.memory_limit = 2048;
+                let mut expected = Vec::new();
+                let mut failure = false;
+                for id in (0..103).rev() {
+                    let document = doc! {"_id":id,"v":id%7};
+                    expected.push(document.clone());
+                    if let Err(error) = sorter.push(
+                        document,
+                        &crate::projection::Projection::parse(&doc! {}).unwrap(),
+                    ) {
+                        assert!(!allow_disk && top.is_none());
+                        assert_eq!(error.code, 292);
+                        failure = true;
+                        break;
+                    }
+                }
+                if failure {
+                    continue;
+                }
+                expected.sort_by_key(|document| {
+                    (
+                        document.get_i32("v").unwrap(),
+                        -document.get_i32("_id").unwrap(),
+                    )
+                });
+                if let Some(top) = top {
+                    expected.truncate(top);
+                }
+                let mut sorted = sorter.finish().unwrap();
+                let projection = crate::projection::Projection::parse(&doc! {"_id":1}).unwrap();
+                let mut skip = 1;
+                let mut actual = Vec::new();
+                loop {
+                    let (batch, more) = sorted.page(2, &mut skip, &projection).unwrap();
+                    actual.extend(batch);
+                    if !more {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    actual,
+                    expected
+                        .into_iter()
+                        .skip(1)
+                        .map(|row| doc! {"_id":row.get_i32("_id").unwrap()})
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}

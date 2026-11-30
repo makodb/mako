@@ -73,6 +73,34 @@ impl Projection {
         })
     }
 
+    /// The reference can move a simple field projection before sorting when
+    /// that projection preserves every sort field. Dotted and computed
+    /// projections need a wider planner audit before applying this shortcut.
+    pub fn preserves_sort_path(&self, path: &[String]) -> bool {
+        if self
+            .root
+            .children
+            .iter()
+            .any(|(_, node)| !matches!(node.action, Some(Action::Include | Action::Exclude)))
+        {
+            return false;
+        }
+        match self.root.child(&path[0]) {
+            Some(node) => matches!(node.action, Some(Action::Include)),
+            None => !self.include,
+        }
+    }
+
+    pub fn prune_for_sort(&self, document: Document) -> Document {
+        document
+            .into_iter()
+            .filter(|(name, _)| match self.root.child(name) {
+                Some(node) => !matches!(node.action, Some(Action::Exclude)),
+                None => !self.include,
+            })
+            .collect()
+    }
+
     pub fn apply(&self, document: Document) -> Result<Document> {
         if self.root.children.is_empty() {
             return Ok(document);

@@ -548,6 +548,53 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.scan_impl(table, start, end, limit, false)
     }
+    /// Stream a snapshot range without retaining its values. The transaction
+    /// must have no staged writes; ordinary scans merge those writes instead.
+    /// The callback can stop early by returning false. Range validation still
+    /// detects phantoms, including when no rows were visited.
+    pub fn visit_read_only(
+        &mut self,
+        table: u64,
+        start: &[u8],
+        end: Option<&[u8]>,
+        mut visitor: impl FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<()> {
+        let result = (|| {
+            if self.failed || self.writes {
+                return Err(Error::InvalidState(
+                    "streaming scan requires no staged writes",
+                ));
+            }
+            if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
+                return Err(Error::TooLarge);
+            }
+            if self.snapshot.get(&table_key(table))?.is_none() {
+                return Err(Error::UnknownTable(table));
+            }
+            self.range(true, false)?;
+            if end.is_some_and(|end| end <= start) {
+                return Ok(());
+            }
+            let from = data_key(table, start);
+            let to = end.map(|end| data_key(table, end)).unwrap_or_else(|| {
+                if table == u64::MAX {
+                    vec![2]
+                } else {
+                    data_key(table + 1, b"")
+                }
+            });
+            self.snapshot
+                .scan(&from, Some(&to), false, usize::MAX, &mut |key, value| {
+                    Ok(visitor(&key[9..], value))
+                })?;
+            Ok(())
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
     pub fn reverse_scan(
         &mut self,
         table: u64,

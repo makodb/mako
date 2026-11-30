@@ -606,3 +606,67 @@ fn durability_identity_survives_reopen_and_checkpoint_install() {
         assert_eq!(read(&target, table, b"x"), Some(b"after".to_vec()));
     }
 }
+
+#[test]
+fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "streamed");
+    let mut worker = db.attach_worker().unwrap();
+    let value = vec![7u8; 9 * 1024 * 1024];
+    for index in 0..4u8 {
+        let mut txn = worker.begin().unwrap();
+        txn.put(table, &[index], &value).unwrap();
+        commit(&db, txn, u64::from(index) + 2, u64::from(index) + 2);
+    }
+    // The visited values exceed the materialized scan's 32 MiB cap, but the
+    // callback retains only counters and borrows one RocksDB record at a time.
+    let mut txn = worker.begin().unwrap();
+    let mut count = 0;
+    let mut bytes = 0;
+    txn.visit_read_only(table, b"", None, |key, value| {
+        assert_eq!(key, &[count]);
+        assert_eq!(value.first(), Some(&7));
+        count += 1;
+        bytes += value.len();
+        true
+    })
+    .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(bytes, 36 * 1024 * 1024);
+    let mut visited = Vec::new();
+    txn.visit_read_only(table, &[1], Some(&[3]), |key, _| {
+        visited.push(key.to_vec());
+        false
+    })
+    .unwrap();
+    assert_eq!(visited, vec![vec![1]]);
+    let mut prepared = txn.prepare(request(6)).unwrap();
+    assert!(prepared.is_read_only());
+    prepared.certify().unwrap();
+    prepared.complete_read_only().unwrap();
+    drop(prepared);
+
+    let mut txn = worker.begin().unwrap();
+    txn.visit_read_only(table, b"x", Some(b"z"), |_, _| panic!("empty range"))
+        .unwrap();
+    on_worker(&db, |worker| {
+        let mut mutation = worker.begin().unwrap();
+        mutation.put(table, b"y", b"phantom").unwrap();
+        commit(&db, mutation, 7, 6);
+    });
+    let mut prepared = txn.prepare(request(8)).unwrap();
+    assert!(matches!(prepared.certify(), Err(Error::Conflict)));
+    drop(prepared);
+
+    let mut txn = worker.begin().unwrap();
+    txn.put(table, b"staged", b"value").unwrap();
+    assert!(matches!(
+        txn.visit_read_only(table, b"", None, |_, _| true),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(matches!(
+        txn.prepare(request(9)),
+        Err(Error::InvalidState(_))
+    ));
+}
