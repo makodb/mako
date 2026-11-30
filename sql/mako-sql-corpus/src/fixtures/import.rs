@@ -317,10 +317,15 @@ fn load_schema_and_rows(
         format!("PRAGMA user_version={user_version}; PRAGMA application_id={application_id}"),
     )?;
     let schema_version = scalar(source, "PRAGMA schema_version")?;
+    run(
+        destination,
+        format!("PRAGMA schema_version={schema_version}"),
+    )?;
+    // A silently ignored setter must not publish a fixture with other metadata.
     let actual = sql_scalar(destination, "PRAGMA schema_version")?;
     if actual != schema_version {
         return Err(BackendError::NotAvailable(format!(
-            "fixture schema_version {schema_version} differs from reconstructed version {actual}; schema_version assignment is not implemented"
+            "fixture schema_version {schema_version} was not preserved after assignment; actual value is {actual}"
         )));
     }
     Ok(Imported {

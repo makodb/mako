@@ -451,7 +451,7 @@ fn sql_acknowledged_rows_indexes_and_catalog_survive_leader_replacement() {
     let mut f = Replicas::new();
     let first = f.seed();
     let app = f.apps[first].as_mut().unwrap();
-    execute(app,"BEGIN; INSERT INTO t VALUES(2,'committed'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7); COMMIT;");
+    execute(app,"BEGIN; INSERT INTO t VALUES(2,'committed'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7); PRAGMA schema_version=0; COMMIT;");
     let next = f.replace(first);
     let app = f.apps[next].as_mut().unwrap();
     ok(app, json!({"command":"connect"}));
@@ -466,6 +466,7 @@ fn sql_acknowledged_rows_indexes_and_catalog_survive_leader_replacement() {
         json!([[2]]),
     );
     rows(app, "SELECT v FROM marker", json!([[7]]));
+    rows(app, "PRAGMA schema_version", json!([[0]]));
     let committed = ok(app, json!({"command":"status"}))["commit"]
         .as_u64()
         .unwrap();
@@ -487,6 +488,7 @@ fn sql_private_header_rows_and_schema_disappear_after_leader_death() {
     let mut f = Replicas::new();
     let first = f.seed();
     let app = f.apps[first].as_mut().unwrap();
+    execute(app, "PRAGMA schema_version=17");
     let transition = ok(
         app,
         json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
@@ -494,12 +496,13 @@ fn sql_private_header_rows_and_schema_disappear_after_leader_death() {
     assert_eq!(transition["rows"], json!([["delete"]]));
     execute(
         app,
-        "INSERT INTO t VALUES(2,'private'); CREATE TABLE private_schema(v);",
+        "INSERT INTO t VALUES(2,'private'); CREATE TABLE private_schema(v); PRAGMA schema_version=91;",
     );
     let next = f.replace(first);
     let app = f.apps[next].as_mut().unwrap();
     ok(app, json!({"command":"connect"}));
     rows(app, "PRAGMA journal_mode", json!([["wal"]]));
+    rows(app, "PRAGMA schema_version", json!([[17]]));
     rows(
         app,
         "SELECT id,v FROM t INDEXED BY unique_v ORDER BY id",
@@ -534,7 +537,7 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
     );
     execute(
         app,
-        "INSERT INTO t VALUES(2,'once'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7);",
+        "INSERT INTO t VALUES(2,'once'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7); PRAGMA schema_version=-1;",
     );
     let unknown = app.request(json!({"command":"finish_fault"}));
     assert_eq!(unknown["ok"], false, "{unknown}");
@@ -566,6 +569,7 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
         json!([[2]]),
     );
     rows(app, "SELECT v FROM marker", json!([[7]]));
+    rows(app, "PRAGMA schema_version", json!([[-1]]));
     execute(
         app,
         "BEGIN EXCLUSIVE; INSERT INTO t VALUES(3,'fresh'); COMMIT;",

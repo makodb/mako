@@ -235,7 +235,7 @@ fn sql_saved_commit_finishes_after_coordinator_dies_with_a_prepared_participant(
     assert!(!index_keys.is_empty() && index_keys.iter().all(|k| owner(k) == 1));
     assert!(!table_keys.is_empty() && table_keys.iter().all(|k| owner(k) == 0));
     cluster.peer.ok(json!({"command":"connect"}));
-    cluster.peer.ok(json!({"command":"execute","sql":"BEGIN; UPDATE t SET k='recovered',v=v+1 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('once')"}));
+    cluster.peer.ok(json!({"command":"execute","sql":"BEGIN; UPDATE t SET k='recovered',v=v+1 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('once'); PRAGMA schema_version=0"}));
     let paused = cluster
         .peer
         .ok(json!({"command":"commit_after_owner","owner":0}));
@@ -296,6 +296,13 @@ fn sql_saved_commit_finishes_after_coordinator_dies_with_a_prepared_participant(
     assert_eq!(
         query(&fresh, "SELECT v FROM marker"),
         vec![vec![json!("once")]]
+    );
+    assert_eq!(query(&fresh, "PRAGMA schema_version"), vec![vec![json!(0)]]);
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"PRAGMA schema_version"}))["rows"],
+        json!([[0]])
     );
     compare_scans(&fresh);
     assert_eq!(

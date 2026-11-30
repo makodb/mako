@@ -98,7 +98,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA read_uncommitted	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA recursive_triggers	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA reverse_unordered_selects	❌ No		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA schema_version	✅ Yes	For writes, emulate defensive mode (always noop)	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA schema_version	✅ Yes	For writes, emulate defensive mode (always noop)	partial	schema-version.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA secure_delete	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA short_column_names	✅ Yes	deprecated in SQLite	unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA shrink_memory	❌ No		unqualified	

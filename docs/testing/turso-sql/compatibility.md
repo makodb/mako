@@ -127,7 +127,11 @@ engine after the [typed-fixture checkpoint](corpus-fixtures.md). The loader
 preserves typed values, accessible rowids, indexes, views, triggers and sequence
 counters, and isolates each test in a fresh Mako namespace. Fixed read-only access
 and its selected lifecycle histories also pass. Use `ci/sql.sh mako-corpus` for
-the Mako backend. Arbitrary schema cookies, unsupported fixture forms, TEMP,
+the Mako backend. The [schema-version checkpoint](schema-version.md) adds
+transactional cookie assignments, signed wraparound and fixture imports with
+arbitrary cookies. Both engines pass 117 native cases, seven differential cases,
+the recovery and CLI suites, and the same 158-case corpus slice. `query_only`
+prepare/step behavior and literal conversion, unsupported fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
 applicable corpus remain open.
 Snapshot-only tests are excluded by the upstream testing guide's

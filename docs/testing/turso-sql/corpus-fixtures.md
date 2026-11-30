@@ -11,8 +11,10 @@ accessible hidden rowids, including negative values, and restores explicit
 indexes, views, triggers and AUTOINCREMENT counters. It recreates generated
 columns through their original definitions. Triggers are installed after data
 copying so they do not fire twice. Source `user_version` and `application_id` are
-restored. The reconstructed `schema_version` must match the source cookie;
-arbitrary schema-version assignment remains open.
+restored. The later [schema-version checkpoint](schema-version.md) also writes
+and verifies the source `schema_version`, including zero and negative cookies.
+The original checkpoint below required the reconstruction history to produce
+the same cookie.
 
 Each source has an immutable main-file and optional WAL fingerprint. The runner
 archives those input bytes before opening a separate private load copy. A source
@@ -116,6 +118,6 @@ passing tests or evidence of database corruption.
 The bundled source reader is SQLite 3.50.2; the separate differential oracle
 remains SQLite 3.50.4. Corpus dependencies stay outside production SQL packages.
 WITHOUT ROWID, virtual and shadow tables, invalid UTF-8 text, fully shadowed
-hidden rowids, arbitrary schema cookies and physical corruption fixtures remain
+hidden rowids and physical corruption fixtures remain
 open. The full applicable Mako corpus, broader API compatibility and sanitizer
 campaign remain incomplete.

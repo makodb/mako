@@ -15,6 +15,8 @@ mod journal_policy;
 mod journal_transitions;
 #[path = "support/readonly.rs"]
 mod readonly;
+#[path = "support/schema_cookie.rs"]
+mod schema_cookie;
 #[path = "support/rollback_policy.rs"]
 mod rollback_policy;
 #[path = "support/rollback_variants.rs"]

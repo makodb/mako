@@ -19,3 +19,4 @@
 0018-stage-logical-journal-transitions.patch
 0019-accept-numeric-journal-arguments.patch
 0020-support-logical-readonly-connections.patch
+0021-preserve-logical-schema-version-assignments.patch

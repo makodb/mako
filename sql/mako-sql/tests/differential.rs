@@ -305,3 +305,91 @@ fn oversized_records_abort_only_the_statement_like_sqlite_at_the_same_length_lim
         Some(limit),
     );
 }
+
+#[test]
+fn schema_cookie_literals_ddl_and_rollback_match_sqlite() {
+    let mut steps = vec!["CREATE TABLE t(v)".to_owned()];
+    for literal in [
+        "91",
+        "0",
+        "-1",
+        "2147483647",
+        "-2147483648",
+        "2147483648",
+        "-2147483649",
+        "4294967295",
+        "8.192e3",
+        "-8.192e3",
+        "'17x'",
+        "'  -19 '",
+        "'abc'",
+        "off",
+        "on",
+        "0x20",
+        "'0x20'",
+        "''",
+        "+0x20",
+        "-0x20",
+        "'0x7fffffff'",
+        "'0x80000000'",
+        "'0x0010rest'",
+        "1_000",
+        "'1_000'",
+        "'00000000000002147483647'",
+        "'00000000000002147483648'",
+        "'2147483647x'",
+        "'-.1'",
+        "'.1'",
+        "'12''34'",
+    ] {
+        steps.push(format!("PRAGMA schema_version={literal}"));
+        steps.push("PRAGMA schema_version".to_owned());
+    }
+    for ddl in [
+        "CREATE INDEX t_v ON t(v)",
+        "DROP INDEX t_v",
+        "ALTER TABLE t ADD COLUMN n",
+        "CREATE VIEW v AS SELECT v FROM t",
+        "DROP VIEW v",
+        "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END",
+        "DROP TRIGGER tr",
+        "CREATE TABLE u(v)",
+        "DROP TABLE u",
+    ] {
+        steps.push("PRAGMA schema_version=2147483647".to_owned());
+        steps.push(ddl.to_owned());
+        steps.push("PRAGMA schema_version".to_owned());
+    }
+    steps.extend(
+        [
+            "PRAGMA schema_version=-1",
+            "CREATE TABLE z(v)",
+            "PRAGMA schema_version",
+            "PRAGMA schema_version=17",
+            "BEGIN",
+            "INSERT INTO t VALUES(1,2)",
+            "PRAGMA schema_version=3",
+            "SAVEPOINT s",
+            "CREATE TABLE private(v)",
+            "PRAGMA schema_version=91",
+            "PRAGMA schema_version",
+            "ROLLBACK TO s",
+            "PRAGMA schema_version",
+            "SELECT name FROM sqlite_schema WHERE name='private'",
+            "SELECT * FROM t",
+            "RELEASE s",
+            "ROLLBACK",
+            "PRAGMA schema_version",
+            "SELECT * FROM t",
+            "PRAGMA query_only=ON",
+            "PRAGMA schema_version=7",
+            "PRAGMA schema_version",
+            "PRAGMA query_only=OFF",
+            "PRAGMA schema_version(8)",
+            "PRAGMA schema_version",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}

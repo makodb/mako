@@ -64,6 +64,13 @@ The nineteenth accepts numeric journal arguments as policy queries.
 The twentieth exposes immutable logical read-only access, opens reserved BEGIN
 modes as reads on those handles, and accepts ON/OFF keywords for query_only.
 The logical model checks write rejection and reserved read-view capture.
+The twenty-first implements logical schema-version assignments with SQLite's
+nondefensive semantics, signed wraparound and transactional cache refresh. A
+connection loads the logical catalog before trusting any cached cookie, including
+zero. Logical connections use their own certified schema view instead of the
+shared cache's numeric version ordering. Native schema-version assignments remain
+ignored. The model covers private DDL, rollback, active cursors, read-only access,
+shared caches and reopening at zero.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

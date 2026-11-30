@@ -31,7 +31,8 @@ slice relative to Turso's `sqlite/conformance` directory. Set
 The runner supports fresh writable and read-only memory/temp configurations as
 isolated Mako namespaces. It also imports ordinary SQLite fixtures through bound
 SQL values, preserving hidden rowids, indexes, views, triggers, sequences,
-user_version and application_id. It verifies the reconstructed schema_version.
+user_version, application_id and schema_version. It verifies metadata after
+assignment, including negative and zero schema versions.
 A fixture becomes an unpublished Mako template, then each
 case receives a separate namespace copied through scoped KV transactions.
 Setup batches do not divide transactions issued by a test. Failed or uncertain
@@ -48,8 +49,8 @@ Fixture input files must stay unchanged during the run. The loader hashes and
 archives both the SQLite database and its WAL, verifies their identity around
 import, and logs import/copy timings. Each input file is limited to 128 MiB and
 the logical template cache to 64 MiB. Unsupported virtual/WITHOUT ROWID tables,
-invalid UTF-8 text, inaccessible hidden rowids and schema-cookie mismatches fail
-explicitly. These are import limitations, not compatibility waivers. Physical
+invalid UTF-8 text and inaccessible hidden rowids fail explicitly. Metadata
+that does not match after assignment also fails explicitly. These are import limitations, not compatibility waivers. Physical
 corruption fixtures and SQLite file verification also need separate treatment.
 Full-corpus qualification remains open. `ci/sql.sh conformance` remains the native Turso
 storage regression, separate from Mako compatibility evidence.
@@ -89,6 +90,13 @@ change returns READONLY. SQLite can instead return BUSY or IOERR_LOCK when a
 read-only WAL file changes mode. That physical error mapping remains a known
 compatibility difference. TEMP schema support and SQLite C handle/reset
 compatibility remain separate work.
+`PRAGMA schema_version=N` follows SQLite with defensive mode disabled. It writes
+transactional catalog metadata and refreshes the connection's schema cache.
+DDL increments the signed 32-bit cookie with wraparound. Rollback restores it;
+read-only and `query_only` connections reject assignments with READONLY. A new
+connection loads the catalog even when its stored cookie is zero. Defensive
+connection configuration remains open.
+
 `Row::get` returns an argument error when a column index is outside the row.
 `Row::get_value` panics on an invalid index. Both check before accessing row
 memory, and a rejected index does not advance the statement. See the

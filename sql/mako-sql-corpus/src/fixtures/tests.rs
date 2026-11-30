@@ -234,6 +234,60 @@ pub(crate) async fn exercise(backend: &Mako) {
     );
     drop(source);
 
+    // Fixture setup has a different DDL history from its source. Preserve the
+    // source cookie and then let ordinary DDL and rollback manage it.
+    for value in [91i64, 0, -1, i64::from(i32::MAX), i64::from(i32::MIN)] {
+        let path = backend.directory.join(format!("cookie-{value}.sqlite"));
+        let source = Sqlite::open(&path).unwrap();
+        source
+            .execute_batch(&format!(
+                "CREATE TABLE t(v); INSERT INTO t VALUES(7); PRAGMA schema_version={value}"
+            ))
+            .unwrap();
+        drop(source);
+        let original = Fingerprint::read(&path).unwrap();
+        let mut first = backend
+            .create_database(&config(&path, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            rows(first.as_mut(), "PRAGMA schema_version").await,
+            vec![vec![value.to_string()]]
+        );
+        first
+            .execute_setup("BEGIN; CREATE TABLE u(v)")
+            .await
+            .unwrap();
+        assert_eq!(
+            rows(first.as_mut(), "PRAGMA schema_version").await,
+            vec![vec![(value as i32).wrapping_add(1).to_string()]]
+        );
+        first.execute_setup("ROLLBACK").await.unwrap();
+        assert_eq!(
+            rows(first.as_mut(), "PRAGMA schema_version").await,
+            vec![vec![value.to_string()]]
+        );
+        assert_eq!(
+            rows(first.as_mut(), "SELECT v FROM t").await,
+            vec![vec!["7"]]
+        );
+        first.close().await.unwrap();
+        let mut reopened = backend.create_database(&config(&path, true)).await.unwrap();
+        assert_eq!(
+            rows(reopened.as_mut(), "PRAGMA schema_version").await,
+            vec![vec![value.to_string()]]
+        );
+        assert!(reopened
+            .execute("PRAGMA schema_version=7")
+            .await
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("readonly"));
+        reopened.close().await.unwrap();
+        assert_eq!(Fingerprint::read(&path).unwrap(), original);
+    }
+
     let invalid = backend.directory.join("invalid-text.sqlite");
     let source = Sqlite::open(&invalid).unwrap();
     source
@@ -260,11 +314,6 @@ pub(crate) async fn exercise(backend: &Mako) {
             "hidden-rowid",
             "CREATE TABLE t(rowid,_rowid_,oid); INSERT INTO t VALUES(1,2,3)",
             "shadows every rowid alias",
-        ),
-        (
-            "schema-cookie",
-            "CREATE TABLE t(v); PRAGMA schema_version=91",
-            "schema_version 91",
         ),
     ] {
         let path = backend.directory.join(format!("{name}.sqlite"));
