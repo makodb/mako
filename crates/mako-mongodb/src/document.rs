@@ -352,11 +352,34 @@ fn point_filter(filter: &Document) -> Result<Option<&Bson>> {
     }
     if filter.len() == 1 {
         if let Some(id) = filter.get("_id") {
+            if let Bson::Document(expression) = id {
+                // DBRef objects are literal values even though their fields
+                // start with '$'. Query expressions need explicit dispatch.
+                let is_dbref = expression.contains_key("$ref") && expression.contains_key("$id");
+                if !is_dbref
+                    && expression
+                        .keys()
+                        .next()
+                        .is_some_and(|name| name.starts_with('$'))
+                {
+                    if expression.len() == 1 && expression.contains_key("$eq") {
+                        return Ok(expression.get("$eq"));
+                    }
+                    return Err(Error::unsupported(
+                        "this _id query operator is not implemented",
+                    ));
+                }
+            }
+            if matches!(id, Bson::RegularExpression(_)) {
+                return Err(Error::unsupported(
+                    "regular expression queries are not implemented",
+                ));
+            }
             return Ok(Some(id));
         }
     }
     Err(Error::unsupported(
-        "query predicates beyond literal _id equality are not implemented",
+        "query predicates beyond _id equality are not implemented",
     ))
 }
 

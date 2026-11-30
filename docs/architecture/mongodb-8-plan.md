@@ -137,9 +137,14 @@ Mako operation has actually completed.
   A 43-value differential matrix checks inserts, duplicate errors, reads, and
   deletes around precision boundaries, signed zero, infinities, NaN, and tiny
   values. Numeric identifiers retain their BSON types after storage and reopen.
-- The MongoDB crate now passes 21 Rust tests. The Python differential suite
+- Added complex identifier equality, including ordered objects, nested arrays,
+  JavaScript scopes, and DBRef values. A 35-case differential matrix checks
+  duplicate detection, literal/`$eq` lookup, deletion, and invalid identifiers.
+  Root arrays, regex and undefined values return error 53; invalid dollar fields
+  return error 52. Deprecated BSON types still need wire-level conformance cases.
+- The MongoDB crate now passes 22 Rust tests. The Python differential suite
   passes protocol, document, byte-boundary, and numeric identifier scenarios;
   all four Node driver scenarios also pass.
-- Current next work: add complex BSON identifiers and index key size support,
+- Current next work: add large identifier storage and complete BSON validation,
   collection lifecycle commands, then predicates, projection and updates.
   Keep extending differential cases alongside each change.

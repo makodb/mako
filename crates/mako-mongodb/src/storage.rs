@@ -3,7 +3,7 @@
 //! and concurrent certification are tracked separately in the project plan.
 use crate::{
     error::{Error, Result},
-    key::encode_id,
+    key::{encode_id, validate_id},
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
@@ -154,6 +154,7 @@ impl DocumentTransaction<'_> {
             .get("_id")
             .cloned()
             .unwrap_or_else(|| Bson::ObjectId(ObjectId::new()));
+        validate_id(&id)?;
         let encoded_id = encode_id(&id)?;
         let mut ordered = doc! { "_id": id.clone() };
         ordered.extend(document.clone());

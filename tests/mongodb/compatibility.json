@@ -267,7 +267,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/find/",
       "gaps": [
-        "query predicates beyond literal _id equality",
+        "query predicates beyond _id equality",
         "projection",
         "sort",
         "skip",
@@ -359,7 +359,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/insert/",
       "gaps": [
         "identifiers exceeding the STO key size limit",
-        "object, Symbol and JavaScript identifiers",
+        "deprecated BSON identifier wire conformance",
         "write concern variants",
         "validation bypass",
         "document validation rules"

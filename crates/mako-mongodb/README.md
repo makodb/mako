@@ -64,14 +64,16 @@ no logical session timeout. This negotiation does not claim full API support.
   exact numeric equality while the stored document retains its original BSON
   type. Exact 16 MiB documents with
   small identifiers pass storage, restart, and driver tests.
-- `find` with an empty filter or literal `_id` equality, collection scan cursors,
+- Object and JavaScript identifiers with scope, nested arrays, and DBRef field
+  validation. Object field order participates in equality; nested numeric values
+  use the same exact comparison as top-level identifiers.
+- `find` with an empty filter or literal/`$eq` `_id` equality, collection scan cursors,
   document and byte batch limits, query limits, `getMore`, and `killCursors`.
-- `delete` with literal `_id` equality, ordered/unordered batches, and write counts.
+- `delete` with literal/`$eq` `_id` equality, ordered/unordered batches, and write counts.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. Object-valued, Symbol, and
-JavaScript identifiers, updates, secondary indexes, aggregation, sessions,
+Unsupported query shapes and options return errors. Updates, secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
 and distributed execution remain pending. Large identifiers still meet STO's
 1 MiB key limit; they need a different index representation. Read preferences

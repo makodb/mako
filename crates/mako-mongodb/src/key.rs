@@ -1,8 +1,17 @@
 //! Equality keys for document identifiers. These bytes do not encode sort order.
 use crate::error::{Error, Result};
-use bson::{doc, Bson, Decimal128};
+use bson::{doc, Bson, Decimal128, Document};
 
 pub(crate) fn encode_id(id: &Bson) -> Result<Vec<u8>> {
+    encode_value(id, 0)
+}
+
+fn encode_value(id: &Bson, depth: usize) -> Result<Vec<u8>> {
+    if depth > 128 {
+        return Err(Error::bad_value(
+            "identifier nesting exceeds the decoder limit",
+        ));
+    }
     let numeric = match id {
         Bson::Int32(value) => Some(Number::integer(i64::from(*value))),
         Bson::Int64(value) => Some(Number::integer(*value)),
@@ -14,22 +23,105 @@ pub(crate) fn encode_id(id: &Bson) -> Result<Vec<u8>> {
         return numeric.encode();
     }
     match id {
-        Bson::String(_)
-        | Bson::ObjectId(_)
-        | Bson::Null
-        | Bson::Boolean(_)
-        | Bson::DateTime(_)
-        | Bson::Timestamp(_)
-        | Bson::Binary(_)
-        | Bson::MinKey
-        | Bson::MaxKey => bson_key(id.clone()),
-        Bson::Array(_) | Bson::RegularExpression(_) | Bson::Undefined => Err(Error::bad_value(
-            "_id cannot be an array, regular expression or undefined",
-        )),
-        _ => Err(Error::unsupported(
-            "this _id BSON type is not implemented yet",
-        )),
+        Bson::Document(document) => encode_document(document, depth),
+        Bson::Array(values) => {
+            let mut key = vec![0, 0, 0, 0, 3];
+            for value in values {
+                component(&mut key, &encode_value(value, depth + 1)?)?;
+            }
+            Ok(key)
+        }
+        Bson::JavaScriptCodeWithScope(value) => {
+            let mut key = vec![0, 0, 0, 0, 4];
+            component(&mut key, value.code.as_bytes())?;
+            component(&mut key, &encode_document(&value.scope, depth + 1)?)?;
+            Ok(key)
+        }
+        Bson::Symbol(value) => bson_key(Bson::String(value.clone())),
+        _ => bson_key(id.clone()),
     }
+}
+
+fn encode_document(document: &Document, depth: usize) -> Result<Vec<u8>> {
+    let mut key = vec![0, 0, 0, 0, 2];
+    for (name, value) in document {
+        component(&mut key, name.as_bytes())?;
+        component(&mut key, &encode_value(value, depth + 1)?)?;
+    }
+    Ok(key)
+}
+
+fn component(key: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
+    let length =
+        u32::try_from(bytes.len()).map_err(|_| Error::bad_value("identifier too large"))?;
+    key.extend(length.to_be_bytes());
+    key.extend(bytes);
+    Ok(())
+}
+
+pub(crate) fn validate_id(id: &Bson) -> Result<()> {
+    if matches!(
+        id,
+        Bson::Array(_) | Bson::RegularExpression(_) | Bson::Undefined
+    ) {
+        return Err(Error::new(
+            53,
+            "InvalidIdField",
+            "_id cannot be an array, regular expression or undefined",
+        ));
+    }
+    validate_fields(id, 0)
+}
+
+fn validate_fields(value: &Bson, depth: usize) -> Result<()> {
+    if depth > 128 {
+        return Err(Error::bad_value(
+            "identifier nesting exceeds the decoder limit",
+        ));
+    }
+    match value {
+        Bson::Document(document) => {
+            let mut fields = document.iter().peekable();
+            // A DBRef starts with a string $ref followed immediately by $id.
+            // MongoDB permits any referenced id without validating its fields.
+            if fields.peek().is_some_and(|(name, value)| {
+                name.as_str() == "$ref" && matches!(value, Bson::String(_))
+            }) {
+                fields.next();
+                if !fields.next().is_some_and(|(name, _)| name == "$id") {
+                    return Err(dollar_field());
+                }
+                if fields
+                    .peek()
+                    .is_some_and(|(name, _)| name.as_str() == "$db")
+                    && !matches!(fields.next().unwrap().1, Bson::String(_))
+                {
+                    return Err(dollar_field());
+                }
+            }
+            for (name, value) in fields {
+                if name.starts_with('$') {
+                    return Err(dollar_field());
+                }
+                validate_fields(value, depth + 1)?;
+            }
+        }
+        Bson::Array(values) => {
+            for value in values {
+                validate_fields(value, depth + 1)?;
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+fn dollar_field() -> Error {
+    Error::new(
+        52,
+        "DollarPrefixedFieldName",
+        "_id fields may not contain '$'-prefixed fields",
+    )
 }
 
 fn bson_key(value: Bson) -> Result<Vec<u8>> {
@@ -175,6 +267,45 @@ mod tests {
 
     fn decimal(value: &str) -> Bson {
         Bson::Decimal128(Decimal128::from_str(value).unwrap())
+    }
+
+    #[test]
+    fn complex_keys_preserve_field_order_and_normalize_nested_values() {
+        let first = Bson::Document(doc! { "a": [1i32, { "b": 1.25 }], "c": 2 });
+        let equal = Bson::Document(doc! { "a": [1i64, { "b": decimal("1.250") }], "c": 2.0 });
+        assert_eq!(encode_id(&first).unwrap(), encode_id(&equal).unwrap());
+        let reordered = Bson::Document(doc! { "c": 2, "a": [1i32, { "b": 1.25 }] });
+        assert_ne!(encode_id(&first).unwrap(), encode_id(&reordered).unwrap());
+        assert_ne!(
+            encode_id(&Bson::Array(vec![1.into()])).unwrap(),
+            encode_id(&Bson::Document(doc! { "0": 1 })).unwrap()
+        );
+        assert_eq!(
+            encode_id(&Bson::Symbol("value".into())).unwrap(),
+            encode_id(&Bson::String("value".into())).unwrap()
+        );
+        for value in [first, equal, reordered] {
+            validate_id(&value).unwrap();
+        }
+        assert_eq!(validate_id(&Bson::Array(Vec::new())).unwrap_err().code, 53);
+        assert_eq!(
+            validate_id(&Bson::Document(doc! { "a": [{ "$bad": 1 }] }))
+                .unwrap_err()
+                .code,
+            52
+        );
+        validate_id(&Bson::Document(
+            doc! { "$ref": "target", "$id": { "$allowed": 1 } },
+        ))
+        .unwrap();
+        assert_eq!(
+            validate_id(&Bson::Document(
+                doc! { "$ref": "target", "$id": 1, "other": { "$bad": 1 } }
+            ))
+            .unwrap_err()
+            .code,
+            52
+        );
     }
 
     #[test]

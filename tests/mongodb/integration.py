@@ -12,7 +12,7 @@ import tempfile
 import time
 
 import pymongo
-from bson import BSON, Binary, Decimal128, Int64, ObjectId, Regex, Timestamp
+from bson import BSON, Binary, Code, DBRef, Decimal128, Int64, ObjectId, Regex, Timestamp
 from datetime import datetime
 from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
@@ -234,6 +234,50 @@ def numeric_identifier_cases(addresses):
     return len(candidates)
 
 
+def complex_identifier_cases(addresses):
+    candidates = [
+        {}, {"a": 1}, {"a": Int64(1)}, {"a": 1.0}, {"a": Decimal128("1.0")},
+        {"a": 1, "b": 2}, {"b": 2, "a": 1},
+        {"a": {"v": 1.5}}, {"a": {"v": Decimal128("1.5")}},
+        {"a": [1, 2]}, {"a": [1.0, Int64(2)]}, {"a": {"b": [1, 2]}},
+        {"a": Regex("foo", "i")}, {"a.b": 1},
+        Code("return x"), Code("return x", {"x": 1}), Code("return x", {"x": 1.0}),
+        Code("return x", {"x": [1, 2]}), Code("return x", {"$foo": 1}),
+        DBRef("other", ObjectId("000000000000000000000001")),
+        {"$ref": "other", "$id": 1}, {"$ref": "other", "$id": 1, "$db": "db"},
+        {"$ref": "other", "$id": {"$foo": 1}}, {"a": [{"$ref": "other", "$id": 1}]},
+        [1, 2], Regex("foo"), {"$foo": 1}, {"a": {"$foo": 1}}, {"a": [{"$foo": 1}]},
+        {"$id": 1, "$ref": "other"}, {"$ref": 1, "$id": 1}, {"$ref": "other"},
+        {"$ref": "other", "$id": 1, "$db": 1}, {"x": 1, "$ref": "other", "$id": 1},
+        {"$ref": "other", "$id": 1, "other": {"$foo": 1}},
+    ]
+    summaries = []
+    for address in reversed(addresses):
+        with client(address) as connection:
+            collection = connection.complex_identifiers.values
+            inserted, matches, deleted = [], [], []
+            for index, identifier in enumerate(candidates):
+                try:
+                    collection.insert_one({"_id": identifier, "marker": index})
+                    inserted.append(0)
+                except OperationFailure as error:
+                    inserted.append(error.code)
+            for identifier, code in zip(candidates, inserted):
+                if code not in (0, 11000):
+                    continue
+                literal = collection.find_one({"_id": identifier})
+                explicit = collection.find_one({"_id": {"$eq": identifier}})
+                assert literal is not None and explicit is not None
+                matches.append((literal["marker"], explicit["marker"]))
+            for identifier, code in zip(candidates, inserted):
+                if code in (0, 11000):
+                    deleted.append(collection.delete_one({"_id": {"$eq": identifier}}).deleted_count)
+            assert list(collection.find({})) == []
+            summaries.append({"inserted": inserted, "matches": matches, "deleted": deleted})
+    assert summaries[0] == summaries[1], summaries
+    return len(candidates)
+
+
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("integration tests require a container")
@@ -267,6 +311,7 @@ def main():
                     document_checks = document_cases(addresses)
                     boundary_checks = boundary_cases(addresses)
                     numeric_identifiers = numeric_identifier_cases(addresses)
+                    complex_identifiers = complex_identifier_cases(addresses)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
@@ -274,8 +319,9 @@ def main():
                               "python_protocol_cases": cases, "python_document_scenarios": document_checks,
                               "python_boundary_scenarios": boundary_checks,
                               "python_numeric_identifiers": numeric_identifiers,
+                              "python_complex_identifiers": complex_identifiers,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors, document/batch byte boundaries and numeric identifiers"}
+                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors, document/batch byte boundaries, numeric and complex identifiers"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 
