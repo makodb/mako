@@ -286,6 +286,16 @@ impl Handle {
     pub fn health(&self) -> Result<()> {
         self.store.health()
     }
+    /// Keep the application alive while partitioning its Raft traffic.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn test_set_replica_isolated(&self, isolated: bool) -> Result<()> {
+        let host = self.store.raft.get().ok_or_else(|| {
+            Error::new(ErrorCode::Invalid, "Raft isolation requires a replicated node")
+        })?;
+        host.set_isolated(isolated);
+        Ok(())
+    }
     /// Local Raft observation for embedded applications; never a quorum lease.
     pub fn raft_status(&self) -> Option<raft_host::Status> {
         self.store.raft.get().map(raft_host::Host::status)

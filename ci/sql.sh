@@ -73,6 +73,8 @@ case "${1:-core}" in
         export MAKO_SQLITE_DIFFERENTIAL="$sql_build_dir/sqlite-oracle/sql-differential"
         run adapter python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test native
+        run adapter-replication python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql --features "$test_features" --test replication
         run adapter-differential python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test differential
         run adapter-kv python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \

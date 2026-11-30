@@ -1,0 +1,653 @@
+//! SQL applications using shared KV replicas and Mako-owned recovery.
+use mako_kv::{runtime::RuntimeBackend, Backend, ReplicaPeer, TransactionId};
+use mako_sql::{Connection, Database};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        mpsc::{self, Receiver},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use turso_core::{LimboError, StepResult};
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+struct Observed {
+    runtime: Arc<RuntimeBackend>,
+    captures: Mutex<Vec<TransactionId>>,
+}
+impl Observed {
+    fn capture(
+        &self,
+        result: mako_kv::Result<Box<dyn mako_kv::Session>>,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        result.inspect(|session| {
+            self.captures.lock().unwrap().push(session.id());
+        })
+    }
+}
+impl Backend for Observed {
+    fn ready(&self) -> bool {
+        self.runtime.ready()
+    }
+    fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.capture(self.runtime.begin())
+    }
+    fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.capture(self.runtime.begin_sql(table))
+    }
+    fn begin_sql_scoped(
+        &self,
+        scope: mako_kv::SqlScope,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.capture(self.runtime.begin_sql_scoped(scope))
+    }
+    fn resolve(&self, id: TransactionId) -> mako_kv::Result<mako_kv::Outcome> {
+        self.runtime.resolve(id)
+    }
+}
+
+fn values(row: &turso_core::connection::Row) -> Vec<Value> {
+    row.get_values()
+        .map(|value| match value {
+            turso_core::Value::Null => Value::Null,
+            turso_core::Value::Numeric(turso_core::Numeric::Integer(v)) => json!(v),
+            turso_core::Value::Numeric(turso_core::Numeric::Float(v)) => json!(f64::from(*v)),
+            turso_core::Value::Text(v) => json!(v.as_str()),
+            turso_core::Value::Blob(v) => json!(v.as_slice()),
+        })
+        .collect()
+}
+
+fn sql_reply(conn: &Connection, result: Result<Vec<Vec<Value>>, LimboError>) -> Value {
+    let storage = conn.last_storage_error();
+    match result {
+        Ok(rows) => {
+            json!({"ok":true,"rows":rows,"auto":conn.get_auto_commit(),"state":format!("{:?}",conn.get_tx_state())})
+        }
+        Err(error) => {
+            json!({"ok":false,"error":error.to_string(),"code":error.sqlite_extended_result_code(),
+            "storage":storage.as_ref().map(|e|format!("{:?}",e.kind())),
+            "id":storage.and_then(|e|e.transaction_id()),"auto":conn.get_auto_commit()})
+        }
+    }
+}
+
+#[test]
+fn replicated_sql_child() {
+    let Ok(root) = std::env::var("MAKO_SQL_REPLICA_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let id: u16 = std::env::var("MAKO_SQL_REPLICA_ID")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let ports: Vec<u16> =
+        serde_json::from_str(&std::env::var("MAKO_SQL_REPLICA_PORTS").unwrap()).unwrap();
+    let create = std::env::var("MAKO_SQL_REPLICA_CREATE").unwrap() == "true";
+    if create {
+        std::fs::create_dir_all(&root).unwrap();
+    } else {
+        assert!(root.is_dir());
+    }
+    let masstree = match std::env::var("MAKO_KV_HISTORY_ENGINE").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("rocksdb") => false,
+        Ok("masstree") => true,
+        other => panic!("invalid engine: {other:?}"),
+    };
+    let peers: Vec<_> = (0..3)
+        .map(|i| ReplicaPeer {
+            id: i as u16 + 1,
+            raft_address: format!("127.0.0.1:{}", ports[i * 2]),
+            transaction_address: format!("127.0.0.1:{}", ports[i * 2 + 1]),
+        })
+        .collect();
+    let local = &peers[usize::from(id - 1)];
+    let config = serde_json::from_value(json!({
+        "owner":0,"nodes":1,"listen":local.transaction_address,"workers":4,
+        "tables":[{"id":1,"name":"sql","kind":"governed","warehouse":false,"initial_owner":0,"access":"sql"}],
+        "engine":{"kind":"rocksdb","directory":root.join("data"),"masstree":masstree},
+        "replication":{"group":87002,"id":id,"listen":local.raft_address,"directory":root.join("log"),
+            "peers":peers.iter().map(|p|json!({"id":p.id,"address":p.raft_address})).collect::<Vec<_>>(),
+            "create":create,"sync_writes":true},
+        "replica_groups":{"0":{"group":87002,"endpoints":peers.iter().map(|p|p.transaction_address.clone()).collect::<Vec<_>>()}}
+    })).unwrap();
+    let backend = Arc::new(
+        RuntimeBackend::open_config_checked_with_peers(config, peers, |_| Ok(())).unwrap(),
+    );
+    let observed = Arc::new(Observed {
+        runtime: backend.clone(),
+        captures: Mutex::new(Vec::new()),
+    });
+    let db = Database::new(observed.clone(), 1, [9; 16]);
+    let mut connection: Option<Connection> = None;
+    let mut held: Option<turso_core::Statement> = None;
+    println!("REPLY {}", json!({"opened":true}));
+    std::io::stdout().flush().unwrap();
+    for line in std::io::stdin().lock().lines() {
+        let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let command = request["command"].as_str().unwrap();
+        if command == "stop" {
+            break;
+        }
+        let reply = match command {
+            "captures" => json!({"ok":true,"ids":observed.captures.lock().unwrap().clone()}),
+            #[cfg(feature = "test-hooks")]
+            "isolate" => {
+                match backend.test_set_replica_isolated(request["active"].as_bool().unwrap()) {
+                    Ok(()) => json!({"ok":true}),
+                    Err(e) => json!({"ok":false,"error":e.to_string()}),
+                }
+            }
+            "status" | "authority" => {
+                let result = if command == "status" {
+                    backend.replica_status()
+                } else {
+                    backend
+                        .check_authority(Duration::from_millis(500))
+                        .and_then(|status| {
+                            backend.wait_ready(Duration::from_secs(2)).map(|()| status)
+                        })
+                };
+                match result {
+                    Ok(s) => {
+                        json!({"ok":true,"healthy":s.healthy,"serving":s.serving,"leader":s.leader_id,
+                        "term":s.term,"commit":s.committed_index,"applied":s.applied_index})
+                    }
+                    Err(e) => json!({"ok":false,"error":e.to_string()}),
+                }
+            }
+            "initialize" => match db.initialize() {
+                Ok(()) => json!({"ok":true}),
+                Err(e) => {
+                    json!({"ok":false,"error":e.to_string(),"id":e.storage.and_then(|e|e.transaction_id())})
+                }
+            },
+            "connect" => {
+                held.take();
+                connection.take();
+                observed.captures.lock().unwrap().clear();
+                match db.connect() {
+                    Ok(conn) => {
+                        connection = Some(conn);
+                        json!({"ok":true})
+                    }
+                    Err(e) => json!({"ok":false,"error":e.to_string()}),
+                }
+            }
+            "close" => {
+                held.take();
+                connection.take();
+                json!({"ok":true})
+            }
+            "resolve" => match db.resolve(serde_json::from_value(request["id"].clone()).unwrap()) {
+                Ok(outcome) => json!({"ok":true,"outcome":format!("{outcome:?}")}),
+                Err(e) => json!({"ok":false,"error":e.to_string()}),
+            },
+            "execute" => {
+                let conn = connection.as_ref().unwrap();
+                sql_reply(
+                    conn,
+                    conn.execute(request["sql"].as_str().unwrap())
+                        .map(|()| Vec::new()),
+                )
+            }
+            "query" => {
+                let conn = connection.as_ref().unwrap();
+                let mut rows = Vec::new();
+                let result = (|| {
+                    let mut s = conn.prepare(request["sql"].as_str().unwrap())?;
+                    s.run_with_row_callback(|row| {
+                        rows.push(values(row));
+                        Ok(())
+                    })?;
+                    Ok(())
+                })();
+                match result {
+                    Ok(()) => sql_reply(conn, Ok(rows)),
+                    Err(error) => {
+                        let mut reply = sql_reply(conn, Err(error));
+                        reply["rows_before_error"] = json!(rows);
+                        reply
+                    }
+                }
+            }
+            "hold" => {
+                assert!(held.is_none());
+                let conn = connection.as_ref().unwrap();
+                let result = (|| {
+                    let mut s = conn.prepare(request["sql"].as_str().unwrap())?;
+                    assert!(matches!(s.step()?, StepResult::Row));
+                    let rows = vec![values(s.row().unwrap())];
+                    held = Some(s);
+                    Ok(rows)
+                })();
+                sql_reply(conn, result)
+            }
+            "finish" | "finish_fault" => {
+                #[cfg(feature = "test-hooks")]
+                if command == "finish_fault" {
+                    mako_kv::runtime::drop_next_commit_reply();
+                }
+                #[cfg(not(feature = "test-hooks"))]
+                assert_eq!(command, "finish");
+                let conn = connection.as_ref().unwrap();
+                let result = held.as_mut().unwrap().step().map(|step| {
+                    assert!(matches!(step, StepResult::Done));
+                    Vec::new()
+                });
+                let reply = sql_reply(conn, result);
+                held.take();
+                reply
+            }
+            other => panic!("unknown test command: {other}"),
+        };
+        println!("REPLY {reply}");
+        std::io::stdout().flush().unwrap();
+    }
+}
+
+struct Application {
+    log_path: PathBuf,
+    child: Child,
+    input: ChildStdin,
+    output: Receiver<String>,
+    reader: Option<thread::JoinHandle<()>>,
+}
+impl Application {
+    fn start(root: &Path, id: usize, ports: &[u16], create: bool) -> Self {
+        let log_path = root.join(format!(
+            "replica-{id}-{}.stderr",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let log = std::fs::File::create(&log_path).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "replicated_sql_child", "--nocapture"])
+            .env("MAKO_SQL_REPLICA_ROOT", root.join(format!("db-{id}")))
+            .env("MAKO_SQL_REPLICA_ID", id.to_string())
+            .env("MAKO_SQL_REPLICA_CREATE", create.to_string())
+            .env(
+                "MAKO_SQL_REPLICA_PORTS",
+                serde_json::to_string(ports).unwrap(),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (send, output) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if let Some(reply) = line.strip_prefix("REPLY ") {
+                    if send.send(reply.to_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let mut app = Self {
+            log_path,
+            child,
+            input,
+            output,
+            reader: Some(reader),
+        };
+        assert_eq!(app.receive()["opened"], true, "logs: {}", root.display());
+        app
+    }
+    fn receive(&mut self) -> Value {
+        let line = self.output.recv_timeout(TIMEOUT).unwrap_or_else(|e| {
+            panic!(
+                "application {}: {e}; exit {:?}; stderr {}",
+                self.child.id(),
+                self.child.try_wait(),
+                std::fs::read_to_string(&self.log_path).unwrap_or_default()
+            )
+        });
+        serde_json::from_str(&line).unwrap()
+    }
+    fn request(&mut self, request: Value) -> Value {
+        let mut history = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.log_path.with_extension("commands"))
+            .unwrap();
+        writeln!(history, "{request}").unwrap();
+        writeln!(self.input, "{request}").unwrap();
+        self.input.flush().unwrap();
+        let reply = self.receive();
+        writeln!(history, "REPLY {reply}").unwrap();
+        reply
+    }
+}
+impl Drop for Application {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+fn leader(apps: &mut [Option<Application>]) -> usize {
+    let end = Instant::now() + TIMEOUT;
+    loop {
+        for (i, app) in apps.iter_mut().enumerate() {
+            if let Some(app) = app {
+                let status = app.request(json!({"command":"status"}));
+                assert_eq!(status["healthy"], true, "{status}");
+                if status["serving"] == true
+                    && app.request(json!({"command":"authority"}))["ok"] == true
+                {
+                    return i;
+                }
+            }
+        }
+        assert!(Instant::now() < end, "leader election deadline");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+struct Replicas {
+    apps: Vec<Option<Application>>,
+    root: PathBuf,
+    ports: Vec<u16>,
+}
+impl Replicas {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "mako-sql-replicated-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let sockets: Vec<_> = (41000..64000)
+            .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+            .take(6)
+            .collect();
+        assert_eq!(sockets.len(), 6);
+        let ports: Vec<_> = sockets
+            .iter()
+            .map(|s| s.local_addr().unwrap().port())
+            .collect();
+        drop(sockets);
+        let mut fixture = Self {
+            apps: vec![None, None, None],
+            root,
+            ports,
+        };
+        for i in 0..3 {
+            fixture.apps[i] = Some(Application::start(
+                &fixture.root,
+                i + 1,
+                &fixture.ports,
+                true,
+            ));
+        }
+        fixture
+    }
+    fn seed(&mut self) -> usize {
+        let first = leader(&mut self.apps);
+        let app = self.apps[first].as_mut().unwrap();
+        ok(app, json!({"command":"initialize"}));
+        ok(app, json!({"command":"connect"}));
+        execute(app,"CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT); CREATE UNIQUE INDEX unique_v ON t(v); INSERT INTO t VALUES(1,'seed');");
+        first
+    }
+    fn replace(&mut self, first: usize) -> usize {
+        drop(self.apps[first].take());
+        let next = leader(&mut self.apps);
+        assert_ne!(first, next);
+        next
+    }
+}
+impl Drop for Replicas {
+    fn drop(&mut self) {
+        self.apps.clear();
+        if std::thread::panicking() {
+            eprintln!("preserving SQL replica history at {}", self.root.display());
+        } else {
+            std::fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+}
+fn ok(app: &mut Application, command: Value) -> Value {
+    let reply = app.request(command);
+    assert_eq!(reply["ok"], true, "{reply}");
+    reply
+}
+fn execute(app: &mut Application, sql: &str) -> Value {
+    ok(app, json!({"command":"execute","sql":sql}))
+}
+fn rows(app: &mut Application, sql: &str, expected: Value) {
+    assert_eq!(
+        ok(app, json!({"command":"query","sql":sql}))["rows"],
+        expected,
+        "{sql}"
+    );
+}
+
+#[test]
+fn sql_acknowledged_rows_indexes_and_catalog_survive_leader_replacement() {
+    let mut f = Replicas::new();
+    let first = f.seed();
+    let app = f.apps[first].as_mut().unwrap();
+    execute(app,"BEGIN; INSERT INTO t VALUES(2,'committed'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7); COMMIT;");
+    let next = f.replace(first);
+    let app = f.apps[next].as_mut().unwrap();
+    ok(app, json!({"command":"connect"}));
+    rows(
+        app,
+        "SELECT id,v FROM t ORDER BY id",
+        json!([[1, "seed"], [2, "committed"]]),
+    );
+    rows(
+        app,
+        "SELECT id FROM t INDEXED BY unique_v WHERE v='committed'",
+        json!([[2]]),
+    );
+    rows(app, "SELECT v FROM marker", json!([[7]]));
+    let committed = ok(app, json!({"command":"status"}))["commit"]
+        .as_u64()
+        .unwrap();
+    f.apps[first] = Some(Application::start(&f.root, first + 1, &f.ports, false));
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = ok(f.apps[first].as_mut().unwrap(), json!({"command":"status"}));
+        assert_eq!(status["healthy"], true, "{status}");
+        if status["applied"].as_u64().unwrap() >= committed {
+            break;
+        }
+        assert!(Instant::now() < deadline, "replica catch-up: {status}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[test]
+fn sql_private_header_rows_and_schema_disappear_after_leader_death() {
+    let mut f = Replicas::new();
+    let first = f.seed();
+    let app = f.apps[first].as_mut().unwrap();
+    let transition = ok(
+        app,
+        json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
+    );
+    assert_eq!(transition["rows"], json!([["delete"]]));
+    execute(
+        app,
+        "INSERT INTO t VALUES(2,'private'); CREATE TABLE private_schema(v);",
+    );
+    let next = f.replace(first);
+    let app = f.apps[next].as_mut().unwrap();
+    ok(app, json!({"command":"connect"}));
+    rows(app, "PRAGMA journal_mode", json!([["wal"]]));
+    rows(
+        app,
+        "SELECT id,v FROM t INDEXED BY unique_v ORDER BY id",
+        json!([[1, "seed"]]),
+    );
+    rows(
+        app,
+        "SELECT count(*) FROM sqlite_schema WHERE name='private_schema'",
+        json!([[0]]),
+    );
+    execute(
+        app,
+        "BEGIN EXCLUSIVE; INSERT INTO t VALUES(2,'after'); COMMIT;",
+    );
+    rows(
+        app,
+        "SELECT id FROM t INDEXED BY unique_v WHERE v='after'",
+        json!([[2]]),
+    );
+    rows(app, "PRAGMA journal_mode=DELETE", json!([["delete"]]));
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
+    let mut f = Replicas::new();
+    let first = f.seed();
+    let app = f.apps[first].as_mut().unwrap();
+    ok(
+        app,
+        json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
+    );
+    execute(
+        app,
+        "INSERT INTO t VALUES(2,'once'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7);",
+    );
+    let unknown = app.request(json!({"command":"finish_fault"}));
+    assert_eq!(unknown["ok"], false, "{unknown}");
+    assert_eq!(unknown["storage"], "UnknownCommit", "{unknown}");
+    let original = unknown["id"].clone();
+    assert!(!original.is_null());
+    let refused =
+        app.request(json!({"command":"execute","sql":"INSERT INTO t VALUES(3,'replayed')"}));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["id"], original, "{refused}");
+    let next = f.replace(first);
+    let app = f.apps[next].as_mut().unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            ok(app, json!({"command":"resolve","id":original}))["outcome"],
+            "Commit"
+        );
+    }
+    ok(app, json!({"command":"connect"}));
+    rows(app, "PRAGMA journal_mode", json!([["delete"]]));
+    rows(
+        app,
+        "SELECT id,v FROM t ORDER BY id",
+        json!([[1, "seed"], [2, "once"]]),
+    );
+    rows(
+        app,
+        "SELECT id FROM t INDEXED BY unique_v WHERE v='once'",
+        json!([[2]]),
+    );
+    rows(app, "SELECT v FROM marker", json!([[7]]));
+    execute(
+        app,
+        "BEGIN EXCLUSIVE; INSERT INTO t VALUES(3,'fresh'); COMMIT;",
+    );
+    assert_eq!(
+        ok(app, json!({"command":"resolve","id":original}))["outcome"],
+        "Commit"
+    );
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_idle_wal_connection_keeps_original_fence_after_partition_and_catchup() {
+    let mut f = Replicas::new();
+    let first = f.seed();
+    let before = ok(
+        f.apps[first].as_mut().unwrap(),
+        json!({"command":"captures"}),
+    )["ids"]
+        .clone();
+    // Connect is lazy; the first successful schema probe exports membership.
+    let original = before.as_array().unwrap()[0].clone();
+    ok(
+        f.apps[first].as_mut().unwrap(),
+        json!({"command":"isolate","active":true}),
+    );
+    let next = leader(&mut f.apps);
+    assert_ne!(first, next);
+    let app = f.apps[next].as_mut().unwrap();
+    ok(app, json!({"command":"connect"}));
+    execute(app, "INSERT INTO t VALUES(2,'new leader');");
+    let target = ok(app, json!({"command":"status"}));
+    let old = f.apps[first].as_mut().unwrap();
+    let refused = old.request(json!({"command":"query","sql":"SELECT id FROM t"}));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["rows_before_error"], json!([]), "{refused}");
+    if refused["id"].is_null() {
+        // The isolated node can still observe its old local term. Fresh
+        // quorum admission refuses the read before allocating a transaction.
+        assert_eq!(refused["code"], 5, "{refused}");
+        assert_eq!(refused["storage"], "TryAgain", "{refused}");
+        assert_eq!(refused["auto"], true, "{refused}");
+    } else {
+        assert_eq!(refused["id"], original, "{refused}");
+    }
+    assert_eq!(ok(old, json!({"command":"captures"}))["ids"], before);
+    ok(old, json!({"command":"isolate","active":false}));
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = ok(old, json!({"command":"status"}));
+        assert_eq!(status["healthy"], true, "{status}");
+        if status["term"].as_u64().unwrap() >= target["term"].as_u64().unwrap()
+            && status["applied"].as_u64().unwrap() >= target["commit"].as_u64().unwrap()
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "catch-up after healing: {status}"
+        );
+        thread::sleep(Duration::from_millis(40));
+    }
+    // Once the new term is observed, the old membership fails permanently.
+    // Neither cached-mode queries nor data reads may replace its source.
+    for sql in [
+        "PRAGMA journal_mode",
+        "SELECT id FROM t",
+        "PRAGMA journal_mode",
+    ] {
+        let refused = old.request(json!({"command":"query","sql":sql}));
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert_eq!(refused["id"], original, "{refused}");
+        assert_eq!(refused["rows_before_error"], json!([]), "{refused}");
+    }
+    assert_eq!(ok(old, json!({"command":"captures"}))["ids"], before);
+    let serving = leader(&mut f.apps);
+    let app = f.apps[serving].as_mut().unwrap();
+    ok(app, json!({"command":"connect"}));
+    rows(
+        app,
+        "SELECT id,v FROM t ORDER BY id",
+        json!([[1, "seed"], [2, "new leader"]]),
+    );
+    rows(app, "PRAGMA journal_mode=DELETE", json!([["delete"]]));
+}

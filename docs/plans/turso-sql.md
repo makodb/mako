@@ -622,14 +622,24 @@ budget failures with no partially published rows or catalog.
 The [embedded SQL command](../testing/turso-sql/sql-cli.md) now accepts batches
 or streamed input and resolves saved outcomes through the same runtime. Its
 process histories cover forced exit before/after commit, explicit rollback on
-EOF, lost replies and catalog recovery. This does not close distributed crash,
-Raft failover or migration qualification.
+EOF, lost replies and catalog recovery. The later
+[SQL replica checkpoint](../testing/turso-sql/replication.md) adds leader loss,
+lost commit replies and an isolated frontend using three replica processes.
+Multi-owner crash and migration qualification remain open.
 
 Exit: durable SQL data and schema recover entirely from Mako; no Turso user
 database or WAL file is authoritative. Real-backend SQL tests pass in both
 storage configurations, and existing Rocks callers retain their behavior.
 
 ### Phase 5 Distributed SQL and recovery
+
+The [SQL replica checkpoint](../testing/turso-sql/replication.md) passes on both
+engines. Acknowledged rows/indexes/catalog survive leader loss; private joined
+header/data/schema effects disappear. Lost replies resolve the original ID
+after failover without replay. An isolated idle WAL connection returns no rows
+and retains its original fence after observing the new term. This covers three
+replicas of one logical owner. Next, distribute SQL table/index objects across
+owners and qualify range migration, retained cursors and atomic publication.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -725,7 +735,7 @@ and phase 5's recovery exit checks.
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
+| 5 Distributed recovery | In progress | Multi-owner SQL/migration, prepared crashes and active cursor failures |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
@@ -834,10 +844,13 @@ The [journal-options checkpoint](../testing/turso-sql/journal-options.md)
 then passes 100 SQL histories and six differential cases on each engine, both
 CLI suites and 215 SQLite reference histories. Turso passes 72 model cases,
 1,874 core cases and 23,360 corpus cases, with the same ignores and skips.
-Next, qualify distributed frontend connections through participant/leader
-replacement and resolve original transaction outcomes without replay. Full
-sanitizer coverage, broader SQL recovery and the remaining phase 4 lifecycle
-checks stay open.
+The [SQL replica checkpoint](../testing/turso-sql/replication.md) then passes
+four recovery histories plus the child entry point on each engine, including
+lost-response resolution and original connection fencing after a partition.
+Its local header/row/schema test and 99-history SQLite transition oracle pass.
+Next, qualify SQL table/index transactions across multiple owners and range
+migration. Full sanitizer coverage, broader SQL recovery and the remaining
+phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

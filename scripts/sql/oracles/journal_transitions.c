@@ -154,6 +154,26 @@ static unsigned joined_readers_write_without_wal_membership(const char *base, un
     return serial;
 }
 
+static unsigned header_rows_and_schema(const char *base, unsigned serial) {
+    for (unsigned finish=0;finish<3;++finish) {
+        sqlite3 *a=open_db(base,serial++,1);
+        sqlite3_stmt *s=row(a,"PRAGMA journal_mode=DELETE");
+        run(a,"INSERT INTO t VALUES(2); CREATE TABLE marker(v); INSERT INTO marker VALUES(7)");
+        if (finish==0) assert(sqlite3_step(s)==SQLITE_DONE);
+        if (finish==1) run(a,"BEGIN; ROLLBACK");
+        if (finish==2) {sqlite3_interrupt(a);assert(sqlite3_step(s)==SQLITE_INTERRUPT);assert(sqlite3_reset(s)==SQLITE_INTERRUPT);}
+        assert(sqlite3_finalize(s)==SQLITE_OK);
+        sqlite3 *b=peer(a);
+        mode(b,"PRAGMA journal_mode",finish?"wal":"delete");
+        value(b,"SELECT sum(v) FROM t",finish?11:13);
+        value(b,"SELECT count(*) FROM sqlite_schema WHERE name='marker'",finish?0:1);
+        if (!finish) value(b,"SELECT v FROM marker",7);
+        assert(sqlite3_close(b)==SQLITE_OK && sqlite3_close(a)==SQLITE_OK);
+    }
+    puts("PASS header, rows and schema share commit and undo");
+    return serial;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 && sqlite3_libversion_number() == 3050004);
     unsigned serial = 0;
@@ -344,5 +364,7 @@ int main(int argc, char **argv) {
     assert(serial == 92);
     serial = joined_readers_write_without_wal_membership(argv[1], serial);
     assert(serial == 96);
+    serial = header_rows_and_schema(argv[1], serial);
+    assert(serial == 99);
     return 0;
 }

@@ -2,6 +2,12 @@
 use super::*;
 
 impl RuntimeBackend {
+    /// Test-only Raft partition that preserves frontend and client threads.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn test_set_replica_isolated(&self, isolated: bool) -> Result<()> {
+        self.shared.node.test_set_replica_isolated(isolated).map_err(convert)
+    }
     /// Local observation, including healthy followers. This contacts no quorum.
     pub fn replica_status(&self) -> Result<ReplicaStatus> {
         let observed = self

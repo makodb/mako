@@ -22,6 +22,8 @@ mod successor;
 mod support;
 #[path = "support/transaction_modes.rs"]
 mod transaction_modes;
+#[path = "support/recovery_local.rs"]
+mod recovery_local;
 #[path = "support/worker_reuse.rs"]
 mod worker_reuse;
 impl Backend for support::Cluster {

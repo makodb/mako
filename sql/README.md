@@ -110,6 +110,12 @@ log owns durability; no SQLite WAL or Turso pager stores authoritative user data
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
 
+The [replication qualification](../docs/testing/turso-sql/replication.md) covers
+three application/replica processes for one logical owner on both engines.
+Committed rows, indexes and catalog survive leader replacement. Lost commit
+replies resolve the original ID without replay, and an isolated idle WAL
+connection retains its original fence after observing the new term.
+
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 

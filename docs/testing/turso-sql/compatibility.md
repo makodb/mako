@@ -89,7 +89,10 @@ The [journal-options checkpoint](journal-options.md) adds OFF, prefixes,
 empty-string selection and numeric arguments. It passes 100 SQL histories and
 six differential cases per engine, both CLI suites, 72 frontend model cases
 and 215 SQLite reference histories. OFF retains Mako's atomicity and durability.
-Defensive configuration and distributed frontend recovery remain open.
+The [SQL replica checkpoint](replication.md) covers leader loss, joined private
+header/row/schema changes, lost commit replies and an isolated idle WAL
+connection on both engines. It uses three replicas of one logical owner.
+Defensive configuration, multi-owner migration and broader recovery remain open.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

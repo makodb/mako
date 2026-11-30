@@ -37,3 +37,7 @@ required-features = ["native"]
 name = "kv_contract"
 path = "../../crates/mako-kv/tests/read_histories.rs"
 required-features = ["native"]
+
+[[test]]
+name = "replication"
+required-features = ["native"]
