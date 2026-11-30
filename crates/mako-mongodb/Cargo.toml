@@ -11,9 +11,13 @@ description = "MongoDB 8.0 client protocol and document operations over Mako"
 bson = "=2.15.0"
 crc32c = "0.6"
 num-bigint = "0.4"
+pcre2 = "=0.2.11"
 sha2 = "0.10"
 sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
 tempfile = "3"
+
+[build-dependencies]
+pkg-config = "0.3"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod catalog;
+mod codec;
 pub mod command;
 mod compare;
 pub mod document;
@@ -12,6 +13,7 @@ mod key;
 mod predicate;
 mod projection;
 mod query;
+mod regex;
 pub mod server;
 mod sort;
 pub mod storage;

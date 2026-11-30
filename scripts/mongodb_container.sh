@@ -19,4 +19,4 @@ fi
 exec "$engine" run --rm "${mounts[@]}" -w "$checkout" \
   -e CARGO_HOME=/mako-cargo -e CARGO_TARGET_DIR=/mako-target \
   -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" \
-  "$image" "$@"
+  "$image" bash scripts/mongodb_in_container.sh "$@"

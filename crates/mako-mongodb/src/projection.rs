@@ -41,6 +41,7 @@ struct Parser {
     id: Option<bool>,
     slices: bool,
     elements: bool,
+    regex_bytes: usize,
 }
 
 impl Projection {
@@ -69,7 +70,8 @@ impl Projection {
             include,
             bytes: bson::to_vec(document)
                 .map_err(|error| Error::bad_value(error.to_string()))?
-                .len(),
+                .len()
+                .saturating_add(parser.regex_bytes),
         })
     }
 
@@ -199,7 +201,9 @@ impl Parser {
                     let condition = document["$elemMatch"].as_document().ok_or_else(|| {
                         projection_error!(31274, "$elemMatch projection needs an object")
                     })?;
-                    Action::Element(ElementMatcher::parse(condition)?)
+                    let matcher = ElementMatcher::parse(condition)?;
+                    self.regex_bytes = self.regex_bytes.saturating_add(matcher.regex_bytes());
+                    Action::Element(matcher)
                 }
                 Bson::Document(document) if document.contains_key("$meta") => {
                     if document.get_str("$meta") == Ok("textScore") {

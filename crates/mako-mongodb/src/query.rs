@@ -4,6 +4,7 @@ use crate::compare::{compare, is_nan, rank};
 use crate::error::{Error, Result};
 use crate::key::numeric_integer;
 use crate::predicate::{Bits, Modulo, Types};
+use crate::regex::Regex;
 use bson::{Bson, Document};
 use std::cmp::Ordering;
 
@@ -17,6 +18,10 @@ pub(crate) struct ElementMatcher {
 }
 
 impl ElementMatcher {
+    pub fn regex_bytes(&self) -> usize {
+        self.condition.regex_bytes()
+    }
+
     pub fn parse(document: &Document) -> Result<Self> {
         let expression = bson::doc! { "$elemMatch": document.clone() };
         let Condition::And(mut conditions) = parse_operators(&expression, 0)? else {
@@ -48,7 +53,8 @@ enum Condition {
     And(Vec<Condition>),
     Not(Box<Condition>),
     Compare(Comparison, Bson),
-    In(Vec<Bson>),
+    In(Vec<Condition>),
+    Regex(Box<Regex>),
     Exists,
     Types(Types),
     Modulo(Modulo),
@@ -70,12 +76,12 @@ enum Comparison {
 
 impl Query {
     pub fn parse(document: &Document) -> Result<Self> {
-        Ok(Self {
-            root: parse_expression(document, 0)?,
-            bytes: bson::to_vec(document)
-                .map_err(|error| Error::bad_value(error.to_string()))?
-                .len(),
-        })
+        let root = parse_expression(document, 0)?;
+        let bytes = bson::to_vec(document)
+            .map_err(|error| Error::bad_value(error.to_string()))?
+            .len()
+            .saturating_add(root.regex_bytes());
+        Ok(Self { root, bytes })
     }
 
     pub fn matches(&self, document: &Document) -> Result<bool> {
@@ -176,10 +182,11 @@ fn parse_condition(value: &Bson, depth: usize) -> Result<Condition> {
             return parse_operators(document, depth);
         }
     }
-    if matches!(value, Bson::RegularExpression(_)) {
-        return Err(Error::unsupported(
-            "regular expression matching is not implemented",
-        ));
+    if let Bson::RegularExpression(regex) = value {
+        return Ok(Condition::Regex(Box::new(Regex::new(
+            &regex.pattern,
+            &regex.options,
+        )?)));
     }
     Ok(Condition::Compare(Comparison::Eq, value.clone()))
 }
@@ -223,11 +230,6 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                 }
                 let mut items = Vec::new();
                 for item in values {
-                    if matches!(item, Bson::RegularExpression(_)) {
-                        return Err(Error::unsupported(
-                            "regular expression matching is not implemented",
-                        ));
-                    }
                     if item.as_document().is_some_and(is_expression) {
                         if operator == "$all"
                             && item.as_document().unwrap().len() == 1
@@ -240,7 +242,7 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                             ));
                         }
                     } else {
-                        items.push(Condition::Compare(Comparison::Eq, item.clone()));
+                        items.push(parse_condition(item, depth + 1)?);
                     }
                 }
                 if operator == "$all" {
@@ -250,7 +252,7 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                         Condition::And(items)
                     }
                 } else {
-                    let included = Condition::In(values.clone());
+                    let included = Condition::In(items);
                     if operator == "$nin" {
                         Condition::Not(Box::new(included))
                     } else {
@@ -274,6 +276,10 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                 }
             }
             "$not" => {
+                if let Bson::RegularExpression(_) = value {
+                    conditions.push(Condition::Not(Box::new(parse_condition(value, depth + 1)?)));
+                    continue;
+                }
                 let operators = value
                     .as_document()
                     .filter(|value| !value.is_empty())
@@ -309,7 +315,14 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
             "$bitsAllSet" | "$bitsAllClear" | "$bitsAnySet" | "$bitsAnyClear" => {
                 Condition::Bits(Bits::parse(operator, value)?)
             }
-            "$regex" | "$options" | "$geoWithin" | "$geoIntersects" | "$near" | "$nearSphere" => {
+            "$regex" => Condition::Regex(Box::new(Regex::parse(document)?)),
+            "$options" => {
+                if !document.contains_key("$regex") {
+                    return Err(Error::bad_value("$options needs a $regex"));
+                }
+                continue;
+            }
+            "$geoWithin" | "$geoIntersects" | "$near" | "$nearSphere" => {
                 return Err(Error::unsupported(format!(
                     "query operator {operator} is not implemented"
                 )))
@@ -322,6 +335,17 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
 }
 
 impl Expression {
+    fn regex_bytes(&self) -> usize {
+        match self {
+            Self::And(children) | Self::Or(children) | Self::Nor(children) => {
+                children.iter().fold(0usize, |total, child| {
+                    total.saturating_add(child.regex_bytes())
+                })
+            }
+            Self::Field(_, condition) => condition.regex_bytes(),
+        }
+    }
+
     fn matches(&self, document: &Document) -> Result<bool> {
         match self {
             Self::And(children) => {
@@ -347,6 +371,20 @@ impl Expression {
 }
 
 impl Condition {
+    fn regex_bytes(&self) -> usize {
+        match self {
+            Self::Regex(regex) => regex.extra_bytes(),
+            Self::In(children) | Self::And(children) => {
+                children.iter().fold(0usize, |total, child| {
+                    total.saturating_add(child.regex_bytes())
+                })
+            }
+            Self::Not(condition) | Self::ElemValue(condition) => condition.regex_bytes(),
+            Self::ElemObject(expression) => expression.regex_bytes(),
+            _ => 0,
+        }
+    }
+
     fn matches_path(&self, document: &Document, path: &[String]) -> Result<bool> {
         match self {
             Self::And(conditions) => {
@@ -371,7 +409,12 @@ impl Condition {
         if expand
             && matches!(
                 self,
-                Self::Compare(..) | Self::In(_) | Self::Types(_) | Self::Modulo(_) | Self::Bits(_)
+                Self::Compare(..)
+                    | Self::In(_)
+                    | Self::Regex(_)
+                    | Self::Types(_)
+                    | Self::Modulo(_)
+                    | Self::Bits(_)
             )
         {
             if let Some(Bson::Array(values)) = value {
@@ -390,13 +433,17 @@ impl Condition {
             Self::Compare(operator, operand) => compare_predicate(value, *operator, operand),
             Self::In(operands) => {
                 for operand in operands {
-                    if compare_predicate(value, Comparison::Eq, operand)? {
+                    if operand.matches_single(value)? {
                         return Ok(true);
                     }
                 }
                 Ok(false)
             }
             Self::Exists => Ok(value.is_some()),
+            Self::Regex(regex) => match value {
+                Some(value) => regex.matches(value),
+                None => Ok(false),
+            },
             Self::Types(types) => Ok(value.is_some_and(|value| types.matches(value))),
             Self::Modulo(modulo) => match value {
                 Some(value) => modulo.matches(value),

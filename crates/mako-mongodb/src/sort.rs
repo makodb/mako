@@ -260,7 +260,7 @@ impl Record {
         } else {
             document
         };
-        let document = bson::to_vec(&document).map_err(bson_error)?;
+        let document = crate::codec::encode(&document)?;
         let bytes = document.capacity()
             + key.capacity() * std::mem::size_of::<Bson>()
             + key.iter().map(heap_size).sum::<usize>()
@@ -477,8 +477,7 @@ impl RunWriter {
     }
     fn push(&mut self, record: &Record) -> Result<()> {
         // Serialize borrowed values to avoid another copy of a large sort key.
-        let key = std::collections::BTreeMap::from([("k", &record.key)]);
-        let encoded = bson::to_vec(&key).map_err(bson_error)?;
+        let encoded = crate::codec::encode_array("k", &record.key)?;
         self.writer.write_all(&encoded).map_err(io_error)?;
         self.writer.write_all(&record.document).map_err(io_error)?;
         self.count += 1;
@@ -503,7 +502,7 @@ impl Run {
             return Ok(None);
         }
         let encoded_key = read_bson(&mut self.reader, 32 * crate::MAX_BSON_BYTES + 1024)?;
-        let mut key: Document = bson::from_slice(&encoded_key).map_err(bson_error)?;
+        let mut key = crate::codec::decode(&encoded_key)?;
         drop(encoded_key);
         let Some(Bson::Array(key)) = key.remove("k") else {
             return Err(Error::new(1, "InternalError", "invalid sort run key"));
@@ -565,7 +564,7 @@ impl Sorted {
             Source::Disk(run) => run.next()?.map(|record| record.document),
         };
         encoded
-            .map(|bytes| bson::from_slice(&bytes).map_err(bson_error))
+            .map(|bytes| crate::codec::decode(&bytes))
             .transpose()
     }
     fn has_more(&self) -> bool {
@@ -633,6 +632,40 @@ mod tests {
             sort.key(&doc! {"a":[{"x":[1],"y":[2]}]}).unwrap_err().code,
             2
         );
+    }
+
+    #[test]
+    fn spilled_regex_keys_and_rows_preserve_option_order() {
+        let sort = Sort::parse(&doc! { "v": 1 }).unwrap().unwrap();
+        let projection = crate::projection::Projection::parse(&doc! {}).unwrap();
+        let mut sorter = Sorter::new(sort, true, None);
+        sorter.memory_limit = 1;
+        for options in ["mi", "im", "ii", "miim", "i"] {
+            sorter
+                .push(
+                    doc! { "_id": options, "v": Bson::RegularExpression(bson::Regex {
+                        pattern: "a".into(), options: options.into()
+                    }) },
+                    &projection,
+                )
+                .unwrap();
+        }
+        let mut sorted = sorter.finish().unwrap();
+        let mut actual = Vec::new();
+        loop {
+            let (batch, more) = sorted.page(2, &mut 0, &projection).unwrap();
+            for row in batch {
+                let Bson::RegularExpression(regex) = &row["v"] else {
+                    panic!("lost regex type");
+                };
+                assert_eq!(row.get_str("_id").unwrap(), regex.options);
+                actual.push(regex.options.clone());
+            }
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(actual, ["i", "ii", "im", "mi", "miim"]);
     }
 
     #[test]

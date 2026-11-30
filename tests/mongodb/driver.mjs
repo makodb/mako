@@ -22,6 +22,10 @@ for (const address of addresses) {
       await assert.rejects(client.db('admin').command({ makoNonexistentCommand: 1 }), error => error.code === 59);
       const collection = client.db('node_compatibility').collection(stable ? 'stable' : 'plain');
       await collection.insertMany([{ _id: 'a', value: 1 }, { _id: 'b', value: 2 }, { _id: 'c', value: 3 }]);
+      assert.deepEqual((await collection.find({ _id: /^[ab]$/i }).batchSize(1).toArray())
+        .map(row => row._id).sort(), ['a', 'b']);
+      assert.deepEqual((await collection.find({ _id: { $in: [/b$/], $not: /^a/ } }).toArray())
+        .map(row => row._id), ['b']);
       assert.deepEqual((await collection.find({ value: { $type: 'number', $mod: [2, 1], $bitsAllSet: [0] } })
         .batchSize(1).toArray()).map(row => row._id).sort(), ['a', 'c']);
       assert.deepEqual((await collection.find({ value: { $bitsAllClear: [0], $bitsAnySet: 2, $bitsAnyClear: 3 } })

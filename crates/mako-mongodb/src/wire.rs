@@ -174,7 +174,7 @@ pub fn write_response(
     if request.more_to_come {
         return Ok(());
     }
-    let document = bson::to_vec(body).map_err(|error| invalid(error.to_string()))?;
+    let document = crate::codec::encode(body).map_err(|error| invalid(error.to_string()))?;
     // Cursor reply envelopes may exceed the single user-document limit, but
     // every complete wire response must remain below maxMessageSizeBytes.
     let extra = if request.reply == ReplyKind::Legacy {
@@ -242,7 +242,7 @@ impl<'a> Input<'a> {
         let raw =
             bson::RawDocument::from_bytes(bytes).map_err(|error| invalid(error.to_string()))?;
         validate_document(raw, 0)?;
-        Document::from_reader(&mut &bytes[..]).map_err(|error| invalid(error.to_string()))
+        crate::codec::decode(bytes).map_err(|error| invalid(error.to_string()))
     }
 }
 

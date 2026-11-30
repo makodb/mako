@@ -22,6 +22,7 @@ from projection_cases import projection_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
+from regex_cases import regex_cases
 
 
 @contextmanager
@@ -382,6 +383,7 @@ def main():
                     database_scenarios = database_drop_cases(addresses, client)
                     predicates = query_cases(addresses, client)
                     typed_predicates = predicate_cases(addresses, client)
+                    regexes = regex_cases(addresses, client)
                     projections = projection_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
@@ -398,6 +400,7 @@ def main():
                               "python_database_drop_scenarios": database_scenarios,
                               "python_query_cases": predicates,
                               "python_type_mod_bit_cases": typed_predicates,
+                              "python_regex_cases": regexes,
                               "python_projection_cases": projections,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,

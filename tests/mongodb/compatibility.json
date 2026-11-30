@@ -744,11 +744,11 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/all/",
       "gaps": [
         "collation",
-        "complete BSON and parser error audit",
-        "regular expression predicates"
+        "complete BSON and parser error audit"
       ],
       "evidence": [
-        "tests/mongodb/query_cases.py"
+        "tests/mongodb/query_cases.py",
+        "tests/mongodb/regex_cases.py"
       ]
     },
     "$and": {
@@ -858,11 +858,11 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/in/",
       "gaps": [
         "collation",
-        "complete BSON and parser error audit",
-        "regular expression predicates"
+        "complete BSON and parser error audit"
       ],
       "evidence": [
-        "tests/mongodb/query_cases.py"
+        "tests/mongodb/query_cases.py",
+        "tests/mongodb/regex_cases.py"
       ]
     },
     "$jsonSchema": {
@@ -921,11 +921,11 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/nin/",
       "gaps": [
         "collation",
-        "complete BSON and parser error audit",
-        "regular expression predicates"
+        "complete BSON and parser error audit"
       ],
       "evidence": [
-        "tests/mongodb/query_cases.py"
+        "tests/mongodb/query_cases.py",
+        "tests/mongodb/regex_cases.py"
       ]
     },
     "$nor": {
@@ -944,11 +944,11 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/not/",
       "gaps": [
         "collation",
-        "complete BSON and parser error audit",
-        "regular expression predicates"
+        "complete BSON and parser error audit"
       ],
       "evidence": [
-        "tests/mongodb/query_cases.py"
+        "tests/mongodb/query_cases.py",
+        "tests/mongodb/regex_cases.py"
       ]
     },
     "$or": {
@@ -963,8 +963,16 @@
       ]
     },
     "$regex": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/",
+      "gaps": ["complete BSON and parser error audit", "query optimizer error ordering", "query cancellation and complete regex resource audit"],
+      "evidence": ["tests/mongodb/regex_cases.py", "tests/mongodb/driver.mjs", "crates/mako-mongodb/src/regex.rs"]
+    },
+    "$options": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/regex/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/regex_cases.py"]
     },
     "$size": {
       "status": "partial",

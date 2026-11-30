@@ -6,7 +6,7 @@ server is a local development deployment without authentication or replication.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
-lists 160 command reference entries and 30 query operators, and explicitly marks incomplete support.
+lists 160 command reference entries and 31 query operators/modifiers, and explicitly marks incomplete support.
 Command options and operator inventories still need a full audit.
 
 ## Run the tests
@@ -32,6 +32,12 @@ Podman build image:
 MAKO_CONTAINER_ENGINE=podman MAKO_DOCKER_IMAGE=localhost/mako-build:merge \
   scripts/mongodb_container.sh
 ```
+
+The wrapper builds the pinned PCRE2 10.40 source archive once in the target
+directory, with MongoDB's 200,000 match limit and 4,000 depth limit. CMake and
+a C compiler are required. The crate checks the PCRE2 version through
+`pkg-config`; use the wrapper for Cargo commands so they find the pinned build.
+The safe Rust `pcre2` wrapper handles compilation and matching. JIT is disabled.
 
 The suite checks formatting, Rust tests, Clippy, and Python/Node driver scenarios
 against both Mako and MongoDB 8.0.38. Reference server and Node archives have
@@ -69,7 +75,9 @@ no logical session timeout. This negotiation does not claim full API support.
   use the same exact comparison as top-level identifiers.
 - `find` with field equality, comparison and membership predicates, logical
   operators, `$exists`, `$size`, `$all`, `$elemMatch`, `$type`, `$mod` and the four
-  bitwise predicates. Matching covers dotted
+  bitwise predicates. Regex matching accepts BSON regex values, `$regex` and
+  `$options`, including patterns in `$in`, `$nin`, `$all` and `$not`.
+  Matching covers dotted
   paths, array elements, explicit array positions, null and missing fields.
   Cursors enforce document and byte batch limits, query limits, `getMore`,
   and `killCursors`. Simple `_id` equality keeps its direct lookup path.
@@ -98,8 +106,8 @@ no logical session timeout. This negotiation does not claim full API support.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. Regex matching,
-geospatial predicates, positional projection, projection metadata,
+Unsupported query shapes and options return errors. Geospatial predicates,
+positional projection, projection metadata,
 remaining expressions, metadata sorts, index hints, updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
@@ -160,6 +168,18 @@ binary values. Negative integers sign-extend above bit 63; binary values
 zero-extend. Binary subtype 2 includes its embedded length in the tested bit
 string. Masks retain their byte or position representation without expanding
 large masks into individual bit positions.
+
+Regex matching uses UTF mode. Unicode character classes follow PCRE2 pattern
+options. Stored BSON regexes match the original pattern and option text exactly;
+explicit `$eq` compares them as BSON values. Match/depth-limit failures return
+nonmatches. Successful matches with a capture boundary inside a UTF-8 character
+return error 12407700, as in MongoDB 8.0.38. Cursor accounting includes a
+conservative allowance for compiled patterns and capture storage in filters
+and `$elemMatch` projections. Query cancellation, optimizer error ordering,
+exact error messages and the full regex resource audit remain open.
+The shared BSON codec preserves regex option order in nested values, identifiers,
+JavaScript scopes, sort files and responses, overriding the BSON library's
+automatic option sorting.
 
 Sorters read through one native snapshot iterator, retain bounded runs and
 merge two runs at a time. The read-only visitor preserves STO range validation. Disk-enabled sorts

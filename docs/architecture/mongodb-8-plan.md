@@ -271,7 +271,34 @@ Mako operation has actually completed.
   The full container suite passes 32 MongoDB-crate tests, 16 STO tests, the
   existing differential matrices and all four Node driver scenarios. Node
   scenarios exercise the new predicates with plain and Stable API connections.
-- Current next work: regex predicates and positional projections, then updates.
+- Added PCRE2 regex predicates, option parsing and regex operands in `$in`,
+  `$nin`, `$all` and `$not`. Explicit `$eq` still treats a BSON regex as a value.
+  Option order, duplicate flags and duplicate-option errors follow the tested
+  reference cases. Invalid patterns fail during parsing, even on missing
+  collections or branches that could otherwise short-circuit.
+- The container wrapper builds a checksum-pinned PCRE2 10.40 archive with
+  MongoDB's match/depth limits. The crate requires that version through
+  `pkg-config`. Matching checks UTF-8 boundaries for every capture and returns
+  the reference error when a capture splits a character. Execution errors
+  invalidate the cursor; match/depth-limit failures are nonmatches.
+- Regex compilation and capture storage now contribute to cursor retention
+  estimates, including regexes inside `$elemMatch` projections. Local tests
+  verify the registry rejects excess retention and recovers after cancellation.
+  These are conservative estimates; complete resource accounting and query
+  cancellation remain open.
+- The regex matrix covers 1,123 reference comparisons. Added `$options` to the
+  inventory as a regex modifier, bringing the inventory to 31 entries with
+  24 partial and seven pending. Parser/BSON auditing and query optimizer error
+  ordering remain explicit gaps.
+- Raw BSON comparisons exposed option sorting in the BSON library's reader
+  and writer. A shared codec now preserves regex option order through wire
+  messages, storage, identifiers, projections and sort files, including nested
+  arrays and JavaScript scopes. Tests compare raw response bytes and force
+  spilled merges with regex sort keys.
+- The full container suite passes 35 MongoDB-crate tests, 16 STO tests, all
+  existing differential matrices and four Node scenarios with plain and
+  Stable API connections. The compatibility gate continues to report incomplete.
+- Current next work: positional projections, then updates.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.

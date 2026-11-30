@@ -411,7 +411,7 @@ impl DocumentTransaction<'_> {
         let encoded_id = encode_id(&id)?;
         let mut ordered = doc! { "_id": id.clone() };
         ordered.extend(document.clone());
-        let value = bson::to_vec(&ordered).map_err(|error| Error::bad_value(error.to_string()))?;
+        let value = crate::codec::encode(&ordered)?;
         if value.len() > MAX_BSON_BYTES {
             return Err(Error::new(
                 10334,
@@ -769,7 +769,7 @@ fn document_key(namespace: &[u8; 12], id: &[u8]) -> Vec<u8> {
 }
 
 fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
-    bson::from_slice(value.as_ref())
+    crate::codec::decode(value.as_ref())
         .map_err(|error| Error::new(1, "InternalError", format!("invalid stored BSON: {error}")))
 }
 

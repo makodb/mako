@@ -255,7 +255,7 @@ fn dollar_field() -> Error {
 }
 
 fn bson_key(value: Bson) -> Result<Vec<u8>> {
-    bson::to_vec(&doc! { "": value }).map_err(|error| Error::bad_value(error.to_string()))
+    crate::codec::encode(&doc! { "": value })
 }
 
 enum Number {

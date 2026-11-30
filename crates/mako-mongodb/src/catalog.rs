@@ -33,7 +33,7 @@ impl SnapshotWriter {
     }
 
     pub fn push(&mut self, document: &Document) -> Result<()> {
-        let bytes = bson::to_vec(document)
+        let bytes = crate::codec::encode(document)
             .map_err(|error| Error::new(1, "InternalError", error.to_string()))?;
         if bytes.len() > crate::MAX_BSON_BYTES {
             return Err(Error::new(
@@ -92,7 +92,7 @@ impl Snapshot {
                 .read_exact(&mut encoded[4..])
                 .map_err(snapshot_io)?;
             batch.push(
-                bson::from_slice(&encoded)
+                crate::codec::decode(&encoded)
                     .map_err(|error| Error::new(1, "InternalError", error.to_string()))?,
             );
             self.remaining -= 1;
