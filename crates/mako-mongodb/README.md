@@ -68,7 +68,8 @@ no logical session timeout. This negotiation does not claim full API support.
   validation. Object field order participates in equality; nested numeric values
   use the same exact comparison as top-level identifiers.
 - `find` with field equality, comparison and membership predicates, logical
-  operators, `$exists`, `$size`, `$all` and `$elemMatch`. Matching covers dotted
+  operators, `$exists`, `$size`, `$all`, `$elemMatch`, `$type`, `$mod` and the four
+  bitwise predicates. Matching covers dotted
   paths, array elements, explicit array positions, null and missing fields.
   Cursors enforce document and byte batch limits, query limits, `getMore`,
   and `killCursors`. Simple `_id` equality keeps its direct lookup path.
@@ -97,8 +98,8 @@ no logical session timeout. This negotiation does not claim full API support.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
-Unsupported query shapes and options return errors. Regex matching, `$type`,
-bitwise and geospatial predicates, positional projection, projection metadata,
+Unsupported query shapes and options return errors. Regex matching,
+geospatial predicates, positional projection, projection metadata,
 remaining expressions, metadata sorts, index hints, updates,
 secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
@@ -151,6 +152,14 @@ exact integer arithmetic for mixed Int32, Int64, Double and Decimal128 values;
 it does not round all values through a double. NaN predicate handling and
 deprecated binary subtype ordering have reference comparisons. Collation and
 the full BSON/parser audit remain open.
+
+Type predicates distinguish all BSON tags, including deprecated Undefined,
+Symbol and DBPointer. `$mod` truncates numeric inputs toward zero and rejects
+nonfinite or out-of-range operands. Bit predicates require exact integers or
+binary values. Negative integers sign-extend above bit 63; binary values
+zero-extend. Binary subtype 2 includes its embedded length in the tested bit
+string. Masks retain their byte or position representation without expanding
+large masks into individual bit positions.
 
 Sorters read through one native snapshot iterator, retain bounded runs and
 merge two runs at a time. The read-only visitor preserves STO range validation. Disk-enabled sorts

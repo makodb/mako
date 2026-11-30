@@ -69,8 +69,8 @@ a 16 MiB user document fits with record and catalog framing. Codec tests check
 the exact command boundary, and document tests cover exact-size persistence,
 reopen, and oversized rejection. Bulk inserts use per-document transactions.
 
-Cursor batches budget 16 MiB of projected document bytes using single-row STO
-scans in one transaction. A single projected result may use the reference's
+Cursor batches budget 16 MiB of projected document bytes using a native STO
+snapshot iterator in one transaction. A single projected result may use the reference's
 additional 16 KiB BSON result allowance. An unreturned candidate does not advance continuation.
 The differential suite permits an empty terminal batch because servers can
 discover EOF either through lookahead or on the next request. All returned
@@ -255,7 +255,23 @@ Mako operation has actually completed.
 - The natural-scan matrix adds 513 reference cases for direction, filtering,
   skip/limit, hints, projection errors, cursor invalidation and large results.
   Node tests exercise natural sorts and hints on plain and Stable API clients.
-- Current next work: remaining common predicates and projections, then updates.
+- Added `$type`, `$mod` and all four bit predicates to the shared matcher.
+  Type tests distinguish deprecated BSON values. Remainder arithmetic uses
+  checked truncation toward zero, including Decimal128 values at i64 bounds.
+  Bit tests use exact integers, sign extension and zero-extended binary strings.
+  Legacy binary subtype 2 includes its embedded length in the bit string.
+- Binary masks retain bytes; position masks retain positions. Numeric tests
+  collapse positions above 63 onto the sign bit, so large bit positions do not
+  require large allocations. Differential cases cover multi-megabyte masks,
+  deferred cursor reads, nested arrays, input errors, projections and deletes.
+- Six more query operators now have partial support, leaving 22 partial and
+  eight pending. Full BSON/parser errors remain under audit, including exact
+  error messages and combinations with future query operators.
+- The type/modulo/bit matrix passes 1,321 comparisons with MongoDB 8.0.38.
+  The full container suite passes 32 MongoDB-crate tests, 16 STO tests, the
+  existing differential matrices and all four Node driver scenarios. Node
+  scenarios exercise the new predicates with plain and Stable API connections.
+- Current next work: regex predicates and positional projections, then updates.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.

@@ -3,6 +3,7 @@
 use crate::compare::{compare, is_nan, rank};
 use crate::error::{Error, Result};
 use crate::key::numeric_integer;
+use crate::predicate::{Bits, Modulo, Types};
 use bson::{Bson, Document};
 use std::cmp::Ordering;
 
@@ -49,6 +50,9 @@ enum Condition {
     Compare(Comparison, Bson),
     In(Vec<Bson>),
     Exists,
+    Types(Types),
+    Modulo(Modulo),
+    Bits(Bits),
     Size(usize),
     ElemObject(Box<Expression>),
     ElemValue(Box<Condition>),
@@ -300,9 +304,12 @@ fn parse_operators(document: &Document, depth: usize) -> Result<Condition> {
                     Condition::ElemObject(Box::new(parse_expression(expression, depth + 1)?))
                 }
             }
-            "$regex" | "$options" | "$type" | "$mod" | "$bitsAllSet" | "$bitsAllClear"
-            | "$bitsAnySet" | "$bitsAnyClear" | "$geoWithin" | "$geoIntersects" | "$near"
-            | "$nearSphere" => {
+            "$type" => Condition::Types(Types::parse(value)?),
+            "$mod" => Condition::Modulo(Modulo::parse(value)?),
+            "$bitsAllSet" | "$bitsAllClear" | "$bitsAnySet" | "$bitsAnyClear" => {
+                Condition::Bits(Bits::parse(operator, value)?)
+            }
+            "$regex" | "$options" | "$geoWithin" | "$geoIntersects" | "$near" | "$nearSphere" => {
                 return Err(Error::unsupported(format!(
                     "query operator {operator} is not implemented"
                 )))
@@ -361,7 +368,12 @@ impl Condition {
         if self.matches_single(value)? {
             return Ok(true);
         }
-        if expand && matches!(self, Self::Compare(..) | Self::In(_)) {
+        if expand
+            && matches!(
+                self,
+                Self::Compare(..) | Self::In(_) | Self::Types(_) | Self::Modulo(_) | Self::Bits(_)
+            )
+        {
             if let Some(Bson::Array(values)) = value {
                 for value in values {
                     if self.matches_single(Some(value))? {
@@ -385,6 +397,15 @@ impl Condition {
                 Ok(false)
             }
             Self::Exists => Ok(value.is_some()),
+            Self::Types(types) => Ok(value.is_some_and(|value| types.matches(value))),
+            Self::Modulo(modulo) => match value {
+                Some(value) => modulo.matches(value),
+                None => Ok(false),
+            },
+            Self::Bits(bits) => match value {
+                Some(value) => bits.matches(value),
+                None => Ok(false),
+            },
             Self::Size(size) => {
                 Ok(matches!(value, Some(Bson::Array(values)) if values.len() == *size))
             }

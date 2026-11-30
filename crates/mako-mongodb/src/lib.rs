@@ -9,6 +9,7 @@ pub mod document;
 pub mod error;
 mod expression;
 mod key;
+mod predicate;
 mod projection;
 mod query;
 pub mod server;

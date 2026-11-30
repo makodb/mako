@@ -763,20 +763,28 @@
       ]
     },
     "$bitsAllClear": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallclear/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallclear/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
     },
     "$bitsAllSet": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallset/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsallset/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
     },
     "$bitsAnyClear": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyclear/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyclear/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
     },
     "$bitsAnySet": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyset/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsanyset/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
     },
     "$elemMatch": {
       "status": "partial",
@@ -884,8 +892,10 @@
       ]
     },
     "$mod": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/mod/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/mod/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
     },
     "$ne": {
       "status": "partial",
@@ -968,8 +978,10 @@
       ]
     },
     "$type": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/type/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/type/",
+      "gaps": ["complete BSON and parser error audit"],
+      "evidence": ["tests/mongodb/predicate_cases.py", "tests/mongodb/driver.mjs"]
     },
     "$where": {
       "status": "pending",

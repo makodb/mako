@@ -26,6 +26,51 @@ pub(crate) fn numeric_integer(value: &Bson) -> Result<Option<i64>> {
     Ok(number.as_integer())
 }
 
+/// Truncate toward zero, rejecting nonfinite and out-of-range results. Query
+/// `$mod` uses this conversion for operands and stored values, unlike the
+/// rounded, saturating conversion used by find's count options.
+pub(crate) fn numeric_truncated_integer(value: &Bson) -> Result<Option<i64>> {
+    match value {
+        Bson::Int32(value) => Ok(Some(i64::from(*value))),
+        Bson::Int64(value) => Ok(Some(*value)),
+        Bson::Double(value) => Ok((value.is_finite()
+            && *value >= i64::MIN as f64
+            && *value < -(i64::MIN as f64))
+            .then_some(*value as i64)),
+        Bson::Decimal128(value) => {
+            let Number::Finite {
+                negative,
+                coefficient,
+                two,
+                five,
+            } = Number::decimal(value)?
+            else {
+                return Ok(None);
+            };
+            let numerator = (BigUint::from(coefficient) << two.max(0) as usize)
+                * BigUint::from(5u8).pow(five.max(0) as u32);
+            let denominator = (BigUint::from(1u8) << (-two).max(0) as usize)
+                * BigUint::from(5u8).pow((-five).max(0) as u32);
+            let truncated = numerator / denominator;
+            let maximum = if negative {
+                1u64 << 63
+            } else {
+                i64::MAX as u64
+            };
+            if truncated > BigUint::from(maximum) {
+                return Ok(None);
+            }
+            let magnitude = truncated.to_u64_digits().first().copied().unwrap_or(0);
+            Ok(Some(if negative {
+                (magnitude as i64).wrapping_neg()
+            } else {
+                magnitude as i64
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(crate) fn numeric_i32(value: &Bson) -> Result<Option<i32>> {
     Ok(numeric_i64(value)?
         .map(|value| value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32))
@@ -403,6 +448,44 @@ mod tests {
 
     fn decimal(value: &str) -> Bson {
         Bson::Decimal128(Decimal128::from_str(value).unwrap())
+    }
+
+    #[test]
+    fn checked_truncation_preserves_integer_boundaries_without_rounding() {
+        for (text, truncated) in [
+            ("3.9", Some(3)),
+            ("-3.9", Some(-3)),
+            ("9223372036854775807.9", Some(i64::MAX)),
+            ("-9223372036854775808.9", Some(i64::MIN)),
+            ("9223372036854775808", None),
+            ("-9223372036854775809", None),
+            ("1E-6176", Some(0)),
+            ("-1E-6176", Some(0)),
+            ("1E+6111", None),
+            ("NaN", None),
+            ("sNaN", None),
+            ("Infinity", None),
+        ] {
+            assert_eq!(
+                numeric_truncated_integer(&decimal(text)).unwrap(),
+                truncated
+            );
+        }
+        assert_eq!(numeric_i64(&decimal("3.9")).unwrap(), Some(4));
+        assert_eq!(numeric_integer(&decimal("3.9")).unwrap(), None);
+        for (value, truncated) in [
+            (3.9, Some(3)),
+            (-3.9, Some(-3)),
+            (i64::MIN as f64, Some(i64::MIN)),
+            (i64::MAX as f64, None),
+            (f64::NAN, None),
+            (f64::INFINITY, None),
+        ] {
+            assert_eq!(
+                numeric_truncated_integer(&Bson::Double(value)).unwrap(),
+                truncated
+            );
+        }
     }
 
     #[test]
