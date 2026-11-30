@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "b0dbff3a6b53a59a1e4348d2bc3fb8a8d34eef0f2de0f788f1505a3a3c001853",
+  "source_sha256": "248455dbd18caa6c07f2d09be1a36d41729a4473cf421d79572cec0817a50d47",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -186,18 +186,19 @@
     "mako-sql-corpus": {
       "path": "sql/mako-sql-corpus",
       "kind": "cargo",
-      "source": 315,
-      "tests": 190,
+      "source": 1051,
+      "tests": 476,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 3,
-      "lines": 517,
-      "nloc": 505,
-      "pub_hits": 2,
+      "files": 7,
+      "lines": 1554,
+      "nloc": 1527,
+      "pub_hits": 8,
       "out": [
         "mako-kv",
         "mako-sql",
+        "mako-sql-storage",
         "srpc"
       ],
       "in": []
@@ -216,7 +217,8 @@
       "pub_hits": 54,
       "out": [],
       "in": [
-        "mako-sql"
+        "mako-sql",
+        "mako-sql-corpus"
       ]
     },
     "mako-storage-api": {
@@ -479,11 +481,11 @@
       "source": 0,
       "tests": 1471,
       "proofs": 0,
-      "auxiliary": 23141,
+      "auxiliary": 23158,
       "generated": 0,
       "files": 262,
-      "lines": 27114,
-      "nloc": 24612,
+      "lines": 27131,
+      "nloc": 24629,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -659,14 +661,14 @@
     "sto-rocksdb": {
       "path": "crates/sto-rocksdb",
       "kind": "cargo",
-      "source": 3991,
-      "tests": 2058,
+      "source": 4039,
+      "tests": 2220,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 16,
-      "lines": 6134,
-      "nloc": 6049,
+      "files": 17,
+      "lines": 6350,
+      "nloc": 6259,
       "pub_hits": 132,
       "out": [
         "mako-rocksdb-store",
@@ -1153,7 +1155,31 @@
     },
     {
       "from": "mako-sql-corpus",
+      "to": "mako-sql-storage",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": true
+    },
+    {
+      "from": "mako-sql-corpus",
+      "to": "rusqlite",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": false
+    },
+    {
+      "from": "mako-sql-corpus",
       "to": "serde_json",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": false
+    },
+    {
+      "from": "mako-sql-corpus",
+      "to": "sha2",
       "kind": "dependencies",
       "target": "all",
       "optional": false,
@@ -2976,7 +3002,7 @@
     {"path": "ci/masstree_tx.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 21, "nloc": 21, "pub_hits": 0},
     {"path": "ci/native_rust.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 66, "nloc": 65, "pub_hits": 0},
     {"path": "ci/replication.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 40, "nloc": 38, "pub_hits": 0},
-    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 134, "nloc": 130, "pub_hits": 0},
+    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 151, "nloc": 147, "pub_hits": 0},
     {"path": "ci/test_client_server.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_comprehensive_throttling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_cpu_throttling_scaling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
@@ -3337,8 +3363,9 @@
     {"path": "crates/sto-rocksdb/src/history.rs", "component": "sto-rocksdb", "category": "source", "lines": 188, "nloc": 187, "pub_hits": 2},
     {"path": "crates/sto-rocksdb/src/layout.rs", "component": "sto-rocksdb", "category": "source", "lines": 193, "nloc": 191, "pub_hits": 8},
     {"path": "crates/sto-rocksdb/src/lib.rs", "component": "sto-rocksdb", "category": "source", "lines": 72, "nloc": 69, "pub_hits": 11},
+    {"path": "crates/sto-rocksdb/src/range_dependency_tests.rs", "component": "sto-rocksdb", "category": "tests", "lines": 166, "nloc": 162, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/src/read_view.rs", "component": "sto-rocksdb", "category": "source", "lines": 220, "nloc": 207, "pub_hits": 11},
-    {"path": "crates/sto-rocksdb/src/transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 1005, "nloc": 999, "pub_hits": 36},
+    {"path": "crates/sto-rocksdb/src/transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 1055, "nloc": 1047, "pub_hits": 36},
     {"path": "crates/sto-rocksdb/tests/behavior.rs", "component": "sto-rocksdb", "category": "tests", "lines": 699, "nloc": 681, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/tests/codec.rs", "component": "sto-rocksdb", "category": "tests", "lines": 96, "nloc": 95, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/tests/distributed.rs", "component": "sto-rocksdb", "category": "tests", "lines": 447, "nloc": 442, "pub_hits": 0},
@@ -3535,8 +3562,12 @@
     {"path": "sql/mako-sql-cli/src/args.rs", "component": "mako-sql-cli", "category": "source", "lines": 111, "nloc": 110, "pub_hits": 3},
     {"path": "sql/mako-sql-cli/src/main.rs", "component": "mako-sql-cli", "category": "source", "lines": 355, "nloc": 350, "pub_hits": 0},
     {"path": "sql/mako-sql-cli/tests/process.rs", "component": "mako-sql-cli", "category": "tests", "lines": 621, "nloc": 605, "pub_hits": 0},
-    {"path": "sql/mako-sql-corpus/src/backend.rs", "component": "mako-sql-corpus", "category": "source", "lines": 263, "nloc": 260, "pub_hits": 2},
-    {"path": "sql/mako-sql-corpus/src/backend_tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 198, "nloc": 190, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/backend.rs", "component": "mako-sql-corpus", "category": "source", "lines": 280, "nloc": 276, "pub_hits": 2},
+    {"path": "sql/mako-sql-corpus/src/backend_tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 207, "nloc": 198, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/import.rs", "component": "mako-sql-corpus", "category": "source", "lines": 333, "nloc": 328, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/mod.rs", "component": "mako-sql-corpus", "category": "source", "lines": 221, "nloc": 218, "pub_hits": 3},
+    {"path": "sql/mako-sql-corpus/src/fixtures/template.rs", "component": "mako-sql-corpus", "category": "source", "lines": 177, "nloc": 174, "pub_hits": 3},
+    {"path": "sql/mako-sql-corpus/src/fixtures/tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 280, "nloc": 278, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/main.rs", "component": "mako-sql-corpus", "category": "source", "lines": 56, "nloc": 55, "pub_hits": 0},
     {"path": "src/cluster/bytes.rs", "component": "mako-sharding", "category": "source", "lines": 133, "nloc": 132, "pub_hits": 12},
     {"path": "src/cluster/catalog.rs", "component": "mako-sharding", "category": "source", "lines": 101, "nloc": 99, "pub_hits": 13},

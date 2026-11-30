@@ -387,6 +387,9 @@ impl Worker {
             writes: false,
             failed: false,
             owned_read_view: None,
+            range_dependency: None,
+            #[cfg(test)]
+            range_dependency_scans: 0,
         })
     }
 }
@@ -412,6 +415,30 @@ pub struct Transaction<'worker> {
     writes: bool,
     failed: bool,
     owned_read_view: Option<Arc<crate::OwnedReadView>>,
+    range_dependency: Option<RangeDependency>,
+    #[cfg(test)]
+    range_dependency_scans: usize,
+}
+
+// The immutable snapshot fixes every timestamp in this range. Its maximum is
+// conservative evidence for any contained range, including tombstones and rows
+// omitted by a scan limit. Retain only one range to bound transaction memory.
+struct RangeDependency {
+    table: u64,
+    lower: Vec<u8>,
+    upper: Option<Vec<u8>>,
+    timestamp: MakoTimestamp,
+}
+impl RangeDependency {
+    fn covers(&self, table: u64, lower: &[u8], upper: Option<&[u8]>) -> bool {
+        self.table == table
+            && lower >= self.lower.as_slice()
+            && match (&self.upper, upper) {
+                (None, _) => true,
+                (Some(cached), Some(requested)) => requested <= cached.as_slice(),
+                (Some(_), None) => false,
+            }
+    }
 }
 impl<'worker> Transaction<'worker> {
     pub fn position(&self) -> Position {
@@ -578,6 +605,8 @@ impl<'worker> Transaction<'worker> {
         )
     }
     /// Conservative predicate dependency includes tombstones and omitted rows.
+    /// A containing range from this same immutable snapshot may supply the
+    /// maximum. The ordinary predicate must still pass commit certification.
     pub fn distributed_range_dependency(
         &mut self,
         table: u64,
@@ -586,6 +615,13 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<MakoTimestamp> {
         self.db.ensure_distributed()?;
         self.range(true, false)?;
+        if let Some(cached) = &self.range_dependency {
+            if cached.covers(table, start, end) {
+                return Ok(cached.timestamp);
+            }
+        }
+        let lower = start.to_vec();
+        let upper = end.map(<[u8]>::to_vec);
         let start = crate::distributed::time_key(table, start);
         let end = end
             .map(|key| crate::distributed::time_key(table, key))
@@ -598,6 +634,10 @@ impl<'worker> Transaction<'worker> {
             });
         let mut dependency = MakoTimestamp::ZERO;
         let mut failure = None;
+        #[cfg(test)]
+        {
+            self.range_dependency_scans += 1;
+        }
         self.snapshot
             .scan(&start, Some(&end), false, usize::MAX, &mut |_, value| {
                 match crate::distributed::decode_time(Some(value.to_vec())) {
@@ -613,6 +653,12 @@ impl<'worker> Transaction<'worker> {
             self.failed = true;
             return Err(error);
         }
+        self.range_dependency = Some(RangeDependency {
+            table,
+            lower,
+            upper,
+            timestamp: dependency,
+        });
         Ok(dependency)
     }
     pub fn exists(&mut self, table: u64, key: &[u8]) -> Result<bool> {
@@ -1003,3 +1049,7 @@ fn commit_error(error: sto_core::LocalCommitError) -> Error {
         _ => core(error),
     }
 }
+
+#[cfg(test)]
+#[path = "range_dependency_tests.rs"]
+mod range_dependency_tests;

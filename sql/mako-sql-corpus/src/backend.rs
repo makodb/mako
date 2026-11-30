@@ -5,7 +5,7 @@ use mako_sql::{Connection, Database, Numeric, Value};
 use serde_json::json;
 use sqltest::{
     backends::{BackendError, DatabaseFileHandle, DatabaseInstance, QueryResult, SqlBackend},
-    parser::ast::{Backend, Capability, DatabaseConfig, DatabaseLocation},
+    parser::ast::{Backend, Capability, DatabaseConfig},
 };
 use std::{
     collections::HashSet,
@@ -20,11 +20,15 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "fixtures/mod.rs"]
+mod fixtures;
+
 pub struct Mako {
     runtime: Arc<RuntimeBackend>,
     directory: PathBuf,
     next: AtomicU64,
     timeout: Duration,
+    fixtures: fixtures::Cache,
 }
 impl Mako {
     pub fn new(timeout: Duration) -> Result<Self, BackendError> {
@@ -32,9 +36,17 @@ impl Mako {
         let parent = std::env::var_os("MAKO_SQL_CORPUS_ROOT").ok_or_else(|| {
             error("MAKO_SQL_CORPUS_ROOT must name a directory for durable test artifacts".into())
         })?;
-        Self::in_directory(PathBuf::from(parent), timeout)
+        Self::in_directory(
+            PathBuf::from(parent),
+            timeout,
+            std::env::var_os("MAKO_SQL_CORPUS_DEFAULTS").map(PathBuf::from),
+        )
     }
-    fn in_directory(parent: PathBuf, timeout: Duration) -> Result<Self, BackendError> {
+    fn in_directory(
+        parent: PathBuf,
+        timeout: Duration,
+        defaults: Option<PathBuf>,
+    ) -> Result<Self, BackendError> {
         let error = |e: String| BackendError::CreateDatabase(e);
         std::fs::create_dir_all(&parent).map_err(|e| error(e.to_string()))?;
         let stamp = SystemTime::now()
@@ -84,7 +96,13 @@ impl Mako {
             directory,
             next: AtomicU64::new(1),
             timeout,
+            fixtures: fixtures::Cache::new(defaults),
         })
+    }
+    fn allocate_id(&self) -> Result<u64, BackendError> {
+        self.next
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| BackendError::CreateDatabase("corpus namespaces exhausted".into()))
     }
 }
 #[async_trait]
@@ -104,18 +122,8 @@ impl SqlBackend for Mako {
         &self,
         config: &DatabaseConfig,
     ) -> Result<Box<dyn DatabaseInstance>, BackendError> {
-        if !matches!(
-            config.location,
-            DatabaseLocation::Memory | DatabaseLocation::TempFile
-        ) {
-            return Err(BackendError::NotAvailable(
-                "Mako corpus SQLite fixture import is not implemented".into(),
-            ));
-        }
-        let id = self
-            .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| BackendError::CreateDatabase("corpus namespaces exhausted".into()))?;
+        let source = self.fixtures.source(&config.location)?;
+        let id = self.allocate_id()?;
         let namespace = namespace(id);
         let db = Database::new(self.runtime.clone(), 1, namespace);
         let mut log = File::create(self.directory.join(format!("database-{id}.jsonl")))
@@ -126,7 +134,16 @@ impl SqlBackend for Mako {
             json!({"namespace":namespace,"database":format!("{config:?}")})
         )
         .map_err(|e| BackendError::CreateDatabase(e.to_string()))?;
-        db.initialize().map_err(open_error)?;
+        let initialized = match source {
+            Some(path) => self.fixtures.populate(self, &path, id, &mut log),
+            None => db.initialize().map_err(open_error),
+        };
+        if let Err(error) = initialized {
+            writeln!(log, "{}", json!({"fixture_error": error.to_string()})).map_err(|log| {
+                BackendError::CreateDatabase(format!("{error}; recording error failed: {log}"))
+            })?;
+            return Err(error);
+        }
         let connection = if config.readonly {
             db.connect_readonly()
         } else {

@@ -122,11 +122,14 @@ The inventory retains upstream descriptions by the Turso authors under their
 
 Run the native Turso SQL regression corpus with `bash ci/sql.sh conformance`.
 This command uses Turso storage. The [Mako corpus runner](corpus-runner.md)
-passes an expanded 147-case slice on both engines after the
-[read-only checkpoint](readonly.md). Use `ci/sql.sh mako-corpus` for the Mako
-backend. Fixed read-only access and its selected lifecycle histories pass;
-TEMP, read-only WAL journal error mapping, defensive configuration, typed
-fixture loading and the full applicable corpus remain open.
+now passes 158 selected upstream cases and four generated-default cases on each
+engine after the [typed-fixture checkpoint](corpus-fixtures.md). The loader
+preserves typed values, accessible rowids, indexes, views, triggers and sequence
+counters, and isolates each test in a fresh Mako namespace. Fixed read-only access
+and its selected lifecycle histories also pass. Use `ci/sql.sh mako-corpus` for
+the Mako backend. Arbitrary schema cookies, unsupported fixture forms, TEMP,
+read-only WAL journal error mapping, defensive configuration and the full
+applicable corpus remain open.
 Snapshot-only tests are excluded by the upstream testing guide's
 `--snapshot-filter __never__` selection and must be recorded as exclusions.
 Keep upstream failures separate from new backend failures. Passing this corpus

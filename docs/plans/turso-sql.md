@@ -747,7 +747,7 @@ and phase 5's recovery exit checks.
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
 | 5 Distributed recovery | In progress | Prepared participant loss, pre-prepare crashes, interrupted SQL migration and active cursor failures |
-| 6 Compatibility | In progress | Read-only connections, typed corpus fixtures, full Mako corpus and remaining SQL/application API gaps |
+| 6 Compatibility | In progress | Full Mako corpus, schema-cookie assignment, unsupported fixture forms and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
 ## Validation and evidence
@@ -879,8 +879,15 @@ access, reserved read-view capture and cursor cleanup. Both engines pass all
 111 native SQL tests, six differential cases, eight production read-only cases
 and an expanded 147-case Mako corpus slice. The 74-case logical model and
 1,874-case core suite also pass. Read-only WAL journal-transition file-lock
-error mapping, TEMP and defensive configuration remain open. Next, add typed
-fixture loading, then run the full applicable corpus and address its failures.
+error mapping, TEMP and defensive configuration remain open. The
+[typed-fixture checkpoint](../testing/turso-sql/corpus-fixtures.md) now imports
+ordinary SQLite fixtures into Mako and gives each case an isolated clone. Both
+engines pass 158 selected upstream cases and four generated-default cases,
+including full-table filtering over 10,000 users. The work also fixes repeated
+RocksDB range-timestamp scans; its 43 component cases, 111 native SQL cases,
+six differential cases, both distributed targets, 85 shared-KV histories and CLI
+checks pass. Next, implement schema-cookie assignment and continue through the
+full applicable corpus, preserving failures as compatibility work.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.
 Shared transaction

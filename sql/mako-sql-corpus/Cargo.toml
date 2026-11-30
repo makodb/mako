@@ -13,6 +13,9 @@ masstree-engine = ["mako-sql/masstree-engine"]
 
 [dependencies]
 mako-sql = { path = "../mako-sql", features = ["native"] }
+mako-sql-storage = { path = "../../crates/mako-sql-storage" }
+rusqlite = { version = "0.37.0", features = ["bundled"] }
+sha2 = "0.10"
 mako-kv = { path = "../../crates/mako-kv", features = ["rocksdb-engine"] }
 sqltest = { path = "../../build_sql/turso/testing/sqltest" }
 turso_core = { path = "../../build_sql/turso/core", default-features = false, features = ["baseline", "pure-rust-crypto", "test_helper"] }

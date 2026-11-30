@@ -18,8 +18,10 @@ timeouts are also framework errors.
 
 Rows use the upstream corpus's string conventions, including empty NULL and
 lossy UTF-8 blob display. These are test comparison conventions, not new storage
-or application-value conversions. Read-only handles and existing SQLite fixture
-import remain unavailable and fail explicitly. The runner returns no pretend
+or application-value conversions. The subsequent [read-only](readonly.md) and
+[typed-fixture](corpus-fixtures.md) checkpoints add fixed read-only handles and
+imports of ordinary SQLite fixtures into isolated Mako namespaces. Unsupported
+fixture forms still fail explicitly. The runner returns no pretend
 SQLite file and refuses `--cross-check-binary`, whose upstream implementation
 would otherwise omit a requested check when no file is returned.
 
@@ -80,8 +82,8 @@ recovery, core/model, full corpus or sanitizer campaigns. The upstream runner's
 bundled SQLite oracle is 3.50.2; the project's separate differential target
 remains 3.50.4. These 140 cases do not close the compatibility inventory.
 
-Next, add immutable read-only connections and typed fixture loading, then run
-the full applicable corpus through Mako and reduce its failures to concrete
-compatibility fixes. File corruption fixtures need Mako-specific invariant
+Read-only connections and ordinary typed fixture loading now pass their focused
+gates. Next, run the full applicable corpus through Mako and reduce its failures
+to concrete compatibility fixes. File corruption fixtures need Mako-specific invariant
 tests; importing their rows would erase the corruption being tested. Snapshot
 checks and experimental Turso features also require explicit coverage decisions.

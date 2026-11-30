@@ -1,5 +1,6 @@
 use super::*;
 use mako_kv::{Backend, Bound};
+use sqltest::parser::ast::DatabaseLocation;
 
 #[test]
 fn expired_deadline_preserves_original_uncertain_outcome() {
@@ -32,6 +33,7 @@ async fn corpus_databases_use_mako_and_isolate_state() {
     let backend = Mako::in_directory(
         std::env::temp_dir().join("mako-sql-corpus-tests"),
         Duration::from_secs(30),
+        None,
     )
     .unwrap();
     let config = DatabaseConfig {
@@ -120,21 +122,27 @@ async fn corpus_databases_use_mako_and_isolate_state() {
     );
     raw.rollback().unwrap();
 
-    for config in [
-        DatabaseConfig {
-            location: DatabaseLocation::Default,
-            readonly: false,
-        },
-        DatabaseConfig {
-            location: DatabaseLocation::Path("missing.sqlite".into()),
-            readonly: false,
-        },
-    ] {
+    for config in [DatabaseConfig {
+        location: DatabaseLocation::Default,
+        readonly: false,
+    }] {
         assert!(matches!(
             backend.create_database(&config).await,
             Err(BackendError::NotAvailable(_))
         ));
     }
+
+    let missing = backend.directory.join("missing.sqlite");
+    assert!(matches!(
+        backend
+            .create_database(&DatabaseConfig {
+                location: DatabaseLocation::Path(missing.clone()),
+                readonly: false
+            })
+            .await,
+        Err(BackendError::CreateDatabase(_))
+    ));
+    assert!(!missing.exists());
 
     let timed = backend
         .create_database(&DatabaseConfig {
@@ -195,4 +203,5 @@ async fn corpus_databases_use_mako_and_isolate_state() {
         readonly.execute_setup("ROLLBACK").await.unwrap();
         assert!(readonly.close().await.unwrap().path.is_none());
     }
+    super::fixtures::tests::exercise(&backend).await;
 }

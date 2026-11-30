@@ -1,0 +1,280 @@
+use super::*;
+use rusqlite::{params, Connection as Sqlite};
+use sqltest::{backends::DatabaseInstance, parser::ast::DatabaseConfig, SqlBackend};
+
+async fn rows(db: &mut dyn DatabaseInstance, sql: &str) -> Vec<Vec<String>> {
+    let result = db.execute(sql).await.unwrap();
+    assert!(result.error.is_none(), "{sql}: {result:?}");
+    result.rows
+}
+fn config(path: &Path, readonly: bool) -> DatabaseConfig {
+    DatabaseConfig {
+        location: DatabaseLocation::Path(path.to_path_buf()),
+        readonly,
+    }
+}
+// Extend the existing process-owned native runner test; do not start a second
+// Mako runtime in this process. Keep SQLite's WAL writer open and idle so the
+// source rows are absent from its main file when the importer captures them.
+pub(crate) async fn exercise(backend: &Mako) {
+    let path = backend.directory.join("seed.sqlite");
+    let source = Sqlite::open(&path).unwrap();
+    source
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE t(id INT PRIMARY KEY,n REAL,v TEXT,b BLOB);
+        CREATE INDEX t_v ON t(v,n);
+        CREATE TABLE aut(id INTEGER PRIMARY KEY AUTOINCREMENT,v);
+        INSERT INTO aut(id,v) VALUES(900,'removed'); DELETE FROM aut;
+        CREATE TABLE audit(id);
+        CREATE TABLE g(a INTEGER,b INTEGER AS(a*2) VIRTUAL);
+        INSERT INTO g VALUES(4);
+        CREATE TABLE shadow(rowid TEXT,_rowid_ TEXT,v);
+        INSERT INTO shadow(oid,rowid,_rowid_,v) VALUES(22,'visible','also visible','kept');
+        PRAGMA user_version=19; PRAGMA application_id=123;",
+        )
+        .unwrap();
+    source
+        .execute(
+            "INSERT INTO t(rowid,id,n,v,b) VALUES(?1,?2,?3,?4,?5)",
+            params![-9, 7, 1.25, "ab\0c", vec![0u8, 255, 128, 1]],
+        )
+        .unwrap();
+    source
+        .execute(
+            "INSERT INTO t(rowid,id,n,v,b) VALUES(?1,?2,?3,?4,?5)",
+            params![17, 8, 2.5, "雪", Vec::<u8>::new()],
+        )
+        .unwrap();
+    source
+        .execute("INSERT INTO t(rowid,id) VALUES(?1,9)", [i64::MIN])
+        .unwrap();
+    source
+        .execute_batch(
+            "CREATE VIEW v_t AS SELECT id,v FROM t;
+        CREATE TRIGGER t_added AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.id); END;",
+        )
+        .unwrap();
+    source.execute_batch("CREATE TABLE bulkseed(id INTEGER PRIMARY KEY,v TEXT); CREATE TABLE big(id INTEGER PRIMARY KEY,b BLOB); BEGIN").unwrap();
+    for i in 0..600 {
+        source
+            .execute(
+                "INSERT INTO bulkseed VALUES(?1,?2)",
+                params![i, format!("row-{i}")],
+            )
+            .unwrap();
+    }
+    for i in 0..14 {
+        source
+            .execute(
+                "INSERT INTO big VALUES(?1,?2)",
+                params![i, vec![i as u8; 300_000]],
+            )
+            .unwrap();
+    }
+    source.execute_batch("COMMIT").unwrap();
+    assert!(std::fs::metadata(wal_path(&path)).unwrap().len() > 32);
+    let original = Fingerprint::read(&path).unwrap();
+    let mut first = backend
+        .create_database(&config(&path, false))
+        .await
+        .unwrap();
+    let mut second = backend
+        .create_database(&config(&path, false))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows(
+            first.as_mut(),
+            "SELECT rowid,id,typeof(n),hex(CAST(v AS BLOB)),hex(b) FROM t ORDER BY rowid"
+        )
+        .await,
+        vec![
+            vec![
+                i64::MIN.to_string(),
+                "9".into(),
+                "null".into(),
+                "".into(),
+                "".into()
+            ],
+            vec![
+                "-9".into(),
+                "7".into(),
+                "real".into(),
+                "61620063".into(),
+                "00FF8001".into()
+            ],
+            vec![
+                "17".into(),
+                "8".into(),
+                "real".into(),
+                "E99BAA".into(),
+                "".into()
+            ]
+        ]
+    );
+    assert_eq!(
+        rows(first.as_mut(), "SELECT v FROM v_t WHERE id=7").await,
+        vec![vec!["ab\0c"]]
+    );
+    assert_eq!(
+        rows(
+            first.as_mut(),
+            "SELECT typeof(b),length(b) FROM t WHERE id=8"
+        )
+        .await,
+        vec![vec!["blob", "0"]]
+    );
+    assert_eq!(
+        rows(first.as_mut(), "SELECT count(*) FROM audit").await,
+        vec![vec!["0"]]
+    );
+    assert_eq!(
+        rows(first.as_mut(), "SELECT a,b FROM g").await,
+        vec![vec!["4", "8"]]
+    );
+    assert_eq!(
+        rows(first.as_mut(), "SELECT oid,rowid,_rowid_,v FROM shadow").await,
+        vec![vec!["22", "visible", "also visible", "kept"]]
+    );
+    assert_eq!(
+        rows(first.as_mut(), "PRAGMA user_version; PRAGMA application_id").await,
+        vec![vec!["19"], vec!["123"]]
+    );
+    assert_eq!(
+        rows(
+            first.as_mut(),
+            "INSERT INTO aut(v) VALUES('new'); SELECT id FROM aut"
+        )
+        .await,
+        vec![vec!["901"]]
+    );
+    assert_eq!(
+        rows(first.as_mut(), "SELECT count(*) FROM bulkseed").await,
+        vec![vec!["600"]]
+    );
+    assert_eq!(
+        rows(
+            first.as_mut(),
+            "SELECT v FROM bulkseed WHERE id IN(0,127,128,255,256,599) ORDER BY id"
+        )
+        .await,
+        vec![
+            vec!["row-0"],
+            vec!["row-127"],
+            vec!["row-128"],
+            vec!["row-255"],
+            vec!["row-256"],
+            vec!["row-599"]
+        ]
+    );
+    assert_eq!(rows(second.as_mut(),"SELECT count(*),sum(length(b)),sum(hex(b)=replace(hex(zeroblob(300000)),'00',printf('%02X',id))) FROM big").await,
+        vec![vec!["14","4200000","14"]]);
+    first
+        .execute_setup("DELETE FROM t WHERE id=7")
+        .await
+        .unwrap();
+    let values = (100..140)
+        .map(|n| format!("({n},2.5,'bulk',NULL)"))
+        .collect::<Vec<_>>()
+        .join(",");
+    first.execute_setup(&format!("INSERT INTO t(id,n,v,b) VALUES {values}; DROP INDEX t_v; CREATE INDEX t_v ON t(v DESC,n)")).await.unwrap();
+    assert_eq!(
+        rows(
+            first.as_mut(),
+            "SELECT count(*) FROM t INDEXED BY t_v WHERE v='bulk'; SELECT count(*) FROM audit"
+        )
+        .await,
+        vec![vec!["40"], vec!["40"]]
+    );
+    first
+        .execute_setup("DROP TABLE t; CREATE TABLE t(x); INSERT INTO t VALUES(1)")
+        .await
+        .unwrap();
+    assert_eq!(rows(second.as_mut(),"SELECT count(*) FROM t INDEXED BY t_v; SELECT count(*) FROM audit; SELECT seq FROM sqlite_sequence WHERE name='aut'").await,vec![vec!["3"],vec!["0"],vec!["900"]]);
+    first.close().await.unwrap();
+    second.close().await.unwrap();
+    let mut readonly = backend.create_database(&config(&path, true)).await.unwrap();
+    assert_eq!(
+        rows(readonly.as_mut(), "SELECT count(*) FROM t INDEXED BY t_v").await,
+        vec![vec!["3"]]
+    );
+    readonly
+        .execute_setup("PRAGMA query_only=OFF")
+        .await
+        .unwrap();
+    assert!(readonly
+        .execute("DELETE FROM t")
+        .await
+        .unwrap()
+        .error
+        .unwrap()
+        .contains("readonly"));
+    readonly.close().await.unwrap();
+    assert_eq!(Fingerprint::read(&path).unwrap(), original);
+    let templates: Vec<_> = backend
+        .fixtures
+        .entries
+        .lock()
+        .unwrap()
+        .paths
+        .values()
+        .cloned()
+        .collect();
+    assert_eq!(templates.len(), 1);
+    for cached in templates {
+        let current =
+            template::Template::capture(backend.runtime.as_ref(), namespace(cached.id)).unwrap();
+        assert!(cached.template.same_objects(&current));
+    }
+    source.execute("UPDATE t SET n=9 WHERE id=7", []).unwrap();
+    let changed = backend.create_database(&config(&path, false)).await;
+    assert!(
+        matches!(changed,Err(BackendError::CreateDatabase(message)) if message.contains("changed"))
+    );
+    drop(source);
+
+    let invalid = backend.directory.join("invalid-text.sqlite");
+    let source = Sqlite::open(&invalid).unwrap();
+    source
+        .execute_batch("CREATE TABLE t(v); INSERT INTO t VALUES(CAST(x'80ff' AS TEXT))")
+        .unwrap();
+    drop(source);
+    assert!(
+        matches!(backend.create_database(&config(&invalid,false)).await,
+        Err(BackendError::NotAvailable(message)) if message.contains("invalid UTF-8"))
+    );
+    let corrupt = backend.directory.join("corrupt.sqlite");
+    std::fs::write(&corrupt, b"not a SQLite database").unwrap();
+    assert!(matches!(
+        backend.create_database(&config(&corrupt, false)).await,
+        Err(BackendError::CreateDatabase(_))
+    ));
+    for (name, sql, reason) in [
+        (
+            "without-rowid",
+            "CREATE TABLE t(id INT PRIMARY KEY) WITHOUT ROWID",
+            "WITHOUT ROWID",
+        ),
+        (
+            "hidden-rowid",
+            "CREATE TABLE t(rowid,_rowid_,oid); INSERT INTO t VALUES(1,2,3)",
+            "shadows every rowid alias",
+        ),
+        (
+            "schema-cookie",
+            "CREATE TABLE t(v); PRAGMA schema_version=91",
+            "schema_version 91",
+        ),
+    ] {
+        let path = backend.directory.join(format!("{name}.sqlite"));
+        let source = Sqlite::open(&path).unwrap();
+        source.execute_batch(sql).unwrap();
+        drop(source);
+        assert!(
+            matches!(backend.create_database(&config(&path,false)).await,
+            Err(BackendError::NotAvailable(message)) if message.contains(reason)),
+            "fixture {name} must fail explicitly"
+        );
+    }
+}

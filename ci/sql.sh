@@ -97,6 +97,23 @@ case "${1:-core}" in
         ;;
     mako-corpus)
         export MAKO_SQL_CORPUS_ROOT="${MAKO_SQL_CORPUS_ROOT:-$sql_build_dir/mako-corpus}"
+        # Native Turso generates seed data only. Every tested SQL statement runs
+        # through mako_sqltest against a newly populated Mako namespace.
+        if [[ -z "${MAKO_SQL_CORPUS_DEFAULTS:-}" ]]; then
+            generator_target="${SQL_CORPUS_GENERATOR_TARGET_DIR:-$sql_build_dir/target}"
+            mkdir -p "$generator_target"
+            generator_target="$(cd "$generator_target" && pwd)"
+            CARGO_TARGET_DIR="$generator_target" run corpus-fixture-generator-build \
+                turso cargo build --locked -p sqltest-sqlite --bin sqltest
+            run corpus-fixture-generator-identity sha256sum "$generator_target/debug/sqltest"
+            export MAKO_SQL_CORPUS_DEFAULTS="$run_dir/default-fixtures"
+            run corpus-fixture-generate "$generator_target/debug/sqltest" generate-db \
+                "$MAKO_SQL_CORPUS_DEFAULTS" --seed 42 --user-count 10000
+        fi
+        MAKO_SQL_CORPUS_DEFAULTS="$(cd "$MAKO_SQL_CORPUS_DEFAULTS" && pwd)"
+        export MAKO_SQL_CORPUS_DEFAULTS
+        run corpus-fixture-inputs sha256sum "$MAKO_SQL_CORPUS_DEFAULTS/database.db" \
+            "$MAKO_SQL_CORPUS_DEFAULTS/database-no-rowidalias.db"
         run corpus-runner-tests cargo test --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-corpus "${production_features[@]}" --bin mako_sqltest -- --test-threads=1
         run corpus-runner-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \

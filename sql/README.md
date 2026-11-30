@@ -29,9 +29,29 @@ the full upstream corpus; optional paths after `mako-corpus` select a recorded
 slice relative to Turso's `sqlite/conformance` directory. Set
 `MAKO_SQL_CORPUS_ROOT` to retain the durable node and per-database SQL traces.
 The runner supports fresh writable and read-only memory/temp configurations as
-isolated Mako namespaces. SQLite fixture import still fails explicitly.
-Physical SQLite file verification is unavailable. These gaps prevent
-full-corpus qualification. `ci/sql.sh conformance` remains the native Turso
+isolated Mako namespaces. It also imports ordinary SQLite fixtures through bound
+SQL values, preserving hidden rowids, indexes, views, triggers, sequences,
+user_version and application_id. It verifies the reconstructed schema_version.
+A fixture becomes an unpublished Mako template, then each
+case receives a separate namespace copied through scoped KV transactions.
+Setup batches do not divide transactions issued by a test. Failed or uncertain
+setup attempts retain their artifacts and never expose a partially loaded handle.
+
+The `mako-corpus` gate generates both upstream default fixtures with seed 42 and
+10,000 users in its run directory. Set `MAKO_SQL_CORPUS_DEFAULTS` to use an
+existing directory containing `database.db` and `database-no-rowidalias.db`.
+The native Turso generator only prepares input data. Queries under test always
+execute through Mako. `SQL_CORPUS_GENERATOR_TARGET_DIR` selects the generator's
+Cargo build cache, defaulting to `$SQL_BUILD_DIR/target`.
+
+Fixture input files must stay unchanged during the run. The loader hashes and
+archives both the SQLite database and its WAL, verifies their identity around
+import, and logs import/copy timings. Each input file is limited to 128 MiB and
+the logical template cache to 64 MiB. Unsupported virtual/WITHOUT ROWID tables,
+invalid UTF-8 text, inaccessible hidden rowids and schema-cookie mismatches fail
+explicitly. These are import limitations, not compatibility waivers. Physical
+corruption fixtures and SQLite file verification also need separate treatment.
+Full-corpus qualification remains open. `ci/sql.sh conformance` remains the native Turso
 storage regression, separate from Mako compatibility evidence.
 The [runner checkpoint](../docs/testing/turso-sql/corpus-runner.md) records the
 initial 140-case slice and native runner test on both engines. Production SQL
