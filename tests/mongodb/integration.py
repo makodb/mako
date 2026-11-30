@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Run real drivers and compare supported behavior with pinned MongoDB 8.0."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import selectors
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+import pymongo
+from bson import Binary, Decimal128, Int64, ObjectId, Regex, Timestamp
+from datetime import datetime
+from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure, PyMongoError
+from pymongo.server_api import ServerApi
+
+
+@contextmanager
+def process(arguments, **options):
+    child = subprocess.Popen(arguments, **options)
+    try:
+        yield child
+    finally:
+        child.terminate()
+        try:
+            child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=10)
+
+
+def client(address, **options):
+    return pymongo.MongoClient(f"mongodb://{address}", directConnection=True, retryWrites=False,
+                              serverSelectionTimeoutMS=1000, socketTimeoutMS=5000, **options)
+
+
+def wait_ready(address, child):
+    deadline = time.monotonic() + 30
+    last_error = None
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            raise RuntimeError(f"server exited with status {child.returncode}")
+        try:
+            with client(address) as connection:
+                connection.admin.command("ping")
+            return
+        except OperationFailure:
+            raise
+        except PyMongoError as error:
+            last_error = error
+            time.sleep(0.05)
+    raise RuntimeError(f"server at {address} did not become ready: {last_error}")
+
+
+def outcome(connection, command):
+    try:
+        result = connection.admin.command(command)
+        return {"ok": result["ok"]}
+    except OperationFailure as error:
+        return {"ok": 0, "code": error.code, "codeName": error.details.get("codeName")}
+
+
+def protocol_cases(addresses):
+    cases = 0
+    with client(addresses[0]) as mako, client(addresses[1]) as reference:
+        hello = [connection.admin.command("hello") for connection in [mako, reference]]
+        for field in ["maxWireVersion", "maxBsonObjectSize", "maxMessageSizeBytes", "maxWriteBatchSize", "isWritablePrimary"]:
+            assert hello[0][field] == hello[1][field], (field, hello)
+            cases += 1
+        for command in [
+            {"ping": 1},
+            {"ping": 1, "comment": "driver compatibility"},
+            {"makoNonexistentCommand": 1},
+            {"ping": 1, "apiVersion": "2"},
+            {"ping": 1, "apiStrict": True},
+            {"ping": 1, "apiVersion": "1", "apiStrict": "yes"},
+        ]:
+            actual, expected = outcome(mako, command), outcome(reference, command)
+            assert actual == expected, (command, actual, expected)
+            cases += 1
+    for address in addresses:
+        with client(address, server_api=ServerApi("1", strict=True, deprecation_errors=True)) as connection:
+            assert connection.admin.command("ping")["ok"] == 1
+            cases += 1
+    return cases
+
+
+def document_cases(addresses):
+    summaries = []
+    for address in addresses:
+        with client(address) as connection:
+            database = connection["compatibility"]
+            database.command({"create": "documents"})
+            collection = database.documents
+            rows = [
+                {"_id": number, "value": f"value-{number}", "nested": {"array": [1, True, None]}}
+                for number in range(6)
+            ]
+            assert collection.insert_many(rows).inserted_ids == list(range(6))
+            assert collection.find_one({"_id": Int64(1)}) == rows[1]
+            assert collection.find_one({"_id": 99}) is None
+            assert sorted(collection.find({}).batch_size(2), key=lambda row: row["_id"]) == rows
+            assert len(list(collection.find({}).limit(3).batch_size(2))) == 3
+            assert len(list(collection.find({}).batch_size(0))) == 6
+            try:
+                collection.insert_one({"_id": Int64(1), "must": "fail"})
+                raise AssertionError("duplicate _id succeeded")
+            except DuplicateKeyError as error:
+                assert error.code == 11000
+            try:
+                collection.insert_many([{"_id": 100}, {"_id": 1}, {"_id": 101}], ordered=False)
+                raise AssertionError("duplicate batch entry succeeded")
+            except BulkWriteError as error:
+                assert error.details["nInserted"] == 2
+                assert [(item["index"], item["code"]) for item in error.details["writeErrors"]] == [(1, 11000)]
+            try:
+                collection.insert_many([{"_id": 102}, {"_id": 1}, {"_id": 103}], ordered=True)
+                raise AssertionError("ordered duplicate batch entry succeeded")
+            except BulkWriteError as error:
+                assert error.details["nInserted"] == 1
+                assert [(item["index"], item["code"]) for item in error.details["writeErrors"]] == [(1, 11000)]
+            assert collection.find_one({"_id": 103}) is None
+            assert collection.delete_one({"_id": 102}).deleted_count == 1
+            assert collection.delete_one({"_id": 100}).deleted_count == 1
+            assert collection.delete_one({"_id": 100}).deleted_count == 0
+            assert collection.delete_many({"_id": 101}).deleted_count == 1
+            rich = {"_id": ObjectId("000000000000000000000001"), "long": Int64(2**60),
+                    "decimal": Decimal128("1.250"), "binary": Binary(b"\0\xff", subtype=128),
+                    "timestamp": Timestamp(123, 7), "date": datetime(2025, 1, 2),
+                    "regex": Regex("a.*", "i")}
+            collection.insert_one(rich)
+            assert collection.find_one({"_id": rich["_id"]}) == rich
+            assert connection.compatibility.missing.find_one({"_id": 1}) is None
+            cursor = collection.find({}).batch_size(1)
+            next(cursor)
+            cursor_id = cursor.cursor_id
+            assert cursor_id
+            cursor.close()
+            try:
+                database.command({"getMore": Int64(cursor_id), "collection": "documents"})
+                raise AssertionError("killed cursor remained accessible")
+            except OperationFailure as error:
+                assert error.code == 43
+            summaries.append({"documents": len(list(collection.find({}).batch_size(2)))})
+    assert summaries[0] == summaries[1]
+    return len(summaries)
+
+
+def main():
+    if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
+        raise RuntimeError("integration tests require a container")
+    source = Path(__file__).resolve().parent
+    target = Path(os.environ["CARGO_TARGET_DIR"])
+    paths = json.loads((target / "mongo-tools/paths.json").read_text())
+    results = target / "mongodb-results"
+    results.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mongodb-compat-") as temporary:
+        data = Path(temporary) / "reference"
+        data.mkdir()
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        with (results / "reference.log").open("w") as reference_log, (results / "mako.log").open("w") as mako_log:
+            with process([paths["mongod"], "--dbpath", str(data), "--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket"], stdout=reference_log, stderr=subprocess.STDOUT) as reference:
+                with process([str(target / "debug/mako-mongodb"), "--bind", "127.0.0.1:0", "--dbpath", str(Path(temporary) / "mako")], stdout=subprocess.PIPE, stderr=mako_log, text=True) as mako:
+                    with selectors.DefaultSelector() as selector:
+                        selector.register(mako.stdout, selectors.EVENT_READ)
+                        if not selector.select(timeout=30):
+                            raise RuntimeError("Mako did not report its listen address")
+                    line = mako.stdout.readline().strip()
+                    if not line.startswith("MAKO_MONGODB_LISTEN="):
+                        raise RuntimeError(f"unexpected server output: {line}")
+                    addresses = [line.split("=", 1)[1], f"127.0.0.1:{port}"]
+                    wait_ready(addresses[0], mako)
+                    wait_ready(addresses[1], reference)
+                    cases = protocol_cases(addresses)
+                    document_checks = document_cases(addresses)
+                    node_project = Path(paths["node_project"])
+                    shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
+                    subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
+                    report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
+                              "python_protocol_cases": cases, "python_document_scenarios": document_checks,
+                              "node_driver": "7.7.0", "status": "passed",
+                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips and cursors"}
+                    (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
+                    print(json.dumps(report), flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,90 @@
+# MongoDB 8.0 compatibility
+
+This crate implements a growing subset of the MongoDB 8.0 client API over Mako's
+native Rust STO/RocksDB storage. Full support is an active goal. The current
+server is a local development deployment without authentication or replication.
+
+The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
+remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
+lists 160 command reference entries and explicitly marks incomplete support.
+Command options and operator inventories still need a full audit.
+
+## Run the tests
+
+Initialize the Rust workspace's Lion dependency in a fresh worktree:
+
+```sh
+git submodule update --init src/srpc/third-party/lion
+```
+
+Use the repository's build image with Rust 1.97.1, system RocksDB, Python 3.12,
+and pip. Tests run inside the container, as required by `CLAUDE.md`:
+
+```sh
+scripts/mongodb_container.sh
+```
+
+The wrapper accepts `MAKO_CONTAINER_ENGINE`, `MAKO_DOCKER_IMAGE`,
+`MAKO_MONGODB_TARGET_DIR`, and `MAKO_MONGODB_CARGO_HOME` overrides. For an existing
+Podman build image:
+
+```sh
+MAKO_CONTAINER_ENGINE=podman MAKO_DOCKER_IMAGE=localhost/mako-build:merge \
+  scripts/mongodb_container.sh
+```
+
+The suite checks formatting, Rust tests, Clippy, and Python/Node driver scenarios
+against both Mako and MongoDB 8.0.38. Reference server and Node archives have
+pinned SHA-256 digests in `tests/mongodb/reference.json`. Python dependencies
+and Node dependencies are pinned separately. Downloads and generated data stay
+in the configured target directory. Integration logs and the result record are
+written below `mongodb-results` in that directory.
+
+## Run the development server
+
+Inside the container:
+
+```sh
+cargo run --manifest-path crates/Cargo.toml -p mako-mongodb -- \
+  --dbpath /tmp/mako-mongodb-data --bind 127.0.0.1:27017
+```
+
+Use `mongodb://127.0.0.1:27017/?directConnection=true&retryWrites=false`.
+The server requires an explicit data directory and defaults to a loopback
+listener. It advertises MongoDB 8.0 wire version 25, standalone topology, and
+no logical session timeout. This negotiation does not claim full API support.
+
+## Implemented subset
+
+- BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
+  checksum validation, message limits, and bounded nesting.
+- `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
+- Basic `create` and ordered/unordered `insert` operations with durable writes
+  and `_id` uniqueness. Int32 and Int64 identifiers share equality while the
+  stored document retains its original BSON type.
+- `find` with an empty filter or literal `_id` equality, collection scan cursors,
+  batch sizes, limits, `getMore`, and `killCursors`.
+- `delete` with literal `_id` equality, ordered/unordered batches, and write counts.
+- `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
+  durability claims.
+
+Unsupported query shapes and options return errors. Numeric Decimal128/Double
+and object-valued identifiers, updates, secondary indexes, aggregation, sessions,
+transactions spanning requests, authentication, TLS, compression, change streams,
+and distributed execution remain pending. Full-size documents and byte-bounded
+cursor batches also need storage framing changes. Read preferences currently
+cover only the mode field on the standalone endpoint.
+
+## Storage and connection ownership
+
+One physical STO table contains collection catalog records and BSON documents.
+Collection identifiers separate namespaces; creation and document changes share
+a transaction. Committed changes use the existing STO prepare/certify/apply
+protocol and synchronous RocksDB persistence. Local command transactions currently
+share a gate, which favors correctness during implementation and limits throughput.
+
+Each accepted connection owns its STO worker. The listener limits active
+connections; idle sockets have a timeout. Server shutdown closes live sockets
+before joining workers. Cursors belong to the shared server registry so a driver
+can use a different pooled connection for `getMore`. Cursors expire after ten
+minutes of inactivity and the registry has a fixed capacity.

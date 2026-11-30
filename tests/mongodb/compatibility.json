@@ -1,0 +1,758 @@
+{
+  "target": "MongoDB 8.0 Community Server client API",
+  "reference_version": "8.0.38",
+  "complete": false,
+  "inventory_audited": false,
+  "command_reference": "https://www.mongodb.com/docs/v8.0/reference/command/",
+  "commands": {
+    "abortMoveCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortmovecollection/"
+    },
+    "abortReshardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortreshardcollection/"
+    },
+    "abortTransaction": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aborttransaction/"
+    },
+    "abortUnshardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortunshardcollection/"
+    },
+    "addShard": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshard/"
+    },
+    "addShardToZone": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshardtozone/"
+    },
+    "aggregate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aggregate/"
+    },
+    "analyzeShardKey": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/analyzeshardkey/"
+    },
+    "appendOplogNote": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/appendoplognote/"
+    },
+    "applyOps": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/applyops/"
+    },
+    "authenticate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/authenticate/"
+    },
+    "autoCompact": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/autocompact/"
+    },
+    "balancerCollectionStatus": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancercollectionstatus/"
+    },
+    "balancerStart": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstart/"
+    },
+    "balancerStatus": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstatus/"
+    },
+    "balancerStop": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstop/"
+    },
+    "buildInfo": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/buildinfo/"
+    },
+    "bulkWrite": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/bulkwrite/"
+    },
+    "checkMetadataConsistency": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/checkmetadataconsistency/"
+    },
+    "cleanupOrphaned": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanuporphaned/"
+    },
+    "cleanupReshardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanupreshardcollection/"
+    },
+    "clearJumboFlag": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clearjumboflag/"
+    },
+    "cloneCollectionAsCapped": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clonecollectionascapped/"
+    },
+    "collMod": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collmod/"
+    },
+    "collStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collstats/"
+    },
+    "commitReshardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/commitreshardcollection/"
+    },
+    "commitTransaction": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/committransaction/"
+    },
+    "compact": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/compact/"
+    },
+    "compactStructuredEncryptionData": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/compactstructuredencryptiondata/"
+    },
+    "configureCollectionBalancing": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurecollectionbalancing/"
+    },
+    "configureQueryAnalyzer": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurequeryanalyzer/"
+    },
+    "connectionStatus": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connectionstatus/"
+    },
+    "connPoolStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connpoolstats/"
+    },
+    "convertToCapped": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/converttocapped/"
+    },
+    "count": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/count/"
+    },
+    "create": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/create/",
+      "gaps": [
+        "collection options",
+        "validation",
+        "capped collections",
+        "time series",
+        "views",
+        "collation"
+      ],
+      "evidence": [
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "createIndexes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/"
+    },
+    "createRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createrole/"
+    },
+    "createSearchIndexes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createsearchindexes/"
+    },
+    "createUser": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createuser/"
+    },
+    "currentOp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/currentop/"
+    },
+    "dataSize": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/datasize/"
+    },
+    "dbHash": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbhash/"
+    },
+    "dbStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbstats/"
+    },
+    "delete": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/delete/",
+      "gaps": [
+        "predicates beyond literal _id equality",
+        "collation",
+        "hint",
+        "write concern variants"
+      ],
+      "evidence": [
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "distinct": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/"
+    },
+    "drop": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/drop/"
+    },
+    "dropAllRolesFromDatabase": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropallrolesfromdatabase/"
+    },
+    "dropAllUsersFromDatabase": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropallusersfromdatabase/"
+    },
+    "dropConnections": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropconnections/"
+    },
+    "dropDatabase": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropdatabase/"
+    },
+    "dropIndexes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropindexes/"
+    },
+    "dropRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/droprole/"
+    },
+    "dropSearchIndex": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropsearchindex/"
+    },
+    "dropUser": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropuser/"
+    },
+    "enableSharding": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/enablesharding/"
+    },
+    "endSessions": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/endsessions/"
+    },
+    "explain": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/explain/"
+    },
+    "filemd5": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/filemd5/"
+    },
+    "find": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/find/",
+      "gaps": [
+        "query predicates beyond literal _id equality",
+        "projection",
+        "sort",
+        "skip",
+        "byte-bounded batches",
+        "read concern",
+        "zero-size point-query batch"
+      ],
+      "evidence": [
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "findAndModify": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/findandmodify/"
+    },
+    "flushRouterConfig": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/flushrouterconfig/"
+    },
+    "fsync": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/fsync/"
+    },
+    "fsyncUnlock": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/fsyncunlock/"
+    },
+    "getAuditConfig": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getauditconfig/"
+    },
+    "getClusterParameter": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getclusterparameter/"
+    },
+    "getCmdLineOpts": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getcmdlineopts/"
+    },
+    "getDefaultRWConcern": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getdefaultrwconcern/"
+    },
+    "getLog": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getlog/"
+    },
+    "getParameter": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getparameter/"
+    },
+    "getShardMap": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getshardmap/"
+    },
+    "grantPrivilegesToRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantprivilegestorole/"
+    },
+    "grantRolesToRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantrolestorole/"
+    },
+    "grantRolesToUser": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantrolestouser/"
+    },
+    "hello": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hello/",
+      "gaps": [
+        "awaitable hello",
+        "authentication negotiation",
+        "replica topology",
+        "session negotiation"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/tests/server.rs",
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "hostInfo": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hostinfo/"
+    },
+    "insert": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/insert/",
+      "gaps": [
+        "full-size document boundary",
+        "complex and floating-point _id equality",
+        "write concern variants",
+        "validation bypass",
+        "document validation rules"
+      ],
+      "evidence": [
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "invalidateUserCache": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/invalidateusercache/"
+    },
+    "isdbgrid": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/isdbgrid/"
+    },
+    "killAllSessions": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killallsessions/"
+    },
+    "killAllSessionsByPattern": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killallsessionsbypattern/"
+    },
+    "killCursors": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killcursors/",
+      "gaps": [
+        "authorization and session ownership",
+        "full error semantics"
+      ],
+      "evidence": [
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "killOp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killop/"
+    },
+    "killSessions": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killsessions/"
+    },
+    "listCollections": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcollections/"
+    },
+    "listCommands": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcommands/"
+    },
+    "listDatabases": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listdatabases/"
+    },
+    "listIndexes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listindexes/"
+    },
+    "listShards": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listshards/"
+    },
+    "lockInfo": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/lockinfo/"
+    },
+    "logApplicationMessage": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logapplicationmessage/"
+    },
+    "logout": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logout/"
+    },
+    "logRotate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logrotate/"
+    },
+    "mapReduce": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mapreduce/"
+    },
+    "mergeAllChunksOnShard": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergeallchunksonshard/"
+    },
+    "mergeChunks": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergechunks/"
+    },
+    "moveChunk": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movechunk/"
+    },
+    "moveCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movecollection/"
+    },
+    "movePrimary": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moveprimary/"
+    },
+    "moveRange": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moverange/"
+    },
+    "ping": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/ping/",
+      "gaps": [
+        "generic command options audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/tests/server.rs",
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    },
+    "NextplanCacheClear": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancacheclear/"
+    },
+    "planCacheClearFilters": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancacheclearfilters/"
+    },
+    "planCacheListFilters": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancachelistfilters/"
+    },
+    "planCacheSetFilter": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancachesetfilter/"
+    },
+    "profile": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/profile/"
+    },
+    "refineCollectionShardKey": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refinecollectionshardkey/"
+    },
+    "refreshSessions": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refreshsessions/"
+    },
+    "reIndex": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reindex/"
+    },
+    "removeQuerySettings": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removequerysettings/"
+    },
+    "removeShard": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshard/"
+    },
+    "removeShardFromZone": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshardfromzone/"
+    },
+    "renameCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/renamecollection/"
+    },
+    "replSetAbortPrimaryCatchUp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetabortprimarycatchup/"
+    },
+    "replSetFreeze": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetfreeze/"
+    },
+    "replSetGetConfig": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetgetconfig/"
+    },
+    "replSetGetStatus": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetgetstatus/"
+    },
+    "replSetInitiate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetinitiate/"
+    },
+    "replSetMaintenance": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetmaintenance/"
+    },
+    "replSetReconfig": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetreconfig/"
+    },
+    "replSetResizeOplog": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetresizeoplog/"
+    },
+    "replSetStepDown": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetstepdown/"
+    },
+    "replSetSyncFrom": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetsyncfrom/"
+    },
+    "reshardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reshardcollection/"
+    },
+    "revokePrivilegesFromRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokeprivilegesfromrole/"
+    },
+    "revokeRolesFromRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokerolesfromrole/"
+    },
+    "revokeRolesFromUser": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokerolesfromuser/"
+    },
+    "rolesInfo": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rolesinfo/"
+    },
+    "rotateCertificates": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rotatecertificates/"
+    },
+    "serverStatus": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/serverstatus/"
+    },
+    "setAllowMigrations": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setallowmigrations/"
+    },
+    "setAuditConfig": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setauditconfig/"
+    },
+    "setClusterParameter": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setclusterparameter/"
+    },
+    "setDefaultRWConcern": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setdefaultrwconcern/"
+    },
+    "setFeatureCompatibilityVersion": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setfeaturecompatibilityversion/"
+    },
+    "setIndexCommitQuorum": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setindexcommitquorum/"
+    },
+    "setParameter": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setparameter/"
+    },
+    "setQuerySettings": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setquerysettings/"
+    },
+    "setUserWriteBlockMode": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setuserwriteblockmode/"
+    },
+    "shardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardcollection/"
+    },
+    "shardConnPoolStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardconnpoolstats/"
+    },
+    "shardingState": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardingstate/"
+    },
+    "shutdown": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shutdown/"
+    },
+    "split": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/split/"
+    },
+    "startSession": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/startsession/"
+    },
+    "top": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/top/"
+    },
+    "transitionFromDedicatedConfigServer": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitionfromdedicatedconfigserver/"
+    },
+    "transitionToDedicatedConfigServer": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitiontodedicatedconfigserver/"
+    },
+    "unsetSharding": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unsetsharding/"
+    },
+    "unshardCollection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unshardcollection/"
+    },
+    "update": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/"
+    },
+    "updateRole": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updaterole/"
+    },
+    "updateSearchIndex": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updatesearchindex/"
+    },
+    "updateUser": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updateuser/"
+    },
+    "updateZoneKeyRange": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updatezonekeyrange/"
+    },
+    "usersInfo": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/usersinfo/"
+    },
+    "validate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validate/"
+    },
+    "validateDBMetadata": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validatedbmetadata/"
+    },
+    "whatsmyuri": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/whatsmyuri/"
+    },
+    "getMore": {
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getMore/",
+      "status": "partial",
+      "gaps": [
+        "byte-bounded batches",
+        "awaitData",
+        "tailable cursors",
+        "session ownership",
+        "deadline and cancellation"
+      ],
+      "evidence": [
+        "tests/mongodb/integration.py",
+        "tests/mongodb/driver.mjs"
+      ]
+    }
+  },
+  "remaining_inventories": [
+    "per-command options",
+    "query operators",
+    "update operators",
+    "aggregation stages and expressions",
+    "BSON comparison and indexing",
+    "sessions and transaction behavior",
+    "authentication and authorization",
+    "topology and operational behavior"
+  ],
+  "protocol": {
+    "OP_MSG": "partial",
+    "OP_QUERY initial handshake": "partial",
+    "compression": "pending",
+    "TLS": "pending"
+  },
+  "notes": [
+    "Statuses record implementation scope, not a full compatibility claim.",
+    "Reference index contains some Enterprise and Atlas commands; classify each explicitly during the scope audit."
+  ],
+  "deployment": {
+    "local_durable_storage": "partial",
+    "raft_replication": "pending",
+    "distributed_transactions": "pending"
+  }
+}

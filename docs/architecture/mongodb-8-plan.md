@@ -1,0 +1,122 @@
+# MongoDB 8.0 compatibility plan
+
+## Goal and completion criteria
+
+Implement MongoDB 8.0 client API compatibility over Mako. This is an active
+implementation project, not a claim that the initial server supports MongoDB.
+Work starts on `feature/mongodb-8`, based on `c4c84df1e`, in the isolated
+`mako-mongodb-8` worktree.
+
+The target includes MongoDB 8.0 Community Server's documented client commands,
+options, BSON types, query and update operators, aggregation, indexes, sessions,
+transactions, security, and externally visible operational behavior. Atlas-only
+services are separate products and are outside the server API target. Internal
+replication and topology commands still need an explicit disposition against
+Mako's architecture; they must not disappear from the inventory merely because
+they are difficult to implement.
+
+Complete support requires an audited command and operator inventory with no
+unresolved target gaps, differential tests against an exact MongoDB 8.0 reference
+release, official-driver integration tests, and storage, concurrency, restart,
+failure, and resource-bound tests. A successful handshake, passing CRUD tests,
+or advertised wire version does not establish complete compatibility.
+
+## Implementation decisions
+
+- Add native Rust code under `crates/mako-mongodb` and use the official BSON
+  library to preserve BSON values instead of converting through JSON.
+- Keep the wire decoder, command dispatcher, query execution, and Mako storage
+  adapter separate. Reject malformed input and unsupported options explicitly.
+- Initially connect the storage adapter to `sto-rocksdb`, Mako's existing native
+  Rust STO and durable RocksDB implementation. This first deployment is local;
+  Raft replication and distributed execution remain required later stages.
+- Store collection catalog records, documents, and index entries transactionally.
+  Preserve exact BSON document content and define type-aware index keys.
+- Use `OP_MSG` and the legacy initial handshake required by existing drivers.
+  Advertise only implemented topology, session, authentication, and compression
+  capabilities. Do not emulate a replica set by inventing successful replies.
+- Pin a public MongoDB 8.0 reference release and its artifact digest, plus exact
+  driver dependencies. The initially proposed 8.0.38 must be verified available
+  in the test environment before a reference pin is recorded as tested.
+- Run tests in containers as required by `CLAUDE.md`. Keep downloads, data files,
+  and build caches outside tracked source files.
+
+## Stages
+
+| Stage | Deliverable | Required evidence | Status |
+| --- | --- | --- | --- |
+| 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
+| 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Initial subset passes; document-size, batch-byte and identifier gaps remain |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Pending |
+| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
+| 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
+
+Each stage can be split into independently tested commits. Stages overlap where
+dependencies permit, but untested work remains pending. Update the status and
+evidence after each verified increment. Continue to the next concrete gap after
+a stage passes; do not stop at the first usable subset.
+
+## Important storage constraints
+
+The existing `mako-engine-api` facade permits 1 MiB values and a weighted
+512-item transaction budget. The selected `sto-rocksdb` path instead permits
+16 MiB encoded commands and 100,000 operations. Neither bound automatically
+implements MongoDB's 16 MiB document limit: document/index/catalog framing adds
+bytes, and bulk requests need independent per-document semantics. Exact-size
+boundary tests must drive a storage framing or limit change before this gap can
+be closed. Scans must paginate without assuming an entire collection fits one
+transaction or response.
+
+The STO worker and transaction lifetimes constrain session ownership. Use
+bounded workers and keep transactions on their owning lane. Long-lived cursors
+must have explicit ownership, cleanup, expiry, and bounded response sizes.
+Never acknowledge durability or majority replication before the corresponding
+Mako operation has actually completed.
+
+## Test layers
+
+1. Unit and property tests for framing, BSON values, key encodings, predicates,
+   updates, projections, errors, and resource limits.
+2. Storage tests against actual Mako STO/RocksDB, including rollback, concurrent
+   conflicts, durable reopen, collection/index lifecycle, and exact-size limits.
+3. Official-driver tests through a TCP endpoint, including both handshake
+   formats, cursors, BSON types, bulk operations, and error handling.
+4. Differential tests running the same cases against Mako and pinned MongoDB
+   8.0. Compare results, state, and relevant error fields. Normalize only known
+   nondeterministic fields and explicitly record each normalization.
+5. Distributed and fault tests for replication, retry outcomes, sessions,
+   transactions, change streams, process death, and network interruption.
+
+## References
+
+- [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
+- [MongoDB 8.0 operators](https://www.mongodb.com/docs/v8.0/reference/operator/)
+- [MongoDB 8.0 limits](https://www.mongodb.com/docs/v8.0/reference/limits/)
+- [MongoDB driver specifications](https://github.com/mongodb/specifications)
+- [MongoDB 8.0 releases](https://www.mongodb.com/docs/manual/release-notes/8.0/)
+
+## Progress
+
+- Created an isolated worktree from the committed Mako baseline; existing main
+  checkout edits remain untouched.
+- Inspected Rust storage contracts and identified the document-size and worker
+  lifetime constraints above.
+- Pinned and checksum-verified the public MongoDB 8.0.38 reference binary and
+  Node 24.15.0. Pinned PyMongo 4.18.0 and Node MongoDB driver 7.7.0.
+- Added a container test runner and an initial inventory of 160 command reference
+  entries. No complete-support claim is made; option/operator audits remain open.
+- Passed 15 Rust tests covering framing, TCP behavior, storage durability,
+  rollback, pagination, and concurrent `_id` uniqueness. Formatting and package
+  Clippy checks passed. Two existing dependency dead-code warnings remain.
+- Passed 13 Python protocol comparisons, document scenarios against both servers,
+  and four Node driver scenarios covering ordinary and Stable API connections.
+  Document scenarios cover BSON types, ordered/unordered insert results, point
+  reads/deletes, pagination, limits, cursor cleanup, and duplicate keys.
+- Current next work: complete byte-bounded document/cursor handling, expand BSON
+  identifier equality, add collection lifecycle commands, then predicates,
+  projection and updates. Keep extending differential cases alongside each change.

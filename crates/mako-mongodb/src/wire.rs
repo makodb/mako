@@ -1,0 +1,280 @@
+//! Bounded, synchronous MongoDB framing. No allocation trusts an unvalidated
+//! client length. Malformed frames are connection-fatal; command errors are BSON.
+use crate::{MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
+use bson::{Bson, Document};
+use std::collections::HashSet;
+use std::io::{self, Read, Write};
+
+pub const OP_REPLY: i32 = 1;
+pub const OP_QUERY: i32 = 2004;
+pub const OP_MSG: i32 = 2013;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyKind {
+    Message,
+    Legacy,
+}
+
+#[derive(Debug)]
+pub struct Request {
+    pub id: i32,
+    pub command: Document,
+    pub reply: ReplyKind,
+    pub more_to_come: bool,
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+/// Clean EOF before a frame is distinct from a truncated frame.
+pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
+    let mut prefix = [0u8; 4];
+    loop {
+        match reader.read(&mut prefix[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    reader.read_exact(&mut prefix[1..])?;
+    let length = i32::from_le_bytes(prefix);
+    if !(16..=MAX_MESSAGE_BYTES as i32).contains(&length) {
+        return Err(invalid("invalid message length"));
+    }
+    let mut frame = vec![0; length as usize];
+    frame[..4].copy_from_slice(&prefix);
+    reader.read_exact(&mut frame[4..])?;
+    decode(&frame).map(Some)
+}
+
+pub fn decode(frame: &[u8]) -> io::Result<Request> {
+    if !(16..=MAX_MESSAGE_BYTES).contains(&frame.len()) {
+        return Err(invalid("invalid frame size"));
+    }
+    let mut input = Input(frame);
+    if input.i32()? != frame.len() as i32 {
+        return Err(invalid("message length mismatch"));
+    }
+    let id = input.i32()?;
+    if input.i32()? != 0 {
+        return Err(invalid("client responseTo must be zero"));
+    }
+    let opcode = input.i32()?;
+    match opcode {
+        OP_MSG => {
+            let flags = input.i32()? as u32;
+            if flags & 0xffff & !3 != 0 {
+                return Err(invalid("unknown required OP_MSG flag"));
+            }
+            if flags & 1 != 0 {
+                if input.0.len() < 4 {
+                    return Err(invalid("missing OP_MSG checksum"));
+                }
+                let split = frame.len() - 4;
+                let expected = u32::from_le_bytes(frame[split..].try_into().unwrap());
+                if crc32c::crc32c(&frame[..split]) != expected {
+                    return Err(invalid("OP_MSG checksum mismatch"));
+                }
+                input.0 = &input.0[..input.0.len() - 4];
+            }
+            let mut body = None;
+            let mut sequences = Vec::new();
+            let mut names = HashSet::new();
+            while !input.0.is_empty() {
+                match input.take(1)?[0] {
+                    0 => {
+                        if body.is_some() {
+                            return Err(invalid("multiple OP_MSG bodies"));
+                        }
+                        body = Some(input.document()?);
+                    }
+                    1 => {
+                        let length = input.i32()?;
+                        if length < 5 {
+                            return Err(invalid("invalid sequence length"));
+                        }
+                        let mut sequence = Input(input.take(length as usize - 4)?);
+                        let name = sequence.cstring()?.to_owned();
+                        if name.is_empty() || name.contains('.') || !names.insert(name.clone()) {
+                            return Err(invalid("invalid or duplicate sequence identifier"));
+                        }
+                        let mut documents = Vec::new();
+                        while !sequence.0.is_empty() {
+                            if documents.len() >= MAX_WRITE_BATCH_SIZE {
+                                return Err(invalid("too many documents in sequence"));
+                            }
+                            documents.push(Bson::Document(sequence.document()?));
+                        }
+                        sequences.push((name, documents));
+                    }
+                    _ => return Err(invalid("unknown OP_MSG section kind")),
+                }
+            }
+            let mut command = body.ok_or_else(|| invalid("missing OP_MSG body"))?;
+            for (name, documents) in sequences {
+                if command.contains_key(&name) {
+                    return Err(invalid("sequence conflicts with body field"));
+                }
+                command.insert(name, documents);
+            }
+            Ok(Request {
+                id,
+                command,
+                reply: ReplyKind::Message,
+                more_to_come: flags & 2 != 0,
+            })
+        }
+        OP_QUERY => {
+            let flags = input.i32()?;
+            if flags & !4 != 0 {
+                return Err(invalid("unsupported legacy query flags"));
+            }
+            let namespace = input.cstring()?.to_owned();
+            let database = namespace
+                .strip_suffix(".$cmd")
+                .filter(|db| !db.is_empty())
+                .ok_or_else(|| invalid("legacy queries are limited to the handshake"))?;
+            if input.i32()? != 0 || !matches!(input.i32()?, -1 | 1) {
+                return Err(invalid("invalid legacy handshake query"));
+            }
+            let mut command = input.document()?;
+            if !input.0.is_empty() {
+                return Err(invalid("trailing legacy query data"));
+            }
+            if !matches!(
+                command.keys().next().map(String::as_str),
+                Some("hello" | "isMaster" | "ismaster")
+            ) {
+                return Err(invalid("only hello and isMaster accept OP_QUERY"));
+            }
+            command.insert("$db", database);
+            Ok(Request {
+                id,
+                command,
+                reply: ReplyKind::Legacy,
+                more_to_come: false,
+            })
+        }
+        _ => Err(invalid(format!("unsupported opcode {opcode}"))),
+    }
+}
+
+pub fn write_response(
+    writer: &mut impl Write,
+    request: &Request,
+    response_id: i32,
+    body: &Document,
+) -> io::Result<()> {
+    if request.more_to_come {
+        return Ok(());
+    }
+    let document = bson::to_vec(body).map_err(|error| invalid(error.to_string()))?;
+    // Cursor reply envelopes may exceed the single user-document limit, but
+    // every complete wire response must remain below maxMessageSizeBytes.
+    let extra = if request.reply == ReplyKind::Legacy {
+        20
+    } else {
+        5
+    };
+    let length = 16 + extra + document.len();
+    if length > MAX_MESSAGE_BYTES {
+        return Err(invalid("response exceeds message size limit"));
+    }
+    let opcode = if request.reply == ReplyKind::Legacy {
+        OP_REPLY
+    } else {
+        OP_MSG
+    };
+    let mut frame = Vec::with_capacity(length);
+    for value in [length as i32, response_id, request.id, opcode] {
+        frame.extend_from_slice(&value.to_le_bytes());
+    }
+    if request.reply == ReplyKind::Legacy {
+        frame.extend_from_slice(&0i32.to_le_bytes());
+        frame.extend_from_slice(&0i64.to_le_bytes());
+        frame.extend_from_slice(&0i32.to_le_bytes());
+        frame.extend_from_slice(&1i32.to_le_bytes());
+    } else {
+        frame.extend_from_slice(&0i32.to_le_bytes());
+        frame.push(0);
+    }
+    frame.extend_from_slice(&document);
+    writer.write_all(&frame)
+}
+
+struct Input<'a>(&'a [u8]);
+impl<'a> Input<'a> {
+    fn take(&mut self, length: usize) -> io::Result<&'a [u8]> {
+        if length > self.0.len() {
+            return Err(invalid("truncated wire field"));
+        }
+        let (value, rest) = self.0.split_at(length);
+        self.0 = rest;
+        Ok(value)
+    }
+    fn i32(&mut self) -> io::Result<i32> {
+        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn cstring(&mut self) -> io::Result<&'a str> {
+        let end = self
+            .0
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or_else(|| invalid("unterminated cstring"))?;
+        let bytes = self.take(end + 1)?;
+        std::str::from_utf8(&bytes[..end]).map_err(|_| invalid("invalid UTF-8 cstring"))
+    }
+    fn document(&mut self) -> io::Result<Document> {
+        if self.0.len() < 4 {
+            return Err(invalid("truncated BSON length"));
+        }
+        let length = i32::from_le_bytes(self.0[..4].try_into().unwrap());
+        if !(5..=MAX_BSON_BYTES as i32).contains(&length) {
+            return Err(invalid("invalid BSON length"));
+        }
+        let bytes = self.take(length as usize)?;
+        let raw =
+            bson::RawDocument::from_bytes(bytes).map_err(|error| invalid(error.to_string()))?;
+        validate_document(raw, 0)?;
+        Document::from_reader(&mut &bytes[..]).map_err(|error| invalid(error.to_string()))
+    }
+}
+
+// Validate before the owned BSON decoder recurses. The wire envelope can add
+// levels around a user document; the storage layer enforces its separate limit.
+fn validate_document(document: &bson::RawDocument, depth: usize) -> io::Result<()> {
+    if depth > 128 {
+        return Err(invalid("BSON nesting exceeds the wire decoder limit"));
+    }
+    let mut fields = HashSet::new();
+    for element in document.iter() {
+        let (name, value) = element.map_err(|error| invalid(error.to_string()))?;
+        if !fields.insert(name) {
+            return Err(invalid("duplicate BSON field"));
+        }
+        validate_value(value, depth)?;
+    }
+    Ok(())
+}
+
+fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<()> {
+    if depth > 128 {
+        return Err(invalid("BSON nesting exceeds the wire decoder limit"));
+    }
+    match value {
+        bson::RawBsonRef::Document(document) => validate_document(document, depth + 1),
+        bson::RawBsonRef::Array(array) => {
+            for value in array {
+                validate_value(
+                    value.map_err(|error| invalid(error.to_string()))?,
+                    depth + 1,
+                )?;
+            }
+            Ok(())
+        }
+        bson::RawBsonRef::JavaScriptCodeWithScope(code) => validate_document(code.scope, depth + 1),
+        _ => Ok(()),
+    }
+}

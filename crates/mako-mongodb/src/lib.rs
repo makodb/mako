@@ -1,0 +1,14 @@
+//! MongoDB client compatibility over Mako. See the compatibility inventory for
+//! implemented behavior; this crate does not yet implement the complete API.
+#![forbid(unsafe_code)]
+
+pub mod command;
+pub mod document;
+pub mod error;
+pub mod server;
+pub mod storage;
+pub mod wire;
+
+pub const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_MESSAGE_BYTES: usize = 48_000_000;
+pub const MAX_WRITE_BATCH_SIZE: usize = 100_000;

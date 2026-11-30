@@ -1,0 +1,80 @@
+use bson::{doc, Document};
+use mako_mongodb::{command, server, wire};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::Duration;
+
+#[test]
+fn capabilities_do_not_claim_sessions_replication_or_compression() {
+    let reply = command::execute(
+        &doc! { "hello": 1, "$db": "admin", "compression": ["zstd"] },
+        7,
+    );
+    assert_eq!(reply.get_i32("maxWireVersion").unwrap(), 25);
+    assert_eq!(reply.get_i64("connectionId").unwrap(), 7);
+    assert!(!reply.contains_key("logicalSessionTimeoutMinutes"));
+    assert!(!reply.contains_key("setName"));
+    assert!(reply.get_array("compression").unwrap().is_empty());
+    assert_eq!(
+        command::execute(&doc! { "madeUp": 1, "$db": "test" }, 1)
+            .get_i32("code")
+            .unwrap(),
+        59
+    );
+}
+
+#[test]
+fn unknown_options_and_invalid_api_versions_are_errors() {
+    for command in [
+        doc! { "ping": 1, "$db": "admin", "unexpected": 1 },
+        doc! { "ping": 1, "$db": "admin", "apiVersion": "2" },
+        doc! { "ping": 1, "$db": "admin", "apiStrict": true },
+        doc! { "ping": 1, "$db": "admin", "apiVersion": "1", "apiStrict": "yes" },
+        doc! { "ping": 1 },
+    ] {
+        assert_eq!(command::execute(&command, 1).get_f64("ok").unwrap(), 0.0);
+    }
+}
+
+#[test]
+fn tcp_endpoint_handles_requests_and_shutdown_interrupts_partial_input() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let stop = shutdown.clone();
+    let thread = std::thread::spawn(move || {
+        server::serve(listener, server::Config::default(), stop).unwrap()
+    });
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let command = bson::to_vec(&doc! { "ping": 1, "$db": "admin" }).unwrap();
+    let mut frame = Vec::new();
+    for integer in [(21 + command.len()) as i32, 15, 0, wire::OP_MSG, 0] {
+        frame.extend(integer.to_le_bytes());
+    }
+    frame.push(0);
+    frame.extend(command);
+    stream.write_all(&frame).unwrap();
+    let mut header = [0; 16];
+    stream.read_exact(&mut header).unwrap();
+    assert_eq!(i32::from_le_bytes(header[8..12].try_into().unwrap()), 15);
+    let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+    let mut payload = vec![0; length - 16];
+    stream.read_exact(&mut payload).unwrap();
+    assert_eq!(
+        Document::from_reader(&mut &payload[5..])
+            .unwrap()
+            .get_f64("ok")
+            .unwrap(),
+        1.0
+    );
+    stream.write_all(&[24, 0]).unwrap();
+    shutdown.store(true, Ordering::Release);
+    thread.join().unwrap();
+}

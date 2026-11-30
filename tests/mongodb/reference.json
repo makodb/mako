@@ -1,0 +1,14 @@
+{
+  "mongodb": {
+    "version": "8.0.38",
+    "platform": "ubuntu2404-x86_64",
+    "url": "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.38.tgz",
+    "sha256": "2885d4382bd47b96bfaf3edc7dec0ef44463e3e2a79479f584d20deb6182cda9"
+  },
+  "node": {
+    "version": "24.15.0",
+    "platform": "linux-x64",
+    "url": "https://nodejs.org/dist/v24.15.0/node-v24.15.0-linux-x64.tar.xz",
+    "sha256": "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6"
+  }
+}

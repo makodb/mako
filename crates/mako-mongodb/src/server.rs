@@ -1,0 +1,117 @@
+use crate::{command, document, wire};
+use std::io;
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::{
+    atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
+    Arc,
+};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+pub struct Config {
+    pub max_connections: usize,
+    pub idle_timeout: Duration,
+    pub engine: Option<Arc<document::Engine>>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            max_connections: 32,
+            idle_timeout: Duration::from_secs(60),
+            engine: None,
+        }
+    }
+}
+
+/// Bounded connection ownership. Stopping the listener also closes live sockets
+/// before joining workers, so partial input cannot hold shutdown indefinitely.
+pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -> io::Result<()> {
+    if config.max_connections == 0 || config.idle_timeout.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid server limits",
+        ));
+    }
+    listener.set_nonblocking(true)?;
+    let next_connection = AtomicI64::new(1);
+    let response_id = Arc::new(AtomicI32::new(1));
+    let mut workers: Vec<(TcpStream, JoinHandle<()>)> = Vec::new();
+    let result = (|| {
+        while !shutdown.load(Ordering::Acquire) {
+            workers.retain(|(_, worker)| !worker.is_finished());
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if workers.len() >= config.max_connections {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        continue;
+                    }
+                    stream.set_nodelay(true)?;
+                    stream.set_read_timeout(Some(config.idle_timeout))?;
+                    stream.set_write_timeout(Some(config.idle_timeout))?;
+                    let control = stream.try_clone()?;
+                    let connection_id = next_connection.fetch_add(1, Ordering::Relaxed);
+                    let responses = Arc::clone(&response_id);
+                    let engine = config.engine.clone();
+                    let worker = thread::Builder::new()
+                        .name(format!("mongo-{connection_id}"))
+                        .spawn(move || {
+                            if let Err(error) =
+                                connection(stream, connection_id, &responses, engine)
+                            {
+                                if !matches!(
+                                    error.kind(),
+                                    io::ErrorKind::UnexpectedEof
+                                        | io::ErrorKind::ConnectionReset
+                                        | io::ErrorKind::BrokenPipe
+                                        | io::ErrorKind::WouldBlock
+                                        | io::ErrorKind::TimedOut
+                                ) {
+                                    eprintln!("MongoDB connection {connection_id}: {error}");
+                                }
+                            }
+                        })?;
+                    workers.push((control, worker));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    })();
+    for (stream, _) in &workers {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+    for (_, worker) in workers {
+        let _ = worker.join();
+    }
+    result
+}
+
+fn connection(
+    mut stream: TcpStream,
+    connection_id: i64,
+    responses: &AtomicI32,
+    engine: Option<Arc<document::Engine>>,
+) -> io::Result<()> {
+    let mut context = engine
+        .map(document::Context::new)
+        .transpose()
+        .map_err(io::Error::other)?;
+    while let Some(request) = wire::read_request(&mut stream)? {
+        let response = match &mut context {
+            Some(context) => context.execute(&request.command, connection_id),
+            None => command::execute(&request.command, connection_id),
+        };
+        wire::write_response(
+            &mut stream,
+            &request,
+            responses.fetch_add(1, Ordering::Relaxed),
+            &response,
+        )?;
+    }
+    Ok(())
+}

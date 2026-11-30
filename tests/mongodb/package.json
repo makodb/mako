@@ -1,0 +1,6 @@
+{
+  "name": "mako-mongodb-compatibility-tests",
+  "private": true,
+  "version": "0.1.0",
+  "dependencies": { "mongodb": "7.7.0" }
+}

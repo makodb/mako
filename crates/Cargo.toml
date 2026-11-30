@@ -22,6 +22,7 @@ members = [
     "mako-history",
     "mako-local",
     "mako-local-sys",
+    "mako-mongodb",
     "masstree",
     "mrx",
     "mrx-ffi",
