@@ -918,9 +918,16 @@ WITHOUT ROWID feature. The
 now routes those tables through logical cursors and fixes record affinity order
 and primary-key collation overrides. Its 90 model tests, 1,874 core tests and
 23,404 native Turso corpus cases pass. Both Mako engines pass focused native and
-SQLite differential histories plus 125 corpus cases. UPDATE, DELETE, secondary
-indexes, UPSERT and foreign keys on these tables remain explicit frontend gaps. Complete those
-operations before claiming WITHOUT ROWID compatibility. Keep physical-file tests,
+SQLite differential histories plus 125 corpus cases. The next checkpoint adds
+DELETE by retaining composite primary keys before mutation and re-seeking them
+around BEFORE triggers. The [DELETE checkpoint](../testing/turso-sql/without-rowid-delete.md)
+also rejects hidden OLD/NEW rowid aliases while preserving real columns with
+those names. Its 93 logical models, 1,874 core tests and 23,417 native Turso SQL
+cases pass. Both Mako engines pass 130 native histories, 12 SQLite comparisons,
+the replica/distributed suites, 86 shared-KV histories and 374 selected SQL cases.
+The recorded DELETE selection defers one TEMP case and excludes one Turso MVCC
+extension case. UPDATE, secondary indexes, UPSERT and foreign keys on these
+tables remain explicit frontend gaps. Complete those operations before claiming WITHOUT ROWID compatibility. Keep physical-file tests,
 frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,

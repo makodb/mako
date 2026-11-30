@@ -23,3 +23,4 @@
 0022-match-logical-query-only-execution.patch
 0023-check-logical-storage-integrity.patch
 0024-route-without-rowid-primary-trees.patch
+0025-delete-without-rowid-primary-keys.patch

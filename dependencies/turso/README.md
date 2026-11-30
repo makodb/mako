@@ -81,8 +81,13 @@ The twenty-third validates logical objects before SQL integrity checks.
 The twenty-fourth routes WITHOUT ROWID primary trees through logical cursors,
 reuses primary-key collation/order metadata, and distinguishes full row records
 from secondary-index records in integrity checks. Record affinities now follow
-stored column order. This enables basic inserts, reads and schema changes;
-UPDATE, DELETE, secondary indexes, UPSERT and foreign keys remain unfinished.
+stored column order. This enables basic inserts, reads and schema changes.
+The twenty-fifth retains WITHOUT ROWID primary-key tuples for DELETE, re-seeks
+them around BEFORE triggers, and reuses statement rollback, OLD images and
+RETURNING. Trigger bodies and WHEN clauses reject hidden rowid aliases on
+WITHOUT ROWID tables while accepting declared columns with those names.
+Rowid tables retain their existing integer RowSet path. UPDATE,
+secondary indexes, UPSERT and foreign keys on WITHOUT ROWID tables remain unfinished.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

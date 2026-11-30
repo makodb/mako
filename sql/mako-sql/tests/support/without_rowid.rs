@@ -94,6 +94,111 @@ fn sql_without_rowid_long_primary_keys_split_and_scan_in_both_directions() {
     assert_clean(&reopened);
 }
 
+#[test]
+fn sql_without_rowid_delete_keeps_trigger_images_and_retained_readers() {
+    let db = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(payload TEXT, a TEXT, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID; CREATE TABLE audit(b INTEGER,payload TEXT); INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3),('last','d',4); CREATE TRIGGER mutate BEFORE DELETE ON t WHEN old.b=3 BEGIN DELETE FROM t WHERE b=2; INSERT INTO t VALUES('new','n',0); END; CREATE TRIGGER keep BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(IGNORE); END; CREATE TRIGGER log AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(old.b,old.payload); END").unwrap();
+    let old = db.connect_readonly().unwrap();
+    old.execute("BEGIN").unwrap();
+    assert_eq!(query(&old, "SELECT count(*) FROM t"), vec![vec![json!(4)]]);
+    conn.execute("BEGIN; SAVEPOINT s").unwrap();
+    assert_eq!(
+        query(
+            &conn,
+            "DELETE FROM t WHERE b!=4 RETURNING payload,b,(SELECT count(*) FROM t)"
+        ),
+        vec![vec![json!("third"), json!(3), json!(3)]]
+    );
+    assert_eq!(
+        query(&conn, "SELECT b,payload FROM audit ORDER BY rowid"),
+        vec![
+            vec![json!(2), json!("second")],
+            vec![json!(3), json!("third")]
+        ]
+    );
+    assert_eq!(
+        query(&conn, "SELECT b FROM t ORDER BY b"),
+        vec![vec![json!(0)], vec![json!(1)], vec![json!(4)]]
+    );
+    conn.execute("ROLLBACK TO s; RELEASE s; DROP TRIGGER keep; CREATE TRIGGER stop BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(ABORT,'stop'); END").unwrap();
+    assert_eq!(
+        conn.execute("DELETE FROM t WHERE b!=4")
+            .unwrap_err()
+            .sqlite_extended_result_code(),
+        1811
+    );
+    assert_eq!(query(&conn, "SELECT count(*) FROM t"), vec![vec![json!(4)]]);
+    assert_eq!(
+        query(&conn, "SELECT count(*) FROM audit"),
+        vec![vec![json!(0)]]
+    );
+    conn.execute("DROP TRIGGER stop; DELETE FROM t WHERE b!=4; COMMIT")
+        .unwrap();
+    assert_eq!(query(&old, "SELECT count(*) FROM t"), vec![vec![json!(4)]]);
+    old.execute("COMMIT").unwrap();
+    assert_eq!(
+        query(&old, "SELECT b FROM t ORDER BY b"),
+        vec![vec![json!(0)], vec![json!(4)]]
+    );
+    assert_clean(&old);
+    let reopened = db.connect().unwrap();
+    assert_eq!(
+        query(&reopened, "SELECT b FROM audit ORDER BY rowid"),
+        vec![vec![json!(2)], vec![json!(3)], vec![json!(1)]]
+    );
+    assert_clean(&reopened);
+}
+
+#[test]
+fn sql_without_rowid_delete_long_keys_rebalances_and_rolls_back() {
+    let db = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(payload BLOB, k TEXT COLLATE BINARY, n INTEGER, PRIMARY KEY(n DESC,k COLLATE NOCASE)) WITHOUT ROWID; WITH RECURSIVE s(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM s WHERE x<70) INSERT INTO t SELECT zeroblob(123),printf('%05d',x)||hex(zeroblob(5000)),x FROM s").unwrap();
+    let old = db.connect_readonly().unwrap();
+    old.execute("BEGIN").unwrap();
+    assert_eq!(
+        query(&old, "SELECT count(*),sum(n) FROM t"),
+        vec![vec![json!(70), json!(2485)]]
+    );
+    conn.execute("BEGIN; SAVEPOINT s; DELETE FROM t WHERE n%2=0")
+        .unwrap();
+    assert_eq!(
+        query(&conn, "SELECT count(*),sum(n) FROM t"),
+        vec![vec![json!(35), json!(1225)]]
+    );
+    assert_clean(&conn);
+    conn.execute("ROLLBACK TO s; RELEASE s; DELETE FROM t WHERE n>3 AND n<68; COMMIT")
+        .unwrap();
+    assert_eq!(
+        query(&old, "SELECT count(*),sum(n) FROM t"),
+        vec![vec![json!(70), json!(2485)]]
+    );
+    assert_eq!(
+        query(&conn, "SELECT n FROM t ORDER BY n"),
+        [1, 2, 3, 68, 69, 70]
+            .into_iter()
+            .map(|n| vec![json!(n)])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        query(&conn, "SELECT n FROM t ORDER BY n DESC"),
+        [70, 69, 68, 3, 2, 1]
+            .into_iter()
+            .map(|n| vec![json!(n)])
+            .collect::<Vec<_>>()
+    );
+    assert_clean(&conn);
+    old.execute("COMMIT").unwrap();
+    let reopened = db.connect().unwrap();
+    reopened.execute("DELETE FROM t; DELETE FROM t").unwrap();
+    assert_eq!(
+        query(&reopened, "SELECT changes(),count(*) FROM t"),
+        vec![vec![json!(0), json!(0)]]
+    );
+    assert_clean(&reopened);
+}
+
 fn assert_clean(conn: &Connection) {
     for pragma in ["integrity_check", "quick_check"] {
         assert_eq!(

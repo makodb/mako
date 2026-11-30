@@ -1,0 +1,1101 @@
+diff --git a/core/translate/delete.rs b/core/translate/delete.rs
+index 952635488..6830c7456 100644
+--- a/core/translate/delete.rs
++++ b/core/translate/delete.rs
+@@ -1,6 +1,7 @@
++use crate::alloc::{TursoTryWithCapacityExt, TursoVecExt};
+ use crate::ast::{self, Expr, QualifiedName, RefAct, ResultColumn, TriggerEvent, With};
+ use crate::namespace::NamespaceRef;
+-use crate::schema::Table;
++use crate::schema::{Index, IndexColumn, Table};
+ use crate::security::policy::Command;
+ use crate::sync::Arc;
+ use crate::translate::emitter::{emit_program, Resolver};
+@@ -57,7 +58,29 @@ fn validate_delete(
+         crate::bail_parse_error!("unsafe use of virtual table \"{}\"", tbl_name);
+     }
+     if table.btree().is_some_and(|bt| !bt.has_rowid) {
+-        crate::bail_parse_error!("DELETE from WITHOUT ROWID tables is not supported");
++        let (has_fks, has_indexes, has_views) = resolver.with_schema(namespace.database_id, |s| {
++            (
++                s.has_child_fks(namespace.id, tbl_name)
++                    || s.any_resolved_fks_referencing(namespace.id, tbl_name),
++                s.get_indices(namespace.id, tbl_name).next().is_some(),
++                !s.get_dependent_materialized_views(namespace.id, tbl_name)
++                    .is_empty(),
++            )
++        });
++        if connection.foreign_keys_enabled() && has_fks {
++            crate::bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
++        }
++        if has_indexes {
++            crate::bail_parse_error!("secondary indexes on WITHOUT ROWID tables are not supported");
++        }
++        if has_views {
++            crate::bail_parse_error!(
++                "materialized views on WITHOUT ROWID tables are not supported"
++            );
++        }
++        if program.capture_data_changes_info().is_some() {
++            crate::bail_parse_error!("CDC on WITHOUT ROWID tables is not supported");
++        }
+     }
+
+     // Check if this is a materialized view. Must look up the schema of the
+@@ -135,8 +158,8 @@ pub fn translate_delete(
+
+     // Plan subqueries in the WHERE clause
+     if let Plan::Delete(ref mut delete_plan_inner) = delete_plan {
+-        if let Some(ref mut rowset_plan) = delete_plan_inner.rowset_plan {
+-            plan_subqueries_from_select_plan(program, rowset_plan, resolver, connection)?;
++        if let Some(ref mut keyset_plan) = delete_plan_inner.keyset_plan {
++            plan_subqueries_from_select_plan(program, keyset_plan, resolver, connection)?;
+         } else {
+             // Normal path: subqueries are in the DELETE plan's WHERE
+             plan_subqueries_from_where_clause(
+@@ -177,23 +200,23 @@ pub fn translate_delete(
+     optimize_plan(program, &mut delete_plan, resolver, connection)?;
+     if let Plan::Delete(delete_plan_inner) = &mut delete_plan {
+         // Re-check after optimization: chosen access paths can make "delete while scanning"
+-        // unsafe, so we may need to collect rowids first.
++        // unsafe, so we may need to collect target keys first.
+         record_delete_optimizer_safety(delete_plan_inner, resolver, connection)?;
+         if delete_plan_inner.safety.requires_stable_write_set() {
+-            ensure_delete_uses_rowset(program, delete_plan_inner);
++            ensure_delete_uses_key_set(program, delete_plan_inner)?;
+         }
+
+-        // Rewrite the Delete plan after optimization whenever a RowSet is used (trigger/subquery
++        // Rewrite the Delete plan after optimization whenever a key set is used (trigger/subquery
+         // safety or optimizer-induced safety), so the joined table is treated as a plain table
+         // scan again.
+         //
+-        // RowSets re-seek the base table cursor for every delete, so expressions that reference
++        // Retained keys re-seek the base table cursor for every delete, so expressions that reference
+         // columns during index maintenance must bind to the table cursor again (not the index we
+         // originally used to find the rowids).
+         //
+         // e.g. DELETE using idx_x gathers rowids, but BEFORE DELETE trigger causes re-seek on
+         // table, so expression indexes must read from that table cursor.
+-        if delete_plan_inner.rowset_plan.is_some() {
++        if delete_plan_inner.keyset_plan.is_some() {
+             if let Some(joined_table) = delete_plan_inner
+                 .table_references
+                 .joined_tables_mut()
+@@ -224,11 +247,11 @@ pub fn translate_delete(
+ /// that refers to the target table counts as reading it.
+ fn delete_reads_target_columns(plan: &DeletePlan) -> Result<bool> {
+     let target = &plan.table_references.joined_tables()[0];
+-    let reads_in_where = match &plan.rowset_plan {
+-        Some(rowset_plan) => roles::reads_columns_of(
++    let reads_in_where = match &plan.keyset_plan {
++        Some(keyset_plan) => roles::reads_columns_of(
+             target.internal_id,
+-            rowset_plan.where_clause.iter().map(|term| &term.expr),
+-            &rowset_plan.non_from_clause_subqueries,
++            keyset_plan.where_clause.iter().map(|term| &term.expr),
++            &keyset_plan.non_from_clause_subqueries,
+         )?,
+         None => roles::reads_columns_of(
+             target.internal_id,
+@@ -259,11 +282,11 @@ fn filter_deleted_rows(
+     if reads_target_columns {
+         commands.push(Command::Select);
+     }
+-    match &mut plan.rowset_plan {
+-        Some(rowset_plan) => row_security::filter_rows(
++    match &mut plan.keyset_plan {
++        Some(keyset_plan) => row_security::filter_rows(
+             &commands,
+-            &mut rowset_plan.table_references,
+-            &mut rowset_plan.where_clause,
++            &mut keyset_plan.table_references,
++            &mut keyset_plan.where_clause,
+             resolver,
+             program,
+         ),
+@@ -391,6 +414,12 @@ pub fn prepare_delete_plan(
+         .unwrap_or(false);
+
+     let mut safety = DmlSafety::default();
++    if btree_table_for_triggers
++        .as_ref()
++        .is_some_and(|bt| !bt.has_rowid)
++    {
++        safety.require(DmlSafetyReason::PrimaryKeyTable);
++    }
+     if has_delete_triggers {
+         safety.require(DmlSafetyReason::Trigger);
+     }
+@@ -404,14 +433,13 @@ pub fn prepare_delete_plan(
+         where_clause: where_predicates,
+         contains_constant_false_condition: false,
+         indexes,
+-        rowset_plan: None,
+-        rowset_reg: None,
++        keyset_plan: None,
+         non_from_clause_subqueries,
+         safety,
+     };
+
+     if delete_plan.safety.requires_stable_write_set() {
+-        ensure_delete_uses_rowset(program, &mut delete_plan);
++        ensure_delete_uses_key_set(program, &mut delete_plan)?;
+     }
+
+     Ok(Plan::Delete(Box::new(delete_plan)))
+@@ -447,7 +475,7 @@ fn estimate_num_instructions(plan: &DeletePlan) -> usize {
+     base + plan.table_references.joined_tables().len() * 10
+ }
+
+-/// Add post-optimizer reasons that force "collect rowids first, then delete".
++/// Add post-optimizer reasons that force "collect target keys first, then delete".
+ fn record_delete_optimizer_safety(
+     plan: &mut DeletePlan,
+     resolver: &Resolver,
+@@ -499,44 +527,87 @@ fn record_delete_optimizer_safety(
+     Ok(())
+ }
+
+-/// Convert a DELETE plan into a RowSet-driven delete:
+-/// 1. execute a SELECT-like rowid producer into RowSet
+-/// 2. iterate RowSet to perform actual deletes
+-fn ensure_delete_uses_rowset(program: &mut ProgramBuilder, plan: &mut DeletePlan) {
+-    if plan.rowset_plan.is_some() {
+-        return;
++/// Retain target identities before deleting: integer rowids in a RowSet, or
++/// primary-key tuples in an ephemeral index with the table's key comparison.
++fn ensure_delete_uses_key_set(program: &mut ProgramBuilder, plan: &mut DeletePlan) -> Result<()> {
++    if plan.keyset_plan.is_some() {
++        return Ok(());
+     }
+-
+-    let rowid_internal_id = plan
++    let target = plan
+         .table_references
+-        .joined_tables()
+-        .first()
+-        .expect("DELETE should have one target table")
+-        .internal_id;
+-    let rowset_reg = plan.rowset_reg.unwrap_or_else(|| {
+-        let reg = program.alloc_register();
+-        plan.rowset_reg = Some(reg);
+-        reg
+-    });
+-
+-    let rowset_plan = SelectPlan {
+-        table_references: plan.table_references.clone(),
+-        result_columns: vec![ResultSetColumn {
++        .joined_tables_mut()
++        .first_mut()
++        .expect("DELETE should have one target table");
++    let mut result_columns = Vec::new();
++    let query_destination = if let Some(table) = target.btree().filter(|bt| !bt.has_rowid) {
++        let info = crate::types::IndexInfo::new_from_primary_key(&table)?;
++        let mut columns = crate::alloc::Vec::try_with_capacity_ext(info.key_info.len())?;
++        for (i, (name, _)) in table.primary_key_columns.iter().enumerate() {
++            let (column, _) = table.get_column(name).expect("primary key column exists");
++            target.mark_column_used(column);
++            result_columns.push(ResultSetColumn {
++                expr: Expr::Column {
++                    database: None,
++                    table: target.internal_id,
++                    column,
++                    is_rowid_alias: false,
++                },
++                alias: None,
++                implicit_column_name: None,
++                contains_aggregates: false,
++                values_condition_type: None,
++            });
++            // SELECT already produces the primary-key order. The scratch index
++            // positions refer to that output, not the table's declaration order.
++            let mut key = IndexColumn::new(name.clone(), i, info.key_info[i].collation);
++            key.order = info.key_info[i].sort_order;
++            key.nulls_order = info.key_info[i].nulls_order;
++            columns.try_push(key)?;
++        }
++        let index = Arc::new(Index {
++            name: "delete_primary_keys".to_string(),
++            table_name: String::new(),
++            root_page: 0,
++            columns,
++            unique: true,
++            ephemeral: true,
++            has_rowid: false,
++            where_clause: None,
++            index_method: None,
++            on_conflict: None,
++            constraint_name: None,
++        });
++        QueryDestination::EphemeralIndex {
++            cursor_id: program.alloc_cursor_index(None, &index)?,
++            index,
++            affinity_str: None,
++            is_delete: false,
++        }
++    } else {
++        result_columns.push(ResultSetColumn {
+             expr: Expr::RowId {
+                 database: None,
+-                table: rowid_internal_id,
++                table: target.internal_id,
+             },
+             alias: None,
+             implicit_column_name: None,
+             contains_aggregates: false,
+             values_condition_type: None,
+-        }],
++        });
++        QueryDestination::RowSet {
++            rowset_reg: program.alloc_register(),
++        }
++    };
++
++    let keyset_plan = SelectPlan {
++        table_references: plan.table_references.clone(),
++        result_columns,
+         where_clause: std::mem::take(&mut plan.where_clause),
+         group_by: None,
+         order_by: vec![],
+         aggregates: vec![],
+         limit: None,
+-        query_destination: QueryDestination::RowSet { rowset_reg },
++        query_destination,
+         join_order: plan
+             .table_references
+             .joined_tables()
+@@ -560,5 +631,6 @@ fn ensure_delete_uses_rowset(program: &mut ProgramBuilder, plan: &mut DeletePlan
+         estimated_cost: None,
+         simple_aggregate: None,
+     };
+-    plan.rowset_plan = Some(rowset_plan);
++    plan.keyset_plan = Some(keyset_plan);
++    Ok(())
+ }
+diff --git a/core/translate/emitter/delete.rs b/core/translate/emitter/delete.rs
+index e1cfcfd86..9b66d74cb 100644
+--- a/core/translate/emitter/delete.rs
++++ b/core/translate/emitter/delete.rs
+@@ -25,7 +25,7 @@ use crate::{
+         main_loop::{CloseLoop, InitLoop, OpenLoop},
+         plan::{
+             DeletePlan, EvalAt, JoinOrderMember, JoinedTable, NonFromClauseSubquery, Operation,
+-            ResultSetColumn, Search, TableReferences,
++            QueryDestination, ResultSetColumn, Search, TableReferences,
+         },
+         subquery::{emit_non_from_clause_subqueries_for_eval_at, emit_non_from_clause_subquery},
+         trigger_exec::{fire_trigger, TriggerContext},
+@@ -33,6 +33,7 @@ use crate::{
+     vdbe::{
+         builder::{CursorKey, DmlRowForm, ProgramBuilder},
+         insn::{ClearBtreeCount, Insn, RegisterOrLiteral},
++        BranchOffset,
+     },
+     CaptureDataChangesExt, Connection,
+ };
+@@ -103,9 +104,8 @@ fn emit_row_loop_delete(
+         })
+         .collect::<Vec<_>>();
+
+-    // Evaluate uncorrelated subqueries as early as possible (only for normal path without rowset)
+-    // For the rowset path, subqueries are handled by emit_program_for_select on the rowset_plan.
+-    if plan.rowset_plan.is_none() {
++    // Materialized target selection evaluates its own WHERE subqueries.
++    if plan.keyset_plan.is_none() {
+         emit_non_from_clause_subqueries_for_eval_at(
+             program,
+             &t_ctx.resolver,
+@@ -129,23 +129,24 @@ fn emit_row_loop_delete(
+         &mut plan.non_from_clause_subqueries,
+     )?;
+
+-    // If there's a rowset_plan, materialize rowids into a RowSet first and then iterate the RowSet
+-    // to delete the rows.
+-    if let Some(rowset_plan) = plan.rowset_plan.take() {
+-        let rowset_reg = plan
+-            .rowset_reg
+-            .expect("rowset_reg must be Some if rowset_plan is Some");
+-
+-        // Initialize the RowSet register with NULL (RowSet will be created on first RowSetAdd)
+-        program.emit_insn(Insn::Null {
+-            dest: rowset_reg,
+-            dest_end: None,
+-        });
+-
+-        // Execute the rowset SELECT plan to populate the rowset.
+-        program.nested(|program| emit_program_for_select(program, resolver, rowset_plan))?;
++    // Retain all target identities before any mutation or trigger runs.
++    if let Some(keyset_plan) = plan.keyset_plan.take() {
++        let destination = keyset_plan.query_destination.clone();
++        match &destination {
++            QueryDestination::RowSet { rowset_reg } => {
++                program.emit_null(*rowset_reg, None);
++            }
++            QueryDestination::EphemeralIndex { cursor_id, .. } => {
++                program.emit_insn(Insn::OpenEphemeral {
++                    cursor_id: *cursor_id,
++                    is_table: false,
++                });
++            }
++            _ => unreachable!("DELETE key set must store rowids or primary keys"),
++        }
++        program.nested(|program| emit_program_for_select(program, resolver, keyset_plan))?;
+
+-        // Close the read cursor(s) opened by the rowset plan before opening for writing
++        // Close the target selection cursor before reopening it for writes.
+         let table_ref = plan.table_references.joined_tables().first().unwrap();
+         let table_cursor_id_read =
+             program.resolve_cursor_id(&CursorKey::table(table_ref.internal_id));
+@@ -183,51 +184,88 @@ fn emit_row_loop_delete(
+             }
+         }
+
+-        // Now iterate over the RowSet and delete each rowid
+-        let rowset_loop_start = program.allocate_label();
+-        let rowset_loop_end = program.allocate_label();
++        let key_loop_start = program.allocate_label();
++        let key_loop_end = program.allocate_label();
+         let rowid_reg = program.alloc_register();
+         if table_ref.table.virtual_table().is_some() {
+-            // VUpdate requires a NULL second argument ("new rowid") for deletion
++            // VUpdate requires a NULL second argument ("new rowid") for deletion.
+             let new_rowid_reg = program.alloc_register();
+-            program.emit_insn(Insn::Null {
+-                dest: new_rowid_reg,
+-                dest_end: None,
+-            });
++            program.emit_null(new_rowid_reg, None);
++        }
++        let key = match &destination {
++            QueryDestination::RowSet { .. } => DeleteKey::Rowid(rowid_reg),
++            QueryDestination::EphemeralIndex {
++                cursor_id, index, ..
++            } => {
++                // Common OLD/RETURNING layouts reserve a rowid register. No SQL
++                // expression can bind a hidden rowid on a WITHOUT ROWID table.
++                program.emit_null(rowid_reg, None);
++                program.emit_insn(Insn::Rewind {
++                    cursor_id: *cursor_id,
++                    pc_if_empty: key_loop_end,
++                });
++                DeleteKey::PrimaryKey {
++                    start_reg: program.alloc_registers(index.columns.len()),
++                    count: index.columns.len(),
++                }
++            }
++            _ => unreachable!("DELETE key set must store rowids or primary keys"),
++        };
++        program.preassign_label_to_next_insn(key_loop_start);
++        match (&destination, key) {
++            (QueryDestination::RowSet { rowset_reg }, DeleteKey::Rowid(_)) => {
++                program.emit_insn(Insn::RowSetRead {
++                    rowset_reg: *rowset_reg,
++                    pc_if_empty: key_loop_end,
++                    dest_reg: rowid_reg,
++                });
++            }
++            (
++                QueryDestination::EphemeralIndex { cursor_id, .. },
++                DeleteKey::PrimaryKey { start_reg, count },
++            ) => {
++                for i in 0..count {
++                    program.emit_column_or_rowid(*cursor_id, i, start_reg + i);
++                }
++            }
++            _ => unreachable!("DELETE key must match its materialized destination"),
+         }
+
+-        program.preassign_label_to_next_insn(rowset_loop_start);
+-
+-        // Read next rowid from RowSet
+-        // Note: rowset_loop_end will be resolved later when we assign it
+-        program.emit_insn(Insn::RowSetRead {
+-            rowset_reg,
+-            pc_if_empty: rowset_loop_end,
+-            dest_reg: rowid_reg,
+-        });
+-
+-        emit_delete_insns_when_triggers_present(
++        emit_delete_for_key(
+             connection,
+             program,
+             &mut t_ctx,
+             &mut plan.table_references,
+             &mut plan.non_from_clause_subqueries,
+             &plan.result_columns,
++            key,
+             rowid_reg,
+             table_cursor_id,
+             resolver,
+             returning_buffer.as_ref(),
+         )?;
+
+-        // Continue loop
+-        program.emit_insn(Insn::Goto {
+-            target_pc: rowset_loop_start,
+-        });
+-
+-        // Assign the end label here, after all loop body code
+-        program.preassign_label_to_next_insn(rowset_loop_end);
++        match destination {
++            QueryDestination::RowSet { .. } => {
++                program.emit_insn(Insn::Goto {
++                    target_pc: key_loop_start,
++                });
++                program.preassign_label_to_next_insn(key_loop_end);
++            }
++            QueryDestination::EphemeralIndex { cursor_id, .. } => {
++                program.emit_insn(Insn::Next {
++                    cursor_id,
++                    pc_if_next: key_loop_start,
++                    fullscan: false,
++                    is_index: true,
++                });
++                program.preassign_label_to_next_insn(key_loop_end);
++                program.emit_insn(Insn::Close { cursor_id });
++            }
++            _ => unreachable!("DELETE key set must store rowids or primary keys"),
++        }
+     } else {
+-        // Normal DELETE path without RowSet
++        // Direct DELETE without a retained key set.
+
+         // Emit EXPLAIN QUERY PLAN annotation
+         let table_ref = plan
+@@ -295,7 +333,7 @@ fn emit_clear_btree_delete(
+ ) -> Result<bool> {
+     if !plan.where_clause.is_empty()
+         || !plan.result_columns.is_empty()
+-        || plan.rowset_plan.is_some()
++        || plan.keyset_plan.is_some()
+         || plan.safety.requires_stable_write_set()
+         || program.capture_data_changes_info().is_some()
+         || plan
+@@ -673,7 +711,7 @@ fn emit_delete_insns<'a>(
+     Ok(())
+ }
+
+-/// Common deletion logic shared between normal DELETE and RowSet-based DELETE.
++/// Common deletion logic for direct scans and retained keys.
+ ///
+ /// Parameters:
+ /// - `rowid_reg`: Register containing the rowid of the row to delete
+@@ -930,29 +968,22 @@ fn emit_delete_row_common(
+ }
+
+ #[expect(clippy::too_many_arguments)]
+-/// Helper function to delete a row when we've already seeked to it (e.g., from a RowSet).
+-/// This is similar to emit_delete_insns but assumes the cursor is already positioned at the row.
+-fn emit_delete_insns_when_triggers_present(
++/// Re-seek a retained target key and run the normal trigger and deletion steps.
++fn emit_delete_for_key(
+     connection: &Arc<Connection>,
+     program: &mut ProgramBuilder,
+     t_ctx: &mut TranslateCtx,
+     table_references: &mut TableReferences,
+     non_from_clause_subqueries: &mut [NonFromClauseSubquery],
+     result_columns: &[ResultSetColumn],
++    key: DeleteKey,
+     rowid_reg: usize,
+     main_table_cursor_id: usize,
+     resolver: &Resolver,
+     returning_buffer: Option<&ReturningBufferCtx>,
+ ) -> Result<()> {
+-    // Seek to the rowid and delete it
+     let skip_not_found_label = program.allocate_label();
+-
+-    // Skip if row with rowid pulled from the rowset does not exist in the table.
+-    program.emit_insn(Insn::NotExists {
+-        cursor: main_table_cursor_id,
+-        rowid_reg,
+-        target_pc: skip_not_found_label,
+-    });
++    key.seek(program, main_table_cursor_id, skip_not_found_label);
+
+     let table_reference: *const JoinedTable = table_references.joined_tables().first().unwrap();
+     if unsafe { &*table_reference }
+@@ -1040,12 +1071,8 @@ fn emit_delete_insns_when_triggers_present(
+         }
+     }
+
+-    // BEFORE DELETE Triggers may have altered the btree so we need to seek again.
+-    program.emit_insn(Insn::NotExists {
+-        cursor: main_table_cursor_id,
+-        rowid_reg,
+-        target_pc: skip_not_found_label,
+-    });
++    // A BEFORE trigger may move the cursor or delete this target.
++    key.seek(program, main_table_cursor_id, skip_not_found_label);
+
+     emit_delete_row_common(
+         connection,
+@@ -1058,7 +1085,7 @@ fn emit_delete_insns_when_triggers_present(
+         rowid_reg,
+         columns_start_reg,
+         main_table_cursor_id,
+-        None, // Don't skip any indexes when deleting from RowSet
++        None, // Delete from every secondary index.
+         None, // Use main_table_cursor_id for virtual tables
+         returning_buffer,
+     )?;
+@@ -1110,6 +1137,30 @@ fn emit_delete_insns_when_triggers_present(
+     Ok(())
+ }
+
++#[derive(Clone, Copy)]
++enum DeleteKey {
++    Rowid(usize),
++    PrimaryKey { start_reg: usize, count: usize },
++}
++
++impl DeleteKey {
++    fn seek(self, program: &mut ProgramBuilder, cursor_id: usize, missing: BranchOffset) {
++        match self {
++            Self::Rowid(rowid_reg) => program.emit_insn(Insn::NotExists {
++                cursor: cursor_id,
++                rowid_reg,
++                target_pc: missing,
++            }),
++            Self::PrimaryKey { start_reg, count } => program.emit_insn(Insn::NotFound {
++                cursor_id,
++                target_pc: missing,
++                record_reg: start_reg,
++                num_regs: count,
++            }),
++        };
++    }
++}
++
+ fn emit_deleted_row(
+     program: &mut ProgramBuilder,
+     table_references: &TableReferences,
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 804a78973..fbb641868 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -718,8 +718,8 @@ fn subquery_resources(plan: &Plan) -> SubqueryResources {
+             }
+             Plan::Delete(plan) => {
+                 add_subqueries(&plan.non_from_clause_subqueries, resources);
+-                if let Some(rowset_plan) = &plan.rowset_plan {
+-                    add_select(rowset_plan, resources);
++                if let Some(keyset_plan) = &plan.keyset_plan {
++                    add_select(keyset_plan, resources);
+                 }
+             }
+             Plan::Update(plan) => {
+@@ -1582,8 +1582,8 @@ fn optimize_delete_plan(plan: &mut DeletePlan, resolver: &Resolver) -> Result<()
+         return Ok(());
+     }
+
+-    if let Some(rowset_plan) = plan.rowset_plan.as_mut() {
+-        optimize_select_plan(rowset_plan, resolver)?;
++    if let Some(keyset_plan) = plan.keyset_plan.as_mut() {
++        optimize_select_plan(keyset_plan, resolver)?;
+     }
+
+     let mut order_by = vec![];
+diff --git a/core/translate/plan.rs b/core/translate/plan.rs
+index dcf139491..c4820ccd5 100644
+--- a/core/translate/plan.rs
++++ b/core/translate/plan.rs
+@@ -1185,7 +1185,7 @@ impl SelectPlan {
+     }
+ }
+
+-/// Why an UPDATE/DELETE must gather target rowids first, then apply writes.
++/// Why an UPDATE/DELETE must gather target keys first, then apply writes.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum DmlSafetyReason {
+     /// UPDATE ... FROM computes writes from the materialized result of the FROM clause.
+@@ -1204,6 +1204,8 @@ pub enum DmlSafetyReason {
+     /// so writes could invalidate the live iterator.
+     IndexMethodNotMaterialized,
+     FkCascade,
++    /// A WITHOUT ROWID delete retains primary keys before changing the tree.
++    PrimaryKeyTable,
+ }
+
+ /// Safety decisions made while planning UPDATE/DELETE.
+@@ -1237,11 +1239,9 @@ pub struct DeletePlan {
+     pub contains_constant_false_condition: bool,
+     /// Indexes that must be updated by the delete operation.
+     pub indexes: Vec<Arc<Index>>,
+-    /// When DELETE cannot safely write while scanning, we first collect rowids into a RowSet.
+-    pub rowset_plan: Option<SelectPlan>,
+-    /// Register ID for the RowSet (if rowset_plan is Some)
+-    pub rowset_reg: Option<usize>,
+-    /// Subqueries that appear in the WHERE clause (for non-rowset path)
++    /// Collect rowids into a RowSet or primary-key tuples into an ephemeral index.
++    pub keyset_plan: Option<SelectPlan>,
++    /// WHERE subqueries for the direct path, and RETURNING subqueries.
+     pub non_from_clause_subqueries: Vec<NonFromClauseSubquery>,
+     /// Whether this DELETE plan uses the safer pre-materialization path, and why.
+     pub safety: DmlSafety,
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index d00d040a8..854269b2d 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -435,7 +435,9 @@ fn rewrite_trigger_expr_single_for_subprogram(
+                         }
+                     }
+                     // Handle NEW.rowid
+-                    if ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col)) {
++                    if ctx.table.has_rowid
++                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
++                    {
+                         *e = variable_from_parameter_index(
+                             ctx.get_new_rowid_param()
+                                 .expect("NEW parameters must be provided"),
+@@ -477,7 +479,9 @@ fn rewrite_trigger_expr_single_for_subprogram(
+                         }
+                     }
+                     // Handle OLD.rowid
+-                    if ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col)) {
++                    if ctx.table.has_rowid
++                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
++                    {
+                         *e = variable_from_parameter_index(
+                             ctx.get_old_rowid_param()
+                                 .expect("OLD parameters must be provided"),
+@@ -1401,7 +1405,9 @@ fn rewrite_trigger_expr_single_for_when_clause(
+                         }
+                     }
+                     // Handle NEW.rowid
+-                    if ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col)) {
++                    if ctx.table.has_rowid
++                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
++                    {
+                         *expr = Expr::register(
+                             *ctx.new_registers
+                                 .as_ref()
+@@ -1411,7 +1417,7 @@ fn rewrite_trigger_expr_single_for_when_clause(
+                         );
+                         return Ok(());
+                     }
+-                    bail_parse_error!("no such column in NEW: {}", col);
++                    bail_parse_error!("no such column: new.{}", col);
+                 } else {
+                     bail_parse_error!(
+                         "NEW references are only valid in INSERT and UPDATE triggers"
+@@ -1429,7 +1435,9 @@ fn rewrite_trigger_expr_single_for_when_clause(
+                         }
+                     }
+                     // Handle OLD.rowid
+-                    if ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col)) {
++                    if ctx.table.has_rowid
++                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
++                    {
+                         *expr = Expr::register(
+                             *ctx.old_registers
+                                 .as_ref()
+@@ -1439,7 +1447,7 @@ fn rewrite_trigger_expr_single_for_when_clause(
+                         );
+                         return Ok(());
+                     }
+-                    bail_parse_error!("no such column in OLD: {}", col);
++                    bail_parse_error!("no such column: old.{}", col);
+                 } else {
+                     bail_parse_error!(
+                         "OLD references are only valid in UPDATE and DELETE triggers"
+diff --git a/docs/sql-reference/statements/delete.mdx b/docs/sql-reference/statements/delete.mdx
+index 5b6569f26..30430d234 100644
+--- a/docs/sql-reference/statements/delete.mdx
++++ b/docs/sql-reference/statements/delete.mdx
+@@ -20,6 +20,19 @@ DELETE FROM table-name
+
+ `DELETE` removes rows that match the `WHERE` condition. If no `WHERE` clause is provided, all rows in the table are deleted. The table itself is not removed; use [DROP TABLE](/docs/sql-reference/statements/drop-table) to remove a table entirely.
+
++### WITHOUT ROWID tables
++
++`DELETE` supports tables whose primary key identifies each row, including composite
++keys, descending key columns, and key collations. It collects the target keys before
++running triggers or deleting rows. `RETURNING` reads the deleted row's column values.
++A declared column named `rowid` remains an ordinary column.
++Trigger bodies and WHEN clauses reject hidden `OLD.rowid`, `OLD._rowid_`, and
++`OLD.oid` references on these tables. INSERT triggers follow the same rule for
++`NEW`. Declared columns with those names still work.
++
++Foreign keys, secondary indexes, CDC, and materialized views on `WITHOUT ROWID`
++tables are not supported yet.
++
+ ### WHERE Clause
+
+ The `WHERE` clause restricts which rows are deleted. Only rows where the expression evaluates to true are removed. Without a `WHERE` clause, every row in the table is deleted.
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-delete.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-delete.sqltest
+new file mode 100644
+index 000000000..fbc8bbcec
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-delete.sqltest
+@@ -0,0 +1,125 @@
++@database :memory:
++
++test without-rowid-delete-composite-key-and-collation {
++    CREATE TABLE t(payload TEXT, a TEXT COLLATE BINARY, b INTEGER, PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    INSERT INTO t VALUES('first','Alpha',1),('second','beta',2),('third','zeta',2),('last','omega',3);
++    DELETE FROM t WHERE b=2 AND a='beta';
++    DELETE FROM t WHERE a='ALPHA';
++    SELECT payload,a,b FROM t ORDER BY b,a;
++}
++expect {
++    first|Alpha|1
++    third|zeta|2
++    last|omega|3
++}
++
++test without-rowid-delete-returning-old-image-and-post-delete-subquery {
++    CREATE TABLE t(payload TEXT, a TEXT, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3);
++    DELETE FROM t WHERE b=2 RETURNING payload,a,b,(SELECT count(*) FROM t);
++}
++expect {
++    second|b|2|2
++}
++
++test without-rowid-delete-stable-targets-and-triggers {
++    CREATE TABLE t(payload TEXT, a TEXT, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE audit(b INTEGER,payload TEXT);
++    INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3),('last','d',4);
++    CREATE TRIGGER mutate BEFORE DELETE ON t WHEN old.b=3 BEGIN
++        DELETE FROM t WHERE b=2;
++        INSERT INTO t VALUES('new','n',0);
++    END;
++    CREATE TRIGGER keep BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(IGNORE); END;
++    CREATE TRIGGER log AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(old.b,old.payload); END;
++    DELETE FROM t WHERE b!=4 RETURNING payload,b,(SELECT count(*) FROM t);
++    SELECT b,payload FROM audit ORDER BY rowid;
++    SELECT b,payload FROM t ORDER BY b;
++}
++expect {
++    third|3|3
++    2|second
++    3|third
++    0|new
++    1|first
++    4|last
++}
++
++test without-rowid-delete-savepoint-and-self-subquery {
++    CREATE TABLE t(v TEXT, k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1),('b',2),('c',3);
++    SAVEPOINT s;
++    DELETE FROM t WHERE k IN (SELECT k FROM t WHERE k>1);
++    SELECT v,k FROM t;
++    ROLLBACK TO s;
++    RELEASE s;
++    SELECT v,k FROM t ORDER BY k;
++}
++expect {
++    a|1
++    a|1
++    b|2
++    c|3
++}
++
++test without-rowid-delete-declared-rowid-column-and-trigger {
++    CREATE TABLE t(rowid TEXT, k INTEGER, PRIMARY KEY(k,rowid)) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    INSERT INTO t VALUES('real',1),('keep',2);
++    CREATE TRIGGER log AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(old.rowid); END;
++    DELETE FROM t WHERE rowid='real' RETURNING rowid,k;
++    SELECT v FROM audit;
++    SELECT rowid,k FROM t;
++}
++expect {
++    real|1
++    real
++    keep|2
++}
++
++test without-rowid-delete-changes-and-empty-table {
++    CREATE TABLE ids(k INTEGER PRIMARY KEY);
++    INSERT INTO ids VALUES(41);
++    CREATE TABLE t(v TEXT, k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1),('b',2),('c',3);
++    DELETE FROM t WHERE k>1;
++    SELECT changes(),last_insert_rowid();
++    DELETE FROM t;
++    SELECT changes(),last_insert_rowid();
++    DELETE FROM t;
++    SELECT changes(),last_insert_rowid();
++    PRAGMA integrity_check;
++}
++expect {
++    2|41
++    1|41
++    0|41
++    ok
++}
++
++test without-rowid-delete-default-and-generated-column-old-image {
++    CREATE TABLE t(payload TEXT, k INTEGER PRIMARY KEY, loud TEXT AS (upper(payload)) VIRTUAL) WITHOUT ROWID;
++    INSERT INTO t(payload,k) VALUES('first',1),('second',2);
++    ALTER TABLE t ADD COLUMN marker TEXT DEFAULT 'old';
++    DELETE FROM t WHERE k=1 RETURNING k,payload,loud,marker;
++    SELECT k,payload,loud,marker FROM t;
++}
++expect {
++    1|first|FIRST|old
++    2|second|SECOND|old
++}
++
++test without-rowid-delete-blob-and-real-primary-key {
++    CREATE TABLE t(v TEXT, a BLOB, b REAL, PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES('first',x'00',1.5),('second',x'01',1.5),('third',x'00',2.25);
++    DELETE FROM t WHERE 0;
++    SELECT changes();
++    DELETE FROM t WHERE b=1.5 AND a=x'00' RETURNING hex(a),b,typeof(b),v;
++    SELECT v FROM t ORDER BY b,a;
++}
++expect {
++    0
++    00|1.5|real|first
++    second
++    third
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-trigger-rowid.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-trigger-rowid.sqltest
+new file mode 100644
+index 000000000..d9f3c0f1f
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-trigger-rowid.sqltest
+@@ -0,0 +1,64 @@
++@database :memory:
++
++test without-rowid-trigger-old-hidden-rowid-body {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID;
++    CREATE TABLE audit(v);
++    INSERT INTO t VALUES(1,'original');
++    CREATE TRIGGER tr BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES(old.rowid); END;
++    DELETE FROM t;
++}
++expect error {
++    no such column: old.rowid
++}
++
++test without-rowid-trigger-old-hidden-rowid-when {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID;
++    CREATE TABLE audit(v);
++    INSERT INTO t VALUES(1,'original');
++    CREATE TRIGGER tr BEFORE DELETE ON t WHEN old.rowid IS NULL BEGIN INSERT INTO audit VALUES('bad'); END;
++    DELETE FROM t;
++}
++expect error {
++    no such column: old.rowid
++}
++
++test without-rowid-trigger-new-hidden-rowid-body {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID;
++    CREATE TABLE audit(v);
++    INSERT INTO t VALUES(1,'original');
++    CREATE TRIGGER tr BEFORE INSERT ON t BEGIN INSERT INTO audit VALUES(new.rowid); END;
++    INSERT INTO t VALUES(2,'new');
++}
++expect error {
++    no such column: new.rowid
++}
++
++test without-rowid-trigger-new-hidden-rowid-when {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID;
++    CREATE TABLE audit(v);
++    INSERT INTO t VALUES(1,'original');
++    CREATE TRIGGER tr BEFORE INSERT ON t WHEN new.rowid IS NULL BEGIN INSERT INTO audit VALUES('bad'); END;
++    INSERT INTO t VALUES(2,'new');
++}
++expect error {
++    no such column: new.rowid
++}
++
++test without-rowid-trigger-declared-rowid-aliases-in-body-and-when {
++    CREATE TABLE t(rowid TEXT,_rowid_ TEXT,oid TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE audit(v);
++    CREATE TRIGGER ins BEFORE INSERT ON t WHEN new.rowid='r' BEGIN
++        INSERT INTO audit VALUES(new.rowid||':'||new._rowid_||':'||new.oid);
++    END;
++    CREATE TRIGGER del AFTER DELETE ON t WHEN old._rowid_='u' BEGIN
++        INSERT INTO audit VALUES(old.rowid||':'||old._rowid_||':'||old.oid);
++    END;
++    INSERT INTO t VALUES('r','u','o',1);
++    DELETE FROM t RETURNING rowid,_rowid_,oid;
++    SELECT v FROM audit ORDER BY rowid;
++}
++expect {
++    r|u|o
++    r:u:o
++    r:u:o
++}
+diff --git a/sqlite/conformance/turso-sqltests/without_rowid.sqltest b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+index fb84ee970..6297e40c3 100644
+--- a/sqlite/conformance/turso-sqltests/without_rowid.sqltest
++++ b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+@@ -68,13 +68,14 @@ expect error {
+     UPDATE of WITHOUT ROWID tables is not supported
+ }
+
+-test without-rowid-delete-rejected {
++test without-rowid-delete-primary-key {
+     CREATE TABLE t(a TEXT PRIMARY KEY, b INTEGER) WITHOUT ROWID;
+     INSERT INTO t VALUES ('k', 1);
+     DELETE FROM t WHERE a = 'k';
++    SELECT count(*) FROM t;
+ }
+-expect error {
+-    DELETE from WITHOUT ROWID tables is not supported
++expect {
++    0
+ }
+
+ test without-rowid-insert-or-replace-rejected {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 2b9263f03..8fb9a1bc7 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -4108,3 +4108,148 @@ fn logical_without_rowid_primary_key_collation_can_override_the_column() {
+         vec![vec![Text("ok".into())]]
+     );
+ }
++
++#[test]
++fn logical_without_rowid_delete_reseeks_primary_keys_and_rolls_back() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(payload TEXT, a TEXT COLLATE BINARY, b INTEGER, PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID; INSERT INTO t VALUES('first','Alpha',1),('second','beta',2),('third','zeta',2),('last','omega',3)").unwrap();
++    conn.execute("BEGIN; SAVEPOINT s").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "DELETE FROM t WHERE b=2 AND a='beta' RETURNING payload,a,b,(SELECT count(*) FROM t)"
++        ),
++        vec![vec![
++            Text("second".into()),
++            Text("beta".into()),
++            Integer(2),
++            Integer(3)
++        ]]
++    );
++    conn.execute("DELETE FROM t WHERE (b,a) IN (SELECT b,a FROM t WHERE b>1)")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT payload FROM t"),
++        vec![vec![Text("first".into())]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![Integer(4)]]
++    );
++    conn.execute("DELETE FROM t WHERE b=2; DELETE FROM t WHERE a='ALPHA'")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT changes(),count(*) FROM t"),
++        vec![vec![Integer(0), Integer(2)]]
++    );
++    conn.execute("DELETE FROM t WHERE a COLLATE NOCASE='ALPHA'")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT changes(),count(*) FROM t"),
++        vec![vec![Integer(1), Integer(1)]]
++    );
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT payload FROM t"),
++        vec![vec![Text("last".into())]]
++    );
++    reopened.execute("DELETE FROM t; DELETE FROM t").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT changes(),count(*) FROM t"),
++        vec![vec![Integer(0), Integer(0)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_delete_triggers_keep_original_keys_and_old_images() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(payload TEXT, a TEXT, b INTEGER, PRIMARY KEY(b DESC,a)) WITHOUT ROWID; CREATE TABLE audit(b INTEGER,payload TEXT); INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3),('last','d',4); CREATE TRIGGER mutate BEFORE DELETE ON t WHEN old.b=3 BEGIN DELETE FROM t WHERE b=2; INSERT INTO t VALUES('new','n',0); END; CREATE TRIGGER keep BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(IGNORE); END; CREATE TRIGGER log AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(old.b,old.payload); END; SAVEPOINT s").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "DELETE FROM t WHERE b!=4 RETURNING payload,b,(SELECT count(*) FROM t)"
++        ),
++        vec![vec![Text("third".into()), Integer(3), Integer(3)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT b,payload FROM audit ORDER BY rowid"),
++        vec![
++            vec![Integer(2), Text("second".into())],
++            vec![Integer(3), Text("third".into())]
++        ]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT b FROM t ORDER BY b"),
++        vec![vec![Integer(0)], vec![Integer(1)], vec![Integer(4)]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s; DROP TRIGGER keep; CREATE TRIGGER stop BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(ABORT,'stop'); END").unwrap();
++    assert!(conn
++        .execute("DELETE FROM t WHERE b!=4")
++        .unwrap_err()
++        .to_string()
++        .contains("stop"));
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![Integer(4)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM audit"),
++        vec![vec![Integer(0)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_triggers_reject_hidden_rowid_in_bodies_and_when_clauses() {
++    use rusqlite::types::Value::Integer;
++    for column in ["rowid", "_rowid_", "oid"] {
++        for (event, pseudo, mutation) in [
++            ("DELETE", "old", "DELETE FROM t"),
++            ("INSERT", "new", "INSERT INTO t VALUES(2,'new')"),
++        ] {
++            for in_when in [false, true] {
++                let model = Model::new();
++                let conn = model.open();
++                conn.execute("CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID; CREATE TABLE audit(v); INSERT INTO t VALUES(1,'original')").unwrap();
++                let body = if in_when {
++                    format!(
++                        "WHEN {pseudo}.{column} IS NULL BEGIN INSERT INTO audit VALUES('bad'); END"
++                    )
++                } else {
++                    format!("BEGIN INSERT INTO audit VALUES({pseudo}.{column}); END")
++                };
++                conn.execute(&format!("CREATE TRIGGER tr BEFORE {event} ON t {body}"))
++                    .unwrap();
++                let error = conn.execute(mutation).unwrap_err();
++                assert!(
++                    error
++                        .to_string()
++                        .contains(&format!("no such column: {pseudo}.{column}")),
++                    "{error}"
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++                    vec![vec![Integer(1)]]
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM audit"),
++                    vec![vec![Integer(0)]]
++                );
++            }
++        }
++    }
++}

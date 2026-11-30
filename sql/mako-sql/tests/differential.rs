@@ -557,3 +557,113 @@ fn without_rowid_key_affinity_constraints_and_schema_rollback_match_sqlite() {
         None,
     );
 }
+
+#[test]
+fn without_rowid_delete_targets_triggers_and_rollback_match_sqlite() {
+    compare(&[
+        "CREATE TABLE ids(id INTEGER PRIMARY KEY)",
+        "INSERT INTO ids VALUES(41)",
+        "CREATE TABLE t(payload TEXT, a TEXT COLLATE BINARY, b INTEGER, PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID",
+        "INSERT INTO t VALUES('first','Alpha',1),('second','beta',2),('third','zeta',2),('last','omega',3)",
+        "BEGIN",
+        "SAVEPOINT s",
+        "DELETE FROM t WHERE b=2 AND a='beta' RETURNING payload,a,b,(SELECT count(*) FROM t)",
+        "SELECT changes(),last_insert_rowid()",
+        "DELETE FROM t WHERE (b,a) IN (SELECT b,a FROM t WHERE b>1)",
+        "SELECT payload,a,b FROM t ORDER BY b,a",
+        "ROLLBACK TO s",
+        "RELEASE s",
+        "DELETE FROM t WHERE a='ALPHA'",
+        "SELECT changes(),count(*) FROM t",
+        "DELETE FROM t WHERE a COLLATE NOCASE='ALPHA'",
+        "SELECT changes(),count(*) FROM t",
+        "COMMIT",
+        "DELETE FROM t",
+        "SELECT changes(),last_insert_rowid()",
+        "DELETE FROM t",
+        "SELECT changes(),last_insert_rowid()",
+        "INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3),('last','d',4)",
+        "CREATE TABLE audit(b INTEGER,payload TEXT)",
+        "CREATE TRIGGER mutate BEFORE DELETE ON t WHEN old.b=3 BEGIN DELETE FROM t WHERE b=2; INSERT INTO t VALUES('new','n',0); END",
+        "CREATE TRIGGER keep BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TRIGGER log AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(old.b,old.payload); END",
+        "SAVEPOINT s",
+        "DELETE FROM t WHERE b!=4 RETURNING payload,b,(SELECT count(*) FROM t)",
+        "SELECT changes(),last_insert_rowid()",
+        "SELECT b,payload FROM audit ORDER BY rowid",
+        "SELECT b,payload FROM t ORDER BY b",
+        "ROLLBACK TO s",
+        "RELEASE s",
+        "DROP TRIGGER keep",
+        "CREATE TRIGGER stop BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(ABORT,'stop'); END",
+        "BEGIN",
+        "DELETE FROM t WHERE b!=4",
+        "SELECT b,payload FROM t ORDER BY b",
+        "SELECT b,payload FROM audit ORDER BY rowid",
+        "COMMIT",
+        "DROP TRIGGER stop",
+        "DELETE FROM t WHERE b!=4 RETURNING payload,b",
+        "SELECT b,payload FROM t ORDER BY b",
+        "SELECT b,payload FROM audit ORDER BY rowid",
+        "CREATE TABLE declared(rowid TEXT,k INTEGER,PRIMARY KEY(k,rowid)) WITHOUT ROWID",
+        "INSERT INTO declared VALUES('real',1),('keep',2)",
+        "CREATE TRIGGER declared_log AFTER DELETE ON declared BEGIN INSERT INTO audit VALUES(old.k,old.rowid); END",
+        "DELETE FROM declared WHERE rowid='real' RETURNING rowid,k",
+        "SELECT rowid,k FROM declared ORDER BY k",
+        "DROP TRIGGER mutate",
+        "INSERT INTO t VALUES('retry','r',3),('fail','f',2),('keep','k',1)",
+        "CREATE TRIGGER fail BEFORE DELETE ON t WHEN old.b=2 BEGIN SELECT RAISE(FAIL,'fail'); END",
+        "DELETE FROM t WHERE b>0 RETURNING b",
+        "SELECT b,payload FROM t ORDER BY b",
+        "SELECT b,payload FROM audit ORDER BY rowid",
+        "DROP TRIGGER fail",
+        "CREATE TRIGGER rollback_delete BEFORE DELETE ON t WHEN old.b=1 BEGIN SELECT RAISE(ROLLBACK,'rollback'); END",
+        "BEGIN",
+        "INSERT INTO t VALUES('prior','p',8)",
+        "DELETE FROM t WHERE b>0",
+        "SELECT b,payload FROM t ORDER BY b",
+        "SELECT b,payload FROM audit ORDER BY rowid",
+        "PRAGMA integrity_check",
+    ], None);
+}
+
+#[test]
+fn without_rowid_trigger_rowid_bindings_match_sqlite() {
+    let mut steps = vec!["CREATE TABLE audit(v)".to_string()];
+    for column in ["rowid", "_rowid_", "oid"] {
+        for (event, pseudo, mutation) in [
+            ("DELETE", "old", "DELETE FROM t"),
+            ("INSERT", "new", "INSERT INTO t VALUES(2,'new')"),
+        ] {
+            for in_when in [false, true] {
+                steps.push(
+                    "CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID".into(),
+                );
+                steps.push("INSERT INTO t VALUES(1,'original')".into());
+                let body = if in_when {
+                    format!(
+                        "WHEN {pseudo}.{column} IS NULL BEGIN INSERT INTO audit VALUES('bad'); END"
+                    )
+                } else {
+                    format!("BEGIN INSERT INTO audit VALUES({pseudo}.{column}); END")
+                };
+                steps.push(format!("CREATE TRIGGER tr BEFORE {event} ON t {body}"));
+                steps.push(mutation.into());
+                steps.push("SELECT k,payload FROM t ORDER BY k".into());
+                steps.push("SELECT count(*) FROM audit".into());
+                steps.push("DROP TRIGGER tr".into());
+                steps.push("DROP TABLE t".into());
+            }
+        }
+    }
+    steps.extend([
+        "CREATE TABLE t(rowid TEXT,_rowid_ TEXT,oid TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID",
+        "CREATE TRIGGER ins BEFORE INSERT ON t WHEN new.rowid='r' BEGIN INSERT INTO audit VALUES(new.rowid||':'||new._rowid_||':'||new.oid); END",
+        "CREATE TRIGGER del AFTER DELETE ON t WHEN old._rowid_='u' BEGIN INSERT INTO audit VALUES(old.rowid||':'||old._rowid_||':'||old.oid); END",
+        "INSERT INTO t VALUES('r','u','o',1)",
+        "DELETE FROM t RETURNING rowid,_rowid_,oid",
+        "SELECT v FROM audit ORDER BY rowid",
+        "PRAGMA integrity_check",
+    ].into_iter().map(str::to_string));
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}

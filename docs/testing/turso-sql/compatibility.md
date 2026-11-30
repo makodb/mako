@@ -147,8 +147,14 @@ capacity compatibility. The
 logical primary trees and fixes affinity order and key collation overrides.
 Both engines pass two focused native histories, one SQLite differential history
 and 125 corpus cases. The 90-case logical model and full native Turso regression
-suites also pass. Mutation operations and secondary indexes on WITHOUT ROWID
-tables remain unfinished. Unsupported fixture forms, TEMP,
+suites also pass. The [DELETE checkpoint](without-rowid-delete.md) adds
+composite-key target retention, trigger re-seeks and correct hidden rowid alias
+binding. Its 93 model tests and full core/native Turso suites pass. Both Mako
+engines pass 130 native histories, 12 differential histories, replica/distributed
+recovery, 86 shared-KV histories and 374 selected SQL cases. UPDATE, secondary
+indexes, UPSERT/REPLACE and foreign keys on WITHOUT ROWID tables remain unfinished.
+The selected DELETE file explicitly defers a TEMP case and excludes a Turso MVCC
+extension case. Unsupported fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
 applicable corpus remain open.
 Snapshot-only tests are excluded by the upstream testing guide's
