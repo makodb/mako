@@ -390,6 +390,8 @@ impl Worker {
             range_dependency: None,
             #[cfg(test)]
             range_dependency_scans: 0,
+            #[cfg(test)]
+            scan_intent_visits: 0,
         })
     }
 }
@@ -418,6 +420,8 @@ pub struct Transaction<'worker> {
     range_dependency: Option<RangeDependency>,
     #[cfg(test)]
     range_dependency_scans: usize,
+    #[cfg(test)]
+    scan_intent_visits: usize,
 }
 
 // The immutable snapshot fixes every timestamp in this range. Its maximum is
@@ -764,20 +768,34 @@ impl<'worker> Transaction<'worker> {
         // This is a disposable merge index of core-owned intents, never another
         // transaction write set. Reads and mutations remain solely in STO.
         let mut staged = BTreeMap::new();
-        self.core
-            .visit_items(&self.db.resource, |item| {
-                if let (Key::Row(item_table, key), Some(Intent::Row { value, .. })) =
-                    (item.key, item.intent)
-                {
-                    if *item_table == table
-                        && key.as_slice() >= start
-                        && end.is_none_or(|end| key.as_slice() < end)
+        // Only write() can install a row intent. A read-only scan must not
+        // walk every previously observed point to discover an empty write set.
+        if self.writes {
+            #[cfg(test)]
+            let mut visits = 0;
+            self.core
+                .visit_items(&self.db.resource, |item| {
+                    #[cfg(test)]
                     {
-                        staged.insert(key.clone(), value.clone());
+                        visits += 1;
                     }
-                }
-            })
-            .map_err(core)?;
+                    if let (Key::Row(item_table, key), Some(Intent::Row { value, .. })) =
+                        (item.key, item.intent)
+                    {
+                        if *item_table == table
+                            && key.as_slice() >= start
+                            && end.is_none_or(|end| key.as_slice() < end)
+                        {
+                            staged.insert(key.clone(), value.clone());
+                        }
+                    }
+                })
+                .map_err(core)?;
+            #[cfg(test)]
+            {
+                self.scan_intent_visits += visits;
+            }
+        }
         let from = data_key(table, start);
         let to = end.map(|end| data_key(table, end)).unwrap_or_else(|| {
             if table == u64::MAX {

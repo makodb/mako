@@ -71,8 +71,9 @@ case "${1:-core}" in
             --output "$sql_build_dir/sqlite-oracle" --check-transaction-state --build-differential --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants --check-journal-query --check-journal-transitions --check-journal-options --check-constraint-codes --check-readonly
         export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
         export MAKO_SQLITE_DIFFERENTIAL="$sql_build_dir/sqlite-oracle/sql-differential"
+        # Large histories repeat 5,000-row writes and full index checks in debug builds.
         run adapter python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql --features "$test_features" --test native
+            --package mako-sql --features "$test_features" --test native --timeout 600
         run adapter-replication python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test replication
         run adapter-distributed python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \

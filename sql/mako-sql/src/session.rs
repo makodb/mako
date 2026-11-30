@@ -57,7 +57,7 @@ impl Database {
         StagedSession::begin_sql_scoped(
             self.backend.as_ref(),
             SqlScope::new(self.table, self.catalog.scope_prefix())?,
-            Limits::default(),
+            transaction_limits(),
         )
     }
     /// Initialize only metadata in an ordinary Mako transaction. Errors retain
@@ -726,5 +726,15 @@ impl logical::Session for Session {
     }
     fn rollback(&self, keep_read_view: bool) -> Result<()> {
         self.finish(false, keep_read_view)
+    }
+}
+
+fn transaction_limits() -> Limits {
+    // A SQL row can own several KV objects, including index entries and tree
+    // nodes. Keep their count separate from the public KV client's default.
+    // The private byte/undo limits and encoded native prepare limit still apply.
+    Limits {
+        keys: 65_536,
+        ..Limits::default()
     }
 }

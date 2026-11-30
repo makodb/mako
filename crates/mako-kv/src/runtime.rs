@@ -664,6 +664,12 @@ impl Session for NativeSession {
             _ => unreachable!(),
         }
     }
+    fn scan_captured_page(&mut self, table: u64, lower: Bound, upper: Bound, reverse: bool) -> Result<Vec<Row>> {
+        if !self.captured {
+            return Err(Error::invalid("paged certified reads require a captured view").with_transaction(self.id));
+        }
+        self.scan_page(table, lower, upper, reverse)
+    }
     fn sql_scope(&self) -> Option<SqlScope> {
         match &self.access {
             TableScope::Raw => None,

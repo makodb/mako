@@ -18,7 +18,7 @@ BOOK = Path('docs/mako-book.md')
 START = '<!-- component-inventory:start -->'
 END = '<!-- component-inventory:end -->'
 EXTENSIONS = {'.rs', '.cc', '.cpp', '.cppm', '.c', '.hh', '.hpp', '.h', '.S',
-              '.s', '.py', '.sh', '.tla', '.cmake', '.rb', '.mk', '.ac', '.jetpack', '.gnuplot'}
+              '.s', '.py', '.sh', '.tla', '.cmake', '.rb', '.mk', '.ac', '.jetpack', '.gnuplot', '.sqltest'}
 CATEGORIES = ('source', 'tests', 'proofs', 'auxiliary', 'generated')
 PUBLIC = re.compile(r'^\s*pub\s+(?:(?:unsafe|async|const|open|closed|spec|proof|exec)\s+)*'
                     r'(?:extern\s+"[^"]+"\s+)?(fn|struct|enum|trait|type|const|static|mod|use)\b', re.M)
@@ -85,7 +85,7 @@ def exclusion(path):
 def category(path, text, owner):
     if '@generated' in text.split('\n', 1)[0]:
         return 'generated'
-    if (set(path.parts) & {'tests', 'test'} or path.stem.startswith('test_')
+    if (path.suffix == '.sqltest' or set(path.parts) & {'tests', 'test'} or path.stem.startswith('test_')
             or path.stem.endswith('_tests') or path.name in TEST_FILES
             or path.as_posix() in TEST_PATHS
             or owner == 'native-masstree' and path.stem in {'jsontest', 'kvtest', 'msgpacktest', 'mttest', 'scantest', 'testrunner'}):

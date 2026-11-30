@@ -862,10 +862,10 @@ impl Transaction<'_, '_> {
         upper: Bound,
         reverse: bool,
     ) -> Result<Vec<Row>> {
-        if self.read_snapshot.is_none() {
+        if self.read_snapshot.is_none() && self.read_view.is_none() {
             return Err(Error::new(
                 ErrorCode::Invalid,
-                "paged scans require a read-only snapshot",
+                "paged scans require a historical snapshot or certified read view",
             ));
         }
         self.scan_routed_with(schema, table, lower, upper, reverse, (64, true))

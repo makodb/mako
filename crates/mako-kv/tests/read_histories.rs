@@ -1287,6 +1287,11 @@ fn staged_cursor_pages_read_more_than_the_collection_budget_without_truncation()
     }
     let mut reader = StagedSession::begin(&cluster.backend, Limits::default()).unwrap();
     for reverse in [false, true] {
+        let error = reader
+            .scan(2, Bound::Unbounded, Bound::Unbounded, reverse, 3)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Incomplete);
+        assert_eq!(reader.get(2, b"a").unwrap().unwrap().len(), size);
         let mut cursor = reader
             .cursor(2, Bound::Unbounded, Bound::Unbounded, reverse)
             .unwrap();
@@ -1560,3 +1565,56 @@ fn independently_admitted_successors_preserve_occ_without_reserving_one_writer()
 
 #[path = "support/connection_exclusion.rs"]
 mod connection_exclusion;
+
+#[test]
+fn certified_scan_pages_keep_the_original_view_after_a_peer_write() {
+    let cluster = Cluster::new();
+    let mut seed = cluster.backend.begin().unwrap();
+    for key in 0..130u8 {
+        seed.put(1, &[key], &[key]).unwrap();
+    }
+    seed.commit().unwrap();
+    let mut reader = cluster.backend.begin().unwrap();
+    assert_eq!(
+        reader
+            .scan_captured_page(1, Bound::Unbounded, Bound::Unbounded, false)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    reader.capture_read_view().unwrap();
+    let first = reader
+        .scan_captured_page(1, Bound::Unbounded, Bound::Unbounded, false)
+        .unwrap();
+    assert_eq!(first.len(), 64);
+    assert_eq!(first.last().unwrap().key, [63]);
+    let mut writer = cluster.backend.begin().unwrap();
+    writer.delete(1, &[64]).unwrap();
+    writer.put(1, &[65], b"new").unwrap();
+    writer.put(1, &[200], b"later").unwrap();
+    writer.commit().unwrap();
+    let mut last = vec![63];
+    let mut keys = Vec::new();
+    loop {
+        let page = reader
+            .scan_captured_page(1, Bound::Excluded(last), Bound::Unbounded, false)
+            .unwrap();
+        if page.is_empty() {
+            break;
+        }
+        assert!(page.len() <= 64);
+        last = page.last().unwrap().key.clone();
+        for row in page {
+            assert_eq!(row.key, row.value);
+            keys.push(row.key[0]);
+        }
+    }
+    assert_eq!(keys, (64..130u8).collect::<Vec<_>>());
+    let reverse = reader
+        .scan_captured_page(1, Bound::Unbounded, Bound::Unbounded, true)
+        .unwrap();
+    assert_eq!(reverse.len(), 64);
+    assert_eq!(reverse.first().unwrap().key, [129]);
+    assert_eq!(reverse.last().unwrap().key, [66]);
+    reader.commit().unwrap();
+}

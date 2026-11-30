@@ -283,7 +283,15 @@ impl StagedSession {
             || (record_undo && self.undo.len() >= self.limits.undo_entries)
             || bytes > self.limits.bytes
         {
-            return Err(Error::invalid("staged effects exceed private state budget"));
+            return Err(Error::invalid(format!(
+                "staged effects exceed private state budget: keys {}/{}, undo entries {}/{}, bytes {}/{}",
+                self.changes.len() + usize::from(previous.is_none()),
+                self.limits.keys,
+                self.undo.len() + usize::from(record_undo),
+                self.limits.undo_entries,
+                bytes,
+                self.limits.bytes,
+            )));
         }
         self.admit_write()?;
         if !self.changes.contains_key(&key) {
@@ -450,8 +458,9 @@ impl StagedSession {
 
     /// Merge private mutations with the retained ordered view. Tombstones do
     /// not consume the requested row limit. Private rows carry zero commit metadata.
-    /// Native reads use one row of lookahead, so a collection-budget failure
-    /// cannot poison the underlying attempt before the caller narrows a scan.
+    /// Base pages are byte-bounded and live only inside this call. A collection
+    /// budget failure cannot poison the underlying attempt before the caller
+    /// narrows a scan. A short base page does not imply EOF.
     pub fn scan(
         &mut self,
         table: u64,
@@ -465,13 +474,19 @@ impl StagedSession {
         let mut rows = Vec::new();
         let mut bytes = 0usize;
         let mut base = None;
+        let mut pending = std::collections::VecDeque::new();
         let mut base_done = false;
         while rows.len() < limit {
             if base.is_none() && !base_done {
-                let mut page =
-                    self.call(|inner| inner.scan(table, lower.clone(), upper.clone(), reverse, 1))?;
-                base = page.pop();
-                base_done = base.is_none();
+                if pending.is_empty() {
+                    pending = self
+                        .call(|inner| {
+                            inner.scan_captured_page(table, lower.clone(), upper.clone(), reverse)
+                        })?
+                        .into();
+                    base_done = pending.is_empty();
+                }
+                base = pending.pop_front();
             }
             let mut matching = self
                 .changes

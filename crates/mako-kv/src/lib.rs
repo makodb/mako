@@ -198,6 +198,19 @@ pub trait Session: Send {
     ) -> Result<Vec<Row>> {
         self.scan(table, lower, upper, reverse, 64)
     }
+    /// One byte-bounded page of the certified captured view. A short nonempty
+    /// page does not imply EOF. Providers without a byte-bounded page operation
+    /// return one row, so staging can reject a collection budget without
+    /// poisoning the native attempt. This is separate from legacy scan_page.
+    fn scan_captured_page(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        self.scan(table, lower, upper, reverse, 1)
+    }
     /// Ok confirms Commit. CommittedFailure also confirms Commit but loses a
     /// requested reader. UnknownCommit requires resolution; every other error
     /// confirms Abort. Never classify a possibly applied write as a definite abort.

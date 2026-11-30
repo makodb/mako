@@ -20,6 +20,7 @@ class InventoryTests(unittest.TestCase):
             ('src/cluster/durable_test_store.rs', 'mako-sharding', 'tests'),
             ('crates/a/src/lib.rs', 'a', 'source'),
             ('crates/a/tests/contract.rs', 'a', 'tests'),
+            ('sql/mako-sql-corpus/sqltests/logical.sqltest', 'mako-sql-corpus', 'tests'),
             ('crates/a/src/tests.rs', 'a', 'tests'),
             ('crates/a/src/distributed/tests.rs', 'a', 'tests'),
             ('crates/mako-workloads/src/tpcc/mod.rs', 'mako-workloads', 'source'),
@@ -61,6 +62,7 @@ b = { path = "../b" }
 b = { path = "../b" }
 ''',
                 'a/lib.rs': '// comment\n\npub struct A;\n#[path = "../b/lib.rs"] mod shared;\n',
+                'a/sqltests/logical.sqltest': '@database :memory:\ntest logical { SELECT 1; }\nexpect { 1 }\n',
                 'a/nested/Cargo.toml': '[package]\nname = "nested"\nversion = "0.1.0"\n',
                 'a/nested/lib.rs': 'pub struct Nested;\n',
                 'b/Cargo.toml': '[package]\nname = "b"\nversion = "0.1.0"\n',
@@ -84,6 +86,7 @@ b = { path = "../b" }
             with mock.patch.dict(inv.CONTRACTS, {}, clear=True):
                 report = inv.collect(root)
                 self.assertEqual(report['components']['a']['source'], 3)
+                self.assertEqual(report['components']['a']['tests'], 3)
                 self.assertEqual(report['components']['nested']['source'], 1)
                 self.assertEqual(report['components']['b']['source'], 1)
                 self.assertEqual(report['components']['b']['tests'], 1)

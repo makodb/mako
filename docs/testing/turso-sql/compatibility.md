@@ -137,7 +137,12 @@ differential cases, CLI checks and an expanded 196-case slice. The
 [integrity checkpoint](integrity.md) adds logical object verification before
 SQL semantic checks. Both engines pass 124 native cases, nine differential
 cases, replica/distributed recovery and an expanded 283-case slice. Structural
-verification has a bounded reference budget; full coverage remains open. Unsupported
+verification has a bounded reference budget; full coverage remains open. The
+[larger-statement checkpoint](large-statements.md) addresses the next observed
+4,000-row aggregate failure and repeated base-scan work. Both engines pass 126
+native SQL cases, nine differential cases, recovery/CLI checks, 86 shared-KV
+histories and 88 focused corpus cases. These do not establish complete SQL or
+capacity compatibility. Unsupported
 fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
 applicable corpus remain open.

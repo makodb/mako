@@ -904,8 +904,15 @@ Its 36 storage tests, 88 logical models and 1,874 core tests pass. Both engines
 pass 124 native SQL cases, nine differential cases, replica/distributed recovery,
 85 shared-KV histories, CLI checks and an expanded 283-case corpus slice. A
 separate upstream integrity file passes 22 cases and preserves two ATTACH
-feature-gate failures. Continue the full Mako corpus and preserve its next
-failure. Keep physical-file tests, frontend gaps and Mako storage failures
+feature-gate failures. The next empty-database discovery run reaches a
+4,000-row aggregate at the 4,096-object staged limit. The
+[larger-statement checkpoint](../testing/turso-sql/large-statements.md) raises
+SQL's object allowance while retaining byte/undo/prepare budgets, and removes
+repeated base-scan work. Both engines pass 126 native SQL cases, nine differential
+cases, replica/distributed recovery, 86 shared-KV histories, CLI checks and an
+88-case focused corpus slice. The shared models, Rocks transaction component
+and native Rocks facade also pass. Continue the Mako corpus and preserve its
+next failure. Keep physical-file tests, frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.

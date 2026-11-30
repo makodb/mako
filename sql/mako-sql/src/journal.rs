@@ -151,7 +151,7 @@ impl Session {
                 member.lease.as_ref(),
                 SqlScope::new(self.database.table, self.database.catalog.scope_prefix())
                     .map_err(kv_error)?,
-                Limits::default(),
+                transaction_limits(),
             ),
             None => self.database.begin_storage(),
         }

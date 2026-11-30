@@ -67,6 +67,7 @@ struct State {
     lose_abort: bool,
     fail_reads: bool,
     reads: usize,
+    scans: usize,
     captures: usize,
     read_gate: Option<queued::Gate>,
     capture_gate: Option<queued::Gate>,
@@ -280,6 +281,7 @@ impl Session for Attempt {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        self.model.0.lock().unwrap().scans += 1;
         self.get(table, b"")?;
         let mut rows: Vec<_> = self
             .rows
@@ -311,6 +313,16 @@ impl Session for Attempt {
         }
         rows.truncate(limit);
         Ok(rows)
+    }
+    fn scan_captured_page(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        // Deliberately short pages exercise continuation independently of EOF.
+        self.scan(table, lower, upper, reverse, 7)
     }
     fn commit(self: Box<Self>) -> Result<()> {
         let mut state = self.model.0.lock().unwrap();
@@ -731,4 +743,77 @@ fn cursor_identity_and_generation_refuse_reuse_after_writes_and_rollback() {
         .unwrap();
     let page = session.page(&mut fresh, Default::default()).unwrap();
     assert!(page.done && page.rows.is_empty());
+}
+
+#[test]
+fn staged_scans_consume_short_base_pages_and_merge_private_rows() {
+    let model = Model::default();
+    for key in 0..100u8 {
+        model.seed(1, &[key], &[key]);
+    }
+    let mut tx = model.session();
+    for key in (0..100u8).step_by(3) {
+        tx.delete(1, &[key]).unwrap();
+    }
+    tx.put(1, &[20], b"new").unwrap();
+    tx.put(1, &[20, 0], b"between").unwrap();
+    tx.put(2, &[21], b"other table").unwrap();
+    let expected: Vec<_> = (10..=90u8)
+        .filter(|key| key % 3 != 0)
+        .flat_map(|key| {
+            let mut rows = vec![(
+                vec![key],
+                if key == 20 {
+                    b"new".to_vec()
+                } else {
+                    vec![key]
+                },
+            )];
+            if key == 20 {
+                rows.push((vec![20, 0], b"between".to_vec()));
+            }
+            rows
+        })
+        .collect();
+    for reverse in [false, true] {
+        model.0.lock().unwrap().scans = 0;
+        let rows = tx
+            .scan(
+                1,
+                Bound::Included(vec![10]),
+                Bound::Included(vec![90]),
+                reverse,
+                100,
+            )
+            .unwrap();
+        let mut want = expected.clone();
+        if reverse {
+            want.reverse();
+        }
+        assert_eq!(
+            rows.into_iter()
+                .map(|r| (r.key, r.value))
+                .collect::<Vec<_>>(),
+            want
+        );
+        let scans = model.0.lock().unwrap().scans;
+        assert_eq!(scans, 13, "twelve short pages and EOF");
+    }
+    // Buffered base rows live only inside the call. New private changes must
+    // appear immediately, including after rollback and in the opposite order.
+    let mark = tx.savepoint().unwrap();
+    tx.put(1, &[20], b"changed").unwrap();
+    assert_eq!(
+        tx.scan(1, Bound::Included(vec![20]), Bound::Unbounded, false, 1)
+            .unwrap()[0]
+            .value,
+        b"changed"
+    );
+    tx.rollback_to(mark).unwrap();
+    assert_eq!(
+        tx.scan(1, Bound::Unbounded, Bound::Included(vec![20]), true, 1)
+            .unwrap()[0]
+            .value,
+        b"new"
+    );
 }

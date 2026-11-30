@@ -4,6 +4,9 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/large_transactions.rs"]
+mod large_transactions;
+
 #[path = "support/integrity.rs"]
 mod integrity;
 

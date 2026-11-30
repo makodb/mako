@@ -106,6 +106,13 @@ prepared statements, following SQLite's PRAGMA timing. Literal conversion uses
 SQLite's boolean rules, so `YES` enables it while `0.5`, `256` and `-1` disable it.
 Journal-mode transitions remain allowed, as in SQLite.
 
+SQL transactions allow up to 65,536 staged logical objects. A row or index entry
+can own several objects. Private state remains bounded to 32 MiB, 65,536 undo
+entries and 1,024 savepoints; native encoded prepare limits also apply. These
+bounds never split a SQL transaction into separate commits. See the
+[larger-statement checkpoint](../docs/testing/turso-sql/large-statements.md)
+for savepoint, scan and integrity-check histories.
+
 `PRAGMA integrity_check` and `quick_check` validate Mako's logical objects in
 one certified transaction view, including the connection's private changes.
 The structural pass checks catalog roots, allocation metadata, node and record
