@@ -747,7 +747,7 @@ and phase 5's recovery exit checks.
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
 | 5 Distributed recovery | In progress | Prepared participant loss, pre-prepare crashes, interrupted SQL migration and active cursor failures |
-| 6 Compatibility | In progress | Mako-backed corpus, remaining SQL/application API gaps and complete versioned inventory |
+| 6 Compatibility | In progress | Read-only connections, typed corpus fixtures, full Mako corpus and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
 ## Validation and evidence
@@ -870,8 +870,12 @@ Its SQLite 3.50.4 oracle passes 15 reference histories. The
 fixes stale admission routing after restart and qualifies original commit
 resolution with a partially installed distributed SQL transaction. Both
 engines pass the expanded SQL target, native migration/recovery cases, selected
-Rocks API migration cases and the upper gate. Next, implement the Mako-backed
-upstream SQL corpus runner. The prior 23,360-pass corpus uses native Turso
+Rocks API migration cases and the upper gate. The
+[Mako corpus runner](../testing/turso-sql/corpus-runner.md) now passes an initial
+140-case upstream slice and its native isolation/lifecycle test on both engines.
+Strict Clippy and production dependency checks pass. Next, add immutable
+read-only connections and typed fixture loading, then run the full applicable
+corpus and address its failures. The prior 23,360-pass corpus uses native Turso
 storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.
 Shared transaction

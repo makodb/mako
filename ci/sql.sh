@@ -95,6 +95,27 @@ case "${1:-core}" in
     model)
         run model turso cargo test --locked -p core_tester --test integration_tests logical_storage -- --nocapture
         ;;
+    mako-corpus)
+        export MAKO_SQL_CORPUS_ROOT="${MAKO_SQL_CORPUS_ROOT:-$sql_build_dir/mako-corpus}"
+        run corpus-runner-tests cargo test --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-corpus "${production_features[@]}" --bin mako_sqltest -- --test-threads=1
+        run corpus-runner-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-corpus "${production_features[@]}" --all-targets --no-deps -- -D warnings
+        run corpus-runner-build cargo build --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-corpus "${production_features[@]}" --bin mako_sqltest
+        run corpus-production-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-cli "${production_features[@]}" -e normal -f '{p} [{f}]'
+        if grep -Eq 'mako-sql-corpus|sqltest|test_helper|test-hooks' "$run_dir/corpus-production-dependencies.log"; then
+            echo 'SQL production graph includes corpus or test-only dependencies' >&2
+            exit 1
+        fi
+        paths=("${@:2}")
+        if [[ ${#paths[@]} == 0 ]]; then
+            paths=(sqlite-sqltests turso-sqltests ../../testing/shared-sqltests)
+        fi
+        run mako-conformance conformance "$CARGO_TARGET_DIR/debug/mako_sqltest" run \
+            "${paths[@]}" --backend mako --jobs 1 --snapshot-mode no --snapshot-filter __never__
+        ;;
     conformance)
         run runner-build turso cargo build --locked -p sqltest-sqlite --bin sqltest
         run conformance conformance "$CARGO_TARGET_DIR/debug/sqltest" run \
@@ -108,6 +129,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|adapter|storage|core|model|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|adapter|storage|core|model|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

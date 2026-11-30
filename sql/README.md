@@ -23,6 +23,20 @@ checks remain separate `ci/sql.sh` commands. The `mako-sql-cli` application
 provides the [embedded `mako_sql` command](mako-sql-cli/README.md). Use
 `bash ci/sql.sh cli` for its process recovery and production-build checks.
 
+The test-only `mako-sql-corpus` package runs the upstream SQL test DSL through
+`mako_sql::Database` and native Mako storage. `bash ci/sql.sh mako-corpus` selects
+the full upstream corpus; optional paths after `mako-corpus` select a recorded
+slice relative to Turso's `sqlite/conformance` directory. Set
+`MAKO_SQL_CORPUS_ROOT` to retain the durable node and per-database SQL traces.
+The first runner supports fresh writable memory/temp configurations as isolated
+Mako namespaces. Read-only handles and SQLite fixture import still fail
+explicitly. Physical SQLite file verification is unavailable. These gaps prevent
+full-corpus qualification. `ci/sql.sh conformance` remains the native Turso
+storage regression, separate from Mako compatibility evidence.
+The [runner checkpoint](../docs/testing/turso-sql/corpus-runner.md) records the
+initial 140-case slice and native runner test on both engines. Production SQL
+dependency checks exclude the corpus libraries and test helpers.
+
 For the Masstree path, provide the native storage link environment
 and use `SQL_STORAGE_ENGINE=masstree bash ci/sql.sh adapter` or `cli`. This
 enables the `masstree-engine` feature and runs the same histories against that

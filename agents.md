@@ -32,8 +32,8 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,943 | 48,056 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 73,645 |
-| **Total** | | 168,663 | 346,362 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,317 | 74,140 |
+| **Total** | | 168,978 | 346,857 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -68,6 +68,10 @@ index and catalog objects, commit decisions, replication and recovery. Do not
 route persistent SQL through a SQLite VFS or a separate frontend commit log.
 The pinned Turso checkout and patch series have their own source identity;
 the logical LOC table counts the three Mako Rust packages.
+
+`mako-sql-corpus` is test tooling. It adapts the pinned upstream SQL runner to
+the public Mako SQL API. Keep corpus and fixture dependencies out of production
+packages. It belongs to the shared tests/models/tooling group.
 
 The SQL workspace is a leaf and normal Mako builds do not require Turso.
 Inside the container, `bash ci/sql.sh storage` tests logical trees independently;
@@ -209,7 +213,7 @@ local/integration suite; performance measurement stays weekly/manual.
 - Masstree engine: `native-masstree`, `masstree`, `mtree-sys`, `native-storage-support`.
 - RocksDB storage contracts: `mako-rocksdb-store`.
 - Rust workloads: `mako-workloads`.
-- Tests, models and tooling: `mako-history`, `sto-test-datatypes`, `raft-replay`, `srpc-bench`, `srpc-rust-source-audit`, `srpc-verify`, `historical-models`, `protocol-models`, `system-tests`, `repository-tooling`.
+- Tests, models and tooling: `mako-sql-corpus`, `mako-history`, `sto-test-datatypes`, `raft-replay`, `srpc-bench`, `srpc-rust-source-audit`, `srpc-verify`, `historical-models`, `protocol-models`, `system-tests`, `repository-tooling`.
 
 ## Supported storage paths
 

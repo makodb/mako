@@ -1,7 +1,7 @@
 # SQL is a leaf workspace: normal Mako builds do not require a Turso checkout.
 [workspace]
 resolver = "2"
-members = ["mako-sql", "mako-sql-cli"]
+members = ["mako-sql", "mako-sql-cli", "mako-sql-corpus"]
 
 [patch."https://github.com/verus-lang/verus"]
 vstd = { version = "=0.0.0-2026-08-02-0125" }
