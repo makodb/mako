@@ -14,7 +14,9 @@ use bson::{doc, oid::ObjectId, Bson, Document};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use sto_rocksdb::{Command, Database, Position, RequestId, Transaction, Worker, MAX_KEY_BYTES};
+use sto_rocksdb::{
+    BlockLayout, Command, Database, Position, RequestId, Transaction, Worker, MAX_KEY_BYTES,
+};
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
@@ -33,7 +35,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>> {
-        let database = Database::open(path, 1, true)?;
+        let database = Database::open_with_layout(path, 1, true, BlockLayout::LargeValues)?;
         if database.lookup_table(TABLE)?.is_none() {
             let index = next_index(&database)?;
             let command = Command::create_table(1, request(index), TABLE.to_owned())?.encode()?;
@@ -684,8 +686,8 @@ impl DocumentTransaction<'_> {
         if let Some((key, previous)) = candidate {
             let old = decode_document(&previous)?;
             let new = update.apply(&old, query, false)?;
-            let encoded = crate::codec::encode(&new)?;
-            let modified = encoded != previous;
+            let encoded = crate::codec::encode(&new.document)?;
+            let modified = new.modified;
             if modified {
                 self.inner.put(self.table, &key, &encoded)?;
             }
@@ -698,7 +700,7 @@ impl DocumentTransaction<'_> {
         if upsert {
             let seed = update.seed(query)?;
             let document = update.apply(&seed, query, true)?;
-            let id = self.insert(database, collection, &document)?;
+            let id = self.insert(database, collection, &document.document)?;
             return Ok(Some(UpdateStep {
                 continuation: None,
                 modified: false,
@@ -864,6 +866,48 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arithmetic_nan_commits_while_binary_identical_set_is_read_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = doc! { "_id": 1, "value": f64::NAN };
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "rows", &original))
+                .unwrap();
+            let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+            let position = store.database.applied().unwrap().index;
+            for (document, changed) in [
+                (doc! { "$set": { "value": f64::NAN } }, false),
+                (doc! { "$inc": { "value": 0 } }, true),
+            ] {
+                let update = Update::parse(&Bson::Document(document), false).unwrap();
+                let step = store
+                    .transaction(&mut worker, |tx| {
+                        tx.update_next("test", "rows", None, &query, &update, false)
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(step.modified, changed);
+                assert_eq!(
+                    store.database.applied().unwrap().index,
+                    position + u64::from(changed)
+                );
+            }
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let reopened = store
+            .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::codec::encode(&reopened).unwrap(),
+            crate::codec::encode(&original).unwrap()
+        );
+    }
 
     #[test]
     fn updates_rollback_reopen_and_reject_recreated_collection() {

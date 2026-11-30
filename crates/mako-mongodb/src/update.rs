@@ -1,5 +1,6 @@
 //! Parsed document updates. Mutations build a new document before storage writes.
 use crate::{
+    arithmetic::{self, Arithmetic},
     codec,
     compare::compare,
     error::{Error, Result},
@@ -8,7 +9,15 @@ use crate::{
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
+
+pub(crate) struct Applied {
+    pub document: Document,
+    pub modified: bool,
+}
 
 pub(crate) enum Update {
     Replacement(Document),
@@ -24,6 +33,8 @@ enum Action {
     Set(Bson),
     SetOnInsert(Bson),
     Unset,
+    Arithmetic(Arithmetic, Bson),
+    Compare(Ordering, Bson),
 }
 
 #[derive(Default)]
@@ -71,9 +82,9 @@ impl Update {
         let mut mutations = Vec::new();
         for (operator, operand) in document {
             match operator.as_str() {
-                "$set" | "$unset" | "$setOnInsert" => (),
-                "$inc" | "$mul" | "$min" | "$max" | "$rename" | "$currentDate" | "$push"
-                | "$pop" | "$pull" | "$pullAll" | "$addToSet" | "$bit" => {
+                "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max" => (),
+                "$rename" | "$currentDate" | "$push" | "$pop" | "$pull" | "$pullAll"
+                | "$addToSet" | "$bit" => {
                     return Err(Error::unsupported(format!(
                         "update operator {operator} is not implemented"
                     )))
@@ -91,6 +102,19 @@ impl Update {
                 let action = match operator.as_str() {
                     "$set" => Action::Set(value.clone()),
                     "$setOnInsert" => Action::SetOnInsert(value.clone()),
+                    "$inc" | "$mul" => {
+                        arithmetic::validate(value)?;
+                        Action::Arithmetic(
+                            if operator == "$inc" {
+                                Arithmetic::Add
+                            } else {
+                                Arithmetic::Multiply
+                            },
+                            value.clone(),
+                        )
+                    }
+                    "$min" => Action::Compare(Ordering::Greater, value.clone()),
+                    "$max" => Action::Compare(Ordering::Less, value.clone()),
                     _ => Action::Unset,
                 };
                 mutations.push(Mutation { path, action });
@@ -138,8 +162,9 @@ impl Update {
         Ok(output)
     }
 
-    pub fn apply(&self, old: &Document, query: &Query, inserting: bool) -> Result<Document> {
+    pub fn apply(&self, old: &Document, query: &Query, inserting: bool) -> Result<Applied> {
         let old_id = old.get("_id");
+        let mut forced_roots = BTreeSet::new();
         let mut output = match self {
             Self::Replacement(replacement) => {
                 let mut output = replacement.clone();
@@ -199,7 +224,9 @@ impl Update {
                     if !inserting && matches!(action, Action::SetOnInsert(_)) {
                         continue;
                     }
-                    mutate(&mut output, &path, action)?;
+                    if mutate(&mut output, &path, action)? {
+                        forced_roots.insert(path[0].clone());
+                    }
                 }
                 let Bson::Document(output) = output else {
                     unreachable!()
@@ -212,7 +239,7 @@ impl Update {
                             .map(|id| doc! { "_id": id.clone() })
                             .unwrap_or_default(),
                     )?;
-                    if old_bytes != new_bytes {
+                    if old_bytes != new_bytes || forced_roots.contains("_id") {
                         return Err(immutable());
                     }
                 }
@@ -225,7 +252,9 @@ impl Update {
         validate_id(&id)?;
         let mut ordered = doc! { "_id": id };
         ordered.extend(output);
-        if !inserting && codec::encode(old)? != codec::encode(&ordered)? {
+        let encoded = codec::encode(&ordered)?;
+        let modified = !forced_roots.is_empty() || codec::encode(old)? != encoded;
+        if !inserting && modified {
             validate_root(
                 &ordered,
                 if matches!(self, Self::Fields(_)) {
@@ -233,16 +262,20 @@ impl Update {
                 } else {
                     None
                 },
+                &forced_roots,
             )?;
         }
-        if codec::encode(&ordered)?.len() > MAX_BSON_BYTES {
+        if encoded.len() > MAX_BSON_BYTES {
             return Err(Error::new(
                 10334,
                 "BSONObjectTooLarge",
                 "updated document exceeds 16 MiB",
             ));
         }
-        Ok(ordered)
+        Ok(Applied {
+            document: ordered,
+            modified,
+        })
     }
 }
 
@@ -289,29 +322,45 @@ fn path_order(left: &[String], right: &[String]) -> Ordering {
     left.len().cmp(&right.len())
 }
 
-fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<()> {
+fn leaf(previous: Option<&Bson>, action: &Action) -> Result<(Option<Bson>, bool)> {
+    Ok(match action {
+        Action::Set(value) | Action::SetOnInsert(value) => (Some(value.clone()), false),
+        Action::Unset => (None, false),
+        Action::Arithmetic(operation, operand) => {
+            let (value, forced) = operation.apply(operand, previous)?;
+            (Some(value), forced)
+        }
+        Action::Compare(direction, operand) => {
+            let value = match previous {
+                Some(previous) if compare(previous, operand)? != *direction => previous,
+                _ => operand,
+            };
+            (Some(value.clone()), false)
+        }
+    })
+}
+
+fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<bool> {
     let unset = matches!(action, Action::Unset);
-    let replacement = match action {
-        Action::Set(value) | Action::SetOnInsert(value) => Some(value),
-        Action::Unset => None,
-    };
     let last = path.len() == 1;
     match value {
         Bson::Document(document) => {
             if last {
+                let (replacement, forced) = leaf(document.get(&path[0]), action)?;
                 if let Some(value) = replacement {
-                    document.insert(&path[0], value.clone());
+                    document.insert(&path[0], value);
                 } else {
                     document.remove(&path[0]);
                 }
+                return Ok(forced);
             } else {
                 if !document.contains_key(&path[0]) {
                     if unset {
-                        return Ok(());
+                        return Ok(false);
                     }
                     document.insert(&path[0], Document::new());
                 }
-                mutate(document.get_mut(&path[0]).unwrap(), &path[1..], action)?;
+                return mutate(document.get_mut(&path[0]).unwrap(), &path[1..], action);
             }
         }
         Bson::Array(values) => {
@@ -321,11 +370,12 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<()> {
                 .then(|| path[0].parse::<u32>().ok())
                 .flatten();
             let Some(index) = index.map(|index| index as usize) else {
-                return if unset { Ok(()) } else { Err(not_viable()) };
+                return if unset { Ok(false) } else { Err(not_viable()) };
             };
+            let existed = index < values.len();
             if index >= values.len() {
                 if unset {
-                    return Ok(());
+                    return Ok(false);
                 }
                 if index - values.len() > 1_500_000 {
                     return Err(Error::new(
@@ -340,26 +390,33 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<()> {
                 }
             }
             if last {
-                values[index] = replacement.cloned().unwrap_or(Bson::Null);
+                let (replacement, forced) = leaf(existed.then(|| &values[index]), action)?;
+                values[index] = replacement.unwrap_or(Bson::Null);
+                return Ok(forced);
             } else {
-                mutate(&mut values[index], &path[1..], action)?;
+                return mutate(&mut values[index], &path[1..], action);
             }
         }
         _ if unset => (),
         _ => return Err(not_viable()),
     }
-    Ok(())
+    Ok(false)
 }
 
-fn validate_root(document: &Document, previous: Option<&Document>) -> Result<()> {
+fn validate_root(
+    document: &Document,
+    previous: Option<&Document>,
+    forced: &BTreeSet<String>,
+) -> Result<()> {
     let fields = document.iter().collect::<Vec<_>>();
     for (index, (name, value)) in fields.iter().enumerate() {
         if !name.starts_with('$') {
             continue;
         }
         if let Some(old_value) = previous.and_then(|document| document.get(*name)) {
-            if codec::encode(&doc! { "v": (*value).clone() })?
-                == codec::encode(&doc! { "v": old_value.clone() })?
+            if !forced.contains(*name)
+                && codec::encode(&doc! { "v": (*value).clone() })?
+                    == codec::encode(&doc! { "v": old_value.clone() })?
             {
                 continue;
             }

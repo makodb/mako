@@ -348,8 +348,56 @@ Mako operation has actually completed.
   passes 38 MongoDB-crate tests, 16 STO tests, all existing differential matrices
   and four Node driver scenarios with plain and Stable API clients. Formatting
   and Clippy pass. The compatibility gate continues to report incomplete.
-- Current next work: remaining field updates, starting with numeric arithmetic,
-  minimum/maximum, rename and current-date operators, followed by array mutations.
+- Added `$inc`, `$mul`, `$min` and `$max` updates. Numeric operations promote
+  BSON types, reject integer overflow and preserve the original representation
+  when the result is a no-op. Min/max use the shared BSON comparison rules;
+  collation-aware comparisons remain pending.
+- Decimal128 addition and multiplication use exact integer intermediates and
+  nearest-even rounding. Tests cover precision, exponent alignment, underflow,
+  overflow, noncanonical values, NaN payloads and signed zeros. Double inputs
+  first round to Decimal128, then quantize to fifteen significant digits.
+  Binary NaN sign and payload selection are explicit, so they do not depend on
+  compiler choices for floating-point NaN propagation.
+- Update results now record semantic modifications as well as byte changes.
+  NaN arithmetic remains a write even when its output bytes match the original.
+  The same rule protects immutable `_id` fields and validates changed root
+  dollar fields. A storage test checks commit positions and persistence after
+  reopening; true no-op updates stay read-only.
+- Eight update operators/modifiers now have partial support. Parser and
+  combined-error audits, remaining command options, resource accounting and
+  distributed behavior remain open.
+- Loading arithmetic fixtures after large-document tests exposed repeated
+  decompression of 16 MiB values during small metadata reads. The MongoDB store
+  now opts into 1 KiB target blocks, early boundaries and ten-bit whole-key
+  Bloom filters, without changing cache, write-buffer or compaction budgets.
+  Filters add space per key and smaller blocks add index entries. Other STO
+  callers retain the default layout. Checkpoint installation retains the selected policy;
+  existing SST blocks remain readable and are not rewritten on open.
+- A native regression test measures block bytes read from a cold cache instead
+  of relying on a timing threshold. It checks zero-, eight-, sixteen- and
+  sixty-four-byte metadata values plus an absent key between metadata and a
+  large value. Each metadata lookup reads less than 16 KiB of compressed blocks;
+  the test also checks that the full 16 MiB value remains intact.
+- Repeated reference upserts exposed nondeterministic ordering of fields inferred
+  from query equalities. A 500-request probe produced both `a,b` and `b,a` for
+  the same query. The update matrix marks the two affected query shapes and
+  normalizes only those inferred root fields within their existing slots.
+  Their BSON values, nested field order and update-created field order remain
+  checked. MongoDB's [equality map](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/update/path_support.h)
+  and [insertion loop](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/update/path_support.cpp)
+  explain the observed variation. Mako retains deterministic seed ordering.
+- The full container suite passes 39 MongoDB-crate tests, 16 STO tests and
+  27 RocksDB adapter tests, plus 6,286 arithmetic reference comparisons, all
+  previous differential matrices and four Node driver scenarios. Arithmetic
+  fixture loading retains the normal five-second socket timeout after the
+  full preceding large-document workload. Formatting and Clippy pass for all
+  three crates. The compatibility gate continues to report incomplete.
+- Current next work: rename, current-date and bitwise update operators, followed
+  by array mutations.
+  Reference probes show that current-date timestamps share a counter across
+  connections and consume ticks before later field failures. Move immutable
+  and changed-root validation to the correct field execution points before
+  claiming matching counter behavior on failed writes.
   Continue array filters, update pipelines and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

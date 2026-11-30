@@ -101,12 +101,17 @@ no logical session timeout. This negotiation does not claim full API support.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Each document deletion commits
   separately; generation checks prevent resuming in a recreated collection.
-- `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, dotted
+- `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, `$inc`,
+  `$mul`, `$min`, `$max`, dotted
   object and array paths, positional `$`, and upserts. Replies report matched
   and modified counts, inserted identifiers and indexed statement errors.
   Each document change commits atomically. Earlier successful documents remain
   committed if a later document in a multi-update fails. Ordered batches stop
   at the failed statement; unordered batches continue.
+- Numeric updates preserve BSON types, promote Int32 overflow to Int64 and
+  reject Int64 overflow. Decimal128 arithmetic rounds to 34 significant digits
+  and handles subnormals, signed zero, infinity and NaN. True no-ops preserve
+  the stored representation; NaN arithmetic still counts as modified.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
   databases. Listings use the query matcher over catalog metadata and preserve
@@ -132,6 +137,14 @@ Collection identifiers separate namespaces; creation and document changes share
 a transaction. Committed changes use the existing STO prepare/certify/apply
 protocol and synchronous RocksDB persistence. Local command transactions currently
 share a gate, which favors correctness during implementation and limits throughput.
+
+The MongoDB store uses 1 KiB target RocksDB blocks with early boundaries and
+whole-key Bloom filters at ten bits per key. This reduces decompression of
+neighboring 16 MiB documents during small metadata reads and absent-key lookups.
+The filters add space per key and smaller blocks add index entries. Cache,
+write-buffer and compaction budgets retain their defaults. The policy applies
+to new SST blocks; reopening a database does not rewrite its old blocks.
+Other STO users retain the existing block policy.
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.
 User documents remain limited to 16 MiB. Cursor reads budget 16 MiB of projected

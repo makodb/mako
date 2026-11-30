@@ -5,7 +5,7 @@ use crate::{
     RequestId, Result, Worker,
 };
 use mrx_core::{BlobOp, Blobs};
-use mrx_rocks::{Durability, RocksBlobs, Snapshot};
+use mrx_rocks::{BlockLayout, Durability, RocksBlobs, Snapshot};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,6 +40,7 @@ pub struct Database {
     pub(crate) root: PathBuf,
     pub(crate) group: u64,
     pub(crate) sync_writes: bool,
+    pub(crate) block_layout: BlockLayout,
     pub(crate) generation: RwLock<Generation>,
     pub(crate) retired: Mutex<Vec<Generation>>,
     pub(crate) apply_gate: Mutex<()>,
@@ -61,6 +62,17 @@ impl Database {
     /// writes on power/machine crash; reopening or installing the opposite mode
     /// is rejected rather than upgrading weak history to durable history.
     pub fn open(path: impl AsRef<Path>, group: u64, sync_writes: bool) -> Result<Arc<Self>> {
+        Self::open_with_layout(path, group, sync_writes, BlockLayout::Default)
+    }
+
+    /// Select packing for newly written SST blocks. This changes neither the
+    /// logical storage format nor the durability contract of existing data.
+    pub fn open_with_layout(
+        path: impl AsRef<Path>,
+        group: u64,
+        sync_writes: bool,
+        block_layout: BlockLayout,
+    ) -> Result<Arc<Self>> {
         let root = std::path::absolute(path)?;
         std::fs::create_dir_all(&root)?;
         let root_lock = std::fs::OpenOptions::new()
@@ -85,9 +97,17 @@ impl Database {
             name
         };
         let rocks = Arc::new(if current.exists() {
-            RocksBlobs::open_existing_strict(&root.join(&name), durability(sync_writes))?
+            RocksBlobs::open_existing_strict_with_layout(
+                &root.join(&name),
+                durability(sync_writes),
+                block_layout,
+            )?
         } else {
-            RocksBlobs::open_strict(&root.join(&name), durability(sync_writes))?
+            RocksBlobs::open_strict_with_layout(
+                &root.join(&name),
+                durability(sync_writes),
+                block_layout,
+            )?
         });
         if let Some(format) = rocks.get(FORMAT)? {
             if format == format_bytes(group, !sync_writes) {
@@ -173,6 +193,7 @@ impl Database {
             root,
             group,
             sync_writes,
+            block_layout,
             generation: RwLock::new(Generation { name, rocks }),
             retired: Mutex::new(Vec::new()),
             apply_gate: Mutex::new(()),

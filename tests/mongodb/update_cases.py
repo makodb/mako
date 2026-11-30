@@ -16,6 +16,18 @@ def outcome(database, command):
             for key, value in reply.items() if key in ['ok', 'n', 'nModified', 'writeErrors', 'upserted']}
 
 
+def normalize_inferred_roots(row, names):
+    # MongoDB collects upsert equalities in a hash map. Only permute these
+    # explicitly marked seed fields, leaving their slots, values, nested BSON
+    # order and the relative order of update-created fields intact.
+    names = names.intersection(row)
+    if len(names) < 2:
+        return row
+    ordered = iter(sorted(names))
+    keys = [next(ordered) if key in names else key for key in row]
+    return {key: row[key] for key in keys}
+
+
 def update_cases(addresses, client):
     sources = [{'_id': 1}, {'_id': 1, 'a': 1, 'b': None},
                {'_id': 1, 'a': {'b': 2, 'c': 3}, 'keep': 9},
@@ -45,6 +57,7 @@ def update_cases(addresses, client):
         {'$set': {'before': 1, 'keep.x': 2}},
     ]
     cases = []
+    unordered_seed_fields = {}
     for source in sources:
         for update in mutations:
             cases.append(([source], [{'q': {}, 'u': update}], True))
@@ -58,6 +71,9 @@ def update_cases(addresses, client):
                        {'$unset': {'_id': 1}}, {'$setOnInsert': {'new': 1}},
                        {'$set': {'a': 2}, '$setOnInsert': {'new': 1}}, {'$set': {'$bad': 1}}]:
             for upsert in [False, True]:
+                if (upsert and next(iter(update), '').startswith('$')
+                        and query in [{'a': 1, 'b.c': 2}, {'z': 1, 'a': 2}]):
+                    unordered_seed_fields[len(cases)] = {path.split('.')[0] for path in query}
                 cases.append(([], [{'q': query, 'u': update, 'upsert': upsert}], True))
     positional_rows = [{'_id': 1, 'a': [1, {'b': 2}, {'b': 3}], 'b': [0, 2]},
                        {'_id': 2, 'a': [3, 2, 1]}, {'_id': 3, 'a': []}]
@@ -115,6 +131,8 @@ def update_cases(addresses, client):
                                     row['_id'] = 'generated_object_id'
                                     stored[row_index] = row
                             entry['_id'] = 'generated_object_id'
+                if index in unordered_seed_fields:
+                    stored = [normalize_inferred_roots(row, unordered_seed_fields[index]) for row in stored]
                 result = (reply, [row.raw if isinstance(row, RawBSONDocument) else BSON.encode(row) for row in stored])
                 if expected is not None:
                     assert result == expected[index], (index, rows, statements, ordered, result, expected[index])

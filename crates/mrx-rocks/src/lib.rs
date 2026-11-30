@@ -40,6 +40,8 @@ mod sys {
     opaque!(
         rocksdb_t,
         rocksdb_options_t,
+        rocksdb_block_based_table_options_t,
+        rocksdb_filterpolicy_t,
         rocksdb_readoptions_t,
         rocksdb_writeoptions_t,
         rocksdb_flushoptions_t,
@@ -58,6 +60,25 @@ mod sys {
         pub fn rocksdb_options_set_create_if_missing(o: *mut rocksdb_options_t, v: c_uchar);
         pub fn rocksdb_options_set_wal_recovery_mode(o: *mut rocksdb_options_t, v: c_int);
         pub fn rocksdb_options_set_unordered_write(o: *mut rocksdb_options_t, v: c_uchar);
+        pub fn rocksdb_block_based_options_create() -> *mut rocksdb_block_based_table_options_t;
+        pub fn rocksdb_block_based_options_destroy(o: *mut rocksdb_block_based_table_options_t);
+        pub fn rocksdb_block_based_options_set_block_size(
+            o: *mut rocksdb_block_based_table_options_t,
+            value: usize,
+        );
+        pub fn rocksdb_block_based_options_set_block_size_deviation(
+            o: *mut rocksdb_block_based_table_options_t,
+            value: c_int,
+        );
+        pub fn rocksdb_filterpolicy_create_bloom_full(bits: f64) -> *mut rocksdb_filterpolicy_t;
+        pub fn rocksdb_block_based_options_set_filter_policy(
+            o: *mut rocksdb_block_based_table_options_t,
+            filter: *mut rocksdb_filterpolicy_t,
+        );
+        pub fn rocksdb_options_set_block_based_table_factory(
+            o: *mut rocksdb_options_t,
+            table: *mut rocksdb_block_based_table_options_t,
+        );
 
         pub fn rocksdb_readoptions_create() -> *mut rocksdb_readoptions_t;
         pub fn rocksdb_readoptions_destroy(o: *mut rocksdb_readoptions_t);
@@ -277,9 +298,27 @@ pub enum Durability {
     None,
 }
 
-// Shared by the raw backend and native optimistic baseline. Leave all cache,
-// write-buffer, and compaction sizes at the linked RocksDB library's defaults.
+/// SST block packing and filters. Cache, write-buffer and compaction budgets
+/// stay unchanged.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlockLayout {
+    #[default]
+    Default,
+    /// Use 1 KiB target blocks, early boundaries and ten-bit whole-key Bloom
+    /// filters to limit large-value decompression during small metadata reads.
+    LargeValues,
+}
+
+// Shared defaults for the raw backend and native optimistic baseline.
 fn database_options(strict: bool, create: bool) -> *mut sys::rocksdb_options_t {
+    database_options_with_layout(strict, create, BlockLayout::Default)
+}
+
+fn database_options_with_layout(
+    strict: bool,
+    create: bool,
+    layout: BlockLayout,
+) -> *mut sys::rocksdb_options_t {
     // SAFETY: constructor and setters operate on a newly owned options handle.
     unsafe {
         let opts = sys::rocksdb_options_create();
@@ -287,6 +326,21 @@ fn database_options(strict: bool, create: bool) -> *mut sys::rocksdb_options_t {
         // WALRecoveryMode: absolute consistency = 1, point-in-time = 2.
         sys::rocksdb_options_set_wal_recovery_mode(opts, if strict { 1 } else { 2 });
         sys::rocksdb_options_set_unordered_write(opts, 0);
+        if layout == BlockLayout::LargeValues {
+            let table = sys::rocksdb_block_based_options_create();
+            // Keep the early-flush threshold below even a single empty entry.
+            // A 4 KiB target leaves a 41-byte threshold and can still pack tiny
+            // metadata with the following large value. 100 disables the check.
+            sys::rocksdb_block_based_options_set_block_size(table, 1024);
+            sys::rocksdb_block_based_options_set_block_size_deviation(table, 99);
+            // A missing metadata key could otherwise read the next large
+            // block even after splitting. The setter takes ownership of the
+            // filter; the table factory retains shared ownership of it.
+            let filter = sys::rocksdb_filterpolicy_create_bloom_full(10.0);
+            sys::rocksdb_block_based_options_set_filter_policy(table, filter);
+            sys::rocksdb_options_set_block_based_table_factory(opts, table);
+            sys::rocksdb_block_based_options_destroy(table);
+        }
         opts
     }
 }
@@ -346,18 +400,36 @@ impl RocksBlobs {
     /// WAL recovery. Corruption stops WAL recovery at a consistent point rather
     /// than skipping arbitrary records that may contain checkpoint prerequisites.
     pub fn open(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::open_with_recovery(path, durability, false, true)
+        Self::open_with_recovery(path, durability, false, true, BlockLayout::Default)
     }
 
     /// Open with absolute-consistency WAL recovery. A damaged WAL is an error,
     /// never permission to silently truncate a durable application prefix.
     pub fn open_strict(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::open_with_recovery(path, durability, true, true)
+        Self::open_strict_with_layout(path, durability, BlockLayout::Default)
     }
 
     /// Reopen a durable authority without creating a replacement if it is lost.
     pub fn open_existing_strict(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::open_with_recovery(path, durability, true, false)
+        Self::open_existing_strict_with_layout(path, durability, BlockLayout::Default)
+    }
+
+    /// Strict recovery with an explicit block-packing policy for new SSTs.
+    pub fn open_strict_with_layout(
+        path: &Path,
+        durability: Durability,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        Self::open_with_recovery(path, durability, true, true, layout)
+    }
+
+    /// Reopen without replacing missing storage, retaining the selected layout.
+    pub fn open_existing_strict_with_layout(
+        path: &Path,
+        durability: Durability,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        Self::open_with_recovery(path, durability, true, false, layout)
     }
 
     fn open_with_recovery(
@@ -365,6 +437,7 @@ impl RocksBlobs {
         durability: Durability,
         strict: bool,
         create: bool,
+        layout: BlockLayout,
     ) -> Result<Self, BlobError> {
         // Keep file observations tied to the opened directory if the process
         // later changes its working directory. RocksDB stores WAL and SST files
@@ -378,7 +451,7 @@ impl RocksBlobs {
         // preconditions; each is destroyed exactly once, in Drop or on
         // the early-return path below.
         unsafe {
-            let opts = database_options(strict, create);
+            let opts = database_options_with_layout(strict, create, layout);
 
             // DELIBERATELY NOT `increase_parallelism` OR
             // `optimize_level_style_compaction`.

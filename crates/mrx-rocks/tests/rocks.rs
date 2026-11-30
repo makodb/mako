@@ -13,7 +13,103 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use mrx_core::{BlobError, BlobOp, Blobs};
 #[cfg(feature = "test-hooks")]
 use mrx_rocks::WriteBatchHookPoint;
-use mrx_rocks::{Durability, OptimisticCommitError, OptimisticDatabase, RocksBlobs};
+use mrx_rocks::{BlockLayout, Durability, OptimisticCommitError, OptimisticDatabase, RocksBlobs};
+
+#[test]
+fn large_values_do_not_expand_cold_metadata_reads() {
+    // These counters measure actual native block reads, avoiding a wall-clock
+    // threshold that would depend on the machine running the regression test.
+    #[repr(C)]
+    struct PerfContext {
+        _private: [u8; 0],
+    }
+    extern "C" {
+        fn rocksdb_set_perf_level(level: std::ffi::c_int);
+        fn rocksdb_perfcontext_create() -> *mut PerfContext;
+        fn rocksdb_perfcontext_reset(context: *mut PerfContext);
+        fn rocksdb_perfcontext_metric(context: *mut PerfContext, metric: std::ffi::c_int) -> u64;
+        fn rocksdb_perfcontext_destroy(context: *mut PerfContext);
+    }
+    struct Counters(*mut PerfContext);
+    impl Drop for Counters {
+        fn drop(&mut self) {
+            // SAFETY: this owns the live context and only changes this thread's
+            // performance counters. Reset to disabled even if an assertion fails.
+            unsafe {
+                rocksdb_perfcontext_destroy(self.0);
+                rocksdb_set_perf_level(1);
+            }
+        }
+    }
+    for length in [0, 8, 16, 64] {
+        let directory = Scratch::new("large-block-layout");
+        let metadata = vec![7u8; length];
+        let payload = vec![b'x'; 16 * 1024 * 1024];
+        {
+            let database = RocksBlobs::open_strict_with_layout(
+                &directory.0,
+                Durability::Sync,
+                BlockLayout::LargeValues,
+            )
+            .unwrap();
+            database
+                .write_batch(&[
+                    BlobOp::Put {
+                        key: b"a",
+                        val: &metadata,
+                    },
+                    BlobOp::Put {
+                        key: b"z",
+                        val: &payload,
+                    },
+                ])
+                .unwrap();
+            database.flush().unwrap();
+        }
+        // Reopening ensures the block cache is cold and the rows reside in SSTs.
+        let database = RocksBlobs::open_existing_strict_with_layout(
+            &directory.0,
+            Durability::Sync,
+            BlockLayout::LargeValues,
+        )
+        .unwrap();
+        // SAFETY: native constructors have no preconditions. The owner releases
+        // the context after all reads and metric access on this same thread.
+        let counters = unsafe {
+            rocksdb_set_perf_level(2);
+            let counters = Counters(rocksdb_perfcontext_create());
+            assert!(!counters.0.is_null());
+            rocksdb_perfcontext_reset(counters.0);
+            counters
+        };
+        assert_eq!(
+            database.get(b"a").unwrap().as_deref(),
+            Some(metadata.as_slice())
+        );
+        // SAFETY: context is live; metric 3 is block_read_byte in rocksdb/c.h.
+        let bytes = unsafe { rocksdb_perfcontext_metric(counters.0, 3) };
+        assert!(
+            bytes > 0 && bytes < 16 * 1024,
+            "{length}-byte metadata read fetched {bytes} compressed block bytes"
+        );
+        // An absent key between metadata and a large value must not force a
+        // large decompression merely to discover that the key is absent.
+        // SAFETY: the context is still live and used on its creating thread.
+        unsafe { rocksdb_perfcontext_reset(counters.0) };
+        assert_eq!(database.get(b"b").unwrap(), None);
+        // SAFETY: metric 3 and the context are valid as above.
+        let bytes = unsafe { rocksdb_perfcontext_metric(counters.0, 3) };
+        assert!(
+            bytes < 16 * 1024,
+            "absent metadata read fetched {bytes} compressed block bytes"
+        );
+        drop(counters);
+        assert_eq!(
+            database.get(b"z").unwrap().as_deref(),
+            Some(payload.as_slice())
+        );
+    }
+}
 
 /// A scratch database that removes itself.
 struct Scratch(PathBuf);

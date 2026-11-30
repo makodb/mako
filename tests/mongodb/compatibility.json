@@ -1096,20 +1096,58 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/currentdate/"
     },
     "$inc": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/inc/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/inc/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, array filters, index plans and distributed execution"
+      ],
+      "evidence": [
+        "tests/mongodb/arithmetic_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$min": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/min/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/min/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, array filters, index plans and distributed execution",
+        "collation-aware comparison"
+      ],
+      "evidence": [
+        "tests/mongodb/arithmetic_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$max": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/max/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/max/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, array filters, index plans and distributed execution",
+        "collation-aware comparison"
+      ],
+      "evidence": [
+        "tests/mongodb/arithmetic_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$mul": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/mul/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/mul/",
+      "gaps": [
+        "complete BSON, parser, error ordering and resource audit",
+        "remaining update options, array filters, index plans and distributed execution"
+      ],
+      "evidence": [
+        "tests/mongodb/arithmetic_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$rename": {
       "status": "pending",

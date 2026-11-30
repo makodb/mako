@@ -257,6 +257,7 @@ impl OptimisticTransaction<'_> {
     /// beyond a truncated result may commit without conflicting. This is NOT a
     /// phantom-safe serializable scan and must not be measured as one. A zero
     /// limit or empty/reversed interval returns no rows and tracks no keys.
+    #[allow(clippy::type_complexity)] // Owned byte-key/value rows match the blob API.
     pub fn scan(
         &mut self,
         lower: &[u8],

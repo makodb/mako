@@ -107,9 +107,10 @@ impl Database {
                 return Err(Error::Corruption("checkpoint term mismatch".into()));
             }
             let name = self.stage_checkpoint_locked(source, expected)?;
-            let rocks = Arc::new(RocksBlobs::open_existing_strict(
+            let rocks = Arc::new(RocksBlobs::open_existing_strict_with_layout(
                 &self.root.join(&name),
                 durability(self.sync_writes),
+                self.block_layout,
             )?);
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));

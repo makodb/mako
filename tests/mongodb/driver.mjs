@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { MongoClient, ServerApiVersion } from 'mongodb';
+import { Decimal128, Long, MongoClient, ServerApiVersion } from 'mongodb';
 
 const addresses = JSON.parse(process.argv[2]);
 let scenarios = 0;
@@ -73,6 +73,18 @@ for (const address of addresses) {
       ]);
       assert.equal(bulk.modifiedCount, 1);
       assert.equal(bulk.upsertedCount, 1);
+      await collection.insertOne({ _id: 'arithmetic', balance: Decimal128.fromString('2.00'), count: Long.MAX_VALUE });
+      assert.equal((await collection.updateOne({ _id: 'arithmetic' },
+        { $inc: { balance: Decimal128.fromString('0.50') }, $max: { high: 4 }, $min: { low: 2 } })).modifiedCount, 1);
+      assert.equal((await collection.updateOne({ _id: 'arithmetic' },
+        { $mul: { balance: 2 }, $max: { high: 1 }, $min: { low: 5 } })).modifiedCount, 1);
+      const arithmetic = await collection.findOne({ _id: 'arithmetic' });
+      assert.equal(arithmetic.balance.toString(), '5.00');
+      assert.equal(arithmetic.high, 4);
+      assert.equal(arithmetic.low, 2);
+      await assert.rejects(collection.updateOne({ _id: 'arithmetic' },
+        { $inc: { balance: 1, count: 1 } }), error => error.code === 2);
+      assert.equal((await collection.findOne({ _id: 'arithmetic' })).balance.toString(), '5.00');
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
