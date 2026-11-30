@@ -540,8 +540,11 @@ open. [Connection-local rollback variants](../testing/turso-sql/rollback-variant
 now support PERSIST and TRUNCATE with SQLite's modified-transaction behavior.
 Full qualification passes 23 storage tests, 66 SQL histories, six SQLite
 comparisons, 69 linked KV histories and the CLI suites. All 5394 frozen inputs
-match. Runtime WAL/rollback switching, MEMORY and OFF remain disabled. Preserve
-WAL concurrency while implementing those policies.
+match. The subsequent [MEMORY checkpoint](../testing/turso-sql/memory-policy.md)
+adds the connection-local MEMORY setting with the same rollback/exclusion rules.
+Both engines pass 68 SQL histories, six SQLite comparisons and CLI qualification.
+Runtime WAL/rollback switching and OFF remain disabled. Preserve WAL concurrency
+while implementing those policies.
 See [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 
 ### Phase 3 SQL catalog records and indexes
@@ -774,9 +777,13 @@ comparison improves eight-writer throughput by 2.48 times without a retained
 view and 1.57 times with one. It passes 86 adapter/storage cases, 110 focused
 ASan cases and complete Masstree SQL, differential, KV and CLI runs. TSan cannot
 start in this container, and eight-writer scaling still trails four writers.
-Next, qualify and enable the connection-local MEMORY journal policy, then
-continue runtime policy switching and distributed SQL recovery. Full sanitizer
-coverage and the remaining phase 4 lifecycle checks stay open.
+The [MEMORY policy checkpoint](../testing/turso-sql/memory-policy.md) then passes
+68 SQL histories, six SQLite comparisons and the CLI suites on both engines.
+Next, qualify the journal PRAGMA cursor lifetime, including a suspended query
+that defers later writes and blocks COMMIT. Then turn the runtime policy-transition
+probes into an executable oracle and bind connection ownership through the
+existing lease and exclusion contracts. Full sanitizer coverage, distributed
+SQL recovery and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

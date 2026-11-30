@@ -199,10 +199,11 @@ enum RollbackMode {
     Delete,
     Truncate,
     Persist,
+    Memory,
 }
 impl RollbackMode {
     fn parse(request: &str) -> Option<Self> {
-        [Self::Delete, Self::Truncate, Self::Persist]
+        [Self::Delete, Self::Truncate, Self::Persist, Self::Memory]
             .into_iter()
             .find(|mode| request.eq_ignore_ascii_case(mode.name()))
     }
@@ -211,6 +212,7 @@ impl RollbackMode {
             Self::Delete => "delete",
             Self::Truncate => "truncate",
             Self::Persist => "persist",
+            Self::Memory => "memory",
         }
     }
 }

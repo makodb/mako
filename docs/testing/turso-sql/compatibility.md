@@ -74,8 +74,10 @@ selection and binds EXCLUSIVE and commit admission to native exclusion. Its
 CLI qualification pass. [Rollback variants](rollback-variants.md) add local
 PERSIST/TRUNCATE settings and ignored requests after storage modification.
 Qualification passes 23 storage tests, 66 SQL histories, six SQLite comparisons,
-69 linked KV histories and the CLI suites. Runtime WAL/rollback switching, MEMORY
-and OFF remain unsupported.
+69 linked KV histories and the CLI suites. [MEMORY policy](memory-policy.md) now
+adds the connection-local setting with statement/schema/savepoint rollback and
+commit exclusion. Both engines pass 68 SQL histories, six SQLite comparisons
+and the CLI suites. Runtime WAL/rollback switching and OFF remain unsupported.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

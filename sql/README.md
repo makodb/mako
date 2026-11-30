@@ -23,11 +23,13 @@ checks remain separate `ci/sql.sh` commands. The `mako-sql-cli` application
 provides the [embedded `mako_sql` command](mako-sql-cli/README.md). Use
 `bash ci/sql.sh cli` for its process recovery and production-build checks.
 
-For the in-progress Masstree path, provide the native storage link environment
+For the Masstree path, provide the native storage link environment
 and use `SQL_STORAGE_ENGINE=masstree bash ci/sql.sh adapter` or `cli`. This
 enables the `masstree-engine` feature and runs the same histories against that
-physical engine. The [retained-view checkpoint](../docs/testing/turso-sql/masstree-read-view.md)
-records an unresolved distinct-key conflict and writer-performance regression.
+physical engine. The [point-validation](../docs/testing/turso-sql/masstree-point-validation.md)
+and [writer-counter](../docs/testing/turso-sql/masstree-writer-lanes.md) checkpoints
+fix the earlier distinct-key conflict and reduce snapshot writer contention.
+Complete SQL/KV/CLI histories pass; broader recovery and sanitizer work remains.
 
 An embedded caller supplies an `Arc<dyn mako_kv::Backend>`, a physical table ID,
 and a stable 16-byte database namespace to `mako_sql::Database::new`. The table
@@ -76,14 +78,13 @@ An existing reader's failed EXCLUSIVE keeps pending exclusion until that reader
 finishes, including across read-only COMMIT or ROLLBACK.
 
 `PRAGMA journal_mode` reports `wal` for WAL databases. Rollback databases start
-with `delete` and allow connection-local `persist` and `truncate` variants. A
+with `delete` and allow connection-local `persist`, `truncate` and `memory` variants. A
 new connection starts with `delete`; variant changes survive transaction rollback.
 Once a transaction has modified storage, SQLite-compatible mode requests return
 the current mode without changing it, even after savepoint undo. An empty writer
 or unchanged row update can still change a rollback variant. Unknown modes also
 return the current mode. These requests preserve transaction state and readers.
-Switching the database between WAL and rollback remains unsupported, as do
-MEMORY and OFF. Mako's configured transaction log owns durability; no SQLite WAL
+Switching the database between WAL and rollback and the OFF mode remain unsupported. Mako's configured transaction log owns durability; no SQLite WAL
 or Turso pager stores authoritative user data.
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
@@ -91,8 +92,8 @@ controls are rejected because they do not configure Mako's log or reservations.
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Journal-mode switching, MEMORY/OFF and remaining cancellation cases.
-- Masstree integration and writer cost, plus distributed SQL crash/failover histories.
+- Journal-mode switching, OFF and remaining cancellation cases.
+- Broader two-engine recovery, sanitizer coverage and writer scaling.
 - Larger records, attachment/temp-database integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.
 

@@ -52,3 +52,6 @@ including qualification logs, source hashes and preserved failing fixtures.
 This change does not switch a database between WAL and rollback, enable MEMORY
 or OFF, or establish complete SQLite compatibility. Mode transitions need the
 distributed connection-ownership work described in the implementation plan.
+
+The subsequent [MEMORY checkpoint](memory-policy.md) adds that local variant
+and qualifies its rollback and exclusion behavior on both engines.
