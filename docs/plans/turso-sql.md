@@ -643,8 +643,10 @@ replicas of one logical owner. The
 row/index/catalog transactions, complete scans through split index nodes,
 retained cursors and admitted writers during range freeze, and original lost
 commit resolution on both engines. It uses two data owners and two SQL
-processors. Next, fix the exposed constraint-code formatting gap, then continue
-prepared crashes, migration restart and active cursor failure histories.
+processors. The [constraint-code fix](../testing/turso-sql/constraint-codes.md)
+now preserves typed SQLite errors at the Rust/CLI boundary. Next, qualify a
+coordinator crash after durable Commit with one participant installed and
+another prepared, then migration restart and active cursor failure histories.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -741,7 +743,7 @@ and phase 5's recovery exit checks.
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
 | 5 Distributed recovery | In progress | Prepared crashes, migration restart and active cursor failures |
-| 6 Compatibility | Not started | Completed versioned compatibility inventory |
+| 6 Compatibility | In progress | Mako-backed corpus, remaining SQL/application API gaps and complete versioned inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
 ## Validation and evidence
@@ -856,9 +858,12 @@ Its local header/row/schema test and 99-history SQLite transition oracle pass.
 The [multi-owner checkpoint](../testing/turso-sql/distributed.md) then passes
 four histories on each engine for cross-owner row/index/catalog changes,
 split-index scans, migration drainage and original lost-commit resolution.
-It also exposes a constraint extended-code formatting gap. Fix that binding
-behavior next, then continue the remaining distributed crash histories. Full
-sanitizer coverage and the remaining phase 4 lifecycle checks stay open.
+The [constraint-code checkpoint](../testing/turso-sql/constraint-codes.md) fixes
+the exposed error formatting gap and passes all 103 native SQL tests, six
+differential cases, both distributed targets and the CLI suites on each engine.
+Its SQLite 3.50.4 oracle passes 15 reference histories. Next, qualify a
+coordinator crash during partial commit installation. Full sanitizer coverage,
+the C API and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback

@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--check-journal-query", action="store_true")
     parser.add_argument("--check-journal-transitions", action="store_true")
     parser.add_argument("--check-journal-options", action="store_true")
+    parser.add_argument("--check-constraint-codes", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -77,6 +78,14 @@ def main():
         raise SystemExit(f"Unexpected SQLite oracle identity: {identity}")
     print(identity)
     print(f"SQLite oracle: {binary}")
+    if args.check_constraint_codes:
+        oracle = output / "constraint-codes"
+        subprocess.run([
+            "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/constraint_codes.c"),
+            str(engine), "-lm", "-ldl", "-lpthread", "-o", str(oracle),
+        ], check=True)
+        subprocess.run([str(oracle)], check=True)
     if args.check_journal_options:
         oracle = output / "journal-options"
         subprocess.run([

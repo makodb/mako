@@ -119,6 +119,13 @@ The [multi-owner qualification](../docs/testing/turso-sql/distributed.md) adds
 SQL row/index/catalog transactions across two owners, scans through split index
 nodes, and reader/writer drainage during range migration on both engines.
 
+Constraint errors retain `LimboError::ConstraintViolation` and its kind.
+Use `sqlite_extended_result_code()` for the subtype, such as 2067 for UNIQUE.
+Messages remain unchanged. The CLI reports the same codes in `sqlite_code`.
+The [constraint qualification](../docs/testing/turso-sql/constraint-codes.md)
+covers seven classes and transaction outcomes. SQLite C bindings and their
+reset/finalize contract remain open.
+
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 

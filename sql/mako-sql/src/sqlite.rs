@@ -1,0 +1,33 @@
+//! SQLite parsing with typed errors for the Mako Rust and CLI interfaces.
+use std::{ops::Range, sync::Arc};
+use turso_core::{ast, Dialect, LimboError, Result};
+use turso_sqlite::SqliteDialect;
+
+pub(crate) struct Sqlite;
+impl Dialect for Sqlite {
+    fn name(&self) -> &'static str {
+        SqliteDialect.name()
+    }
+    fn format_error(&self, error: LimboError) -> LimboError {
+        // Turso's default SQLite formatter discards constraint subtypes for its
+        // legacy Rust error variants. Keep the original kind and message so
+        // sqlite_extended_result_code can distinguish UNIQUE, NOT NULL, etc.
+        // This runs after execution/undo; it never changes conflict handling.
+        error
+    }
+    fn parse(&self, sql: &str) -> Result<(Option<ast::Cmd>, usize)> {
+        SqliteDialect.parse(sql)
+    }
+    fn parse_internal(&self, sql: &str) -> Result<(Option<ast::Cmd>, usize)> {
+        SqliteDialect.parse_internal(sql)
+    }
+    fn parse_internal_column_definition(&self, sql: &str) -> Result<ast::ColumnDefinition> {
+        SqliteDialect.parse_internal_column_definition(sql)
+    }
+    fn parameter_marker_ranges(&self, sql: &str) -> Result<Vec<Range<usize>>> {
+        SqliteDialect.parameter_marker_ranges(sql)
+    }
+    fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+        Arc::new(Self)
+    }
+}

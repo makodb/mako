@@ -4,6 +4,9 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/constraint_codes.rs"]
+mod constraint_codes;
+
 #[path = "support/journal_options.rs"]
 mod journal_options;
 #[path = "support/journal_policy.rs"]

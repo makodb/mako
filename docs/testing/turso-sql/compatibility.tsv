@@ -402,7 +402,7 @@ Error Handling	sqlite3_errcode	✅ Yes		unqualified
 Error Handling	sqlite3_errmsg	✅ Yes		unqualified	
 Error Handling	sqlite3_errmsg16	❌ No		unqualified	
 Error Handling	sqlite3_errstr	✅ Yes		unqualified	
-Error Handling	sqlite3_extended_errcode	✅ Yes		unqualified	distributed.md (Rust UNIQUE extended-code gap; C API remains unqualified)
+Error Handling	sqlite3_extended_errcode	✅ Yes		unqualified	constraint-codes.md (selected Rust/CLI codes; C API remains unqualified)
 Error Handling	sqlite3_extended_result_codes	❌ No		unqualified	
 Error Handling	sqlite3_error_offset	❌ No		unqualified	
 Error Handling	sqlite3_system_errno	❌ No		unqualified	

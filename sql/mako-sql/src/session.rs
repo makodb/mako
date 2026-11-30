@@ -119,7 +119,7 @@ impl Database {
         });
         let db = turso_core::Database::open_logical(
             Arc::new(Connector(session.clone())),
-            Arc::new(turso_sqlite::SqliteDialect),
+            Arc::new(crate::sqlite::Sqlite),
         )
         .map_err(|sql| OpenError { sql, storage: None })?;
         let frontend = db

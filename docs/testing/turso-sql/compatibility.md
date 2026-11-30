@@ -94,8 +94,10 @@ header/row/schema changes, lost commit replies and an isolated idle WAL
 connection on both engines. It uses three replicas of one logical owner.
 The [multi-owner checkpoint](distributed.md) adds row/index/catalog commits,
 split-index scans, migration drainage and lost replies across two data owners.
-It exposes a Rust error-code gap: UNIQUE returns extended code 19 instead of
-2067. Defensive configuration, prepared crashes and broader recovery remain open.
+The [constraint-code checkpoint](constraint-codes.md) fixes its exposed UNIQUE
+code gap. Seven constraint classes retain their extended codes and messages in
+the Rust API and CLI. Other error classes, the C reset/finalize contract,
+defensive configuration, prepared crashes and broader recovery remain open.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial

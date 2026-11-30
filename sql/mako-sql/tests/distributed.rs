@@ -80,8 +80,8 @@ fn sql_rows_indexes_and_catalog_commit_across_owners_and_split_index_scans() {
         .execute("INSERT INTO t VALUES(300,'fresh',3000),(301,'k003',3010)")
         .unwrap_err();
     assert_eq!(error.sqlite_result_code(), 19);
+    assert_eq!(error.sqlite_extended_result_code(), 2067);
     assert_eq!(error.to_string(), "UNIQUE constraint failed: t.k");
-    // Extended constraint-code preservation is a separate open API gap.
     conn.execute("COMMIT").unwrap();
     assert!(query(&conn, "SELECT id FROM t WHERE id>=300").is_empty());
     assert_eq!(

@@ -7,6 +7,7 @@ mod cursor;
 mod kv;
 mod record;
 mod session;
+mod sqlite;
 
 pub use mako_sql_storage::JournalPolicy;
 pub use session::{Connection, Database, OpenError};

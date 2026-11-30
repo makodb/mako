@@ -551,3 +551,71 @@ fn journal_off_remains_local_and_keeps_mako_durability_after_process_death() {
     out.success();
     assert_eq!(out.rows(), vec![json!(["delete"]), json!([1]), json!([2])]);
 }
+
+#[test]
+fn constraint_errors_report_extended_codes_and_roll_back_batch_work() {
+    let mut f = Fixture::new();
+    f.execute(true,"PRAGMA foreign_keys=ON; CREATE TABLE t(id INTEGER PRIMARY KEY,k TEXT UNIQUE,n TEXT NOT NULL,c INTEGER CONSTRAINT positive CHECK(c>0)); INSERT INTO t VALUES(1,'key','n',1); CREATE TABLE marker(v); CREATE TABLE guarded(v); CREATE TRIGGER guard BEFORE INSERT ON guarded BEGIN SELECT RAISE(ABORT,'blocked'); END; CREATE TABLE strict_t(v INTEGER) STRICT; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(v REFERENCES parent);").success();
+    f.configure(false);
+    let cases = [
+        (
+            "INSERT INTO t VALUES(1,'new','n',1)",
+            1555,
+            "UNIQUE constraint failed: t.id",
+        ),
+        (
+            "INSERT INTO t VALUES(2,'key','n',1)",
+            2067,
+            "UNIQUE constraint failed: t.k",
+        ),
+        (
+            "INSERT INTO t VALUES(2,'new',NULL,1)",
+            1299,
+            "NOT NULL constraint failed: t.n",
+        ),
+        (
+            "INSERT INTO t VALUES(2,'new','n',0)",
+            275,
+            "CHECK constraint failed: positive",
+        ),
+        ("INSERT INTO guarded VALUES(1)", 1811, "blocked"),
+        (
+            "INSERT INTO strict_t VALUES('text')",
+            3091,
+            "cannot store TEXT value in INTEGER column strict_t.v",
+        ),
+        (
+            "INSERT INTO child VALUES(42)",
+            787,
+            "FOREIGN KEY constraint failed",
+        ),
+    ];
+    for (sql, code, message) in cases {
+        let out=f.execute(false,&format!("PRAGMA foreign_keys=ON; BEGIN; INSERT INTO marker VALUES('private'); {sql}; COMMIT;"));
+        assert_eq!(out.status.code(), Some(4));
+        let error = out
+            .stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|v| v["type"] == "error")
+            .unwrap();
+        assert_eq!(error["sqlite_code"], code, "{sql}: {error}");
+        assert_eq!(error["message"], message);
+        assert!(
+            error["last_storage_error"].is_null(),
+            "SQL constraint must not invent an uncertain storage outcome"
+        );
+        let check=f.execute(false,"SELECT count(*) FROM marker; SELECT id,k,n,c FROM t; SELECT count(*) FROM guarded; SELECT count(*) FROM strict_t; SELECT count(*) FROM child;");
+        check.success();
+        assert_eq!(
+            check.rows(),
+            vec![
+                json!([0]),
+                json!([1, "key", "n", 1]),
+                json!([0]),
+                json!([0]),
+                json!([0])
+            ]
+        );
+    }
+}
