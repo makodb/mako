@@ -75,10 +75,13 @@ The differential suite permits an empty terminal batch because servers can
 discover EOF either through lookahead or on the next request. All returned
 documents and byte bounds are checked.
 
-STO's 1 MiB key limit still restricts large identifiers. `raft-host` admits
-8 MiB commands and the RocksDB Raft service has its own transport bound. These
-remain explicit gaps for indexes and distributed full-size document support.
-The larger local command allowance does not change those transport contracts.
+STO retains its 1 MiB key limit. Identifiers whose canonical encoding exceeds
+that bound now use digest buckets with full-value collision checks and separate
+record slots. Small identifiers retain their original keys. Ordered secondary
+indexes still need their own representation. `raft-host` admits 8 MiB commands
+and the RocksDB Raft service has its own transport bound. Distributed full-size
+document support remains pending; the larger local command allowance does not
+change those transport contracts.
 
 The STO worker and transaction lifetimes constrain session ownership. Use
 bounded workers and keep transactions on their owning lane. Long-lived cursors
@@ -142,9 +145,18 @@ Mako operation has actually completed.
   duplicate detection, literal/`$eq` lookup, deletion, and invalid identifiers.
   Root arrays, regex and undefined values return error 53; invalid dollar fields
   return error 52. Deprecated BSON types still need wire-level conformance cases.
-- The MongoDB crate now passes 22 Rust tests. The Python differential suite
+- Added large identifier storage. Five differential cases cover the inline-key
+  boundary, large strings, objects and binary values, plus an identifier that
+  fills an exact 16 MiB document. Tests check equivalent nested numeric values,
+  duplicates, lookup, scan continuation and deletion. Rust tests also cover
+  durable reopen and a forced digest collision.
+- The maximum-size identifier uses `Database.command` for point reads/deletes
+  in the differential test. PyMongo's `find_one` rejects that command envelope
+  locally even against the reference server. Binary subtype 0 round trips are
+  compared as BSON bytes because PyMongo decodes that subtype as Python bytes.
+- The MongoDB crate now passes 24 Rust tests. The Python differential suite
   passes protocol, document, byte-boundary, and numeric identifier scenarios;
   all four Node driver scenarios also pass.
-- Current next work: add large identifier storage and complete BSON validation,
-  collection lifecycle commands, then predicates, projection and updates.
+- Current next work: collection lifecycle commands, predicates, projection and
+  updates. Keep BSON validation and deprecated wire types in the conformance audit.
   Keep extending differential cases alongside each change.

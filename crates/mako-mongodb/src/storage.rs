@@ -7,9 +7,10 @@ use crate::{
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use sto_rocksdb::{Command, Database, Position, RequestId, Transaction, Worker};
+use sto_rocksdb::{Command, Database, Position, RequestId, Transaction, Worker, MAX_KEY_BYTES};
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
@@ -169,9 +170,14 @@ impl DocumentTransaction<'_> {
         let namespace = self
             .collection(database, collection, true)?
             .expect("created collection");
-        let key = document_key(&namespace, &encoded_id);
-        if self.inner.exists(self.table, &key)? {
-            return Err(Error::new(11000, "DuplicateKey", format!("E11000 duplicate key error collection: {database}.{collection} index: _id_ dup key: {{ _id: {id} }}")));
+        let (key, existing) = self.locate(&namespace, &encoded_id)?;
+        if existing.is_some() {
+            let preview = if encoded_id.len() > 512 {
+                "<large identifier>".into()
+            } else {
+                id.to_string()
+            };
+            return Err(Error::new(11000, "DuplicateKey", format!("E11000 duplicate key error collection: {database}.{collection} index: _id_ dup key: {{ _id: {preview} }}")));
         }
         self.inner.insert(self.table, &key, &value)?;
         Ok(id)
@@ -182,8 +188,8 @@ impl DocumentTransaction<'_> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(None);
         };
-        self.inner
-            .get(self.table, &document_key(&namespace, &encoded_id))?
+        self.locate(&namespace, &encoded_id)?
+            .1
             .map(decode_document)
             .transpose()
     }
@@ -193,12 +199,51 @@ impl DocumentTransaction<'_> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(false);
         };
-        let key = document_key(&namespace, &encoded_id);
-        if !self.inner.exists(self.table, &key)? {
+        let (key, existing) = self.locate(&namespace, &encoded_id)?;
+        if existing.is_none() {
             return Ok(false);
         }
         self.inner.delete(self.table, &key)?;
         Ok(true)
+    }
+
+    /// Inline keys retain the original storage format. Larger identifiers use
+    /// a digest bucket and a collision slot. Equality always compares the full
+    /// canonical identifier, so digest collisions cannot merge distinct rows.
+    fn locate(&mut self, namespace: &[u8; 12], id: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+        if id.len() <= MAX_KEY_BYTES - 13 {
+            let key = document_key(namespace, id);
+            let value = self.inner.get(self.table, &key)?;
+            return Ok((key, value));
+        }
+        let prefix = large_identifier_prefix(namespace, id);
+        let upper = prefix_successor(&prefix);
+        let mut start = prefix.clone();
+        let mut next_slot = 0u64;
+        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            if key.len() != prefix.len() + 8 {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "invalid identifier collision slot",
+                ));
+            }
+            let document = decode_document(&value)?;
+            let stored_id = document
+                .get("_id")
+                .ok_or_else(|| Error::new(1, "InternalError", "stored document has no _id"))?;
+            if encode_id(stored_id)? == id {
+                return Ok((key, Some(value)));
+            }
+            let slot = u64::from_be_bytes(key[prefix.len()..].try_into().unwrap());
+            next_slot = slot.checked_add(1).ok_or_else(|| {
+                Error::new(1, "InternalError", "identifier collision slots exhausted")
+            })?;
+            start = exclusive_after(&key);
+        }
+        let mut key = prefix;
+        key.extend(next_slot.to_be_bytes());
+        Ok((key, None))
     }
 
     /// One bounded page, with an exclusive continuation key. The cursor layer
@@ -263,8 +308,7 @@ impl DocumentTransaction<'_> {
                 });
             }
             bytes += value.len();
-            start = key.clone();
-            start.push(0);
+            start = exclusive_after(&key);
             rows.push((key, decode_document(value)?));
         }
     }
@@ -272,18 +316,9 @@ impl DocumentTransaction<'_> {
 
 fn scan_range(namespace: &[u8; 12], after: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>)> {
     let prefix = document_key(namespace, &[]);
-    let mut upper = prefix.clone();
-    // The first byte is the record kind, so a finite successor always exists.
-    while upper.last() == Some(&255) {
-        upper.pop();
-    }
-    *upper.last_mut().unwrap() += 1;
+    let upper = prefix_successor(&prefix);
     let start = match after {
-        Some(key) if key.starts_with(&prefix) => {
-            let mut next = key.to_vec();
-            next.push(0);
-            next
-        }
+        Some(key) if key.starts_with(&prefix) => exclusive_after(key),
         Some(_) => {
             return Err(Error::bad_value(
                 "cursor continuation belongs to another collection",
@@ -292,6 +327,35 @@ fn scan_range(namespace: &[u8; 12], after: Option<&[u8]>) -> Result<(Vec<u8>, Ve
         None => prefix,
     };
     Ok((start, upper))
+}
+
+fn prefix_successor(prefix: &[u8]) -> Vec<u8> {
+    let mut upper = prefix.to_vec();
+    // All record keys start with a kind byte below 255, so a successor exists.
+    while upper.last() == Some(&255) {
+        upper.pop();
+    }
+    *upper.last_mut().unwrap() += 1;
+    upper
+}
+
+fn exclusive_after(key: &[u8]) -> Vec<u8> {
+    if key.len() == MAX_KEY_BYTES {
+        // A longer extension could not be a legal storage key. Advancing to
+        // the next prefix avoids exceeding STO's key bound during pagination.
+        prefix_successor(key)
+    } else {
+        let mut next = key.to_vec();
+        next.push(0);
+        next
+    }
+}
+
+fn large_identifier_prefix(namespace: &[u8; 12], id: &[u8]) -> Vec<u8> {
+    // Equality encodings reserve this tag; it cannot be an inline identifier.
+    let mut key = document_key(namespace, &[0, 0, 0, 0, 255]);
+    key.extend(Sha256::digest(id));
+    key
 }
 
 fn catalog_key(database: &str, collection: &str) -> Result<Vec<u8>> {
@@ -327,7 +391,66 @@ fn document_key(namespace: &[u8; 12], id: &[u8]) -> Vec<u8> {
     key
 }
 
-fn decode_document(value: Vec<u8>) -> Result<Document> {
-    bson::from_slice(&value)
+fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
+    bson::from_slice(value.as_ref())
         .map_err(|error| Error::new(1, "InternalError", format!("invalid stored BSON: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_collision_does_not_alias_another_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let wanted = Bson::String("a".repeat(MAX_KEY_BYTES));
+        let other = Bson::String("b".repeat(MAX_KEY_BYTES));
+        let encoded = encode_id(&wanted).unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let namespace = tx.collection("test", "collision", true)?.unwrap();
+                // Place a distinct identifier in the same digest bucket to model
+                // a collision without weakening the production hash function.
+                let mut occupied = large_identifier_prefix(&namespace, &encoded);
+                occupied.extend(0u64.to_be_bytes());
+                tx.inner.insert(
+                    tx.table,
+                    &occupied,
+                    &bson::to_vec(&doc! { "_id": other.clone() }).unwrap(),
+                )?;
+                assert!(tx.get("test", "collision", &wanted)?.is_none());
+                tx.insert(
+                    "test",
+                    "collision",
+                    &doc! { "_id": wanted.clone(), "marker": "wanted" },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let duplicate = store
+            .transaction(&mut worker, |tx| {
+                tx.insert("test", "collision", &doc! { "_id": wanted.clone() })
+            })
+            .unwrap_err();
+        assert_eq!(duplicate.code, 11000);
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.get("test", "collision", &wanted)?
+                        .unwrap()
+                        .get_str("marker")
+                        .unwrap(),
+                    "wanted"
+                );
+                assert!(tx.delete("test", "collision", &wanted)?);
+                assert!(tx.get("test", "collision", &wanted)?.is_none());
+                let remaining = tx.scan_batch("test", "collision", None, 10)?;
+                assert_eq!(remaining.rows.len(), 1);
+                assert_eq!(remaining.rows[0].1.get("_id"), Some(&other));
+                Ok(())
+            })
+            .unwrap();
+    }
 }

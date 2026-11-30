@@ -278,6 +278,62 @@ def complex_identifier_cases(addresses):
     return len(candidates)
 
 
+def large_identifier_cases(addresses):
+    maximum = 16 * 1024 * 1024
+    full = {"_id": "", "marker": 4}
+    full["_id"] = "f" * (maximum - len(BSON.encode(full)))
+    rows = [
+        {"_id": "a" * (1024 * 1024 - 25), "marker": 0},
+        {"_id": "b" * (1024 * 1024 - 24), "marker": 1},
+        {"_id": {"nested": "x" * (1024 * 1024), "number": 1}, "marker": 2},
+        {"_id": Binary(b"x" * (2 * 1024 * 1024)), "marker": 3},
+        full,
+    ]
+
+    def lookup(collection, document):
+        if document["marker"] != 4:
+            return collection.find_one({"_id": document["_id"]})
+        # PyMongo's find_one rejects this command envelope locally, even for
+        # MongoDB. Database.command lets us test the server's wire allowance.
+        response = collection.database.command({"find": collection.name,
+            "filter": {"_id": document["_id"]}, "limit": 1, "singleBatch": True})
+        batch = response["cursor"]["firstBatch"]
+        return batch[0] if batch else None
+
+    summaries = []
+    for address in reversed(addresses):
+        with client(address) as connection:
+            collection = connection.large_identifiers.values
+            for document in rows:
+                collection.insert_one(document)
+                found = lookup(collection, document)
+                # PyMongo decodes binary subtype 0 as bytes, while the input
+                # may be Binary. Compare their exact BSON representation.
+                assert found is not None, (address, document["marker"])
+                assert BSON.encode(found) == BSON.encode(document), (address, document["marker"])
+                try:
+                    collection.insert_one(document)
+                    raise AssertionError("large duplicate identifier was accepted")
+                except DuplicateKeyError as error:
+                    assert error.code == 11000
+            # Equivalent nested numeric values must find the same digest bucket.
+            found = collection.find_one({"_id": {"nested": "x" * (1024 * 1024), "number": Decimal128("1.0")}})
+            assert found["marker"] == 2
+            markers = sorted(document["marker"] for document in collection.find({}).batch_size(1))
+            assert markers == list(range(5))
+            for document in rows:
+                if document["marker"] == 4:
+                    result = collection.database.command({"delete": collection.name,
+                        "deletes": [{"q": {"_id": document["_id"]}, "limit": 1}]})
+                    assert result["n"] == 1
+                else:
+                    assert collection.delete_one({"_id": document["_id"]}).deleted_count == 1
+                assert lookup(collection, document) is None
+            summaries.append(markers)
+    assert summaries[0] == summaries[1]
+    return len(rows)
+
+
 def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("integration tests require a container")
@@ -312,6 +368,7 @@ def main():
                     boundary_checks = boundary_cases(addresses)
                     numeric_identifiers = numeric_identifier_cases(addresses)
                     complex_identifiers = complex_identifier_cases(addresses)
+                    large_identifiers = large_identifier_cases(addresses)
                     node_project = Path(paths["node_project"])
                     shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
                     subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
@@ -320,8 +377,9 @@ def main():
                               "python_boundary_scenarios": boundary_checks,
                               "python_numeric_identifiers": numeric_identifiers,
                               "python_complex_identifiers": complex_identifiers,
+                              "python_large_identifiers": large_identifiers,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors, document/batch byte boundaries, numeric and complex identifiers"}
+                              "scope": "protocol, API validation, persistent inserts, point reads/deletes, BSON round trips, cursors, document/batch byte boundaries, numeric, complex and large identifiers"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

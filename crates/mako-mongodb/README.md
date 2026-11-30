@@ -62,8 +62,8 @@ no logical session timeout. This negotiation does not claim full API support.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use
   exact numeric equality while the stored document retains its original BSON
-  type. Exact 16 MiB documents with
-  small identifiers pass storage, restart, and driver tests.
+  type. Exact 16 MiB documents pass storage, restart, and driver tests,
+  including documents whose identifier occupies almost the entire document.
 - Object and JavaScript identifiers with scope, nested arrays, and DBRef field
   validation. Object field order participates in equality; nested numeric values
   use the same exact comparison as top-level identifiers.
@@ -75,9 +75,9 @@ no logical session timeout. This negotiation does not claim full API support.
 
 Unsupported query shapes and options return errors. Updates, secondary indexes, aggregation, sessions,
 transactions spanning requests, authentication, TLS, compression, change streams,
-and distributed execution remain pending. Large identifiers still meet STO's
-1 MiB key limit; they need a different index representation. Read preferences
-currently cover only the mode field on the standalone endpoint.
+and distributed execution remain pending. Deprecated BSON wire cases and full
+validation rules need further coverage. Read preferences currently cover only
+the mode field on the standalone endpoint.
 
 ## Storage and connection ownership
 
@@ -99,6 +99,12 @@ infinities, NaN, and equivalent decimal representations. They retain the origina
 Int64 key format for exactly representable integers. Other numbers use an exact
 coefficient and powers of two and five. This encoding supports equality only;
 ordered index keys remain a separate task.
+
+Identifiers larger than STO's 1 MiB key bound use a SHA-256 bucket and collision
+slot. Lookups compare the complete canonical identifier within that bucket,
+and insert/delete share the same storage transaction. A forced-collision test
+checks that distinct identifiers cannot alias. Smaller identifiers retain their
+existing inline key format, including keys exactly at the storage limit.
 
 Each accepted connection owns its STO worker. The listener limits active
 connections; idle sockets have a timeout. Server shutdown closes live sockets

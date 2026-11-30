@@ -227,3 +227,66 @@ fn numeric_identifier_equality_and_precision_survive_reopen() {
         assert_eq!(error.code, 11000);
     }
 }
+
+#[test]
+fn large_identifiers_survive_reopen_and_the_inline_key_boundary_is_paginated() {
+    let directory = tempfile::tempdir().unwrap();
+    let overhead = bson::to_vec(&doc! { "": "" }).unwrap().len() + 13;
+    let mut full = doc! { "_id": "", "marker": 3 };
+    let full_overhead = bson::to_vec(&full).unwrap().len();
+    full.insert("_id", "f".repeat(MAX_BSON_BYTES - full_overhead));
+    let documents = [
+        doc! { "_id": "a".repeat(sto_rocksdb::MAX_KEY_BYTES - overhead), "marker": 1 },
+        doc! { "_id": "b".repeat(sto_rocksdb::MAX_KEY_BYTES - overhead + 1), "marker": 2 },
+        full,
+    ];
+    {
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for document in &documents {
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "large_ids", document))
+                .unwrap();
+        }
+    }
+    let store = Store::open(directory.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    let mut after = None;
+    let mut markers = Vec::new();
+    loop {
+        let batch = store
+            .transaction(&mut worker, |tx| {
+                tx.scan_batch("test", "large_ids", after.as_deref(), 1)
+            })
+            .unwrap();
+        for (key, row) in batch.rows {
+            after = Some(key);
+            markers.push(row.get_i32("marker").unwrap());
+        }
+        if !batch.has_more {
+            break;
+        }
+    }
+    markers.sort();
+    assert_eq!(markers, [1, 2, 3]);
+    for document in &documents {
+        let id = document.get("_id").unwrap();
+        let found = store
+            .transaction(&mut worker, |tx| tx.get("test", "large_ids", id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(found, *document);
+        let duplicate = store
+            .transaction(&mut worker, |tx| tx.insert("test", "large_ids", document))
+            .unwrap_err();
+        assert_eq!(duplicate.code, 11000);
+        assert!(duplicate.message.len() < 1024);
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.delete("test", "large_ids", id)?);
+                assert!(tx.get("test", "large_ids", id)?.is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
+}

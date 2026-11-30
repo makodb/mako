@@ -10,6 +10,7 @@ description = "MongoDB 8.0 client protocol and document operations over Mako"
 [dependencies]
 bson = "=2.15.0"
 crc32c = "0.6"
+sha2 = "0.10"
 sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
 
 [dev-dependencies]

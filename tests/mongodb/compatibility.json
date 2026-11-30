@@ -358,7 +358,6 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/insert/",
       "gaps": [
-        "identifiers exceeding the STO key size limit",
         "deprecated BSON identifier wire conformance",
         "write concern variants",
         "validation bypass",

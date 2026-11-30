@@ -635,6 +635,7 @@ version = "0.1.0"
 dependencies = [
  "bson",
  "crc32c",
+ "sha2",
  "sto-rocksdb",
  "tempfile",
 ]
