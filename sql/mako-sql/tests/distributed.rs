@@ -213,3 +213,171 @@ fn sql_multi_owner_lost_commit_resolves_once_and_keeps_connection_fenced() {
         json!([["once"]])
     );
 }
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_saved_commit_finishes_after_coordinator_dies_with_a_prepared_participant() {
+    let mut cluster = Cluster::new();
+    cluster
+        .database()
+        .initialize_with_policy(mako_sql::JournalPolicy::Rollback)
+        .unwrap();
+    let (db, seed_connection, index) = seed(&cluster);
+    assert_eq!(
+        query(&seed_connection, "PRAGMA journal_mode"),
+        vec![vec![json!("delete")]]
+    );
+    let table = root(&seed_connection, "t");
+    drop(seed_connection);
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    let index_keys = cluster.keys(tree_prefix(index), tree_prefix(index + 1));
+    let table_keys = cluster.keys(tree_prefix(table), tree_prefix(table + 1));
+    assert!(!index_keys.is_empty() && index_keys.iter().all(|k| owner(k) == 1));
+    assert!(!table_keys.is_empty() && table_keys.iter().all(|k| owner(k) == 0));
+    cluster.peer.ok(json!({"command":"connect"}));
+    cluster.peer.ok(json!({"command":"execute","sql":"BEGIN; UPDATE t SET k='recovered',v=v+1 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('once')"}));
+    let paused = cluster
+        .peer
+        .ok(json!({"command":"commit_after_owner","owner":0}));
+    let id: mako_kv::TransactionId = serde_json::from_value(paused["id"].clone()).unwrap();
+    assert_eq!(id.coordinator, 1);
+    assert_eq!(paused["decision"], "Commit");
+    assert_eq!(paused["members"], json!([0, 1]));
+    assert_eq!(paused["prepared"], true);
+    assert!(paused["participant_outcome"].is_null());
+    let installed = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert_eq!(
+        installed.participant.unwrap().outcome,
+        Some(mako_kv::Outcome::Commit)
+    );
+    cluster.peer.crash();
+
+    let mut observed = Vec::new();
+    let (error, storage) = match db.connect() {
+        Err(error) => (error.sql, error.storage),
+        Ok(unavailable) => {
+            let error = match unavailable.prepare("SELECT id,k,v FROM t ORDER BY id") {
+                Err(error) => error,
+                Ok(mut statement) => statement
+                    .run_with_row_callback(|row| {
+                        observed.push(row.get::<i64>(0)?);
+                        Ok(())
+                    })
+                    .unwrap_err(),
+            };
+            (error, unavailable.last_storage_error())
+        }
+    };
+    assert!(
+        observed.is_empty(),
+        "returned partial SQL rows before failure: {observed:?}; {error}"
+    );
+    eprintln!("SQL read while coordinator is down: {error}; storage={storage:?}");
+    let uncertain = storage
+        .filter(|e| e.kind() == mako_kv::ErrorKind::UnknownCommit)
+        .map(|e| {
+            e.transaction_id()
+                .expect("uncertain capture keeps its original identity")
+        });
+    cluster.restart_peer();
+    if let Some(id) = uncertain {
+        assert_eq!(db.resolve(id).unwrap(), mako_kv::Outcome::Abort);
+    }
+    for _ in 0..2 {
+        cluster.peer.resolve(id, mako_kv::Outcome::Commit);
+    }
+    assert_recovered_routes(&mut cluster, table, index);
+    cluster.peer.ok(json!({"command":"connect"}));
+    let fresh = db.connect().unwrap();
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='recovered'"),
+        vec![vec![json!(1), json!(11)]]
+    );
+    assert_eq!(
+        query(&fresh, "SELECT v FROM marker"),
+        vec![vec![json!("once")]]
+    );
+    compare_scans(&fresh);
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT id,v FROM t WHERE k='recovered'"}))["rows"],
+        json!([[1, 11]])
+    );
+    fresh.execute("UPDATE t SET v=v+1 WHERE id=1").unwrap();
+    cluster.peer.resolve(id, mako_kv::Outcome::Commit);
+    assert_eq!(
+        query(&fresh, "SELECT v FROM t WHERE id=1"),
+        vec![vec![json!(12)]]
+    );
+}
+
+#[cfg(feature = "test-hooks")]
+fn assert_recovered_routes(cluster: &mut Cluster, table: u64, index: u64) {
+    for key in [tree_prefix(table), tree_prefix(index)] {
+        let local = mako_sharding::runtime::runtime().route(1, &key).unwrap();
+        let peer = cluster.peer.ok(json!({"command":"route","key":key}));
+        assert_eq!(peer["owner"], local.grant.owner, "{peer}");
+        assert_eq!(peer["ownership"], local.grant.ownership_version, "{peer}");
+        assert_eq!(peer["snapshot"], local.snapshot_version, "{peer}");
+        assert_eq!(
+            peer["admitted_owner"], peer["owner"],
+            "recovered admission uses current routes: {peer}"
+        );
+        assert_eq!(peer["admitted_ownership"], peer["ownership"], "{peer}");
+        assert_eq!(peer["admitted_snapshot"], peer["snapshot"], "{peer}");
+    }
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_restarted_processor_uses_recovered_routes_for_index_reads() {
+    let mut cluster = Cluster::new();
+    let (db, conn, index) = seed(&cluster);
+    let table = root(&conn, "t");
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    let expected = query(&conn, "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k");
+    drop(conn);
+    cluster.peer.crash();
+    cluster.restart_peer();
+    assert_recovered_routes(&mut cluster, table, index);
+    cluster.peer.ok(json!({"command":"connect"}));
+    let sql = "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k";
+    let first = cluster
+        .peer
+        .call(json!({"command":"query_result","sql":sql}));
+    let rows = if first["ok"] == true {
+        first["rows"].clone()
+    } else {
+        // A surviving participant can still cache an RPC connection to the
+        // killed coordinator. Its first decision lookup then loses transport
+        // during schema-read completion. Resolve that original attempt before
+        // a fresh connection reads SQL; never replay a write body.
+        assert_eq!(first["storage"], "UnknownCommit", "{first}");
+        assert_eq!(first["rows_before_error"], json!([]), "{first}");
+        let id: mako_kv::TransactionId = serde_json::from_value(first["id"].clone()).unwrap();
+        for _ in 0..2 {
+            cluster.peer.resolve(id, mako_kv::Outcome::Commit);
+        }
+        let fenced = cluster
+            .peer
+            .call(json!({"command":"query_result","sql":sql}));
+        assert_eq!(fenced["ok"], false, "{fenced}");
+        assert_eq!(fenced["rows_before_error"], json!([]), "{fenced}");
+        assert_eq!(fenced["id"], first["id"], "{fenced}");
+        assert_eq!(fenced["captures"], first["captures"], "{fenced}");
+        cluster.peer.ok(json!({"command":"close"}));
+        cluster.peer.ok(json!({"command":"connect"}));
+        cluster.peer.ok(json!({"command":"query","sql":sql}))["rows"].clone()
+    };
+    assert_eq!(rows, json!(expected));
+    cluster
+        .peer
+        .ok(json!({"command":"execute","sql":"UPDATE t SET v=v+1 WHERE k='k001'"}));
+    let fresh = db.connect().unwrap();
+    assert_eq!(
+        query(&fresh, "SELECT v FROM t WHERE id=1"),
+        vec![vec![json!(11)]]
+    );
+    compare_scans(&fresh);
+}

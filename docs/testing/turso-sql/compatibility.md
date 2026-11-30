@@ -97,7 +97,11 @@ split-index scans, migration drainage and lost replies across two data owners.
 The [constraint-code checkpoint](constraint-codes.md) fixes its exposed UNIQUE
 code gap. Seven constraint classes retain their extended codes and messages in
 the Rust API and CLI. Other error classes, the C reset/finalize contract,
-defensive configuration, prepared crashes and broader recovery remain open.
+defensive configuration and broader recovery remain open. The
+[prepared recovery checkpoint](prepared-recovery.md) adds a coordinator crash
+during partial commit installation and fixes stale admission routing on cold
+restart after migration. Other crash schedules and interrupted SQL migration
+remain open.
 The [Masstree retained-view checkpoint](masstree-read-view.md) passes the same
 66 SQL histories and six differential cases, but its broader KV run exposes a
 distinct-key absence conflict and its writer diagnostic shows substantial
@@ -116,7 +120,8 @@ Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).
 
-Run Turso's unchanged SQL regression corpus with `bash ci/sql.sh conformance`.
+Run the native Turso SQL regression corpus with `bash ci/sql.sh conformance`.
+This command uses Turso storage. A Mako-backed corpus run remains required.
 Snapshot-only tests are excluded by the upstream testing guide's
 `--snapshot-filter __never__` selection and must be recorded as exclusions.
 Keep upstream failures separate from new backend failures. Passing this corpus

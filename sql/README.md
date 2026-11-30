@@ -57,6 +57,12 @@ keeps the original Mako error and transaction identity. A connected caller uses
 identity with `Database::resolve`. Resolution never replays SQL, refreshes a lost
 view or reactivates an uncertain connection. Ordinary SQL operations currently
 wait synchronously for the shared KV command lane.
+After a process restart, even a schema-read completion can return
+`UnknownCommit` while participants reconnect. Resolve its saved identity and
+use a fresh SQL connection after resolution. The
+[recovery qualification](../docs/testing/turso-sql/prepared-recovery.md) covers
+this fencing behavior and a coordinator crash during partial commit installation.
+
 
 An open read cursor can survive COMMIT or ROLLBACK and later writes on the same
 connection. Before opening the later writer, Mako checks that a new transaction

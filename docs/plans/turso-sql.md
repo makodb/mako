@@ -11,7 +11,8 @@ one supported transaction interface and the existing Mako runtime. New logic
 is Rust. The target is full SQLite SQL and application API compatibility;
 intermediate demonstrations do not establish that compatibility.
 
-Status: implementation active; phases 0 and 1 passed, phase 2 is in progress.
+Status: implementation active; phases 0 and 1 passed. Transaction, storage,
+recovery and compatibility closure remain in progress.
 Branch: `feature/turso-sql`.
 Mako baseline: `f5726dcfb5720d55e41345dfd86d84a00fbc9709`.
 Turso source baseline: `a574b02af3fd637a620b62525c6b62250c887654`.
@@ -644,9 +645,12 @@ row/index/catalog transactions, complete scans through split index nodes,
 retained cursors and admitted writers during range freeze, and original lost
 commit resolution on both engines. It uses two data owners and two SQL
 processors. The [constraint-code fix](../testing/turso-sql/constraint-codes.md)
-now preserves typed SQLite errors at the Rust/CLI boundary. Next, qualify a
-coordinator crash after durable Commit with one participant installed and
-another prepared, then migration restart and active cursor failure histories.
+now preserves typed SQLite errors at the Rust/CLI boundary. The
+[prepared recovery checkpoint](../testing/turso-sql/prepared-recovery.md)
+qualifies a coordinator crash after durable Commit with one participant
+installed and another prepared. It also fixes stale transaction routing on
+cold restart after a completed move. Prepared participant loss, interrupted
+SQL migration and active cursor failure histories remain open.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -739,10 +743,10 @@ and phase 5's recovery exit checks.
 | Planning | Complete | Plan reviewed against current source boundaries |
 | 0 Baselines | Complete | [Baseline evidence](../testing/turso-sql/baseline.md), pinned source, storage and compatibility inventories |
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
-| 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
+| 2 Shared transaction contract | In progress | Remaining statement/cursor lifecycle, cancellation and application API mapping |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | In progress | Prepared crashes, migration restart and active cursor failures |
+| 5 Distributed recovery | In progress | Prepared participant loss, pre-prepare crashes, interrupted SQL migration and active cursor failures |
 | 6 Compatibility | In progress | Mako-backed corpus, remaining SQL/application API gaps and complete versioned inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 
@@ -861,8 +865,14 @@ split-index scans, migration drainage and original lost-commit resolution.
 The [constraint-code checkpoint](../testing/turso-sql/constraint-codes.md) fixes
 the exposed error formatting gap and passes all 103 native SQL tests, six
 differential cases, both distributed targets and the CLI suites on each engine.
-Its SQLite 3.50.4 oracle passes 15 reference histories. Next, qualify a
-coordinator crash during partial commit installation. Full sanitizer coverage,
+Its SQLite 3.50.4 oracle passes 15 reference histories. The
+[prepared recovery checkpoint](../testing/turso-sql/prepared-recovery.md) then
+fixes stale admission routing after restart and qualifies original commit
+resolution with a partially installed distributed SQL transaction. Both
+engines pass the expanded SQL target, native migration/recovery cases, selected
+Rocks API migration cases and the upper gate. Next, implement the Mako-backed
+upstream SQL corpus runner. The prior 23,360-pass corpus uses native Turso
+storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,
 the C API and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks

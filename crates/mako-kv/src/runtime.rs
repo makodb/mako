@@ -45,6 +45,17 @@ impl RuntimeBackend {
     pub fn test_epoch_domain(&self) -> Arc<mako_runtime::epoch::EpochDomain> {
         self.shared.node.store.epochs.clone()
     }
+
+    /// Observe a saved transaction at a controlled crash boundary. Never
+    /// compiled into production; this does not drive recovery or change state.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn test_transaction_entry(
+        &self,
+        id: TransactionId,
+    ) -> Result<Option<sto_core::protocol::journal::Entry>> {
+        self.shared.node.store.journal.lookup(id).map_err(convert)
+    }
     /// Start one durable raw-KV shard. The configured tables need not include a
     /// RocksDB default column family. This returns after listener startup; use
     /// wait_ready after starting the other configured shards.

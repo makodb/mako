@@ -34,7 +34,11 @@ pub fn query(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
         {
             StepResult::Row => rows.push(values(statement.row().unwrap())),
             StepResult::Done => return rows,
-            other => panic!("unexpected SQL step: {other:?}"),
+            other => panic!(
+                "{sql}: unexpected SQL step: {other:?}; storage={:?}; transaction={:?}",
+                conn.last_storage_error(),
+                conn.get_tx_state()
+            ),
         }
     }
 }
@@ -48,6 +52,39 @@ fn values(row: &turso_core::connection::Row) -> Vec<Value> {
             mako_sql::Value::Blob(v) => json!(v.as_slice()),
         })
         .collect()
+}
+
+#[cfg(feature = "test-hooks")]
+struct Observed {
+    runtime: Arc<RuntimeBackend>,
+    ids: std::sync::Mutex<Vec<mako_kv::TransactionId>>,
+}
+#[cfg(feature = "test-hooks")]
+impl Observed {
+    fn capture(
+        &self,
+        result: mako_kv::Result<Box<dyn mako_kv::Session>>,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        result.inspect(|s| self.ids.lock().unwrap().push(s.id()))
+    }
+}
+#[cfg(feature = "test-hooks")]
+impl Backend for Observed {
+    fn ready(&self) -> bool {
+        self.runtime.ready()
+    }
+    fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.capture(self.runtime.begin())
+    }
+    fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.capture(self.runtime.begin_sql(table))
+    }
+    fn begin_sql_scoped(&self, scope: SqlScope) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.capture(self.runtime.begin_sql_scoped(scope))
+    }
+    fn resolve(&self, id: mako_kv::TransactionId) -> mako_kv::Result<mako_kv::Outcome> {
+        self.runtime.resolve(id)
+    }
 }
 
 pub fn child() {
@@ -68,7 +105,22 @@ pub fn child() {
     let backend =
         Arc::new(RuntimeBackend::open_config(serde_json::from_slice(&bytes).unwrap()).unwrap());
     backend.wait_ready(TIMEOUT).unwrap();
+
+    #[cfg(feature = "test-hooks")]
+    let observed = Arc::new(Observed {
+        runtime: backend,
+        ids: std::sync::Mutex::new(Vec::new()),
+    });
+    #[cfg(feature = "test-hooks")]
+    let db = Database::new(observed.clone(), 1, NAMESPACE);
+    #[cfg(not(feature = "test-hooks"))]
     let db = Database::new(backend, 1, NAMESPACE);
+    #[cfg(feature = "test-hooks")]
+    let mut pending_commit: Option<(
+        mako_runtime::client::completion_pause::Pause,
+        std::thread::JoinHandle<Result<(), mako_sql::LimboError>>,
+    )> = None;
+
     let mut conn = None;
     println!("REPLY {}", json!({"ready":true}));
     std::io::stdout().flush().unwrap();
@@ -86,6 +138,30 @@ pub fn child() {
             "query" => {
                 json!({"ok":true,"rows":query(conn.as_ref().unwrap(),request["sql"].as_str().unwrap())})
             }
+            #[cfg(feature = "test-hooks")]
+            "query_result" => {
+                let connection = conn.as_ref().unwrap();
+                let mut rows = Vec::new();
+                let result = connection
+                    .prepare(request["sql"].as_str().unwrap())
+                    .and_then(|mut statement| {
+                        statement.run_with_row_callback(|row| {
+                            rows.push(values(row));
+                            Ok(())
+                        })
+                    });
+                let mut reply = match result {
+                    Ok(()) => json!({"ok":true,"rows":rows}),
+                    Err(error) => {
+                        let storage = connection.last_storage_error();
+                        json!({"ok":false,"error":error.to_string(),
+                            "storage":storage.as_ref().map(|e|format!("{:?}",e.kind())),
+                            "id":storage.and_then(|e|e.transaction_id()),"rows_before_error":rows})
+                    }
+                };
+                reply["captures"] = json!(observed.ids.lock().unwrap().len());
+                reply
+            }
             "execute" => {
                 let c = conn.as_ref().unwrap();
                 match c.execute(request["sql"].as_str().unwrap()) {
@@ -95,15 +171,71 @@ pub fn child() {
                     }
                 }
             }
+
+            "resolve" => match db.resolve(serde_json::from_value(request["id"].clone()).unwrap()) {
+                Ok(outcome) => json!({"ok":true,"outcome":format!("{outcome:?}")}),
+                Err(error) => json!({"ok":false,"error":error.to_string(),
+                    "kind":format!("{:?}",error.kind()),"id":error.transaction_id()}),
+            },
+            #[cfg(feature = "test-hooks")]
+            "route" => {
+                let key: Vec<u8> = serde_json::from_value(request["key"].clone()).unwrap();
+                let runtime = mako_sharding::runtime::runtime();
+                let route = runtime.route(1, &key).unwrap();
+                let captured = runtime
+                    .node(1)
+                    .unwrap()
+                    .admission_view()
+                    .unwrap()
+                    .route(1, &key)
+                    .unwrap();
+                json!({"ok":true,"owner":route.grant.owner,
+                    "ownership":route.grant.ownership_version,"snapshot":route.snapshot_version,
+                    "admitted_owner":captured.grant.owner,"admitted_ownership":captured.grant.ownership_version,
+                    "admitted_snapshot":captured.snapshot_version})
+            }
+            #[cfg(feature = "test-hooks")]
+            "commit_after_owner" => {
+                assert!(pending_commit.is_none());
+                // The crash history selects rollback policy so this observer
+                // sees the actual writer. WAL connection-bound sessions can
+                // begin through their lease without calling Backend::begin.
+                let id = *observed.ids.lock().unwrap().last().unwrap();
+                let owner = u32::try_from(request["owner"].as_u64().unwrap()).unwrap();
+                let pause = mako_runtime::client::completion_pause::arm(id, owner).unwrap();
+                let connection = conn.take().unwrap();
+                let worker = std::thread::spawn(move || connection.execute("COMMIT"));
+                pause.wait(Duration::from_secs(10)).unwrap();
+                let entry = observed
+                    .runtime
+                    .test_transaction_entry(id)
+                    .unwrap()
+                    .unwrap();
+                let participant = entry.participant.as_ref().unwrap();
+                let reply = json!({"ok":true,"id":id,
+                    "decision":entry.decision.map(|o|format!("{o:?}")),
+                    "members":entry.transaction.members.iter().map(|m|m.owner).collect::<Vec<_>>(),
+                    "prepared":participant.rows.is_some(),
+                    "participant_outcome":participant.outcome.map(|o|format!("{o:?}"))});
+                pending_commit = Some((pause, worker));
+                reply
+            }
             other => panic!("unknown distributed command {other}"),
         };
         println!("REPLY {reply}");
         std::io::stdout().flush().unwrap();
     }
+
+    #[cfg(feature = "test-hooks")]
+    if let Some((pause, worker)) = pending_commit {
+        pause.resume();
+        worker.join().unwrap().unwrap();
+    }
 }
 
 pub struct Process {
     child: Child,
+    stopped: bool,
     input: Option<ChildStdin>,
     output: mpsc::Receiver<Value>,
     commands: std::fs::File,
@@ -137,6 +269,7 @@ impl Process {
         });
         Self {
             child,
+            stopped: false,
             input,
             output: receive,
             commands: std::fs::File::create(root.join(format!("{name}.commands"))).unwrap(),
@@ -147,6 +280,15 @@ impl Process {
             self.output.recv_timeout(TIMEOUT).unwrap(),
             json!({"ready":true})
         );
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn crash(&mut self) {
+        assert!(!self.stopped);
+        self.child.kill().unwrap();
+        assert!(!self.child.wait().unwrap().success());
+        self.stopped = true;
+        self.input.take();
     }
     pub fn call(&mut self, request: Value) -> Value {
         writeln!(self.commands, "REQUEST {request}").unwrap();
@@ -162,10 +304,39 @@ impl Process {
         assert_eq!(reply["ok"], true, "{reply}");
         reply
     }
+    #[cfg(feature = "test-hooks")]
+    pub fn resolve(&mut self, id: mako_kv::TransactionId, expected: mako_kv::Outcome) {
+        let end = Instant::now() + TIMEOUT;
+        loop {
+            let reply = self.call(json!({"command":"resolve","id":id}));
+            if reply["ok"] == true {
+                assert_eq!(reply["outcome"], format!("{expected:?}"), "{reply}");
+                return;
+            }
+            if !reply["id"].is_null() {
+                assert_eq!(reply["id"], json!(id), "{reply}");
+            }
+            assert!(
+                matches!(
+                    reply["kind"].as_str(),
+                    Some("Busy" | "TryAgain" | "UnknownCommit")
+                ),
+                "{reply}"
+            );
+            assert!(
+                Instant::now() < end,
+                "original outcome resolution deadline: {reply}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 impl Drop for Process {
     fn drop(&mut self) {
         self.input.take();
+        if self.stopped {
+            return;
+        }
         if !std::thread::panicking() {
             let end = Instant::now() + Duration::from_secs(10);
             while Instant::now() < end {
@@ -183,7 +354,9 @@ impl Drop for Process {
 struct Directory(PathBuf);
 impl Drop for Directory {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if std::thread::panicking()
+            || std::env::var_os("MAKO_SQL_KEEP_DISTRIBUTED_FIXTURES").is_some()
+        {
             eprintln!("preserving distributed SQL fixture {}", self.0.display());
         } else {
             std::fs::remove_dir_all(&self.0).unwrap();
@@ -198,6 +371,8 @@ pub struct Cluster {
     manager: manager::Connection,
     _directory: Directory,
     sequence: u64,
+    #[cfg(feature = "test-hooks")]
+    peer_generation: u32,
 }
 impl Cluster {
     pub fn new() -> Self {
@@ -253,7 +428,27 @@ impl Cluster {
             manager,
             _directory: Directory(root),
             sequence: 0,
+            #[cfg(feature = "test-hooks")]
+            peer_generation: 0,
         }
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn restart_peer(&mut self) {
+        assert!(self.peer.stopped);
+        self.peer_generation += 1;
+        let mut config: Value =
+            serde_json::from_slice(&std::fs::read(self._directory.0.join("node-1.json")).unwrap())
+                .unwrap();
+        config["persistence"]["create"] = json!(false);
+        let mut peer = Process::spawn(
+            &self._directory.0,
+            &format!("node-1-restart-{}", self.peer_generation),
+            "node",
+            config,
+        );
+        peer.ready();
+        self.peer = peer;
     }
     pub fn database(&self) -> Database {
         Database::new(self.backend.clone(), 1, NAMESPACE)
