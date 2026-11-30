@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "7c644706a311bce49315dee81de2e8e981b3076f1329af927b619d096d94c454",
+  "source_sha256": "ebf80811fd95c00565f9fdd94911067e62e7257988f45e561d1044eaa9a7bd46",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -596,14 +596,14 @@
     "sto-masstree": {
       "path": "crates/sto-masstree",
       "kind": "cargo",
-      "source": 3402,
+      "source": 3646,
       "tests": 3729,
       "proofs": 0,
       "auxiliary": 317,
       "generated": 0,
       "files": 13,
-      "lines": 7610,
-      "nloc": 7448,
+      "lines": 7858,
+      "nloc": 7692,
       "pub_hits": 149,
       "out": [
         "masstree",
@@ -3188,8 +3188,8 @@
     {"path": "crates/sto-masstree/src/absence.rs", "component": "sto-masstree", "category": "source", "lines": 128, "nloc": 123, "pub_hits": 0},
     {"path": "crates/sto-masstree/src/distributed/tests.rs", "component": "sto-masstree", "category": "tests", "lines": 678, "nloc": 658, "pub_hits": 0},
     {"path": "crates/sto-masstree/src/lib.rs", "component": "sto-masstree", "category": "source", "lines": 1587, "nloc": 1581, "pub_hits": 61},
-    {"path": "crates/sto-masstree/src/rows/snapshots.rs", "component": "sto-masstree", "category": "source", "lines": 374, "nloc": 371, "pub_hits": 18},
-    {"path": "crates/sto-masstree/src/rows.rs", "component": "sto-masstree", "category": "source", "lines": 1331, "nloc": 1327, "pub_hits": 70},
+    {"path": "crates/sto-masstree/src/rows/snapshots.rs", "component": "sto-masstree", "category": "source", "lines": 620, "nloc": 613, "pub_hits": 18},
+    {"path": "crates/sto-masstree/src/rows.rs", "component": "sto-masstree", "category": "source", "lines": 1333, "nloc": 1329, "pub_hits": 70},
     {"path": "crates/sto-masstree/tests/absence.rs", "component": "sto-masstree", "category": "tests", "lines": 386, "nloc": 378, "pub_hits": 0},
     {"path": "crates/sto-masstree/tests/history_oracle.rs", "component": "sto-masstree", "category": "tests", "lines": 1333, "nloc": 1265, "pub_hits": 0},
     {"path": "crates/sto-masstree/tests/local_versions_native.rs", "component": "sto-masstree", "category": "tests", "lines": 130, "nloc": 127, "pub_hits": 0},

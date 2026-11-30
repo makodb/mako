@@ -89,3 +89,7 @@ in the [retained-view checkpoint](masstree-read-view.md). The next change remove
 that mutex from ordinary row writes, preserves capture/retention/fencing rules,
 and compares the result against a frozen post-HLC build. Distributed recovery,
 broader SQL compatibility and the full sanitizer campaigns remain in the plan.
+
+The subsequent [writer-counter checkpoint](masstree-writer-lanes.md) removes
+that mutex, records the matched comparison and passes complete Masstree SQL,
+KV and CLI runs plus focused ASan qualification.

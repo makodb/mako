@@ -23,7 +23,7 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 24,741 | 41,746 |
 | Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 23,119 | 43,835 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,991 | 6,049 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,706 | 10,717 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,950 | 10,961 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, iterators and read-only HLC snapshots | 1,400 | 3,690 |
 | Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 2,688 | 6,542 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,346 | 33,527 |
@@ -33,7 +33,7 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 72,609 |
-| **Total** | | 166,170 | 336,756 |
+| **Total** | | 166,414 | 337,000 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.

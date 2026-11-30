@@ -82,8 +82,11 @@ distinct-key absence conflict and its writer diagnostic shows substantial
 contention. The [HLC merge](hlc-mainline.md) is qualified, and the subsequent
 [point-validation checkpoint](masstree-point-validation.md) fixes that absence
 conflict and maximum-key scan boundaries. Its 70-case shared KV inventory and
-Masstree CLI checks pass. Writer contention and full two-engine qualification
-remain open.
+Masstree CLI checks pass. The [writer-counter checkpoint](masstree-writer-lanes.md)
+removes the ordinary-write metadata mutex and improves measured eight-writer
+throughput. Its full Masstree SQL/KV/CLI runs and 110 focused ASan cases pass.
+TSan startup is blocked by the container address layout. Broader two-engine
+recovery and sanitizer qualification remain open.
 Distributed cancellation and broader application API behavior remain open.
 The inventory retains upstream descriptions by the Turso authors under their
 [MIT license](../../../dependencies/turso/LICENSE.md).

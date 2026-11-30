@@ -287,7 +287,7 @@ impl ReadCut {
 /// Retain across physical locking, installation and confirmed completion.
 /// Dropping an unfinished installation fences this publication domain.
 pub struct Publication {
-    writer: snapshots::Writer<Arc<BudgetOwner>>,
+    writer: snapshots::Writer,
 }
 impl Publication {
     pub fn start_install(&mut self) -> Result<(), Error> {
@@ -327,8 +327,11 @@ impl Budget {
         })
     }
     pub fn writer(&self) -> Result<Publication, Error> {
+        self.writer_for(0)
+    }
+    fn writer_for(&self, owner: u32) -> Result<Publication, Error> {
         Ok(Publication {
-            writer: self.snapshots.writer().map_err(snapshot_error)?,
+            writer: self.snapshots.writer(owner).map_err(snapshot_error)?,
         })
     }
     pub fn fence(&self) {
@@ -669,7 +672,7 @@ impl Rows {
     pub fn lock_ticket(&self, token: RowToken, owner: u32) -> Result<LockTicket, Error> {
         let row = self.borrow(token)?;
         let owner = owner_tag(Some(owner))?;
-        let publication = self.0.budget.writer()?;
+        let publication = self.0.budget.writer_for(owner)?;
         status_result(unsafe { mako_row_lock(self.0.ptr(), row.ptr(), owner) })?;
         Ok(LockTicket {
             row: token,
@@ -1119,13 +1122,12 @@ impl RowRef<'_> {
         })
     }
     pub fn lock(&self, owner: u32) -> Result<Guard, Error> {
-        let publication = self.store.arc().budget.writer()?;
-        status_result(unsafe {
-            mako_row_lock(self.store.arc().ptr(), self.ptr(), owner_tag(Some(owner))?)
-        })?;
+        let owner = owner_tag(Some(owner))?;
+        let publication = self.store.arc().budget.writer_for(owner)?;
+        status_result(unsafe { mako_row_lock(self.store.arc().ptr(), self.ptr(), owner) })?;
         Ok(Guard {
             row: self.clone().into_owned(),
-            owner: owner_tag(Some(owner))?,
+            owner,
             held: true,
             publication: Some(publication),
         })

@@ -312,10 +312,9 @@ Phase 2 checkpoints:
   replies. Native schedules now also cover partial installation, participant
   restart, remote Raft leader loss and migration with an open view. Runtime,
   engine regression and production binary gates passed; the failure-schedule
-  checkpoint passed all 78 bounded upper stages in 203.938 seconds. Masstree still refuses this
-  optional capability and must gain it before the phase 4 two-engine exit.
-  Continue phase 2c against the qualified Rocks path. This keeps the initial
-  engine order already specified in phase 4 and does not remove Masstree work.
+  checkpoint passed all 78 bounded upper stages in 203.938 seconds. Masstree support followed in the
+  retained-view and writer-counter checkpoints recorded below. Initial phase 2c
+  work used the qualified Rocks path, preserving the engine order in phase 4.
   Do not expose SQL rows on commit-time certification alone.
 - 2c passed on Rocks: savepoint-aware staged effects now pass ten model cases,
   including 16,807 short histories, and three native two-shard histories.
@@ -703,7 +702,7 @@ and phase 5's recovery exit checks.
 | 1 Turso separation | Complete | [Dispatch evidence](../testing/turso-sql/logical-dispatch.md), mapped model SQL, explicit errors and native regressions |
 | 2 Shared transaction contract | In progress | Rocks KV contract passed; SQL retained-reader frontend added, remaining state mapping and native qualification pending |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
-| 4 Single shard | In progress | Rocks SQL, embedded command and initial process recovery pass; broader lifecycle and Masstree remain |
+| 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
 | 5 Distributed recovery | Not started | Multi-process, migration, and failure histories |
 | 6 Compatibility | Not started | Completed versioned compatibility inventory |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
@@ -769,8 +768,15 @@ now fixes distinct-key absence conflicts and maximum-key scan boundaries. It
 passes 105 native cases, 98 component UBSan cases, the 70-case shared KV inventory,
 and the Masstree CLI checks. The legacy scan characterization now asserts each
 engine's ordinary OCC behavior; a separate retained paging history enforces the
-same fixed-view requirement on both. Resolve snapshot writer contention next,
-then complete both-engine recovery and regression checks before closing phase 4.
+same fixed-view requirement on both. The [writer-counter checkpoint](../testing/turso-sql/masstree-writer-lanes.md)
+removes the metadata mutex from ordinary row writes. Its matched release
+comparison improves eight-writer throughput by 2.48 times without a retained
+view and 1.57 times with one. It passes 86 adapter/storage cases, 110 focused
+ASan cases and complete Masstree SQL, differential, KV and CLI runs. TSan cannot
+start in this container, and eight-writer scaling still trails four writers.
+Next, qualify and enable the connection-local MEMORY journal policy, then
+continue runtime policy switching and distributed SQL recovery. Full sanitizer
+coverage and the remaining phase 4 lifecycle checks stay open.
 Shared transaction
 types, sessions and runtime ownership now live in `mako-kv`; existing Rocks
 API entry points and re-exports remain supported. The model now executes ordinary SQL and rollback
