@@ -493,6 +493,20 @@ impl Context {
             }
             update_flag(statement, "multi")?;
             update_flag(statement, "upsert")?;
+            if let Some(filters) = statement
+                .get("arrayFilters")
+                .filter(|value| !matches!(value, Bson::Null))
+            {
+                let filters = filters
+                    .as_array()
+                    .ok_or_else(|| type_error("arrayFilters", "array"))?;
+                if filters
+                    .iter()
+                    .any(|filter| !matches!(filter, Bson::Document(_) | Bson::Null))
+                {
+                    return Err(type_error("arrayFilters element", "object"));
+                }
+            }
         }
         let mut count = 0;
         let mut modified = 0i64;
@@ -500,7 +514,7 @@ impl Context {
         let mut inserted = Vec::new();
         for (index, statement) in updates.into_iter().enumerate() {
             let operation = (|| {
-                for name in ["collation", "arrayFilters", "hint", "sort", "c"] {
+                for name in ["collation", "hint", "sort", "c"] {
                     if statement.contains_key(name) {
                         return Err(Error::unsupported(format!(
                             "update option {name} is not implemented"
@@ -509,9 +523,13 @@ impl Context {
                 }
                 let multi = update_flag(statement, "multi")?;
                 let upsert = update_flag(statement, "upsert")?;
+                let filters = statement
+                    .get_array("arrayFilters")
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let update = Update::parse(&statement["u"], multi, filters)?;
                 let mut query = Query::parse(statement.get_document("q").unwrap())?;
                 query.normalize();
-                let update = Update::parse(&statement["u"], multi)?;
                 let mut continuation = None;
                 let mut matched = 0i64;
                 let mut changed = 0i64;

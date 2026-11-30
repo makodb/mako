@@ -874,6 +874,88 @@ mod tests {
     use crate::codec;
 
     #[test]
+    fn filtered_array_updates_rollback_noops_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let original =
+            doc! { "_id": 1, "a": [{ "x": 1_i64, "b": [1, 2] }, { "x": 2_i64, "b": [3] }], "z": 1 };
+        let expected =
+            doc! { "_id": 1, "a": [{ "x": 2_i64, "b": [1, 4] }, { "x": 2_i64, "b": [3] }], "z": 1 };
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "rows", &original))
+                .unwrap();
+            let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+            let filters = vec![
+                Bson::Document(doc! { "i.x": 1 }),
+                Bson::Document(doc! { "j": { "$gt": 1 } }),
+            ];
+            let update = doc! { "$inc": { "a.$[i].x": 1, "a.$[i].b.$[j]": 2 } };
+            let mut failing = update.clone();
+            failing.insert("$set", doc! { "z.x": 1 });
+            let failing = Update::parse(&Bson::Document(failing), false, &filters).unwrap();
+            let position = store.database.applied().unwrap().index;
+            let result = store.transaction(&mut worker, |tx| {
+                tx.update_next("test", "rows", None, &query, &failing, false)
+            });
+            assert_eq!(result.err().unwrap().code, 28);
+            assert_eq!(store.database.applied().unwrap().index, position);
+            let unchanged = store
+                .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                codec::encode(&unchanged).unwrap(),
+                codec::encode(&original).unwrap()
+            );
+            let update = Update::parse(&Bson::Document(update), false, &filters).unwrap();
+            assert!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+            // Both outer elements now fail i.x=1, so this is a true no-op.
+            assert!(
+                !store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+            let conflict = Update::parse(
+                &Bson::Document(doc! {
+                    "$set": { "a.$[].x": 3, "a.$[i].x": 4 }
+                }),
+                false,
+                &[Bson::Document(doc! { "i.b": 3 })],
+            )
+            .unwrap();
+            let result = store.transaction(&mut worker, |tx| {
+                tx.update_next("test", "rows", None, &query, &conflict, false)
+            });
+            assert_eq!(result.err().unwrap().code, 40);
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let reopened = store
+            .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            codec::encode(&reopened).unwrap(),
+            codec::encode(&expected).unwrap()
+        );
+    }
+
+    #[test]
     fn array_noops_forced_writes_and_failures_preserve_durable_bytes() {
         let directory = tempfile::tempdir().unwrap();
         let original = doc! { "_id": 1, "a": [1_i64, 2], "empty": [], "z": 1 };
@@ -901,7 +983,7 @@ mod tests {
                 (doc! { "$pull": { "a": { "$gt": 3 } } }, false),
                 (doc! { "$pullAll": { "a": [3, 4] } }, false),
             ] {
-                let update = Update::parse(&Bson::Document(document), false).unwrap();
+                let update = Update::parse(&Bson::Document(document), false, &[]).unwrap();
                 let step = store
                     .transaction(&mut worker, |tx| {
                         tx.update_next("test", "rows", None, &query, &update, false)
@@ -921,7 +1003,7 @@ mod tests {
             ] {
                 let mut document = operation;
                 document.insert("$set", doc! { "z.x": 2 });
-                let update = Update::parse(&Bson::Document(document), false).unwrap();
+                let update = Update::parse(&Bson::Document(document), false, &[]).unwrap();
                 let failed = store.transaction(&mut worker, |tx| {
                     tx.update_next("test", "rows", None, &query, &update, false)
                 });
@@ -974,6 +1056,7 @@ mod tests {
                 let update = Update::parse(
                     &Bson::Document(doc! { "$currentDate": { "date": operand } }),
                     false,
+                    &[],
                 )
                 .unwrap();
                 let step = store
@@ -1017,7 +1100,7 @@ mod tests {
                 (doc! { "$set": { "value": f64::NAN } }, false),
                 (doc! { "$inc": { "value": 0 } }, true),
             ] {
-                let update = Update::parse(&Bson::Document(document), false).unwrap();
+                let update = Update::parse(&Bson::Document(document), false, &[]).unwrap();
                 let step = store
                     .transaction(&mut worker, |tx| {
                         tx.update_next("test", "rows", None, &query, &update, false)
@@ -1059,7 +1142,7 @@ mod tests {
             let mut query = Query::parse(&doc! { "value": 0 }).unwrap();
             query.normalize();
             let update =
-                Update::parse(&Bson::Document(doc! { "$set": { "value": 1 } }), true).unwrap();
+                Update::parse(&Bson::Document(doc! { "$set": { "value": 1 } }), true, &[]).unwrap();
             let failed: Result<()> = store.transaction(&mut worker, |tx| {
                 assert!(
                     tx.update_next("test", "rows", None, &query, &update, false)?
@@ -1138,6 +1221,7 @@ mod tests {
                         let update = Update::parse(
                             &Bson::Document(doc! { "$setOnInsert": { "value": value } }),
                             false,
+                            &[],
                         )
                         .unwrap();
                         store

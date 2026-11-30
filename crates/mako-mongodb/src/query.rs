@@ -7,6 +7,7 @@ use crate::predicate::{Bits, Modulo, Types};
 use crate::regex::Regex;
 use bson::{Bson, Document};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub(crate) struct Query {
@@ -21,7 +22,48 @@ pub(crate) struct ElementMatcher {
 #[derive(Clone, Copy)]
 enum ParseMode {
     Query,
-    Pull,
+    Restricted,
+}
+
+pub(crate) struct ArrayFilter {
+    root: Expression,
+}
+
+impl ArrayFilter {
+    pub fn parse_all(values: &[Bson]) -> Result<BTreeMap<String, Self>> {
+        let mut filters = BTreeMap::new();
+        for value in values {
+            if matches!(value, Bson::Null) {
+                continue;
+            }
+            let document = value
+                .as_document()
+                .ok_or_else(|| Error::new(14, "TypeMismatch", "array filter must be an object"))?;
+            let root = parse_expression(document, 0, ParseMode::Restricted)?;
+            let mut name = None;
+            root.filter_identifier(&mut name)?;
+            let name = name.ok_or_else(|| {
+                Error::new(9, "FailedToParse", "array filter needs an identifier")
+            })?;
+            if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            {
+                return Err(Error::bad_value("invalid array filter identifier"));
+            }
+            if filters.insert(name.to_owned(), Self { root }).is_some() {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "duplicate array filter identifier",
+                ));
+            }
+        }
+        Ok(filters)
+    }
+
+    pub fn matches(&self, value: &Bson) -> Result<bool> {
+        self.root.matches_binding(value)
+    }
 }
 
 pub(crate) struct PullMatcher {
@@ -68,13 +110,13 @@ impl PullMatcher {
                     )
                 });
                 if value_operator {
-                    PullKind::Value(parse_condition(value, 0, ParseMode::Pull)?)
+                    PullKind::Value(parse_condition(value, 0, ParseMode::Restricted)?)
                 } else {
-                    PullKind::Object(parse_expression(document, 0, ParseMode::Pull)?)
+                    PullKind::Object(parse_expression(document, 0, ParseMode::Restricted)?)
                 }
             }
             Bson::RegularExpression(_) => {
-                PullKind::Value(parse_condition(value, 0, ParseMode::Pull)?)
+                PullKind::Value(parse_condition(value, 0, ParseMode::Restricted)?)
             }
             value => PullKind::Literal(value.clone()),
         };
@@ -244,16 +286,16 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     });
                 }
                 "$comment" => (),
-                "$expr" if matches!(mode, ParseMode::Pull) => {
+                "$expr" if matches!(mode, ParseMode::Restricted) => {
                     return Err(Error::new(
                         224,
                         "QueryFeatureNotAllowed",
-                        "$expr is not allowed in $pull",
+                        "$expr is not allowed in this match context",
                     ))
                 }
-                "$where" | "$text" if matches!(mode, ParseMode::Pull) => {
+                "$where" | "$text" if matches!(mode, ParseMode::Restricted) => {
                     return Err(Error::bad_value(
-                        "special query operator is not allowed in $pull",
+                        "special query operator is not allowed in this match context",
                     ))
                 }
                 "$expr" | "$where" | "$text" | "$jsonSchema" => {
@@ -455,6 +497,50 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
 }
 
 impl Expression {
+    fn filter_identifier<'a>(&'a self, name: &mut Option<&'a str>) -> Result<()> {
+        match self {
+            Self::And(children) | Self::Or(children) | Self::Nor(children) => {
+                for child in children {
+                    child.filter_identifier(name)?;
+                }
+            }
+            Self::Field(path, _) => {
+                if name.is_some_and(|name| name != path[0]) {
+                    return Err(Error::new(
+                        9,
+                        "FailedToParse",
+                        "array filter has multiple identifiers",
+                    ));
+                }
+                *name = Some(&path[0]);
+            }
+        }
+        Ok(())
+    }
+
+    fn matches_binding(&self, value: &Bson) -> Result<bool> {
+        match self {
+            Self::And(children) => {
+                for child in children {
+                    if !child.matches_binding(value)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Self::Or(children) | Self::Nor(children) => {
+                let negate = matches!(self, Self::Nor(_));
+                for child in children {
+                    if child.matches_binding(value)? {
+                        return Ok(!negate);
+                    }
+                }
+                Ok(negate)
+            }
+            Self::Field(path, condition) => condition.matches_relative(value, &path[1..]),
+        }
+    }
+
     fn equalities<'a>(&'a self, output: &mut Vec<(&'a [String], &'a Bson)>) {
         match self {
             Self::And(children) => {
@@ -608,6 +694,26 @@ fn path_bytes(path: &[String]) -> impl Iterator<Item = u8> + '_ {
 }
 
 impl Condition {
+    fn matches_relative(&self, value: &Bson, path: &[String]) -> Result<bool> {
+        if path.is_empty() {
+            return self.matches_value(value);
+        }
+        match self {
+            Self::And(conditions) => {
+                for condition in conditions {
+                    if !condition.matches_relative(value, path)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Self::Not(condition) => Ok(!condition.matches_relative(value, path)?),
+            _ => visit_value(value, path, None, &mut |value, expand, _| {
+                self.matches_leaf(value, expand)
+            }),
+        }
+    }
+
     fn matches_value(&self, value: &Bson) -> Result<bool> {
         match self {
             Self::And(conditions) => {

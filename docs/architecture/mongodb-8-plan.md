@@ -464,7 +464,34 @@ Mako operation has actually completed.
   28 RocksDB adapter tests, all earlier differential matrices, 3,279 array-update
   comparisons and four Node driver scenarios. Formatting and Clippy pass for
   all three crates. The compatibility gate remains incomplete.
-- Current next work: array filters, update pipelines and command-option support.
+- Added all-element `$[]` and filtered `$[identifier]` update paths, including
+  nested arrays and positional `$` combinations. Filter parsing validates
+  identifiers, duplicate definitions, unused filters and restricted operators.
+  Envelope type errors abort a batch; semantic errors obey its ordered flag.
+  Null filters follow the reference server's omission behavior.
+- A recursive update tree shares unchanged branches when merging filters that
+  select the same element. Static object/array conflicts fail during parsing;
+  dynamic overlaps fail only when their branches select the same element.
+  Filters read the document before mutation, so earlier changes do not alter
+  later membership. Two passes detect all filter errors before mutating an
+  array without retaining every element/filter match combination. This trades
+  repeated matching work for bounded selection memory.
+- Timestamp probes check element and field execution order, overlap failures,
+  positional failures and regex errors while selecting elements. `$setOnInsert`
+  still validates dynamic array paths when updating an existing document.
+  Updates below an existing dollar-prefixed root no longer revalidate that
+  parent name; creating or directly updating the root still validates it.
+- All 22 inventoried update operators/modifiers now have partial support.
+  Pipeline updates, collation, remaining filter predicates and the full parser,
+  error ordering, path merging and resource audits remain open.
+- The full container suite passes 44 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB adapter tests, plus 3,953 array-filter comparisons, all earlier
+  differential matrices and four Node driver scenarios. The new cases include
+  10,000-element nested updates, exact 16 MiB documents, oversized rollback,
+  timestamp consumption, null filters and updates beneath dollar-prefixed roots.
+  Native checks cover commit positions and durable reopen. Formatting and
+  Clippy pass for all three crates. The compatibility gate remains incomplete.
+- Current next work: update pipelines and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.

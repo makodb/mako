@@ -128,6 +128,28 @@ for (const address of addresses) {
       assert(arrays.values[0] instanceof Long);
       await collection.updateOne({ _id: 'arrays' }, { $pop: { values: -1 } });
       assert.deepEqual((await collection.findOne({ _id: 'arrays' })).values, []);
+      await collection.insertOne({ _id: 'filtered', items: [
+        { score: Long.fromNumber(1), values: [1, 2] }, { score: Long.fromNumber(2), values: [3] },
+      ] });
+      assert.equal((await collection.updateOne({ _id: 'filtered' }, {
+        $inc: { 'items.$[item].score': 1, 'items.$[item].values.$[value]': 2 },
+      }, { arrayFilters: [{ 'item.score': 1 }, { value: { $gt: 1 } }] })).modifiedCount, 1);
+      const filtered = await collection.findOne({ _id: 'filtered' }, { promoteLongs: false });
+      assert(filtered.items.every(item => item.score instanceof Long));
+      assert.deepEqual(filtered.items.map(item => ({ score: item.score.toNumber(), values: item.values })), [
+        { score: 2, values: [1, 4] }, { score: 2, values: [3] },
+      ]);
+      assert.equal((await collection.updateOne({ _id: 'filtered' }, {
+        $set: { 'items.$[item].score': 4 },
+      }, { arrayFilters: [{ 'item.score': 1 }] })).modifiedCount, 0);
+      await assert.rejects(collection.updateOne({ _id: 'filtered' }, {
+        $set: { 'items.$[].score': 3, 'items.$[item].score': 4 },
+      }, { arrayFilters: [{ 'item.values': 3 }] }), error => error.code === 40);
+      assert.deepEqual(await collection.findOne({ _id: 'filtered' }, { promoteLongs: false }), filtered);
+      assert.equal((await collection.updateOne({ _id: 'filtered' }, {
+        $push: { 'items.$[].values': 5 },
+      })).modifiedCount, 1);
+      assert.deepEqual((await collection.findOne({ _id: 'filtered' })).items.map(item => item.values), [[1, 4, 5], [3, 5]]);
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });

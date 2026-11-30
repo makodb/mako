@@ -24,6 +24,7 @@ from update_cases import update_cases
 from arithmetic_cases import arithmetic_cases
 from field_update_cases import field_update_cases
 from array_update_cases import array_update_cases
+from array_filter_cases import array_filter_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -395,6 +396,7 @@ def main():
                     arithmetic = arithmetic_cases(addresses, client)
                     fields = field_update_cases(addresses, client)
                     arrays = array_update_cases(addresses, client)
+                    filters = array_filter_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -417,6 +419,7 @@ def main():
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,
                               "python_array_update_cases": arrays,
+                              "python_array_filter_cases": filters,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

@@ -5,13 +5,20 @@ use crate::{
     compare::compare,
     error::{Error, Result},
     key::validate_id,
-    query::Query,
+    query::{ArrayFilter, Query},
     update_array::{ArrayUpdate, Effects},
     update_value::{Bitwise, Clock, CurrentDate},
     MAX_BSON_BYTES,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+#[path = "update_tree.rs"]
+mod tree;
 
 pub(crate) struct Applied {
     pub document: Document,
@@ -20,7 +27,14 @@ pub(crate) struct Applied {
 
 pub(crate) enum Update {
     Replacement(Document),
-    Fields(Vec<Mutation>),
+    Fields(Fields),
+}
+
+pub(crate) struct Fields {
+    mutations: Vec<Mutation>,
+    filters: BTreeMap<String, ArrayFilter>,
+    tree: Arc<tree::Node>,
+    dynamic: bool,
 }
 
 pub(crate) struct Mutation {
@@ -63,7 +77,8 @@ impl Paths {
 }
 
 impl Update {
-    pub fn parse(value: &Bson, multi: bool) -> Result<Self> {
+    pub fn parse(value: &Bson, multi: bool, filter_values: &[Bson]) -> Result<Self> {
+        let filters = ArrayFilter::parse_all(filter_values)?;
         let document = match value {
             Bson::Document(document) => document,
             Bson::Array(_) => {
@@ -81,8 +96,10 @@ impl Update {
             }
             return Ok(Self::Replacement(document.clone()));
         }
-        let mut paths = Paths::default();
+        let mut tree = tree::Node::object();
         let mut mutations = Vec::new();
+        let mut used_filters = BTreeSet::new();
+        let mut dynamic = false;
         for (operator, operand) in document {
             match operator.as_str() {
                 "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max"
@@ -119,9 +136,8 @@ impl Update {
                             "rename paths must be distinct and nonoverlapping",
                         ));
                     }
-                    if !paths.insert(&source) || !paths.insert(&path) {
-                        return Err(conflict());
-                    }
+                    tree.insert(&source, None)?;
+                    tree.insert(&path, Some(mutations.len()))?;
                     mutations.push(Mutation {
                         path,
                         action: Action::Rename(source),
@@ -129,9 +145,24 @@ impl Update {
                     continue;
                 }
                 let path = update_path(name)?;
-                if !paths.insert(&path) {
-                    return Err(conflict());
+                for (index, part) in path.iter().enumerate() {
+                    if array_identifier(part) {
+                        if index == 0 {
+                            return Err(Error::bad_value(
+                                "array identifier cannot start an update path",
+                            ));
+                        }
+                        dynamic = true;
+                        let identifier = &part[2..part.len() - 1];
+                        if !identifier.is_empty() {
+                            if !filters.contains_key(identifier) {
+                                return Err(Error::bad_value("array identifier has no filter"));
+                            }
+                            used_filters.insert(identifier.to_owned());
+                        }
+                    }
                 }
+                tree.insert(&path, Some(mutations.len()))?;
                 let action = match operator.as_str() {
                     "$set" => Action::Set(value.clone()),
                     "$setOnInsert" => Action::SetOnInsert(value.clone()),
@@ -158,8 +189,15 @@ impl Update {
                 mutations.push(Mutation { path, action });
             }
         }
-        mutations.sort_by(|left, right| path_order(&left.path, &right.path));
-        Ok(Self::Fields(mutations))
+        if filters.keys().any(|name| !used_filters.contains(name)) {
+            return Err(parse_error("array filter is not used in the update"));
+        }
+        Ok(Self::Fields(Fields {
+            mutations,
+            filters,
+            tree: Arc::new(tree),
+            dynamic,
+        }))
     }
 
     pub fn seed(&self, query: &Query) -> Result<Document> {
@@ -227,87 +265,65 @@ impl Update {
                 }
                 output
             }
-            Self::Fields(mutations) => {
+            Self::Fields(fields) => {
+                let mutations = &fields.mutations;
                 let positional = mutations
                     .iter()
                     .any(|mutation| mutation.path.iter().any(|part| part == "$"));
-                let index = if positional {
-                    Some(
-                        query
-                            .position(old)?
-                            .ok_or_else(|| {
-                                Error::bad_value("positional update has no matching array element")
-                            })?
-                            .to_string(),
-                    )
+                let position = if positional {
+                    query.position(old)?.map(|index| index.to_string())
                 } else {
                     None
                 };
-                let mut output = Bson::Document(old.clone());
-                let mut resolved = Vec::new();
-                let mut paths = Paths::default();
-                for mutation in mutations {
-                    if let Action::Rename(source) = &mutation.action {
-                        if !paths.insert(source) {
+                if positional && position.is_none() && !fields.dynamic {
+                    return Err(Error::bad_value(
+                        "positional update has no matching array element",
+                    ));
+                }
+                let mut execution = Execution {
+                    output: Bson::Document(old.clone()),
+                    old,
+                    mutations,
+                    filters: &fields.filters,
+                    position,
+                    inserting,
+                    clock,
+                    force_write: false,
+                };
+                if fields.dynamic {
+                    fields.tree.apply(&mut Vec::new(), &mut execution)?;
+                } else {
+                    let mut resolved = Vec::new();
+                    let mut paths = Paths::default();
+                    for mutation in mutations {
+                        if let Action::Rename(source) = &mutation.action {
+                            if !paths.insert(source) {
+                                return Err(conflict());
+                            }
+                        }
+                        let path = mutation
+                            .path
+                            .iter()
+                            .map(|part| {
+                                if part == "$" {
+                                    execution.position.as_ref().unwrap().clone()
+                                } else {
+                                    part.clone()
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        if !paths.insert(&path) {
                             return Err(conflict());
                         }
+                        resolved.push((path, &mutation.action));
                     }
-                    let path = mutation
-                        .path
-                        .iter()
-                        .map(|part| {
-                            if part == "$" {
-                                index.as_ref().unwrap().clone()
-                            } else {
-                                part.clone()
-                            }
-                        })
-                        .collect::<Vec<_>>();
-                    if !paths.insert(&path) {
-                        return Err(conflict());
+                    resolved.sort_by(|left, right| path_order(&left.0, &right.0));
+                    for (path, action) in resolved {
+                        execution.execute(&path, action)?;
                     }
-                    resolved.push((path, &mutation.action));
                 }
-                resolved.sort_by(|left, right| path_order(&left.0, &right.0));
-                for (path, action) in resolved {
-                    if !inserting && matches!(action, Action::SetOnInsert(_)) {
-                        continue;
-                    }
-                    if let Action::Rename(source) = action {
-                        let Some(value) = rename_source(&output, source)?.cloned() else {
-                            continue;
-                        };
-                        rename_target(&output, &path)?;
-                        mutate(&mut output, &path, &Action::Set(value))?;
-                        // Rename validates its destination even if its value
-                        // equals the previous bytes, then removes the source.
-                        force_write = true;
-                        validate_field(&output, old, &path[0], inserting, true, true)?;
-                        mutate(&mut output, source, &Action::Unset)?;
-                        validate_field(&output, old, &source[0], inserting, false, true)?;
-                        continue;
-                    }
-                    let effects = if let Action::CurrentDate(kind) = action {
-                        // Generate before creating the path. Even a scalar,
-                        // invalid array index or padding failure consumes a tick.
-                        mutate(&mut output, &path, &Action::Set(kind.value(clock)?))?;
-                        Effects::forced(true)
-                    } else {
-                        mutate(&mut output, &path, action)?
-                    };
-                    force_write |= effects.force_write;
-                    let storage_validation =
-                        !matches!(action, Action::Array(array) if array.removes());
-                    validate_field(
-                        &output,
-                        old,
-                        &path[0],
-                        inserting,
-                        effects.force_validation,
-                        storage_validation,
-                    )?;
-                }
-                let Bson::Document(output) = output else {
+                force_write = execution.force_write;
+                let Bson::Document(output) = execution.output else {
                     unreachable!()
                 };
                 output
@@ -338,6 +354,58 @@ impl Update {
     }
 }
 
+struct Execution<'a> {
+    output: Bson,
+    old: &'a Document,
+    mutations: &'a [Mutation],
+    filters: &'a BTreeMap<String, ArrayFilter>,
+    position: Option<String>,
+    inserting: bool,
+    clock: &'a Clock,
+    force_write: bool,
+}
+
+impl Execution<'_> {
+    fn execute(&mut self, path: &[String], action: &Action) -> Result<()> {
+        if !self.inserting && matches!(action, Action::SetOnInsert(_)) {
+            return Ok(());
+        }
+        if let Action::Rename(source) = action {
+            let Some(value) = rename_source(&self.output, source)?.cloned() else {
+                return Ok(());
+            };
+            rename_target(&self.output, path)?;
+            mutate(&mut self.output, path, &Action::Set(value))?;
+            self.force_write = true;
+            validate_field(&self.output, self.old, path, self.inserting, true, true)?;
+            mutate(&mut self.output, source, &Action::Unset)?;
+            validate_field(&self.output, self.old, source, self.inserting, false, true)?;
+            return Ok(());
+        }
+        let effects = if let Action::CurrentDate(kind) = action {
+            // Consume ticks before path creation and its potential errors.
+            mutate(
+                &mut self.output,
+                path,
+                &Action::Set(kind.value(self.clock)?),
+            )?;
+            Effects::forced(true)
+        } else {
+            mutate(&mut self.output, path, action)?
+        };
+        self.force_write |= effects.force_write;
+        let storage_validation = !matches!(action, Action::Array(array) if array.removes());
+        validate_field(
+            &self.output,
+            self.old,
+            path,
+            self.inserting,
+            effects.force_validation,
+            storage_validation,
+        )
+    }
+}
+
 fn path_components(name: &str) -> Result<Vec<String>> {
     let path = name.split('.').map(str::to_owned).collect::<Vec<_>>();
     if path.iter().any(String::is_empty) {
@@ -358,11 +426,6 @@ fn update_path(name: &str) -> Result<Vec<String>> {
     let positional = path.iter().filter(|part| part.as_str() == "$").count();
     if path[0] == "$" || positional > 1 {
         return Err(Error::bad_value("invalid positional update path"));
-    }
-    if path.iter().any(|part| part.starts_with("$[")) {
-        return Err(Error::unsupported(
-            "filtered and all-element array updates are not implemented",
-        ));
     }
     Ok(path)
 }
@@ -546,11 +609,12 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<Effects>
 fn validate_field(
     value: &Bson,
     old: &Document,
-    name: &str,
+    path: &[String],
     inserting: bool,
     forced: bool,
     storage_validation: bool,
 ) -> Result<()> {
+    let name = path[0].as_str();
     let document = value.as_document().expect("update root remains a document");
     if name == "_id" {
         if let Some(old_id) = old.get("_id") {
@@ -566,7 +630,11 @@ fn validate_field(
             }
         }
     }
-    if storage_validation && !inserting && name.starts_with('$') {
+    if storage_validation
+        && !inserting
+        && name.starts_with('$')
+        && (path.len() == 1 || !old.contains_key(name))
+    {
         validate_root(document, Some(old), forced, Some(name))?;
     }
     Ok(())

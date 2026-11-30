@@ -732,8 +732,8 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
       "gaps": [
-        "filtered and all-element array paths and pipeline updates",
-        "arrayFilters, collation, hints, sort, let, c and remaining command options",
+        "pipeline updates and remaining array-path, filter and error ordering audit",
+        "collation, hints, sort, let, c and remaining command options",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
         "schema validation and bypassDocumentValidation",
@@ -745,7 +745,8 @@
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/arithmetic_cases.py",
         "tests/mongodb/field_update_cases.py",
-        "tests/mongodb/array_update_cases.py"
+        "tests/mongodb/array_update_cases.py",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "updateRole": {
@@ -1189,7 +1190,8 @@
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update.rs",
         "crates/mako-mongodb/src/update_value.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$inc": {
@@ -1197,12 +1199,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/inc/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, array filters, index plans and distributed execution"
+        "remaining update options, index plans and distributed execution"
       ],
       "evidence": [
         "tests/mongodb/arithmetic_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$min": {
@@ -1210,13 +1213,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/min/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, array filters, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware comparison"
       ],
       "evidence": [
         "tests/mongodb/arithmetic_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$max": {
@@ -1224,13 +1228,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/max/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, array filters, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware comparison"
       ],
       "evidence": [
         "tests/mongodb/arithmetic_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$mul": {
@@ -1238,12 +1243,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/mul/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, array filters, index plans and distributed execution"
+        "remaining update options, index plans and distributed execution"
       ],
       "evidence": [
         "tests/mongodb/arithmetic_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$rename": {
@@ -1265,12 +1271,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/set/",
       "gaps": [
         "full BSON, path validation, error ordering and resource audit",
-        "remaining update operators, array filters, collation and index plans"
+        "pipeline updates, collation and index plans"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$setOnInsert": {
@@ -1278,12 +1285,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/setoninsert/",
       "gaps": [
         "full BSON, path validation, error ordering and resource audit",
-        "remaining update operators, array filters, collation and index plans"
+        "pipeline updates, collation and index plans"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$unset": {
@@ -1291,12 +1299,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/unset/",
       "gaps": [
         "full BSON, path validation, error ordering and resource audit",
-        "remaining update operators, array filters, collation and index plans"
+        "pipeline updates, collation and index plans"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$": {
@@ -1304,35 +1313,59 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional/",
       "gaps": [
         "full BSON, path validation, error ordering and resource audit",
-        "remaining update operators, array filters, collation and index plans"
+        "pipeline updates, collation and index plans"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$[]": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-all/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-all/",
+      "gaps": [
+        "complete BSON, parser, error ordering, path merging and resource audit",
+        "remaining filter predicates, collation, update options, index plans and distributed execution"
+      ],
+      "evidence": [
+        "tests/mongodb/array_filter_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_tree.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$[identifier]": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-filtered/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-filtered/",
+      "gaps": [
+        "complete BSON, parser, error ordering, path merging and resource audit",
+        "remaining filter predicates, collation, update options, index plans and distributed execution"
+      ],
+      "evidence": [
+        "tests/mongodb/array_filter_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_tree.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$addToSet": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/addtoset/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware matching, equality and sorting"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$pop": {
@@ -1340,13 +1373,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/pop/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution"
+        "remaining update options, index plans and distributed execution"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$pull": {
@@ -1354,7 +1388,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/pull/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware matching, equality and sorting",
         "remaining query predicates and match-tree optimization"
       ],
@@ -1363,7 +1397,8 @@
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
         "crates/mako-mongodb/src/storage.rs",
-        "crates/mako-mongodb/src/query.rs"
+        "crates/mako-mongodb/src/query.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$push": {
@@ -1371,14 +1406,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/push/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware matching, equality and sorting"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$pullAll": {
@@ -1386,14 +1422,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/pullall/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware matching, equality and sorting"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$each": {
@@ -1401,14 +1438,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/each/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware matching, equality and sorting"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$position": {
@@ -1416,13 +1454,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/position/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution"
+        "remaining update options, index plans and distributed execution"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$slice": {
@@ -1430,13 +1469,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/slice/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution"
+        "remaining update options, index plans and distributed execution"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$sort": {
@@ -1444,14 +1484,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/sort/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, filtered and all-element array paths, index plans and distributed execution",
+        "remaining update options, index plans and distributed execution",
         "collation-aware matching, equality and sorting"
       ],
       "evidence": [
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update_array.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     },
     "$bit": {
@@ -1459,15 +1500,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/update/bit/",
       "gaps": [
         "complete BSON, parser, error ordering and resource audit",
-        "remaining update options, index plans and distributed execution",
-        "filtered and all-element array update paths"
+        "remaining update options, index plans and distributed execution"
       ],
       "evidence": [
         "tests/mongodb/field_update_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/update.rs",
         "crates/mako-mongodb/src/update_value.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/array_filter_cases.py"
       ]
     }
   },
