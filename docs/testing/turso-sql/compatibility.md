@@ -151,8 +151,15 @@ suites also pass. The [DELETE checkpoint](without-rowid-delete.md) adds
 composite-key target retention, trigger re-seeks and correct hidden rowid alias
 binding. Its 93 model tests and full core/native Turso suites pass. Both Mako
 engines pass 130 native histories, 12 differential histories, replica/distributed
-recovery, 86 shared-KV histories and 374 selected SQL cases. UPDATE, secondary
-indexes, UPSERT/REPLACE and foreign keys on WITHOUT ROWID tables remain unfinished.
+recovery, 86 shared-KV histories and 374 selected SQL cases. The
+[UPDATE checkpoint](without-rowid-update.md) adds retained primary keys and
+UPDATE FROM values, trigger re-seeks and corrected RETURNING values. It passes
+95 logical models, 1,874 core tests and 23,431 native Turso SQL cases. Both Mako
+engines pass 133 native histories, 15 differential histories, replica/distributed
+recovery, 86 shared-KV histories and 700 selected SQL cases. Its selection defers
+four ATTACH cases and excludes five existing CLI-only RETURNING cases.
+Secondary indexes, UPSERT/REPLACE and foreign keys on WITHOUT ROWID tables
+remain unfinished.
 The selected DELETE file explicitly defers a TEMP case and excludes a Turso MVCC
 extension case. Unsupported fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full

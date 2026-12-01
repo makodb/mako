@@ -632,6 +632,14 @@ Exit: durable SQL data and schema recover entirely from Mako; no Turso user
 database or WAL file is authoritative. Real-backend SQL tests pass in both
 storage configurations, and existing Rocks callers retain their behavior.
 
+The next WITHOUT ROWID qualification combines the secondary-index, UPSERT and
+REPLACE patches after the UPDATE checkpoint. Each patch keeps its isolated
+frontend source identity and regression evidence. One final combined source
+must pass both Mako engines' complete adapter and recovery suites, the expanded
+SQL selection, runner checks and dependency checks. Report these as combined
+backend results; do not attribute them to an earlier standalone source tree.
+This avoids repeating the same long backend baseline after every frontend patch.
+
 ### Phase 5 Distributed SQL and recovery
 
 The [SQL replica checkpoint](../testing/turso-sql/replication.md) passes on both
@@ -926,8 +934,16 @@ those names. Its 93 logical models, 1,874 core tests and 23,417 native Turso SQL
 cases pass. Both Mako engines pass 130 native histories, 12 SQLite comparisons,
 the replica/distributed suites, 86 shared-KV histories and 374 selected SQL cases.
 The recorded DELETE selection defers one TEMP case and excludes one Turso MVCC
-extension case. UPDATE, secondary indexes, UPSERT and foreign keys on these
-tables remain explicit frontend gaps. Complete those operations before claiming WITHOUT ROWID compatibility. Keep physical-file tests,
+extension case. The [UPDATE checkpoint](../testing/turso-sql/without-rowid-update.md)
+now retains primary-key targets and UPDATE FROM values, with trigger re-seeks
+and corrected RETURNING row images. Its exact packaged frontend tree passes
+95 models, 1,874 core tests and 23,431 native Turso SQL cases. Both Mako engines
+pass 133 native histories, 15 SQLite comparisons, replica/distributed recovery,
+86 shared-KV histories and 700 selected SQL cases. Four ATTACH cases remain
+deferred, and five existing RETURNING cases require the CLI backend. Secondary
+indexes, UPSERT/REPLACE and foreign keys
+on these tables remain explicit frontend gaps. Complete those operations before
+claiming WITHOUT ROWID compatibility. Keep physical-file tests,
 frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,

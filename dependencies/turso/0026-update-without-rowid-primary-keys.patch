@@ -1,0 +1,1153 @@
+diff --git a/core/translate/emitter/delete.rs b/core/translate/emitter/delete.rs
+index 9b66d74cb..c56620441 100644
+--- a/core/translate/emitter/delete.rs
++++ b/core/translate/emitter/delete.rs
+@@ -1,4 +1,4 @@
+-use super::{emit_columns_and_dependencies, Resolver, Result, TranslateCtx};
++use super::{emit_columns_and_dependencies, DmlKey, Resolver, Result, TranslateCtx};
+ use crate::ast::TriggerEvent;
+ use crate::namespace::NamespaceRef;
+ use crate::{
+@@ -33,7 +33,6 @@ use crate::{
+     vdbe::{
+         builder::{CursorKey, DmlRowForm, ProgramBuilder},
+         insn::{ClearBtreeCount, Insn, RegisterOrLiteral},
+-        BranchOffset,
+     },
+     CaptureDataChangesExt, Connection,
+ };
+@@ -193,7 +192,7 @@ fn emit_row_loop_delete(
+             program.emit_null(new_rowid_reg, None);
+         }
+         let key = match &destination {
+-            QueryDestination::RowSet { .. } => DeleteKey::Rowid(rowid_reg),
++            QueryDestination::RowSet { .. } => DmlKey::Rowid(rowid_reg),
+             QueryDestination::EphemeralIndex {
+                 cursor_id, index, ..
+             } => {
+@@ -204,7 +203,7 @@ fn emit_row_loop_delete(
+                     cursor_id: *cursor_id,
+                     pc_if_empty: key_loop_end,
+                 });
+-                DeleteKey::PrimaryKey {
++                DmlKey::PrimaryKey {
+                     start_reg: program.alloc_registers(index.columns.len()),
+                     count: index.columns.len(),
+                 }
+@@ -213,7 +212,7 @@ fn emit_row_loop_delete(
+         };
+         program.preassign_label_to_next_insn(key_loop_start);
+         match (&destination, key) {
+-            (QueryDestination::RowSet { rowset_reg }, DeleteKey::Rowid(_)) => {
++            (QueryDestination::RowSet { rowset_reg }, DmlKey::Rowid(_)) => {
+                 program.emit_insn(Insn::RowSetRead {
+                     rowset_reg: *rowset_reg,
+                     pc_if_empty: key_loop_end,
+@@ -222,7 +221,7 @@ fn emit_row_loop_delete(
+             }
+             (
+                 QueryDestination::EphemeralIndex { cursor_id, .. },
+-                DeleteKey::PrimaryKey { start_reg, count },
++                DmlKey::PrimaryKey { start_reg, count },
+             ) => {
+                 for i in 0..count {
+                     program.emit_column_or_rowid(*cursor_id, i, start_reg + i);
+@@ -976,7 +975,7 @@ fn emit_delete_for_key(
+     table_references: &mut TableReferences,
+     non_from_clause_subqueries: &mut [NonFromClauseSubquery],
+     result_columns: &[ResultSetColumn],
+-    key: DeleteKey,
++    key: DmlKey,
+     rowid_reg: usize,
+     main_table_cursor_id: usize,
+     resolver: &Resolver,
+@@ -1137,30 +1136,6 @@ fn emit_delete_for_key(
+     Ok(())
+ }
+
+-#[derive(Clone, Copy)]
+-enum DeleteKey {
+-    Rowid(usize),
+-    PrimaryKey { start_reg: usize, count: usize },
+-}
+-
+-impl DeleteKey {
+-    fn seek(self, program: &mut ProgramBuilder, cursor_id: usize, missing: BranchOffset) {
+-        match self {
+-            Self::Rowid(rowid_reg) => program.emit_insn(Insn::NotExists {
+-                cursor: cursor_id,
+-                rowid_reg,
+-                target_pc: missing,
+-            }),
+-            Self::PrimaryKey { start_reg, count } => program.emit_insn(Insn::NotFound {
+-                cursor_id,
+-                target_pc: missing,
+-                record_reg: start_reg,
+-                num_regs: count,
+-            }),
+-        };
+-    }
+-}
+-
+ fn emit_deleted_row(
+     program: &mut ProgramBuilder,
+     table_references: &TableReferences,
+diff --git a/core/translate/emitter/mod.rs b/core/translate/emitter/mod.rs
+index 5af5b7f6b..01ead0190 100644
+--- a/core/translate/emitter/mod.rs
++++ b/core/translate/emitter/mod.rs
+@@ -2689,3 +2689,32 @@ pub(crate) fn with_columns_in_registers<'a>(
+
+     result
+ }
++
++#[derive(Clone, Copy)]
++pub(crate) enum DmlKey {
++    Rowid(usize),
++    PrimaryKey { start_reg: usize, count: usize },
++}
++
++impl DmlKey {
++    pub(crate) fn seek(
++        self,
++        program: &mut ProgramBuilder,
++        cursor_id: usize,
++        missing: BranchOffset,
++    ) {
++        match self {
++            Self::Rowid(rowid_reg) => program.emit_insn(Insn::NotExists {
++                cursor: cursor_id,
++                rowid_reg,
++                target_pc: missing,
++            }),
++            Self::PrimaryKey { start_reg, count } => program.emit_insn(Insn::NotFound {
++                cursor_id,
++                target_pc: missing,
++                record_reg: start_reg,
++                num_regs: count,
++            }),
++        };
++    }
++}
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index 1d34759fd..9af356b30 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -1,6 +1,6 @@
+ use super::gencol::{compute_generated_columns, emit_row_from_cursor, sets_custom_type_column};
+ use super::new_values::{emit_input_conversion, StatementValues};
+-use super::TranslateCtx;
++use super::{DmlKey, TranslateCtx};
+ use crate::alloc::{TryClone, TursoIteratorExt};
+ use crate::ast::{RefAct, ResolveType, TriggerEvent, TriggerTime};
+ use crate::namespace::{NamespaceId, NamespaceRef};
+@@ -171,7 +171,7 @@ pub fn emit_program_for_update(
+         let scratch_table_internal_id = write_set_plan.scratch_table_id;
+         program.emit_insn(Insn::OpenEphemeral {
+             cursor_id: temp_cursor_id.unwrap(),
+-            is_table: true,
++            is_table: scratch_table.has_rowid,
+         });
+         program
+             .nested(|program| emit_program_for_select(program, resolver, write_set_plan.select))?;
+@@ -1244,10 +1244,26 @@ fn emit_update_insns<'a>(
+                 1 // rowid reg
+             },
+     );
+-    program.emit_insn(Insn::RowId {
+-        cursor_id: iteration_cursor_id,
+-        dest: beg,
+-    });
++    let primary_table = target_table.btree().filter(|table| !table.has_rowid);
++    let old_key = if let Some(table) = &primary_table {
++        assert!(
++            uses_write_set,
++            "WITHOUT ROWID UPDATE must retain its target keys"
++        );
++        program.emit_null(beg, None);
++        let count = table.primary_key_columns.len();
++        let start_reg = program.alloc_registers(count);
++        for i in 0..count {
++            program.emit_column_or_rowid(iteration_cursor_id, i, start_reg + i);
++        }
++        DmlKey::PrimaryKey { start_reg, count }
++    } else {
++        program.emit_insn(Insn::RowId {
++            cursor_id: iteration_cursor_id,
++            dest: beg,
++        });
++        DmlKey::Rowid(beg)
++    };
+
+     let rowid_set_clause_reg = if updates_rowid {
+         Some(program.alloc_register())
+@@ -1268,7 +1284,8 @@ fn emit_update_insns<'a>(
+         constraint_rowid_alias_conflict.unwrap_or(ResolveType::Abort)
+     };
+
+-    let not_exists_check_required = updates_rowid || iteration_cursor_id != target_table_cursor_id;
++    let not_exists_check_required =
++        primary_table.is_some() || updates_rowid || iteration_cursor_id != target_table_cursor_id;
+     let update_namespace = target_table.namespace;
+     let update_database_id = update_namespace.database_id;
+     let updated_column_indices: ColumnMask = set_clauses
+@@ -1309,11 +1326,11 @@ fn emit_update_insns<'a>(
+     let trigger_ignore_jump_label = program.allocate_label();
+
+     if not_exists_check_required {
+-        program.emit_insn(Insn::NotExists {
+-            cursor: target_table_cursor_id,
+-            rowid_reg: beg,
+-            target_pc: check_rowid_not_exists_label.unwrap(),
+-        });
++        old_key.seek(
++            program,
++            target_table_cursor_id,
++            check_rowid_not_exists_label.unwrap(),
++        );
+     } else {
+         // if no rowid, we're done
+         program.emit_insn(Insn::IsNull {
+@@ -1457,11 +1474,12 @@ fn emit_update_insns<'a>(
+     // use the converted values.
+     if let Some(btree_table) = target_table.table.btree() {
+         if !btree_table.is_strict {
+-            let affinity = btree_table
+-                .columns()
+-                .iter()
+-                .filter(|c| !c.is_virtual_generated())
+-                .map(|c| c.affinity());
++            let affinity = (0..layout.num_non_virtual_cols()).map(|offset| {
++                btree_table
++                    .column_at_physical_offset(offset)
++                    .expect("stored column offset exists")
++                    .affinity()
++            });
+
+             // Only emit Affinity if there's meaningful affinity to apply
+             if affinity.clone().any(|a| a != Affinity::Blob) {
+@@ -1581,13 +1599,9 @@ fn emit_update_insns<'a>(
+                 }
+
+                 // BEFORE UPDATE Triggers may have altered the btree so we need to seek again.
+-                program.emit_insn(Insn::NotExists {
+-                cursor: target_table_cursor_id,
+-                rowid_reg: beg,
+-                target_pc: check_rowid_not_exists_label.expect(
++                old_key.seek(program, target_table_cursor_id, check_rowid_not_exists_label.expect(
+                     "check_rowid_not_exists_label must be set if there are BEFORE UPDATE triggers",
+-                ),
+-            });
++                ));
+
+                 if has_after_triggers {
+                     // Preserve pseudo-row 'OLD' for AFTER triggers by copying to new registers
+@@ -1828,11 +1842,7 @@ fn emit_update_insns<'a>(
+     // Re-seek to the row under update so old-image reads in Phase 2 are correct.
+     if updates_rowid && !matches!(effective_rowid_alias_conflict, ResolveType::Replace) {
+         if let Some(label) = check_rowid_not_exists_label {
+-            program.emit_insn(Insn::NotExists {
+-                cursor: target_table_cursor_id,
+-                rowid_reg: beg,
+-                target_pc: label,
+-            });
++            old_key.seek(program, target_table_cursor_id, label);
+         }
+     }
+
+@@ -1966,6 +1976,32 @@ fn emit_update_insns<'a>(
+         }
+     }
+
++    if let (
++        Some(table),
++        DmlKey::PrimaryKey {
++            start_reg: old_start,
++            count,
++        },
++    ) = (&primary_table, old_key)
++    {
++        emit_without_rowid_update_pk_check(
++            program,
++            &mut t_ctx.resolver,
++            table,
++            target_table_cursor_id,
++            old_start,
++            start,
++            count,
++            or_conflict,
++            skip_row_label,
++        )?;
++        old_key.seek(
++            program,
++            target_table_cursor_id,
++            check_rowid_not_exists_label.unwrap(),
++        );
++    }
++
+     // =========================================================================
+     // Three-phase index update — matches SQLite's separated architecture.
+     // Phase 1: Evaluate partial WHERE predicates, build new index keys,
+@@ -2540,17 +2576,18 @@ fn emit_update_insns<'a>(
+             let record_reg = program.alloc_register();
+             emit_make_record(
+                 program,
+-                target_table.table.columns().iter(),
++                (0..table.columns().len())
++                    .filter_map(|offset| table.column_at_physical_offset(offset)),
+                 start,
+                 record_reg,
+             );
+
+             if not_exists_check_required {
+-                program.emit_insn(Insn::NotExists {
+-                    cursor: target_table_cursor_id,
+-                    rowid_reg: beg,
+-                    target_pc: check_rowid_not_exists_label.unwrap(),
+-                });
++                old_key.seek(
++                    program,
++                    target_table_cursor_id,
++                    check_rowid_not_exists_label.unwrap(),
++                );
+             }
+
+             // create alias for CDC rowid after the change (will differ from cdc_rowid_before_reg only in case of UPDATE with change in rowid alias)
+@@ -2792,13 +2829,24 @@ fn emit_update_insns<'a>(
+             // triggers, so an AFTER trigger that rewrites or deletes the row does not change
+             // what RETURNING reports. The AFTER trigger is therefore fired at the end of this
+             // block. CDC already captured the row right after the write, above.
++            // The write loop may scan a scratch table. RETURNING must cache the
++            // target's NEW columns, including when an insert moved its cursor.
++            let mut returning_target = target_table.as_ref().clone();
++            // NEW expressions use the row image. The original scan's expression
++            // index cursor can contain an old entry or have moved after the write.
++            returning_target.op = Operation::Scan(Scan::BTreeTable {
++                iter_dir: IterationDirection::Forwards,
++                index: None,
++            });
++            let returning_tables =
++                TableReferences::for_update_target(returning_target, table_references);
+             let has_post_write_returning_subqueries = non_from_clause_subqueries
+                 .iter()
+                 .any(|s| !s.has_been_evaluated() && s.is_post_write_returning());
+             if has_post_write_returning_subqueries {
+                 let cache_state = seed_returning_row_image_in_cache(
+                     program,
+-                    table_references,
++                    &returning_tables,
+                     start,
+                     effective_rowid_reg,
+                     &mut t_ctx.resolver,
+@@ -2833,7 +2881,7 @@ fn emit_update_insns<'a>(
+                 if !returning_columns.is_empty() {
+                     emit_returning_results(
+                         program,
+-                        table_references,
++                        &returning_tables,
+                         returning_columns,
+                         start,
+                         effective_rowid_reg,
+@@ -3067,3 +3115,82 @@ fn emit_cdc_updates_of_generated_columns(
+         }
+     }
+ }
++
++#[allow(clippy::too_many_arguments)]
++fn emit_without_rowid_update_pk_check(
++    program: &mut ProgramBuilder,
++    resolver: &mut Resolver,
++    table: &Arc<BTreeTable>,
++    cursor_id: usize,
++    old_start: usize,
++    new_start: usize,
++    count: usize,
++    statement_conflict: ResolveType,
++    skip_row: BranchOffset,
++) -> Result<()> {
++    let conflict = if program.flags.has_statement_conflict() {
++        statement_conflict
++    } else {
++        table
++            .unique_sets
++            .iter()
++            .find(|set| set.is_primary_key)
++            .and_then(|set| set.conflict_clause)
++            .unwrap_or(ResolveType::Abort)
++    };
++    if conflict == ResolveType::Replace {
++        crate::bail_parse_error!("REPLACE on WITHOUT ROWID tables is not supported");
++    }
++    let changed = program.allocate_label();
++    let unique = program.allocate_label();
++    let info = crate::types::IndexInfo::new_from_primary_key(table)?;
++    for i in 0..count {
++        program.emit_insn(Insn::Ne {
++            lhs: old_start + i,
++            rhs: new_start + i,
++            target_pc: changed,
++            flags: CmpInsFlags::default(),
++            collation: info.key_info[i].collation,
++        });
++    }
++    // Changing the spelling of a NOCASE key still updates this same row.
++    program.emit_insn(Insn::Goto { target_pc: unique });
++    program.preassign_label_to_next_insn(changed);
++    program.emit_insn(Insn::NoConflict {
++        cursor_id,
++        target_pc: unique,
++        record_reg: new_start,
++        num_regs: count,
++    });
++    if conflict == ResolveType::Ignore {
++        program.emit_insn(Insn::Goto {
++            target_pc: skip_row,
++        });
++    } else {
++        let mut constraint = ConstraintInfo::primary_key(
++            &table.name,
++            table.primary_key_constraint_name.clone(),
++            table
++                .primary_key_columns
++                .iter()
++                .map(|(name, _)| name.clone())
++                .collect(),
++            (0..count).map(|i| new_start + i).collect(),
++        );
++        emit_constraint_values_decode(program, resolver, table, &mut constraint)?;
++        program.emit_insn(Insn::Halt {
++            constraint_info: Some(Box::new(constraint)),
++            err_code: SQLITE_CONSTRAINT_PRIMARYKEY,
++            description: table
++                .primary_key_columns
++                .iter()
++                .map(|(name, _)| format!("{}.{name}", table.name))
++                .collect::<Vec<_>>()
++                .join(", "),
++            on_error: program.constraint_halt_on_error(conflict),
++            description_reg: None,
++        });
++    }
++    program.preassign_label_to_next_insn(unique);
++    Ok(())
++}
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index fbb641868..67975403a 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -1614,6 +1614,13 @@ fn optimize_update_plan(
+ ) -> Result<()> {
+     let schema = resolver.schema();
+     let is_update_from = !plan.from_tables.joined_tables().is_empty();
++    let without_rowid = plan
++        .target_table
++        .btree()
++        .is_some_and(|table| !table.has_rowid);
++    if without_rowid {
++        plan.safety.require(DmlSafetyReason::PrimaryKeyTable);
++    }
+     if is_update_from {
+         plan.safety.require(DmlSafetyReason::UpdateFrom);
+     }
+@@ -1628,8 +1635,12 @@ fn optimize_update_plan(
+         plan.from_tables.has_right_or_full_join(),
+     )? {
+         plan.contains_constant_false_condition = true;
+-        if is_update_from {
+-            let update_from_set_result_columns = update_from_set_result_columns(&plan.set_clauses);
++        if is_update_from || without_rowid {
++            let update_from_set_result_columns = if is_update_from {
++                update_from_set_result_columns(&plan.set_clauses)
++            } else {
++                Vec::new()
++            };
+             build_update_write_set_plan(program, plan, update_from_set_result_columns)?;
+         }
+         return Ok(());
+@@ -1875,9 +1886,9 @@ fn update_from_scratch_columns(set_clause_count: usize) -> Result<crate::alloc::
+ /// Build the SELECT that gathers the stable write set for an UPDATE before the
+ /// mutating write loop runs.
+ ///
+-/// Plain UPDATE materializes only target rowids. `UPDATE ... FROM` materializes
+-/// both the chosen SET payloads and the target rowid, using the FROM-side graph
+-/// plus the target table as the read-side SELECT source.
++/// Plain UPDATE retains target rowids or complete primary keys. `UPDATE ... FROM`
++/// also retains the chosen SET payloads, using the FROM-side graph and target
++/// table as the read-side SELECT source.
+ fn build_update_write_set_plan(
+     program: &mut ProgramBuilder,
+     plan: &mut UpdatePlan,
+@@ -1885,18 +1896,53 @@ fn build_update_write_set_plan(
+ ) -> Result<()> {
+     let scratch_table_id = program.table_reference_counter.next();
+     let is_update_from = !plan.from_tables.joined_tables().is_empty();
+-    let columns = if is_update_from {
+-        update_from_scratch_columns(plan.set_clauses.len())?
++    let primary_table = plan.target_table.btree().filter(|table| !table.has_rowid);
++    let key_count = primary_table
++        .as_ref()
++        .map_or(0, |table| table.primary_key_columns.len());
++    let mut columns = crate::alloc::vec![];
++    let mut primary_key_columns = crate::alloc::vec![];
++    let mut unique_sets = crate::alloc::vec![];
++    if let Some(table) = &primary_table {
++        // Keys precede SET payloads, so the scratch tree compares only its PK prefix.
++        // Copy each key's type ordering, then copy constraint collation overrides.
++        for (i, (name, order)) in table.primary_key_columns.iter().enumerate() {
++            let (_, column) = table.get_column(name).expect("primary key column exists");
++            let mut column = column.clone();
++            let scratch_name = format!("__update_key_{i}");
++            column.name = Some(scratch_name.clone());
++            column.default = None;
++            columns.try_push(column)?;
++            primary_key_columns.try_push((scratch_name, *order))?;
++        }
++        if let Some(set) = table.unique_sets.iter().find(|set| set.is_primary_key) {
++            let mut set = set.clone();
++            for (i, column) in set.columns.iter_mut().enumerate() {
++                column.name = primary_key_columns[i].0.clone();
++            }
++            unique_sets.try_push(set)?;
++        }
++        if is_update_from {
++            for column in update_from_scratch_columns(plan.set_clauses.len())? {
++                columns.try_push(column)?;
++            }
++        }
++    } else if is_update_from {
++        columns = update_from_scratch_columns(plan.set_clauses.len())?;
+     } else {
+-        std::iter::once((*ROWID_COLUMN).clone()).try_collect()?
+-    };
++        columns.try_push((*ROWID_COLUMN).clone())?;
++    }
+     let ephemeral_table = Arc::new(BTreeTable::new(
+-        0, // root_page, not relevant for ephemeral table definition
++        0,
+         "ephemeral_scratch".to_string(),
+-        crate::alloc::vec![],
++        primary_key_columns,
+         columns,
+-        BTreeCharacteristics::HAS_ROWID,
+-        crate::alloc::vec![],
++        if primary_table.is_some() {
++            BTreeCharacteristics::empty()
++        } else {
++            BTreeCharacteristics::HAS_ROWID
++        },
++        unique_sets,
+         crate::alloc::vec![],
+         crate::alloc::vec![],
+         None,
+@@ -1907,6 +1953,12 @@ fn build_update_write_set_plan(
+         CursorType::BTreeTable(ephemeral_table.clone()),
+     );
+
++    if let Some(table) = &primary_table {
++        for (name, _) in &table.primary_key_columns {
++            let (column, _) = table.get_column(name).expect("primary key column exists");
++            plan.target_table.mark_column_used(column);
++        }
++    }
+     let write_set_tables = if is_update_from {
+         let mut from_tables = plan.from_tables.clone();
+         let mut target_table = plan.target_table.clone();
+@@ -1923,17 +1975,37 @@ fn build_update_write_set_plan(
+     };
+     let rowid_internal_id = plan.target_table.internal_id;
+
+-    let mut result_columns = update_from_set_result_columns;
+-    result_columns.push(ResultSetColumn {
+-        expr: Expr::RowId {
+-            database: None,
+-            table: rowid_internal_id,
+-        },
+-        alias: None,
+-        implicit_column_name: None,
+-        contains_aggregates: false,
+-        values_condition_type: None,
+-    });
++    let mut result_columns = Vec::new();
++    if let Some(table) = &primary_table {
++        for (name, _) in &table.primary_key_columns {
++            let (column, _) = table.get_column(name).expect("primary key column exists");
++            result_columns.push(ResultSetColumn {
++                expr: Expr::Column {
++                    database: None,
++                    table: rowid_internal_id,
++                    column,
++                    is_rowid_alias: false,
++                },
++                alias: None,
++                implicit_column_name: None,
++                contains_aggregates: false,
++                values_condition_type: None,
++            });
++        }
++        result_columns.extend(update_from_set_result_columns);
++    } else {
++        result_columns = update_from_set_result_columns;
++        result_columns.push(ResultSetColumn {
++            expr: Expr::RowId {
++                database: None,
++                table: rowid_internal_id,
++            },
++            alias: None,
++            implicit_column_name: None,
++            contains_aggregates: false,
++            values_condition_type: None,
++        });
++    }
+
+     let join_order = default_join_order(&write_set_tables);
+     let write_set_select = SelectPlan {
+@@ -1947,7 +2019,11 @@ fn build_update_write_set_plan(
+         query_destination: QueryDestination::EphemeralTable {
+             cursor_id: temp_cursor_id,
+             table: ephemeral_table,
+-            rowid_mode: EphemeralRowidMode::FromResultColumns,
++            rowid_mode: if primary_table.is_some() {
++                EphemeralRowidMode::PrimaryKey
++            } else {
++                EphemeralRowidMode::FromResultColumns
++            },
+         },
+         join_order,
+         offset: None,
+@@ -2002,7 +2078,7 @@ fn build_update_write_set_plan(
+             set_clause.update_from_result = Some(Box::new(Expr::Column {
+                 database: None,
+                 table: scratch_table_id,
+-                column: idx,
++                column: key_count + idx,
+                 is_rowid_alias: false,
+             }));
+         }
+diff --git a/core/translate/plan.rs b/core/translate/plan.rs
+index c4820ccd5..9100d7a0c 100644
+--- a/core/translate/plan.rs
++++ b/core/translate/plan.rs
+@@ -688,6 +688,8 @@ pub enum EphemeralRowidMode {
+     FromResultColumns,
+     /// Generate a fresh rowid for each inserted row.
+     Auto,
++    /// Retain one complete record per primary key in a WITHOUT ROWID scratch table.
++    PrimaryKey,
+ }
+
+ #[derive(Debug, Clone)]
+diff --git a/core/translate/result_row.rs b/core/translate/result_row.rs
+index 54b17aeae..4a7961079 100644
+--- a/core/translate/result_row.rs
++++ b/core/translate/result_row.rs
+@@ -317,6 +317,29 @@ pub fn emit_columns_to_destination(
+                         table_name: table.name.clone(),
+                     });
+                 }
++                super::plan::EphemeralRowidMode::PrimaryKey => {
++                    assert!(!table.has_rowid);
++                    program.emit_insn(Insn::MakeRecord {
++                        start_reg: to_u32(start_reg),
++                        count: to_u32(num_columns),
++                        dest_reg: to_u32(record_reg),
++                        index_name: Some(table.name.clone()),
++                        affinity_str: None,
++                    });
++                    // Insert reads the packed record's primary key on this cursor.
++                    // Repeated UPDATE FROM matches replace the retained SET payload.
++                    let unused_rowid = program.alloc_register();
++                    program.emit_null(unused_rowid, None);
++                    program.emit_insn(Insn::Insert {
++                        cursor: *table_cursor_id,
++                        key_reg: unused_rowid,
++                        record_reg,
++                        flag: InsertFlags::new()
++                            .require_seek()
++                            .is_ephemeral_table_insert(),
++                        table_name: table.name.clone(),
++                    });
++                }
+                 super::plan::EphemeralRowidMode::Auto => {
+                     if num_columns > 0 {
+                         program.emit_insn(Insn::MakeRecord {
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 4e34bae1f..fb54cf4a6 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -367,8 +367,37 @@ fn prepare_update_plan(
+     if table.virtual_table().is_some() && !body.returning.is_empty() {
+         bail_parse_error!("UPDATE RETURNING is not available on virtual tables");
+     }
+-    if table.btree().is_some_and(|bt| !bt.has_rowid) {
+-        bail_parse_error!("UPDATE of WITHOUT ROWID tables is not supported");
++    if let Some(bt) = table.btree().filter(|bt| !bt.has_rowid) {
++        let (has_fks, has_indexes, has_views) = resolver.with_schema(database_id, |s| {
++            (
++                s.has_child_fks(namespace.id, &bt.name)
++                    || s.any_resolved_fks_referencing(namespace.id, &bt.name),
++                s.get_indices(namespace.id, &bt.name).next().is_some(),
++                !s.get_dependent_materialized_views(namespace.id, &bt.name)
++                    .is_empty(),
++            )
++        });
++        if connection.foreign_keys_enabled() && has_fks {
++            bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
++        }
++        if has_indexes {
++            bail_parse_error!("secondary indexes on WITHOUT ROWID tables are not supported");
++        }
++        if has_views {
++            bail_parse_error!("materialized views on WITHOUT ROWID tables are not supported");
++        }
++        if program.capture_data_changes_info().is_some() {
++            bail_parse_error!("CDC on WITHOUT ROWID tables is not supported");
++        }
++        if body.or_conflict.or_else(|| {
++            bt.unique_sets
++                .iter()
++                .find(|set| set.is_primary_key)
++                .and_then(|set| set.conflict_clause)
++        }) == Some(ast::ResolveType::Replace)
++        {
++            bail_parse_error!("REPLACE on WITHOUT ROWID tables is not supported");
++        }
+     }
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 2637547c7..a03cbd5e0 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16771,15 +16771,23 @@ pub fn op_open_ephemeral(
+                 _ => unreachable!("This should not have happened"),
+             };
+
+-            let cursor = if let CursorType::BTreeIndex(index) = cursor_type {
+-                BTreeCursor::new_index_boxed(pager.clone(), root_page, index, num_columns)
+-            } else {
+-                Ok(BTreeCursor::new_table_boxed(
+-                    pager.clone(),
+-                    root_page,
+-                    num_columns,
+-                ))
+-            }?;
++            let cursor = match cursor_type {
++                CursorType::BTreeIndex(index) => {
++                    BTreeCursor::new_index_boxed(pager.clone(), root_page, index, num_columns)?
++                }
++                CursorType::BTreeTable(table) if !table.has_rowid => {
++                    BTreeCursor::new_without_rowid_table_boxed(
++                        pager.clone(),
++                        root_page,
++                        table,
++                        num_columns,
++                    )
++                }
++                CursorType::BTreeTable(_) => {
++                    BTreeCursor::new_table_boxed(pager.clone(), root_page, num_columns)
++                }
++                _ => unreachable!("ephemeral cursors must describe a table or index"),
++            };
+             *state.active_op_state.open_ephemeral() = OpOpenEphemeralState::Rewind {
+                 cursor,
+                 temp_file: temp_file.take(),
+diff --git a/docs/sql-reference/statements/update.mdx b/docs/sql-reference/statements/update.mdx
+index 0f28fa996..c295d5491 100644
+--- a/docs/sql-reference/statements/update.mdx
++++ b/docs/sql-reference/statements/update.mdx
+@@ -22,6 +22,20 @@ SET column-name = expression [, column-name = expression ...]
+
+ `UPDATE` changes column values in rows that match the `WHERE` condition. If no `WHERE` clause is provided, all rows in the table are updated.
+
++### WITHOUT ROWID tables
++
++`UPDATE` can change stored values and primary-key columns in a `WITHOUT ROWID`
++table. It retains the original primary keys before changing rows, using the
++key's collations and sort directions. `UPDATE ... FROM` updates each target
++key once even when several joined rows match it.
++
++BEFORE and AFTER triggers receive the table's declared columns in `OLD` and
++`NEW`. These tables have no hidden `rowid`, `_rowid_` or `oid`; a declared
++column with one of those names is an ordinary column.
++
++Secondary indexes, foreign-key writes, `REPLACE`, CDC and materialized views
++on `WITHOUT ROWID` tables remain unsupported.
++
+ ### Conflict Handling
+
+ The optional `OR` clause specifies how to handle constraint violations during the update. When omitted, the default behavior is `ABORT`.
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-update-extra.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-update-extra.sqltest
+new file mode 100644
+index 000000000..d04b938ab
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-update-extra.sqltest
+@@ -0,0 +1,111 @@
++@database :memory:
++
++test without-rowid-update-empty-selection-preserves-changes {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    INSERT INTO t VALUES('keep',1);
++    UPDATE t SET v='bad' WHERE 0;
++    SELECT changes(),k,v FROM t;
++    UPDATE t SET v=t.v WHERE k=1;
++    SELECT changes(),k,v FROM t;
++    DELETE FROM t;
++    UPDATE t SET v='bad';
++    SELECT changes(),count(*) FROM t;
++}
++expect {
++    0|1|keep
++    1|1|keep
++    0|0
++}
++
++test without-rowid-update-from-duplicate-matches-update-each-key-once {
++    CREATE TABLE t(v INTEGER,a TEXT,b INTEGER,PRIMARY KEY(b,a)) WITHOUT ROWID;
++    CREATE TABLE source(k INTEGER,v INTEGER);
++    CREATE TABLE audit(a TEXT,b INTEGER);
++    INSERT INTO t VALUES(0,'a',1),(0,'b',1),(0,'c',2);
++    INSERT INTO source VALUES(1,11),(1,12),(2,22),(2,23);
++    CREATE TRIGGER log AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES(old.a,old.b); END;
++    UPDATE t SET v=source.v,b=b+10 FROM source WHERE t.b=source.k;
++    SELECT changes();
++    SELECT a,b,CASE b WHEN 11 THEN v IN (11,12) ELSE v IN (22,23) END FROM t ORDER BY b,a;
++    SELECT a,b,count(*) FROM audit GROUP BY a,b ORDER BY b,a;
++    PRAGMA integrity_check;
++}
++expect {
++    3
++    a|11|1
++    b|11|1
++    c|12|1
++    a|1|1
++    b|1|1
++    c|2|1
++    ok
++}
++
++test without-rowid-update-trigger-deletes-later-key-and-inserts-new-key {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY DESC) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER,v TEXT);
++    INSERT INTO t VALUES('a',1),('b',2),('c',3);
++    CREATE TRIGGER mutate BEFORE UPDATE ON t WHEN old.k=3 BEGIN DELETE FROM t WHERE k=2; INSERT INTO t VALUES('new',0); END;
++    CREATE TRIGGER log AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES(old.k,new.v); END;
++    UPDATE t SET v=v||'!',k=k+10;
++    SELECT changes();
++    SELECT k,v FROM t ORDER BY k;
++    SELECT k,v FROM audit ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    2
++    0|new
++    11|a!
++    13|c!
++    1|a!
++    3|c!
++    ok
++}
++
++test without-rowid-update-real-rowid-columns-and-trigger-images {
++    CREATE TABLE t(rowid TEXT,_rowid_ TEXT,oid TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    INSERT INTO t VALUES('r','u','o',1);
++    CREATE TRIGGER log BEFORE UPDATE ON t WHEN old.rowid='r' AND new.oid='O' BEGIN INSERT INTO audit VALUES(old.rowid||old._rowid_||old.oid||new.rowid||new._rowid_||new.oid); END;
++    UPDATE t SET rowid=upper(rowid),_rowid_=upper(_rowid_),oid=upper(oid),k=2 RETURNING rowid,_rowid_,oid,k;
++    SELECT v FROM audit;
++}
++expect {
++    R|U|O|2
++    ruoRUO
++}
++
++test without-rowid-update-from-preserves-empty-target {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE source(k INTEGER,v TEXT);
++    INSERT INTO t VALUES('keep',1);
++    INSERT INTO source VALUES(1,'bad');
++    UPDATE t SET v=source.v FROM source WHERE t.k=source.k AND 0;
++    SELECT changes(),k,v FROM t;
++    DELETE FROM t;
++    UPDATE t SET v=source.v FROM source WHERE t.k=source.k;
++    SELECT changes(),count(*) FROM t;
++}
++expect {
++    0|1|keep
++    0|0
++}
++
++test without-rowid-update-numeric-key-affinity-and-notnull-ignore {
++    CREATE TABLE t(v TEXT,k NUMERIC PRIMARY KEY) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1),('b',2);
++    UPDATE OR IGNORE t SET k='2' WHERE k=1;
++    SELECT changes(),k,typeof(k),v FROM t ORDER BY k;
++    UPDATE OR IGNORE t SET k=NULL;
++    SELECT changes(),count(*) FROM t;
++    UPDATE t SET k='1.5' WHERE k=1;
++    SELECT k,typeof(k),v FROM t ORDER BY k;
++}
++expect {
++    0|1|integer|a
++    0|2|integer|b
++    0|2
++    1.5|real|a
++    2|integer|b
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-update.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-update.sqltest
+new file mode 100644
+index 000000000..62c5a53c1
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-update.sqltest
+@@ -0,0 +1,114 @@
++@database :memory:
++
++test without-rowid-update-payload-affinity-in-storage-order {
++    CREATE TABLE t(payload TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES('old','alpha',2),('keep','beta',3);
++    UPDATE t SET payload=123 WHERE b=2;
++    SELECT payload,typeof(payload),a,b,typeof(b) FROM t ORDER BY b;
++}
++expect {
++    123|text|alpha|2|integer
++    keep|text|beta|3|integer
++}
++
++test without-rowid-update-primary-key-collation-preserves-new-spelling {
++    CREATE TABLE t(payload TEXT,k TEXT COLLATE BINARY,PRIMARY KEY(k COLLATE NOCASE DESC)) WITHOUT ROWID;
++    INSERT INTO t VALUES('old','alpha');
++    UPDATE t SET k='ALPHA',payload=123;
++    SELECT k,payload,typeof(payload),changes() FROM t;
++}
++expect {
++    ALPHA|123|text|1
++}
++
++test without-rowid-update-changing-composite-keys-retains-targets {
++    CREATE TABLE t(payload TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES('one','a',1),('two','b',2),('three','c',3);
++    UPDATE t SET b=b+10,payload=payload||'!' WHERE b<=3;
++    SELECT changes();
++    SELECT b,a,payload FROM t ORDER BY b;
++    PRAGMA integrity_check;
++}
++expect {
++    3
++    11|a|one!
++    12|b|two!
++    13|c|three!
++    ok
++}
++
++test without-rowid-update-before-and-after-trigger-images {
++    CREATE TABLE t(payload TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE audit(phase TEXT,old_key INTEGER,new_key INTEGER,old_payload TEXT,new_payload TEXT,new_type TEXT);
++    INSERT INTO t VALUES('first','a',1),('second','b',2);
++    CREATE TRIGGER before_t BEFORE UPDATE ON t BEGIN INSERT INTO audit VALUES('before',old.b,new.b,old.payload,new.payload,typeof(new.payload)); END;
++    CREATE TRIGGER after_t AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES('after',old.b,new.b,old.payload,new.payload,typeof(new.payload)); END;
++    UPDATE t SET payload=123,b=b+10 WHERE b=2 RETURNING b,a,payload;
++    SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++    12|b|123
++    before|2|12|second|123|text
++    after|2|12|second|123|text
++}
++
++test without-rowid-update-from-keeps-complete-primary-key {
++    CREATE TABLE t(payload INTEGER,a TEXT,b INTEGER,PRIMARY KEY(b,a)) WITHOUT ROWID;
++    CREATE TABLE source(k INTEGER,v INTEGER);
++    INSERT INTO t VALUES(0,'a',1),(0,'b',1),(0,'c',2);
++    INSERT INTO source VALUES(1,11),(2,22);
++    UPDATE t SET payload=source.v FROM source WHERE t.b=source.k;
++    SELECT a,b,payload FROM t ORDER BY b,a;
++}
++expect {
++    a|1|11
++    b|1|11
++    c|2|22
++}
++
++test without-rowid-update-returning-generated-and-default-columns {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY,g TEXT AS (upper(v)) VIRTUAL) WITHOUT ROWID;
++    INSERT INTO t(v,k) VALUES('first',1),('second',2);
++    ALTER TABLE t ADD COLUMN d INTEGER DEFAULT 7;
++    UPDATE t SET v='new' WHERE k=1 RETURNING k,v,g,d;
++    SELECT k,v,g,d FROM t ORDER BY k;
++}
++expect {
++    1|new|NEW|7
++    1|new|NEW|7
++    2|second|SECOND|7
++}
++
++test without-rowid-update-or-ignore-preserves-conflicting-original-row {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY DESC) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1),('b',2),('c',3),('keep',12);
++    UPDATE OR IGNORE t SET k=k+10 WHERE k<4;
++    SELECT changes();
++    SELECT k,v FROM t ORDER BY k;
++}
++expect {
++    2
++    2|b
++    11|a
++    12|keep
++    13|c
++}
++
++test without-rowid-update-savepoint-and-key-changes {
++    CREATE TABLE t(v BLOB,k TEXT COLLATE NOCASE,n INTEGER,PRIMARY KEY(k,n DESC)) WITHOUT ROWID;
++    INSERT INTO t VALUES(x'00','a',1),(x'01','b',2);
++    SAVEPOINT s;
++    UPDATE t SET k=upper(k),n=n+10;
++    SELECT k,n,hex(v) FROM t ORDER BY k,n;
++    ROLLBACK TO s;
++    RELEASE s;
++    SELECT k,n,hex(v) FROM t ORDER BY k,n;
++    PRAGMA integrity_check;
++}
++expect {
++    A|11|00
++    B|12|01
++    a|1|00
++    b|2|01
++    ok
++}
+diff --git a/sqlite/conformance/turso-sqltests/without_rowid.sqltest b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+index 6297e40c3..1c58ad195 100644
+--- a/sqlite/conformance/turso-sqltests/without_rowid.sqltest
++++ b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+@@ -59,13 +59,14 @@ expect error {
+     CREATE INDEX on WITHOUT ROWID tables is not supported
+ }
+
+-test without-rowid-update-rejected {
++test without-rowid-update-primary-key {
+     CREATE TABLE t(a TEXT PRIMARY KEY, b INTEGER) WITHOUT ROWID;
+     INSERT INTO t VALUES ('k', 1);
+     UPDATE t SET b = 2 WHERE a = 'k';
++    SELECT a,b FROM t;
+ }
+-expect error {
+-    UPDATE of WITHOUT ROWID tables is not supported
++expect {
++    k|2
+ }
+
+ test without-rowid-delete-primary-key {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 8fb9a1bc7..fb7abcf65 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -4220,6 +4220,8 @@ fn logical_without_rowid_triggers_reject_hidden_rowid_in_bodies_and_when_clauses
+         for (event, pseudo, mutation) in [
+             ("DELETE", "old", "DELETE FROM t"),
+             ("INSERT", "new", "INSERT INTO t VALUES(2,'new')"),
++            ("UPDATE", "old", "UPDATE t SET payload='new'"),
++            ("UPDATE", "new", "UPDATE t SET payload='new'"),
+         ] {
+             for in_when in [false, true] {
+                 let model = Model::new();
+@@ -4253,3 +4255,102 @@ fn logical_without_rowid_triggers_reject_hidden_rowid_in_bodies_and_when_clauses
+         }
+     }
+ }
++
++#[test]
++fn logical_without_rowid_update_preserves_primary_keys_and_rollback() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(payload TEXT,a TEXT COLLATE BINARY,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID; INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3); CREATE TABLE audit(old_b,new_b,new_v); CREATE TRIGGER log AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES(old.b,new.b,new.payload); END; BEGIN; SAVEPOINT s; UPDATE t SET b=b+10,payload=123").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT b,payload,typeof(payload) FROM t ORDER BY b"),
++        (11..=13)
++            .map(|n| vec![Integer(n), Text("123".into()), Text("text".into())])
++            .collect::<Vec<_>>()
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT old_b,new_b,new_v FROM audit ORDER BY old_b"),
++        (1..=3)
++            .map(|n| vec![Integer(n), Integer(n + 10), Text("123".into())])
++            .collect::<Vec<_>>()
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s").unwrap();
++    let error = conn.execute("UPDATE t SET a='same',b=9").unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 19);
++    assert!(error.to_string().contains("UNIQUE constraint failed"));
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM audit"),
++        vec![vec![Integer(0)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT sum(b) FROM t"),
++        vec![vec![Integer(6)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "UPDATE t SET a=upper(a),payload=456 WHERE b=2 RETURNING b,a,payload"
++        ),
++        vec![vec![Integer(2), Text("B".into()), Text("456".into())]]
++    );
++    conn.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT old_b,new_b,new_v FROM audit"),
++        vec![vec![Integer(2), Integer(2), Text("456".into())]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_update_from_retains_complete_keys_and_payloads() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(payload INTEGER,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID; CREATE TABLE source(k INTEGER,v INTEGER); CREATE TABLE audit(a,b); INSERT INTO t VALUES(0,'a',1),(0,'b',1),(0,'c',2); INSERT INTO source VALUES(1,11),(1,12),(2,22),(2,23); CREATE TRIGGER log AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES(old.a,old.b); END; UPDATE t SET payload=source.v,b=b+10 FROM source WHERE t.b=source.k").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT changes(),count(*) FROM audit"),
++        vec![vec![Integer(3), Integer(3)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT a,b,CASE b WHEN 11 THEN payload IN (11,12) ELSE payload IN (22,23) END FROM t ORDER BY b,a"
++        ),
++        vec![
++            vec![Text("a".into()), Integer(11), Integer(1)],
++            vec![Text("b".into()), Integer(11), Integer(1)],
++            vec![Text("c".into()), Integer(12), Integer(1)]
++        ]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT a,b,count(*) FROM audit GROUP BY a,b ORDER BY b,a"
++        ),
++        vec![
++            vec![Text("a".into()), Integer(1), Integer(1)],
++            vec![Text("b".into()), Integer(1), Integer(1)],
++            vec![Text("c".into()), Integer(2), Integer(1)]
++        ]
++    );
++    for sql in [
++        "UPDATE t SET payload=-1 WHERE 0",
++        "UPDATE t SET payload=source.v FROM source WHERE t.b=source.k AND 0",
++    ] {
++        conn.execute(sql).unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT changes()"),
++            vec![vec![Integer(0)]]
++        );
++    }
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}

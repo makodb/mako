@@ -86,8 +86,12 @@ The twenty-fifth retains WITHOUT ROWID primary-key tuples for DELETE, re-seeks
 them around BEFORE triggers, and reuses statement rollback, OLD images and
 RETURNING. Trigger bodies and WHEN clauses reject hidden rowid aliases on
 WITHOUT ROWID tables while accepting declared columns with those names.
-Rowid tables retain their existing integer RowSet path. UPDATE,
-secondary indexes, UPSERT and foreign keys on WITHOUT ROWID tables remain unfinished.
+Rowid tables retain their existing integer RowSet path. The twenty-sixth adds
+UPDATE with retained primary keys and UPDATE FROM values. It preserves primary
+key affinity/collation, constraint policies, trigger row images and RETURNING.
+Secondary indexes, UPSERT/REPLACE and foreign keys on WITHOUT ROWID tables remain
+unfinished. The UPDATE checkpoint passes the full adapter suites on both Mako
+engines and 700 selected SQL cases per engine.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

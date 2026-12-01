@@ -24,3 +24,4 @@
 0023-check-logical-storage-integrity.patch
 0024-route-without-rowid-primary-trees.patch
 0025-delete-without-rowid-primary-keys.patch
+0026-update-without-rowid-primary-keys.patch

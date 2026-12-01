@@ -105,11 +105,13 @@ impl Cursor {
 }
 impl CursorTrait for Cursor {
     fn last(&mut self) -> IOResultOr<()> {
+        self.null = false;
         let row = self.session.read(|s, db| db.tree(self.tree).last(s))?;
         self.position(row);
         Ok(IOResult::Done(()))
     }
     fn rewind(&mut self) -> IOResultOr<()> {
+        self.null = false;
         let row = self.session.read(|s, db| db.tree(self.tree).first(s))?;
         self.position(row);
         Ok(IOResult::Done(()))
@@ -161,6 +163,7 @@ impl CursorTrait for Cursor {
         }))
     }
     fn seek(&mut self, key: SeekKey<'_>, op: SeekOp) -> IOResultOr<SeekResult> {
+        self.null = false;
         let key = match key {
             SeekKey::TableRowId(rowid) if self.info.is_none() => rowid_key(rowid).to_vec(),
             SeekKey::IndexKey(record) if self.info.is_some() => record.get_payload().to_vec(),
@@ -169,6 +172,7 @@ impl CursorTrait for Cursor {
         Ok(IOResult::Done(self.find(&key, op)?))
     }
     fn seek_unpacked(&mut self, registers: &[Register], op: SeekOp) -> IOResultOr<SeekResult> {
+        self.null = false;
         if self.info.is_none() {
             return Err(LimboError::Corrupt("unpacked seek on rowid tree".into()).into());
         }

@@ -634,6 +634,8 @@ fn without_rowid_trigger_rowid_bindings_match_sqlite() {
         for (event, pseudo, mutation) in [
             ("DELETE", "old", "DELETE FROM t"),
             ("INSERT", "new", "INSERT INTO t VALUES(2,'new')"),
+            ("UPDATE", "old", "UPDATE t SET payload='new'"),
+            ("UPDATE", "new", "UPDATE t SET payload='new'"),
         ] {
             for in_when in [false, true] {
                 steps.push(
@@ -666,4 +668,127 @@ fn without_rowid_trigger_rowid_bindings_match_sqlite() {
         "PRAGMA integrity_check",
     ].into_iter().map(str::to_string));
     compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn without_rowid_update_conflicts_and_transaction_state_match_sqlite() {
+    let mut steps = vec![
+        "CREATE TABLE ids(id INTEGER PRIMARY KEY)".to_string(),
+        "INSERT INTO ids VALUES(41)".into(),
+    ];
+    for ddl_mode in ["ABORT", "FAIL", "IGNORE", "ROLLBACK"] {
+        for statement_mode in ["", "OR ABORT", "OR FAIL", "OR IGNORE", "OR ROLLBACK"] {
+            steps.extend([
+                format!("CREATE TABLE t(payload TEXT,a TEXT COLLATE BINARY,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE) ON CONFLICT {ddl_mode}) WITHOUT ROWID"),
+                "INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3)".into(),
+                "BEGIN".into(),
+                "INSERT INTO t VALUES('prior','p',10)".into(),
+                format!("UPDATE {statement_mode} t SET a='same',b=9,payload=123 WHERE b<4"),
+                "SELECT changes(),last_insert_rowid()".into(),
+                "SELECT a,b,payload,typeof(payload) FROM t ORDER BY b,a".into(),
+                "COMMIT".into(),
+                "DROP TABLE t".into(),
+            ]);
+        }
+    }
+    steps.extend([
+        "CREATE TABLE t(v TEXT NOT NULL CHECK(length(v)>0),k NUMERIC PRIMARY KEY) WITHOUT ROWID",
+        "INSERT INTO t VALUES('a',1),('b',2)",
+        "BEGIN",
+        "UPDATE t SET k=CASE k WHEN 2 THEN 4 ELSE NULL END",
+        "SELECT k,v FROM t ORDER BY k",
+        "UPDATE OR IGNORE t SET k=NULL",
+        "SELECT changes(),last_insert_rowid()",
+        "UPDATE t SET v=''",
+        "SELECT k,v FROM t ORDER BY k",
+        "UPDATE t SET k='1.5' WHERE k=1 RETURNING k,typeof(k),v",
+        "SAVEPOINT s",
+        "UPDATE t SET k=k+10,v=123",
+        "SELECT changes(),last_insert_rowid()",
+        "ROLLBACK TO s",
+        "RELEASE s",
+        "UPDATE t SET v=v WHERE 0",
+        "SELECT changes(),last_insert_rowid()",
+        "COMMIT",
+        "SELECT k,typeof(k),v,typeof(v) FROM t ORDER BY k",
+        "PRAGMA integrity_check",
+    ].into_iter().map(str::to_string));
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn without_rowid_update_triggers_and_from_match_sqlite() {
+    compare(&[
+        "CREATE TABLE t(payload TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID",
+        "CREATE TABLE audit(phase TEXT,old_b INTEGER,new_b INTEGER,old_v TEXT,new_v TEXT)",
+        "INSERT INTO t VALUES('first','a',1),('second','b',2),('third','c',3)",
+        "CREATE TRIGGER before_t BEFORE UPDATE ON t BEGIN INSERT INTO audit VALUES('before',old.b,new.b,old.payload,new.payload); END",
+        "CREATE TRIGGER after_t AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES('after',old.b,new.b,old.payload,new.payload); END",
+        "UPDATE t SET b=b+10,payload=123 RETURNING a,b,payload",
+        "SELECT changes(),last_insert_rowid()",
+        "SELECT * FROM audit ORDER BY rowid",
+        "CREATE TABLE source(k INTEGER,v TEXT)",
+        "INSERT INTO source VALUES(11,'x'),(12,'y'),(13,'z')",
+        "UPDATE t SET payload=source.v,b=b-10 FROM source WHERE t.b=source.k RETURNING b,payload",
+        "SELECT * FROM audit ORDER BY rowid",
+        "SELECT a,b,payload FROM t ORDER BY b,a",
+        "CREATE TRIGGER mutate BEFORE UPDATE ON t WHEN old.b=3 BEGIN DELETE FROM t WHERE b=2; INSERT INTO t VALUES('new','n',0); END",
+        "CREATE TRIGGER keep BEFORE UPDATE ON t WHEN old.b=1 BEGIN SELECT RAISE(IGNORE); END",
+        "SAVEPOINT s",
+        "UPDATE t SET b=b+10,payload=payload||'!' RETURNING b,payload",
+        "SELECT changes(),last_insert_rowid()",
+        "SELECT a,b,payload FROM t ORDER BY b,a",
+        "SELECT * FROM audit ORDER BY rowid",
+        "ROLLBACK TO s",
+        "RELEASE s",
+        "DROP TRIGGER keep",
+        "CREATE TRIGGER stop BEFORE UPDATE ON t WHEN old.b=1 BEGIN SELECT RAISE(ABORT,'stop'); END",
+        "BEGIN",
+        "UPDATE t SET b=b+10,payload='abort'",
+        "SELECT a,b,payload FROM t ORDER BY b,a",
+        "SELECT * FROM audit ORDER BY rowid",
+        "COMMIT",
+        "DROP TRIGGER stop",
+        "CREATE TRIGGER fail BEFORE UPDATE ON t WHEN old.b=1 BEGIN SELECT RAISE(FAIL,'fail'); END",
+        "UPDATE t SET b=b+10,payload='fail' RETURNING b,payload",
+        "SELECT changes(),last_insert_rowid()",
+        "SELECT a,b,payload FROM t ORDER BY b,a",
+        "SELECT * FROM audit ORDER BY rowid",
+        "DROP TRIGGER fail",
+        "CREATE TRIGGER stop BEFORE UPDATE ON t WHEN old.b=1 BEGIN SELECT RAISE(ROLLBACK,'rollback'); END",
+        "BEGIN",
+        "INSERT INTO t VALUES('prior','p',8)",
+        "UPDATE t SET payload='rollback'",
+        "SELECT a,b,payload FROM t ORDER BY b,a",
+        "SELECT * FROM audit ORDER BY rowid",
+        "CREATE TABLE names(rowid TEXT,_rowid_ TEXT,oid TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID",
+        "CREATE TABLE names_audit(v TEXT)",
+        "INSERT INTO names VALUES('r','u','o',1)",
+        "CREATE TRIGGER names_log BEFORE UPDATE ON names WHEN old.rowid='r' AND new.oid='O' BEGIN INSERT INTO names_audit VALUES(old.rowid||old._rowid_||old.oid||new.rowid||new._rowid_||new.oid); END",
+        "UPDATE names SET rowid=upper(rowid),_rowid_=upper(_rowid_),oid=upper(oid),k=2 RETURNING rowid,_rowid_,oid,k,(SELECT count(*) FROM names AS n WHERE n.k<=names.k)",
+        "SELECT v FROM names_audit",
+        "SELECT rowid,_rowid_,oid,k FROM names",
+        "PRAGMA integrity_check",
+    ], None);
+}
+
+#[test]
+fn update_from_outer_join_cursor_repositioning_matches_sqlite() {
+    compare(&[
+        "CREATE TABLE target(id INTEGER PRIMARY KEY,val INTEGER)",
+        "CREATE TABLE a(id INTEGER PRIMARY KEY,k INTEGER)",
+        "CREATE TABLE b(k INTEGER PRIMARY KEY,bump INTEGER)",
+        "INSERT INTO target VALUES(1,10),(2,20),(3,30)",
+        "INSERT INTO a VALUES(1,100),(2,200),(3,300)",
+        "INSERT INTO b VALUES(100,7),(300,9)",
+        "SELECT a.id,coalesce(b.bump,-1) FROM a LEFT JOIN b ON a.k=b.k ORDER BY a.id",
+        "BEGIN","SAVEPOINT s",
+        "UPDATE target SET val=coalesce(b.bump,-1) FROM a LEFT JOIN b ON a.k=b.k WHERE target.id=a.id",
+        "SELECT id,val FROM target ORDER BY id","SELECT changes()","ROLLBACK TO s","RELEASE s",
+        "CREATE INDEX by_k ON b(k)",
+        "SELECT a.id,coalesce(b.bump,-1) FROM a LEFT JOIN b INDEXED BY by_k ON a.k=b.k ORDER BY a.id",
+        "SELECT a.id,coalesce(b.bump,-1) FROM a LEFT JOIN b NOT INDEXED ON a.k=b.k AND a.id<>2 ORDER BY a.id",
+        "UPDATE target SET val=coalesce(b.bump,-1) FROM a LEFT JOIN b INDEXED BY by_k ON a.k=b.k WHERE target.id=a.id",
+        "SELECT id,val FROM target ORDER BY id","COMMIT","PRAGMA integrity_check",
+    ],None);
 }
