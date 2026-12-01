@@ -30,6 +30,19 @@ from timestamp_write_cases import timestamp_write_cases, timestamp_write_concurr
 from timestamp_context_cases import timestamp_context_cases
 from insert_growth_cases import insert_growth_cases, insert_growth_updates
 from insert_growth_read_cases import insert_growth_reads
+from wire_depth_cases import wire_depth_cases, wire_depth_envelopes
+from identifier_depth_cases import identifier_depth_cases
+from secondary_depth_cases import secondary_depth_cases, secondary_depth_cursors
+from count_cases import (count_parser, count_queries, count_depth, count_uuid_and_driver,
+                         count_trials, count_trial_errors, count_exact_depth, count_identifier_depth)
+from secondary_aggregate_cases import (secondary_aggregate_hints,
+                                       secondary_aggregate_multikey,
+                                       secondary_aggregate_lifetimes,
+                                       secondary_aggregate_depth,
+                                       secondary_aggregate_trials,
+                                       secondary_aggregate_trial_mutations,
+                                       secondary_aggregate_source_bytes,
+                                       secondary_aggregate_sort_mutations)
 from conditional_cases import conditional_cases
 from comparison_cases import comparison_cases
 from query_expression_cases import query_expression_cases
@@ -460,6 +473,23 @@ def main():
                     insert_growth = (insert_growth_cases(addresses, client)
                                      + insert_growth_updates(addresses, client)
                                      + insert_growth_reads(addresses, client))
+                    wire_depth = (wire_depth_cases(addresses, client)
+                                  + wire_depth_envelopes(addresses, client))
+                    identifier_depth = identifier_depth_cases(addresses, client)
+                    secondary_depth = (secondary_depth_cases(addresses, client)
+                                       + secondary_depth_cursors(addresses, client))
+                    secondary_aggregates = (secondary_aggregate_hints(addresses, client)
+                                            + secondary_aggregate_multikey(addresses, client)
+                                            + secondary_aggregate_lifetimes(addresses, client)
+                                            + secondary_aggregate_depth(addresses, client)
+                                            + secondary_aggregate_trials(addresses, client)
+                                            + secondary_aggregate_trial_mutations(addresses, client)
+                                            + secondary_aggregate_source_bytes(addresses, client)
+                                            + secondary_aggregate_sort_mutations(addresses, client))
+                    counts = (count_parser(addresses, client) + count_queries(addresses, client)
+                              + count_depth(addresses, client) + count_uuid_and_driver(addresses, client)
+                              + count_trials(addresses, client) + count_trial_errors(addresses, client)
+                              + count_exact_depth(addresses, client) + count_identifier_depth(addresses, client))
                     conditionals = conditional_cases(addresses, client)
                     comparisons = comparison_cases(addresses, client)
                     query_expressions = query_expression_cases(addresses, client)
@@ -537,7 +567,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -561,6 +591,11 @@ def main():
                               "python_pipeline_update_cases": pipelines,
                               "python_timestamp_write_cases": timestamp_writes,
                               "python_insert_growth_cases": insert_growth,
+                              "python_wire_depth_cases": wire_depth,
+                              "python_identifier_depth_cases": identifier_depth,
+                              "python_secondary_depth_cases": secondary_depth,
+                              "python_secondary_aggregate_cases": secondary_aggregates,
+                              "python_count_cases": counts,
                               "python_conditional_cases": conditionals,
                               "python_comparison_cases": comparisons,
                               "python_query_expression_cases": query_expressions,
@@ -598,7 +633,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 3, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

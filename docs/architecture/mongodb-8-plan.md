@@ -1755,3 +1755,12 @@ Mako operation has actually completed.
   full target of 206,303 Python checks, 616 Rust tests/doctests and nine Node
   scenarios. The guarded registration and run scripts are prepared outside
   frozen inputs. They have not been applied or started.
+
+- The protected full run on `978424910` completed with terminal status zero.
+  Its verifier confirms 183,592 Python checks, 611 Rust tests/doctests and seven
+  Node scenarios, with all 73 runtime inputs and the pinned executable unchanged.
+  The archived integration report and verification record preserve that exact
+  source result. The newer depth, aggregation and count matrices are now
+  registered in the main suite. Its next full target is 206,303 Python checks,
+  616 Rust tests/doctests and nine Node scenarios; this is a new run, not an
+  expansion of the completed result.
