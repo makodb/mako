@@ -950,16 +950,23 @@ core/runtime/KV Clippy. The 387-input record is `sql-alias-sessions-qualified-01
 It includes 20 new KV alias histories and four immutable-export histories per
 engine. Fetch25 finds mainline `8fbd65013` already included. Alias-aware exclusion,
 joint retained successors and Turso ATTACH integration remain required.
-Distinct alias readers and exact all-owner reader exclusion are now wired through
-the runtime and shared KV staging. Typed refusal preserves private effects and
-savepoints; uncertainty retains the original resolution identity. Development
-passes 61 catalog histories per engine, 185 protocol tests, 26 KV alias histories
-per engine, 57 staging models and strict core/runtime/KV Clippy. The 412-input
-full regression gate includes two new durable exclusion histories and has passed
-230 RocksDB runtime cases; the remaining engine/KV runs are pending. A prepared
-upper-audit update maps all 60 moved call sites without dropping their checks.
-Finish this qualification, apply and run the full upper audit, then implement
-joint retained alias successors and connection exclusion before wiring ATTACH.
+Distinct alias readers and exact all-owner reader exclusion now pass the full
+412-input gate. It covers 185 protocol tests, 31 reader-registry cases, 57 staging
+models, 230 runtime histories and 126 KV histories per engine, plus strict
+core/runtime/KV Clippy. Typed refusal preserves private effects and savepoints;
+uncertainty retains the original resolution identity. The two new durable cases
+retain per-catalog gates through lost prepare and commit replies.
+The tracked upper audit maps all 60 moved call sites and checks 771 sites in
+75 adapter files. All 118 stages pass in 211.673 seconds. Source-bound results
+are `sql-alias-reader-integration-qualified-01.json` and
+`sql-alias-upper-qualified-01.json`. Fetch26 finds mainline `8fbd65013` already
+included. Implement joint retained alias successors and connection exclusion
+before wiring ATTACH. These component results do not replace full SQL composition.
+Eight more pinned SQLite histories now specify alias connection membership and
+explicit BEGIN. An idle duplicate blocks WAL-to-DELETE, while explicit IMMEDIATE
+and EXCLUSIVE BEGIN fail with SQLITE_BUSY and keep autocommit when the same
+physical catalog appears twice. Detach releases that duplicate membership. These
+cases supplement the earlier 24 and require per-alias connection ownership.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin

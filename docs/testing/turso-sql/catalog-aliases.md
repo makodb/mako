@@ -340,18 +340,32 @@ retain per-catalog exclusion flags until confirmed physical completion.
 
 Shared KV sessions check alias identity and Reserved admission before dispatching
 exclusion. Staged sessions promote that alias and retain pending gates through
-global savepoint undo. Development checks pass 61 catalog histories per engine,
-including nine new ownership/exclusion histories, 185 protocol tests, 26 alias KV
-histories per engine, 57 staging models and strict core/runtime/KV Clippy. Six KV
-histories are new. Two additional runtime histories check durable alias exclusion
-after lost prepare and commit replies. The combined 412-input gate is running;
-its full RocksDB runtime suite passes all 230 cases. The Masstree runtime and both
-126-case KV regression suites remain to finish before qualification.
+global savepoint undo. The full 412-input gate passes 185 protocol tests,
+31 reader-registry tests, 57 staging models, 230 runtime histories and 126 KV
+histories per engine, plus strict core/runtime/KV Clippy. The runtime suites
+include 63 catalog histories, including nine alias reader/exclusion cases and
+two durable exclusion cases after lost prepare and commit replies. The KV suites
+include 26 alias histories. Source, archive, binary and log hashes are recorded
+in `/build/logs/sql-alias-reader-integration-qualified-01.json`.
 
-Joint retained alias successors, alias-aware connection exclusion, and Turso
-ATTACH integration remain required. The upper source audit has a prepared mapping
-update for 60 moved call sites; its candidate passes the source audit, but it has
-not replaced the tracked script or completed the full upper gate.
+The tracked upper audit now maps all 60 moved call sites and checks 771 sites
+across 75 adapter files. Its complete 118-stage gate passes in 211.673 seconds,
+including the alias proof controls. The report is
+`/build/mako-upper/upper/runs/20261201T212611-bc_7s_g6/report.json`; its audit identity
+is recorded in `/build/logs/sql-alias-upper-qualified-01.json`. Fetch26 finds
+mainline `8fbd65013` already included. Joint retained alias successors, alias-aware
+connection exclusion and Turso ATTACH integration remain required.
+
+Eight additional SQLite 3.50.4 reference histories cover duplicate-alias
+connection membership and explicit BEGIN. DELETE-to-WAL succeeds with an idle
+duplicate; its journal cache still reports DELETE until its next real read.
+WAL-to-DELETE returns SQLITE_BUSY while that duplicate or a foreign peer retains
+membership, then succeeds after the last member detaches or reopens. Duplicate
+aliases also make BEGIN IMMEDIATE and BEGIN EXCLUSIVE return SQLITE_BUSY in both
+journal modes without leaving autocommit. Detaching the duplicate allows the same
+BEGIN, write and COMMIT to succeed. The pinned reference and exact result checks
+are `/build/sql-alias-connection-modes-probe-01/{reference,validated}.json`.
+These eight cases supplement the earlier 24; they are not Mako qualifications.
 
 Run these component gates inside the development container:
 
