@@ -31,6 +31,33 @@ pub enum CatalogCapture {
 }
 
 impl Transaction<'_, '_> {
+    /// Retain partial all-owner exclusion while siblings or foreign readers
+    /// still hold this catalog. The caller must first admit this alias Reserved.
+    pub fn exclude_catalog_alias_readers(
+        &mut self, alias: &CatalogReadView,
+    ) -> Result<sto_core::protocol::reader_exclusion::Admission> {
+        self.attempt(|this| {
+            let started = Instant::now();
+            this.check_catalog_view(alias)?;
+            this.maintain_read_view()?;
+            if !this.writer_claims.iter().any(|claim|
+                claim.scope == *alias.scope()
+                && claim.mode == sto_core::protocol::write_reservations::Mode::Reserved)
+            {
+                return Err(Error::new(ErrorCode::Invalid, "alias exclusion requires Reserved ownership"));
+            }
+            let owners = this.read_view.as_ref().ok_or_else(bad_reply)?;
+            let sources = this.exclusion_source.as_ref()
+                .filter(|(source, _)| source.contains_scope(alias.scope()))
+                .map(|(_, sources)| sources);
+            let admission = this.remotes.exclude_catalog_alias_readers(
+                owners, &alias.descriptor, sources,
+            )?;
+            deadline(started)?;
+            Ok(admission)
+        })
+    }
+
     /// Export this exact immutable base under the original completion identity.
     /// The base excludes every alias's effects. Repeated calls share one owner.
     pub fn export_catalog_view(

@@ -336,7 +336,10 @@ pub struct ReadSnapshot {
 impl Action {
     pub fn valid(&self) -> bool {
         match self {
-            Self::CatalogView { operation, .. } => operation.valid(),
+            Self::CatalogView { owner, operation, .. } => operation.valid() && match operation {
+                super::catalog_view::Operation::ExcludeReaders { source } => source.is_none_or(|id| id.owner == *owner),
+                _ => true,
+            },
             Self::SnapshotGet { key, timestamp, .. } => {
                 key.len() <= MAX_KEY && timestamp.is_valid()
             }

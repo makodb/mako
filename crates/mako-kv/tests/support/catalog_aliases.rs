@@ -269,3 +269,6 @@ fn lost_alias_commit_reply_resolves_original_redo_without_replaying_later_rows()
     assert_eq!(check.get(2, b"z/row").unwrap().unwrap(), b"later-aux");
     check.rollback().unwrap();
 }
+
+#[path = "catalog_alias_exclusion.rs"]
+mod exclusion;

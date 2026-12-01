@@ -149,6 +149,52 @@ impl Remotes {
         }
         Ok(admission)
     }
+    /// Exclude sibling and foreign readers for this exact writer alias.
+    /// Partial gates stay owned by the original transaction until completion.
+    pub fn exclude_catalog_alias_readers(
+        &mut self,
+        owners: &[u32],
+        view: &crate::protocol::catalog_view::Descriptor,
+        sources: Option<&BTreeMap<u32, crate::protocol::read_lease::Id>>,
+    ) -> Result<crate::protocol::reader_exclusion::Admission> {
+        use crate::protocol::reader_exclusion::Admission;
+        if owners.is_empty()
+            || owners != self.owners()
+            || sources.is_some_and(|sources| {
+                sources.keys().copied().collect::<Vec<_>>() != owners
+                    || sources.iter().any(|(&owner, id)| {
+                        id.owner != owner || id.incarnation == 0 || id.serial == 0
+                    })
+            })
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "reader exclusion membership or source changed",
+            ));
+        }
+        let mut admission = Admission::Granted;
+        for &owner in owners {
+            let reply = match self.call(owner, Action::CatalogView {
+                owner, view: view.clone(),
+                operation: crate::protocol::catalog_view::Operation::ExcludeReaders {
+                    source: sources.and_then(|sources| sources.get(&owner)).copied(),
+                },
+            })? {
+                Value::CatalogView { view: actual,
+                    reply: crate::protocol::catalog_view::Reply::ReaderExclusion(reply) }
+                    if actual == *view => reply,
+                _ => return Err(Error::new(ErrorCode::Transport, "missing or mismatched alias exclusion reply")),
+            };
+            match reply {
+                Admission::Capacity => admission = Admission::Capacity,
+                Admission::Pending if admission != Admission::Capacity => {
+                    admission = Admission::Pending
+                }
+                _ => (),
+            }
+        }
+        Ok(admission)
+    }
     /// A stale result keeps the retained view; transport/storage errors retain
     /// their ordinary cleanup requirements. No participant may be added here.
     pub fn read_view_is_current(&mut self, owners: &[u32]) -> Result<bool> {

@@ -942,13 +942,24 @@ core, runtime and KV Clippy. Its 380-input record is
 histories and all 48 catalog-view histories per engine. Fetch24 still finds
 mainline `8fbd65013` already included. The preceding full SQL composition gate
 remains bound to `224e2e862`; this checkpoint does not rerun that gate.
-The shared KV candidate now exposes alias capture, admission, point/page access
+The shared KV checkpoint now exposes alias capture, admission, point/page access
 and immutable exports. Its staged map and global undo stack retain independent
-alias targets through savepoints and completion. Development coverage passes
-20 alias KV histories and four immutable-export histories on both engines,
-184 protocol tests, 57 staging models and strict core/runtime/KV Clippy. Its
-387-input full regression gate is running. Alias-aware exclusion, joint retained
-successors and Turso ATTACH integration remain required.
+alias targets through savepoints and completion. The full gate passes 184 protocol
+tests, 57 staging models, 219 runtime and 120 KV histories per engine, and strict
+core/runtime/KV Clippy. The 387-input record is `sql-alias-sessions-qualified-01.json`.
+It includes 20 new KV alias histories and four immutable-export histories per
+engine. Fetch25 finds mainline `8fbd65013` already included. Alias-aware exclusion,
+joint retained successors and Turso ATTACH integration remain required.
+Distinct alias readers and exact all-owner reader exclusion are now wired through
+the runtime and shared KV staging. Typed refusal preserves private effects and
+savepoints; uncertainty retains the original resolution identity. Development
+passes 61 catalog histories per engine, 185 protocol tests, 26 KV alias histories
+per engine, 57 staging models and strict core/runtime/KV Clippy. The 412-input
+full regression gate includes two new durable exclusion histories and has passed
+230 RocksDB runtime cases; the remaining engine/KV runs are pending. A prepared
+upper-audit update maps all 60 moved call sites without dropping their checks.
+Finish this qualification, apply and run the full upper audit, then implement
+joint retained alias successors and connection exclusion before wiring ATTACH.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin

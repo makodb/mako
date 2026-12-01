@@ -194,6 +194,11 @@ pub trait Session: Send {
     ) -> Result<WriteAdmission> {
         Err(Error::unsupported("catalog alias writers are unsupported"))
     }
+    /// Exclude foreign and sibling readers for an already Reserved writer
+    /// alias. Pending and Capacity retain the original attempt and its writes.
+    fn exclude_alias_readers(&mut self, _alias: &CatalogAlias) -> Result<ReaderExclusion> {
+        Err(Error::unsupported("catalog alias reader exclusion is unsupported"))
+    }
     fn get_alias(&mut self, _alias: &CatalogAlias, _key: &[u8]) -> Result<Option<Vec<u8>>> {
         Err(Error::unsupported("catalog alias reads are unsupported"))
     }

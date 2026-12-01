@@ -106,6 +106,15 @@ impl StagedSession {
         Ok(())
     }
 
+    /// Promote this alias and retain partial exclusion across retry and undo.
+    pub fn exclude_alias_readers(
+        &mut self,
+        alias: &CatalogAlias,
+    ) -> Result<crate::ReaderExclusion> {
+        self.admit_alias_write(alias, WriteMode::Reserved)?;
+        self.call(|inner| inner.exclude_alias_readers(alias))
+    }
+
     pub fn get_alias(&mut self, alias: &CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let target = self.alias_target(alias)?;
         self.get_from(target, key)

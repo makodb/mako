@@ -313,12 +313,45 @@ catalog publication allowance. Sibling aliases retain their original bases and
 receive no allowance for another alias's writes. Alias cursors preserve their
 position across confirmed completion.
 
-The frozen shared-session candidate has 387 source inputs. Development checks
-pass 20 new KV histories and four export histories on each engine, 184 protocol
-tests, 57 staging models and strict core/runtime/KV Clippy. The full runtime and
-KV regression gate is still running; its final record must exist before this
-checkpoint is promoted. Alias-aware reader exclusion and joint retained
-successors remain incomplete. These results do not qualify Turso ATTACH.
+The full shared-session gate passes 184 protocol tests, 57 staging models,
+219 runtime histories and 120 KV histories per engine, plus strict core/runtime/KV
+Clippy. Its runtime suites include four new immutable-export histories; its KV
+suites include 20 new alias histories. The 387-input record is
+`/build/logs/sql-alias-sessions-qualified-01.json`, including source, native archive,
+binary and log hashes. Mainline fetch25 finds `8fbd65013` already included.
+Alias-aware reader exclusion and joint retained successors remain incomplete.
+These results do not qualify Turso ATTACH; the full SQL composition gate remains
+bound to `224e2e862`.
+
+Runtime capture now acquires a distinct reader guard for each alias before
+creating its physical catalog view. Exact retries borrow that guard; cancellation
+releases only the unconfirmed alias. Confirmed aliases and immutable exports
+share the guard until their final borrower releases it. The Claims mutex protects
+registry admission and weak-guard lookup, while temporary Arc owners outlive the
+mutex guard so final cleanup cannot reenter the locked registry.
+
+Reader exclusion now identifies the exact Reserved writer alias on every owner.
+It exempts that alias and the original capture authority, while same-transaction
+siblings keep the gate pending. Pending and granted gates reject fresh sibling
+captures. A completed source exemption names one exact reader; its sibling
+exports remain blockers. Partial gates and private effects survive typed refusal.
+A lost or mismatched response fences the original attempt. Durable writer records
+retain per-catalog exclusion flags until confirmed physical completion.
+
+Shared KV sessions check alias identity and Reserved admission before dispatching
+exclusion. Staged sessions promote that alias and retain pending gates through
+global savepoint undo. Development checks pass 61 catalog histories per engine,
+including nine new ownership/exclusion histories, 185 protocol tests, 26 alias KV
+histories per engine, 57 staging models and strict core/runtime/KV Clippy. Six KV
+histories are new. Two additional runtime histories check durable alias exclusion
+after lost prepare and commit replies. The combined 412-input gate is running;
+its full RocksDB runtime suite passes all 230 cases. The Masstree runtime and both
+126-case KV regression suites remain to finish before qualification.
+
+Joint retained alias successors, alias-aware connection exclusion, and Turso
+ATTACH integration remain required. The upper source audit has a prepared mapping
+update for 60 moved call sites; its candidate passes the source audit, but it has
+not replaced the tracked script or completed the full upper gate.
 
 Run these component gates inside the development container:
 

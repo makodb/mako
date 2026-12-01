@@ -104,7 +104,10 @@ fn run(fault_kind: Fault, remote: usize) {
         );
         assert_eq!(tx.abort().unwrap_err().code, ErrorCode::Unknown);
         assert!(client.is_fenced());
-        assert_eq!(nodes[remote].store.writer_claims.reader_count(), 3);
+        // Three original scope guards, the earlier alias, and the second
+        // alias unless cancellation already released its unconfirmed claim.
+        assert_eq!(nodes[remote].store.writer_claims.reader_count(),
+            if matches!(fault_kind, Fault::Cancel) { 4 } else { 5 });
         assert_eq!(
             nodes[remote]
                 .store

@@ -443,3 +443,6 @@ fn pending_writer_cannot_mutate_or_confirm_without_certification() {
         clean(&[node]);
     }
 }
+
+#[path = "catalog_alias_reader_tests.rs"]
+mod readers;

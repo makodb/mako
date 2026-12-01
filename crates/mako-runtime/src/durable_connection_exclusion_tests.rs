@@ -11,7 +11,7 @@ fn actual_gate(claims: &Claims, protection: &Protection) -> Held {
         claim: c,
         promotion_pending: false,
         exclusion: None,
-        exclusion_source: None,
+        exclusion_source: None, exclusion_alias: None,
         connection_exclusion: None,
         connection_source: None,
     };
