@@ -35,6 +35,7 @@ from aggregate_cases import aggregate_cases
 from aggregate_transform_cases import aggregate_transform_cases
 from aggregate_source_cases import aggregate_source_cases
 from aggregate_unwind_cases import aggregate_unwind_cases
+from aggregate_sort_cases import aggregate_sort_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -418,6 +419,7 @@ def main():
                     aggregate_transforms = aggregate_transform_cases(addresses, client)
                     aggregate_sources = aggregate_source_cases(addresses, client)
                     aggregate_unwinds = aggregate_unwind_cases(addresses, client)
+                    aggregate_sorts = aggregate_sort_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -451,10 +453,11 @@ def main():
                               "python_aggregate_transform_cases": aggregate_transforms,
                               "python_aggregate_source_cases": aggregate_sources,
                               "python_aggregate_unwind_cases": aggregate_unwinds,
+                              "python_aggregate_sort_cases": aggregate_sorts,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans and pagination, update operators and pipelines, aggregate scans, transforms, filters and count stages, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans and pagination, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

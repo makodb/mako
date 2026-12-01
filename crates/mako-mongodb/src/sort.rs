@@ -15,7 +15,7 @@ const NULL: Bson = Bson::Null;
 const UNDEFINED: Bson = Bson::Undefined;
 
 pub(crate) struct Sort {
-    fields: Vec<(Vec<String>, bool)>,
+    pub(crate) fields: Vec<(Vec<String>, bool)>,
     /// A natural sort selects the collection scan direction instead of a sorter.
     pub natural_reverse: Option<bool>,
     pub bytes: usize,
@@ -96,7 +96,7 @@ impl Sort {
         self.fields.len() == 1 && self.fields[0].0 == ["_id"]
     }
 
-    fn key(&self, document: &Document) -> Result<Vec<Bson>> {
+    pub(crate) fn key(&self, document: &Document) -> Result<Vec<Bson>> {
         let parts = self
             .fields
             .iter()

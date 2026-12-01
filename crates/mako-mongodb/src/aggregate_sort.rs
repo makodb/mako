@@ -1,0 +1,532 @@
+//! Blocking aggregation sort. Rows stay shared until an anonymous spill run is
+//! needed; the output stream releases sorted rows as downstream stages consume.
+use crate::{
+    error::{Error, Result},
+    expression::{compare_values, field_path, Dependencies, MAX_RESULT_BYTES},
+    expression_value::{Data, Value},
+    sort::Sort,
+};
+use bson::{Bson, Document};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeSet, VecDeque},
+    fs::File,
+    io::{BufReader, BufWriter, Read, Seek, Write},
+};
+
+const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
+const SPILL_BYTES: usize = 32 * 1024 * 1024;
+const INTERNAL_BYTES: usize = 125 * 1024 * 1024;
+
+pub(super) struct Sorting {
+    pattern: Sort,
+    signature: Vec<(Vec<String>, bool)>,
+    unavailable_metadata: bool,
+    has_metadata: bool,
+    pub top: Option<u64>,
+    rows: Vec<Record>,
+    bytes: usize,
+    runs: Vec<Option<Run>>,
+    output: Option<Output>,
+    allow_disk: bool,
+    returned: u64,
+    memory_limit: usize,
+}
+
+struct Record {
+    key: Vec<Value>,
+    row: Value,
+    bytes: usize,
+}
+
+enum Output {
+    Memory(VecDeque<Record>),
+    Disk(Run),
+}
+
+impl Sorting {
+    pub fn parse(operand: &Bson, allow_disk: bool) -> Result<Self> {
+        let document = operand
+            .as_document()
+            .ok_or_else(|| Error::new(15973, "Location15973", "$sort needs an object"))?;
+        if document.is_empty() {
+            return Err(Error::new(
+                15976,
+                "Location15976",
+                "$sort needs at least one key",
+            ));
+        }
+        let mut fields = Vec::new();
+        let mut signature = Vec::new();
+        let mut unavailable_metadata = false;
+        let mut has_metadata = false;
+        // A natural scan is a find option, not a pipeline sort pattern.
+        for (name, direction) in document {
+            if let Bson::Document(meta) = direction {
+                if meta.keys().next().map(String::as_str) != Some("$meta") {
+                    return Err(Error::new(
+                        17312,
+                        "Location17312",
+                        "$sort only supports $meta expressions",
+                    ));
+                }
+                if meta.len() != 1 {
+                    return Err(Error::new(
+                        9,
+                        "FailedToParse",
+                        "$meta sort has additional keys",
+                    ));
+                }
+                let name = match meta.get_str("$meta").ok() {
+                    Some(name @ ("textScore" | "geoNearDistance")) => {
+                        unavailable_metadata = true;
+                        name
+                    }
+                    Some("randVal") => "randVal",
+                    Some("searchScore" | "vectorSearchScore" | "score") => {
+                        return Err(Error::new(
+                            224,
+                            "QueryFeatureNotAllowed",
+                            "sort metadata feature is unavailable",
+                        ))
+                    }
+                    _ => return Err(Error::new(31138, "Location31138", "illegal $meta sort")),
+                };
+                has_metadata = true;
+                signature.push((vec!["\0meta".into(), name.into()], false));
+                // None of the implemented source stages produces randVal.
+                // Its missing value compares equal for every input row.
+                continue;
+            }
+            let direction = crate::key::numeric_i64(direction)?.ok_or_else(|| {
+                Error::new(15974, "Location15974", "sort direction must be numeric")
+            })?;
+            if !matches!(direction, -1 | 1) {
+                return Err(Error::new(
+                    15975,
+                    "Location15975",
+                    "sort direction must be 1 or -1",
+                ));
+            }
+            let path = field_path(name)?;
+            signature.push((path.clone(), direction == 1));
+            fields.push((path, direction == 1));
+        }
+        let pattern = Sort {
+            fields,
+            natural_reverse: None,
+            bytes: crate::codec::encode(document)?.len(),
+        };
+        pattern.validate_collection()?;
+        Ok(Self {
+            pattern,
+            signature,
+            unavailable_metadata,
+            has_metadata,
+            top: None,
+            rows: Vec::new(),
+            bytes: 0,
+            runs: Vec::new(),
+            output: None,
+            allow_disk,
+            returned: 0,
+            memory_limit: MEMORY_LIMIT,
+        })
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        self.pattern.validate_collection()?;
+        if self.unavailable_metadata {
+            return Err(Error::new(
+                40218,
+                "Location40218",
+                "sort metadata is unavailable",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn dependencies(&self, dependencies: &mut Dependencies) {
+        for (path, _) in &self.pattern.fields {
+            let end = path
+                .iter()
+                .position(|part| part.bytes().all(|c| c.is_ascii_digit()))
+                .unwrap_or(path.len())
+                .max(1);
+            dependencies.insert(&path[..end]);
+        }
+    }
+
+    pub fn paths(&self) -> impl Iterator<Item = &[String]> {
+        self.pattern.fields.iter().map(|(path, _)| path.as_slice())
+    }
+
+    pub fn same_pattern(&self, other: &Self) -> bool {
+        self.signature == other.signature
+    }
+
+    pub fn key(&self, row: &Value) -> Result<Vec<Value>> {
+        let mut keys = Vec::new();
+        for (path, _) in &self.pattern.fields {
+            let mut value = Some(row);
+            for part in path {
+                if value.is_some_and(|value| matches!(value.data(), Data::Array(_))) {
+                    return self.array_key(row);
+                }
+                value = value.and_then(|value| value.get(part));
+            }
+            if value.is_some_and(|value| matches!(value.data(), Data::Array(_))) {
+                return self.array_key(row);
+            }
+            keys.push(value.cloned().unwrap_or_else(Value::null));
+        }
+        Ok(keys)
+    }
+
+    fn array_key(&self, row: &Value) -> Result<Vec<Value>> {
+        // The reference serializes the complete top-level fields containing
+        // sort paths, so aliases in distinct fields remain parallel arrays.
+        let names: BTreeSet<_> = self
+            .pattern
+            .fields
+            .iter()
+            .map(|(path, _)| &path[0])
+            .collect();
+        let subset = Value::object(
+            names
+                .into_iter()
+                .filter_map(|name| row.get(name).map(|value| (name.clone(), value.clone())))
+                .collect(),
+        );
+        let Bson::Document(document) = subset.materialize(MAX_RESULT_BYTES)? else {
+            unreachable!()
+        };
+        self.pattern
+            .key(&document)?
+            .into_iter()
+            .map(Value::from_bson)
+            .collect()
+    }
+
+    fn compare(&self, left: &Record, right: &Record) -> Result<Ordering> {
+        for ((left, right), (_, ascending)) in
+            left.key.iter().zip(&right.key).zip(&self.pattern.fields)
+        {
+            let order = compare_values(left, right)?;
+            if order != Ordering::Equal {
+                return Ok(if *ascending { order } else { order.reverse() });
+            }
+        }
+        Ok(Ordering::Equal)
+    }
+
+    pub fn push(&mut self, row: Value) -> Result<()> {
+        let key = self.key(&row)?;
+        self.push_keyed(row, key)
+    }
+
+    pub fn push_keyed(&mut self, row: Value, key: Vec<Value>) -> Result<()> {
+        let bytes = key.iter().fold(row.memory(), |bytes, value| {
+            bytes.saturating_add(value.memory())
+        });
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.rows.push(Record { key, row, bytes });
+        let threshold = if self.allow_disk {
+            SPILL_BYTES.min(self.memory_limit)
+        } else {
+            self.memory_limit
+        };
+        if self.bytes > threshold {
+            self.order()?;
+            if self.bytes > threshold {
+                if !self.allow_disk {
+                    return Err(Error::new(
+                        292,
+                        "QueryExceededMemoryLimitNoDiskUseAllowed",
+                        "sort exceeded its memory limit without disk use",
+                    ));
+                }
+                self.spill()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn order(&mut self) -> Result<()> {
+        let mut rows = std::mem::take(&mut self.rows);
+        let mut error = None;
+        rows.sort_unstable_by(|left, right| {
+            self.compare(left, right).unwrap_or_else(|problem| {
+                error = Some(problem);
+                Ordering::Equal
+            })
+        });
+        if let Some(error) = error {
+            return Err(error);
+        }
+        if let Some(top) = self.top {
+            rows.truncate(usize::try_from(top).unwrap_or(usize::MAX));
+        }
+        self.bytes = rows
+            .iter()
+            .fold(0usize, |bytes, row| bytes.saturating_add(row.bytes));
+        self.rows = rows;
+        Ok(())
+    }
+
+    fn spill(&mut self) -> Result<()> {
+        let mut writer = Writer::new()?;
+        for row in self.rows.drain(..) {
+            writer.push(&row)?;
+        }
+        self.rows = Vec::new();
+        self.bytes = 0;
+        let mut run = writer.finish()?;
+        let mut level = 0;
+        loop {
+            if self.runs.len() == level {
+                self.runs.push(None);
+            }
+            match self.runs[level].take() {
+                None => {
+                    self.runs[level] = Some(run);
+                    break;
+                }
+                Some(previous) => {
+                    run = self.merge(previous, run)?;
+                    level += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn merge(&self, mut left: Run, mut right: Run) -> Result<Run> {
+        let mut writer = Writer::new()?;
+        let mut a = left.next()?;
+        let mut b = right.next()?;
+        while a.is_some() || b.is_some() {
+            if self.top.is_some_and(|top| writer.count as u64 >= top) {
+                break;
+            }
+            let from_left = match (&a, &b) {
+                (Some(a), Some(b)) => self.compare(a, b)? != Ordering::Greater,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if from_left {
+                writer.push(a.as_ref().unwrap())?;
+                a = left.next()?;
+            } else {
+                writer.push(b.as_ref().unwrap())?;
+                b = right.next()?;
+            }
+        }
+        writer.finish()
+    }
+
+    pub fn finish(&mut self) -> Result<()> {
+        if self.output.is_some() {
+            return Ok(());
+        }
+        self.order()?;
+        if self.runs.is_empty() {
+            self.output = Some(Output::Memory(std::mem::take(&mut self.rows).into()));
+        } else {
+            self.spill()?;
+            let mut result = None;
+            for index in 0..self.runs.len() {
+                if let Some(run) = self.runs[index].take() {
+                    result = Some(match result {
+                        None => run,
+                        Some(previous) => self.merge(previous, run)?,
+                    });
+                }
+            }
+            self.output = Some(Output::Disk(result.unwrap()));
+        }
+        Ok(())
+    }
+
+    pub fn next(&mut self) -> Result<Option<Value>> {
+        let record = match &mut self.output {
+            Some(Output::Memory(rows)) => rows.pop_front().inspect(|row| self.bytes -= row.bytes),
+            Some(Output::Disk(run)) => run.next()?,
+            None => None,
+        };
+        if record.is_some() {
+            self.returned += 1;
+        }
+        Ok(record.map(|record| record.row))
+    }
+
+    pub fn identifier_limit_exhausted(&self) -> bool {
+        !self.has_metadata
+            && self.pattern.sorts_identifier()
+            && self.top.is_some_and(|top| self.returned >= top)
+    }
+
+    pub fn clear(&mut self) {
+        self.rows = Vec::new();
+        self.runs = Vec::new();
+        self.output = None;
+        self.bytes = 0;
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        self.bytes
+            .saturating_add(self.runs.len() * 8192)
+            .saturating_add(if matches!(self.output, Some(Output::Disk(_))) {
+                8192
+            } else {
+                0
+            })
+    }
+}
+
+struct Writer {
+    file: BufWriter<File>,
+    count: usize,
+}
+struct Run {
+    file: BufReader<File>,
+    remaining: usize,
+}
+fn io(error: impl std::fmt::Display) -> Error {
+    Error::new(1, "InternalError", format!("aggregate sort spill: {error}"))
+}
+impl Writer {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            file: BufWriter::new(tempfile::tempfile().map_err(io)?),
+            count: 0,
+        })
+    }
+    fn push(&mut self, record: &Record) -> Result<()> {
+        for value in [
+            Value::object(vec![("k".into(), Value::array(record.key.clone()))]),
+            record.row.clone(),
+        ] {
+            if value.bytes() > INTERNAL_BYTES {
+                return Err(Error::new(
+                    13548,
+                    "Location13548",
+                    "sort spill exceeds BSON buffer limit",
+                ));
+            }
+            let Bson::Document(document) = value.materialize(INTERNAL_BYTES)? else {
+                unreachable!()
+            };
+            self.file
+                .write_all(&crate::codec::encode(&document)?)
+                .map_err(io)?;
+        }
+        self.count += 1;
+        Ok(())
+    }
+    fn finish(self) -> Result<Run> {
+        let mut file = self
+            .file
+            .into_inner()
+            .map_err(|error| io(error.into_error()))?;
+        file.rewind().map_err(io)?;
+        Ok(Run {
+            file: BufReader::new(file),
+            remaining: self.count,
+        })
+    }
+}
+impl Run {
+    fn document(&mut self) -> Result<Document> {
+        let mut header = [0; 4];
+        self.file.read_exact(&mut header).map_err(io)?;
+        let length = i32::from_le_bytes(header);
+        if length < 5 || length as usize > INTERNAL_BYTES {
+            return Err(io("invalid run length"));
+        }
+        let mut bytes = vec![0; length as usize];
+        bytes[..4].copy_from_slice(&header);
+        self.file.read_exact(&mut bytes[4..]).map_err(io)?;
+        crate::codec::decode(&bytes)
+    }
+    fn next(&mut self) -> Result<Option<Record>> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        let Some(Bson::Array(key)) = self.document()?.remove("k") else {
+            return Err(io("invalid run key"));
+        };
+        let key = key
+            .into_iter()
+            .map(Value::from_bson)
+            .collect::<Result<_>>()?;
+        let row = Value::from_document(self.document()?)?;
+        self.remaining -= 1;
+        Ok(Some(Record { key, row, bytes: 0 }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::{doc, Regex};
+
+    #[test]
+    fn external_runs_merge_top_keys_and_release_retained_rows() {
+        let mut sort = Sorting::parse(&Bson::Document(doc! { "_id": -1 }), true).unwrap();
+        sort.memory_limit = 2048;
+        sort.top = Some(7);
+        for index in 0..100 {
+            sort.push(
+                Value::from_document(doc! {
+                    "_id": index,
+                    "payload": "x".repeat(512),
+                    "regex": Regex { pattern: "x".into(), options: "miim".into() },
+                })
+                .unwrap(),
+            )
+            .unwrap();
+            assert!(sort.runs.len() < 10);
+        }
+        assert!(!sort.runs.is_empty());
+        sort.finish().unwrap();
+        for expected in (93..100).rev() {
+            let row = sort.next().unwrap().unwrap();
+            assert_eq!(
+                row.get("_id").unwrap().scalar(),
+                Some(&Bson::Int32(expected))
+            );
+            let Some(Bson::RegularExpression(regex)) = row.get("regex").unwrap().scalar() else {
+                panic!()
+            };
+            assert_eq!(regex.options, "miim");
+        }
+        assert!(sort.next().unwrap().is_none());
+        sort.clear();
+        assert_eq!(sort.retained_bytes(), 0);
+    }
+
+    #[test]
+    fn top_limit_prunes_before_memory_errors_and_shared_keys_keep_identity() {
+        let payload = Value::from_bson(Bson::String("x".repeat(512))).unwrap();
+        let make_row = |index| {
+            Value::object(vec![
+                ("_id".into(), Value::from_bson(Bson::Int32(index)).unwrap()),
+                ("payload".into(), payload.clone()),
+            ])
+        };
+        let mut bounded = Sorting::parse(&Bson::Document(doc! { "_id": 1 }), false).unwrap();
+        bounded.memory_limit = 2048;
+        bounded.top = Some(1);
+        for index in (0..100).rev() {
+            bounded.push(make_row(index)).unwrap();
+        }
+        bounded.finish().unwrap();
+        let row = bounded.next().unwrap().unwrap();
+        assert_eq!(row.get("payload").unwrap().identity(), payload.identity());
+        assert_eq!(row.get("_id").unwrap().scalar(), Some(&Bson::Int32(0)));
+        let mut unlimited = Sorting::parse(&Bson::Document(doc! { "_id": 1 }), false).unwrap();
+        unlimited.memory_limit = 1;
+        assert_eq!(unlimited.push(make_row(1)).unwrap_err().code, 292);
+    }
+}

@@ -119,10 +119,15 @@ no logical session timeout. This negotiation does not claim full API support.
   projections and array filters enforce their tested expression restrictions.
 - `aggregate` supports collection scans, `$match`, `$skip`, `$limit`, `$count`,
   `$set`, `$addFields`, `$project`, `$unset`, `$replaceRoot`, `$replaceWith` and
-  `$unwind`. Unwind streams array elements across batches, supports dotted paths,
+  `$unwind` and `$sort`. Unwind streams array elements across batches, supports dotted paths,
   preserves null/empty inputs when requested and writes BSON Int64 array indexes.
   Nested unwinds retain shared inputs and resume downstream expansions first.
   Limits discard upstream work while allowing downstream expansion to finish.
+  Sorts retain shared rows in memory and spill bounded runs into anonymous files.
+  They support compound BSON keys, arrays, skip/limit absorption and `allowDiskUse`.
+  Source sorts retain their collection dependency; residual sorts can finish their
+  source and continue after a collection drop. Counts and unwinds can precede or
+  follow a sort. Metadata producers and index-backed sort plans remain pending.
   Transforms use shared values, so large intermediates can be filtered or reduced
   before final BSON serialization. Independent filters move before projections,
   including supported field renames and split conjunctions. Parsing precedes
@@ -146,7 +151,7 @@ no logical session timeout. This negotiation does not claim full API support.
   size and depth errors, and several identifier access plans. Zero skips are
   removed after pipeline validation so they do not obstruct identifier plans.
   Remaining cache layouts and deprecated BSON memory accounting, optimizer
-  rewrites, sorts and other stages remain pending.
+  rewrites, broader sort plans and other stages remain pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten
   documents or 2 MiB before committing. Predicate errors discard that batch;

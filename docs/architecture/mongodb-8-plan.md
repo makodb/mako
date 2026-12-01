@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, eleven aggregate stages and 24 expressions have partial support; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -760,8 +760,31 @@ Mako operation has actually completed.
   count/expansion composition under ordinary and Stable API connections.
   Formatting and Clippy pass. Eleven aggregation stages have partial support;
   the inventory remains unaudited and the complete-support gate remains false.
-- Current next work: aggregation sorting, grouping and the remaining expressions
-  and stages. Keep
+- Added aggregation `$sort` with compound BSON keys and separate source and
+  residual execution. Shared rows survive until a spill is required. Anonymous
+  runs merge with bounded open files, retain requested top rows, preserve regex
+  options and release their state when limits dispose upstream work.
+- Sorting composes with count finalization and nested unwind. Independent matches
+  and sorts move across permitted stages; adjacent sorts and following limits
+  coalesce. Literal identifier source plans preserve sort elision, while explicit
+  equality and ordinary sort plans retain their tested cursor behavior.
+- Source sorts prune only eligible projections that preserve their sort fields.
+  Dependencies include the sort fields and the parent array shapes of nested
+  computed fields. Differential cases exercise parser precedence, source versus
+  residual collection dependencies, large shared keys, disk-use errors and
+  spilling. See the pinned
+  [sort stage](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_sort.cpp)
+  and [key generator](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/index/sort_key_generator.cpp).
+- The full container suite passes 62 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, all 1,041 new sort checks and every earlier differential
+  matrix. Native tests cover bounded spill merges, top limits, shared values,
+  regex preservation and memory errors. Four Node driver scenarios exercise
+  source sorts and count/unwind/sort composition under ordinary and Stable API
+  connections. Formatting and Clippy pass. Twelve aggregation stages have
+  partial support; the inventory remains unaudited and the complete-support
+  gate remains false.
+- Current next work: extend sort/index plans, aggregation grouping and the
+  remaining expressions and stages. Keep
   the remaining source cache layouts, deprecated BSON memory accounting and
   source plan rewrites in the conformance audit. Continue
   native identifier ordering and broader index support.

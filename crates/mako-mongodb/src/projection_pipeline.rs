@@ -32,6 +32,10 @@ impl Projection {
 
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) -> bool {
         fn visit(node: &mut Node, path: &mut Vec<String>, dependencies: &mut Dependencies) {
+            // A computed descendant preserves the array shape of each parent.
+            if !path.is_empty() && !node.children.is_empty() && node.has_computed() {
+                dependencies.insert(path);
+            }
             match &mut node.action {
                 Some(Action::Include) => dependencies.insert(path),
                 Some(Action::Computed(expression)) => expression.dependencies(dependencies),

@@ -66,6 +66,13 @@ for (const address of addresses) {
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })
         .sort({ value: -1 }).skip(1).limit(2).batchSize(1).allowDiskUse(false).toArray())
         .map(row => row._id), ['b', 'a']);
+      assert.deepEqual(await collection.aggregate([
+        { $sort: { value: -1 } }, { $skip: 1 }, { $limit: 1 }, { $project: { _id: 1 } },
+      ], { batchSize: 1, allowDiskUse: false }).toArray(), [{ _id: 'b' }]);
+      assert.deepEqual(await collection.aggregate([
+        { $count: 'n' }, { $set: { values: [3, 1, 2] } }, { $unwind: '$values' },
+        { $sort: { values: 1 } }, { $limit: 2 }, { $project: { _id: 0, values: 1 } },
+      ], { batchSize: 1 }).toArray(), [{ values: 1 }, { values: 2 }]);
       const natural = (await collection.find({}, { projection: { _id: 1 } })
         .hint({ $natural: 1 }).batchSize(1).toArray()).map(row => row._id);
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })

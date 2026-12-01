@@ -5,6 +5,7 @@ use crate::{error::Result, expression::Dependencies, projection::Projection};
 
 pub(super) struct SourcePlan {
     pub end: usize,
+    pub sort: Option<usize>,
     pub projection: Option<Box<Projection>>,
     pub empty: bool,
     pub materialized: bool,
@@ -15,9 +16,14 @@ impl SourcePlan {
         let mut end = 0;
         let mut initial_match = true;
         let mut cardinality = false;
+        let mut sort = None;
         for stage in stages.iter() {
             match stage {
                 Stage::Match(_) if initial_match => (),
+                Stage::Sort(_) if initial_match => {
+                    sort = Some(end);
+                    initial_match = false;
+                }
                 Stage::Skip(count) | Stage::Limit(count) => {
                     initial_match = false;
                     cardinality |= *count != 0;
@@ -28,6 +34,7 @@ impl SourcePlan {
         }
         let mut plan = Self {
             end,
+            sort,
             projection: None,
             empty: false,
             materialized: false,
@@ -36,6 +43,11 @@ impl SourcePlan {
             return Ok(plan);
         }
         let mut dependencies = Dependencies::default();
+        if let Some(index) = plan.sort {
+            if let Stage::Sort(sort) = &stages[index] {
+                sort.dependencies(&mut dependencies);
+            }
+        }
         let mut exhaustive = false;
         for stage in &mut stages[end..] {
             exhaustive = match stage {
@@ -45,6 +57,10 @@ impl SourcePlan {
                     false
                 }
                 Stage::Count { .. } => true,
+                Stage::Sort(sort) => {
+                    sort.dependencies(&mut dependencies);
+                    false
+                }
                 Stage::Unwind(unwind) => {
                     unwind.dependencies(&mut dependencies);
                     false

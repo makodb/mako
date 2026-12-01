@@ -122,6 +122,10 @@ impl Unwind {
         .then(|| path.to_vec())
     }
 
+    pub fn preserves(&self) -> bool {
+        self.preserve
+    }
+
     pub fn push_limit(&mut self, count: u64) -> bool {
         if self.preserve && self.smallest_limit.is_none_or(|old| count < old) {
             self.smallest_limit = Some(count);

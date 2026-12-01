@@ -13,6 +13,8 @@ use bson::{Bson, Document};
 
 #[path = "aggregate_plan.rs"]
 mod plan;
+#[path = "aggregate_sort.rs"]
+mod sorting;
 #[path = "aggregate_source.rs"]
 mod source;
 #[path = "aggregate_unwind.rs"]
@@ -29,6 +31,8 @@ pub(crate) struct Pipeline {
     first: bool,
     query_plan: bool,
     source_end: usize,
+    source_sort: Option<usize>,
+    source_sort_loaded: bool,
     source_projection: Option<Box<crate::projection::Projection>>,
     source_materialized: bool,
     source_batch: source::SourceBatch,
@@ -43,6 +47,7 @@ enum Stage {
     Limit(u64),
     Count { field: String, count: u64 },
     Unwind(Box<unwind::Unwind>),
+    Sort(Box<sorting::Sorting>),
 }
 
 struct Batch {
@@ -81,6 +86,74 @@ fn validate_expanded_length(stages: &[Stage]) -> Result<()> {
 fn reorder(stages: &mut Vec<Stage>) {
     let mut index = 0;
     while index + 1 < stages.len() {
+        if matches!(stages[index], Stage::Sort(_)) {
+            let mut offset = 0u64;
+            let mut next = index + 1;
+            while next < stages.len() {
+                match &stages[next] {
+                    Stage::Skip(count) => {
+                        let Some(sum) = offset
+                            .checked_add(*count)
+                            .filter(|sum| *sum <= i64::MAX as u64)
+                        else {
+                            break;
+                        };
+                        offset = sum;
+                    }
+                    Stage::Limit(count) => {
+                        let Some(limit) = offset
+                            .checked_add(*count)
+                            .filter(|sum| *sum <= i64::MAX as u64)
+                        else {
+                            break;
+                        };
+                        let Stage::Sort(sort) = &mut stages[index] else {
+                            unreachable!()
+                        };
+                        sort.top = Some(sort.top.map_or(limit, |old| old.min(limit)));
+                        stages.remove(next);
+                        continue;
+                    }
+                    Stage::Transform(_) => (),
+                    _ => break,
+                }
+                next += 1;
+            }
+            if index + 1 == stages.len() {
+                break;
+            }
+            if matches!((&stages[index], &stages[index + 1]), (Stage::Sort(sort), Stage::Match(_)) if sort.top.is_none())
+            {
+                stages.swap(index, index + 1);
+                index = index.saturating_sub(1);
+                continue;
+            }
+            if let (Stage::Sort(previous), Stage::Sort(next)) = (&stages[index], &stages[index + 1])
+            {
+                if previous.top.is_none() || previous.same_pattern(next) {
+                    let top = previous.top;
+                    stages.remove(index);
+                    if let (Some(top), Stage::Sort(next)) = (top, &mut stages[index]) {
+                        next.top = Some(next.top.map_or(top, |old| old.min(top)));
+                    }
+                    index = index.saturating_sub(1);
+                    continue;
+                }
+            }
+        }
+        if let (Stage::Unwind(unwind), Stage::Sort(sort)) = (&stages[index], &stages[index + 1]) {
+            if (sort.top.is_none() || unwind.preserves())
+                && sort.paths().all(|path| unwind.input_path(path).is_some())
+            {
+                let top = sort.top;
+                stages.swap(index, index + 1);
+                if let Some(top) = top {
+                    stages.insert(index + 2, Stage::Limit(top));
+                }
+                index = index.saturating_sub(1);
+                continue;
+            }
+        }
         if let (Stage::Limit(previous), Stage::Limit(next)) = (&stages[index], &stages[index + 1]) {
             stages[index] = Stage::Limit((*previous).min(*next));
             stages.remove(index + 1);
@@ -157,7 +230,7 @@ impl Batch {
 }
 
 impl Pipeline {
-    pub fn parse(values: &[Bson], context: &Context) -> Result<Self> {
+    pub fn parse(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
         crate::pipeline_stage::validate_envelope(values)?;
         if values.len() > 1000 {
             return Err(Error::new(
@@ -176,6 +249,10 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                "$sort" => {
+                    bytes += crate::codec::encode(value.as_document().unwrap())?.len();
+                    Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?))
+                }
                 "$unwind" => {
                     bytes += crate::codec::encode(value.as_document().unwrap())?.len();
                     Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?))
@@ -291,13 +368,18 @@ impl Pipeline {
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         validate_expanded_length(&stages)?;
+        for stage in &stages {
+            if let Stage::Sort(sort) = stage {
+                sort.validate()?;
+            }
+        }
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
         let query_plan = source_end == stages.len();
-        let source_batch_count = if stages[..source_end]
-            .iter()
-            .any(|stage| matches!(stage, Stage::Limit(_)))
-        {
+        let source_batch_count = if stages[..source_end].iter().any(|stage| {
+            matches!(stage, Stage::Limit(_))
+                || matches!(stage, Stage::Sort(sort) if sort.top.is_some())
+        }) {
             0
         } else {
             32
@@ -318,6 +400,8 @@ impl Pipeline {
             first: true,
             query_plan,
             source_end,
+            source_sort: source_plan.sort,
+            source_sort_loaded: false,
             source_projection: source_plan.projection,
             source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
@@ -337,6 +421,7 @@ impl Pipeline {
                     .iter()
                     .map(|stage| match stage {
                         Stage::Unwind(unwind) => unwind.retained_bytes(),
+                        Stage::Sort(sort) => sort.retained_bytes(),
                         _ => 0,
                     })
                     .fold(0usize, usize::saturating_add),
@@ -349,8 +434,10 @@ impl Pipeline {
             if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
                 self.source_batch.clear();
                 for stage in &mut self.stages[..=cutoff] {
-                    if let Stage::Unwind(unwind) = stage {
-                        unwind.clear();
+                    match stage {
+                        Stage::Unwind(unwind) => unwind.clear(),
+                        Stage::Sort(sort) => sort.clear(),
+                        _ => (),
                     }
                 }
                 self.close_source(cutoff + 1);
@@ -362,10 +449,13 @@ impl Pipeline {
 
     fn next_expansion(&mut self) -> Result<Option<(usize, Value)>> {
         for (index, stage) in self.stages.iter_mut().enumerate().rev() {
-            if let Stage::Unwind(unwind) = stage {
-                if let Some(value) = unwind.next()? {
-                    return Ok(Some((index + 1, value)));
-                }
+            let next = match stage {
+                Stage::Unwind(unwind) => unwind.next()?,
+                Stage::Sort(sort) if index >= self.source_end => sort.next()?,
+                _ => None,
+            };
+            if let Some(value) = next {
+                return Ok(Some((index + 1, value)));
             }
         }
         Ok(None)
@@ -374,6 +464,10 @@ impl Pipeline {
     fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             match stage {
+                Stage::Sort(sort) => {
+                    sort.push(value)?;
+                    return Ok(None);
+                }
                 Stage::Unwind(unwind) => match unwind.start(value)? {
                     Some(output) => value = output,
                     None => return Ok(None),
@@ -457,8 +551,13 @@ impl Pipeline {
         // getMore can observe that query's exhausted limit without reading
         // another row. The initial aggregate batch does not make this check.
         let plain = self.stages.iter().all(|stage| !matches!(stage, Stage::Transform(transform) if !transform.source_projection(false)));
-        let unique = matches!(self.stages.first(), Some(Stage::Match(query)) if query.point_id().is_some() && (plain || query.literal_id));
-        if !first && self.pending.is_none() && (self.cutoff.is_some() || unique) && self.query_plan
+        let unique = (self.source_sort.is_none() || self.point_sort_elided())
+            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.point_id().is_some() && (plain || query.literal_id));
+        let sorted_limit = self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
+        if !first
+            && self.pending.is_none()
+            && (self.cutoff.is_some() || unique || sorted_limit)
+            && self.query_plan
         {
             self.close_source(self.stages.len());
             self.done = true;
@@ -509,6 +608,11 @@ impl Pipeline {
         }
         if !self.query_plan {
             self.consume_source(tx, database, collection, generation, &mut batch)?;
+            if batch.full() || self.pending.is_some() {
+                return Ok(self.full_batch(batch, first));
+            }
+        } else if self.source_sort.is_some() && !self.source_done {
+            self.consume_query_sort(tx, database, collection, generation, &mut batch)?;
             if batch.full() || self.pending.is_some() {
                 return Ok(self.full_batch(batch, first));
             }
@@ -564,6 +668,9 @@ impl Pipeline {
             }
             let index = self.finish;
             self.finish += 1;
+            if let Stage::Sort(sort) = &mut self.stages[index] {
+                sort.finish()?;
+            }
             if let Stage::Count { field, count } = &self.stages[index] {
                 if *count != 0 {
                     let count = if let Ok(value) = i32::try_from(*count) {
@@ -610,6 +717,7 @@ mod tests {
             let mut pipeline = Pipeline::parse(
                 &[Bson::Document(doc! { "$count": "n" })],
                 &Context::default(),
+                true,
             )
             .unwrap();
             let Stage::Count {

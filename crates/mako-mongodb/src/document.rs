@@ -771,8 +771,11 @@ impl Context {
             ));
         }
         let batch_size = find_count(options, "batchSize", 101)?.min(MAX_BATCH);
-        let pipeline =
-            crate::aggregate::Pipeline::parse(values, &self.engine.store.expression_context())?;
+        let pipeline = crate::aggregate::Pipeline::parse(
+            values,
+            &self.engine.store.expression_context(),
+            command.get_bool("allowDiskUse").unwrap_or(true),
+        )?;
         let collection = collection.ok_or_else(|| {
             Error::new(
                 73,

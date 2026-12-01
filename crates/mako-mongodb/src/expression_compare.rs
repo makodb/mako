@@ -70,6 +70,10 @@ pub(super) fn contains(value: Option<&Value>, values: &[Value]) -> Result<bool> 
     Ok(false)
 }
 
+pub(crate) fn compare_values(left: &Value, right: &Value) -> Result<Ordering> {
+    compare(Some(left), Some(right), &mut HashSet::new())
+}
+
 fn rank(value: Option<&Value>) -> i32 {
     match value.map(Value::data) {
         None => 0,
