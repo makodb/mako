@@ -984,6 +984,14 @@ new attempt acknowledges completion, while unknown completion fails only that
 new handle. Development passes 13 new KV histories per engine, 57 staging models
 and strict KV Clippy. The expanded source audit preserves 838 checks and adds 72.
 Full regression and upper qualification are pending before SQL ATTACH routing.
+The next SQL checkpoint moves the main catalog's reads, writes, retained
+successors, reader exclusion and connection membership to the shared alias API.
+Metadata initialization still uses one ordinary scoped transaction. Strict SQL
+Clippy and seven existing RocksDB successor/journal histories pass. Full SQL
+composition remains pending. After this migration, extend per-catalog routing,
+schema snapshots, connection caches and DETACH lifetime checks while retaining
+one global transaction and savepoint stack. Resolve persistent ATTACH targets
+through Mako catalog identities within the same cluster.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin

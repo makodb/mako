@@ -63,6 +63,10 @@ impl Database {
             transaction_limits(),
         )
     }
+    fn begin_alias_storage(&self) -> mako_kv::Result<Writer> {
+        let scope = SqlScope::new(self.table, self.catalog.scope_prefix())?;
+        Writer::capture(self.begin_storage()?, scope)
+    }
     /// Initialize only metadata in an ordinary Mako transaction. Errors retain
     /// the original transaction identity. The caller must resolve an uncertain
     /// outcome rather than repeat initialization blindly.
@@ -334,26 +338,53 @@ impl Session {
         let Source::Retained(reader) = &mut state.source else {
             unreachable!("retained source required")
         };
-        let candidate = reader.session.begin_successor_mode(mode).map_err(|e| {
-            state.error(&e);
-            if e.kind() == ErrorKind::Busy {
-                LimboError::BusySnapshot
-            } else {
-                kv_error(e)
+        let source_alias = reader.alias.clone();
+        let candidate = reader
+            .session
+            .begin_alias_successor(&source_alias, mode)
+            .map_err(|e| {
+                state.error(&e);
+                if e.kind() == ErrorKind::Busy {
+                    LimboError::BusySnapshot
+                } else {
+                    kv_error(e)
+                }
+            })?;
+        let alias = match candidate.successor_alias(&source_alias) {
+            Ok(alias) => alias,
+            Err(operation) => {
+                let id = candidate.id();
+                let error = match candidate.rollback() {
+                    Ok(()) => operation,
+                    Err(cleanup) => Error::new(
+                        cleanup.kind(),
+                        format!(
+                            "SQL successor alias failed: {operation}; cleanup failed: {cleanup}"
+                        ),
+                    )
+                    .with_transaction(id),
+                };
+                state.error(&error);
+                return Err(kv_error(error));
             }
-        })?;
-        self.adopt_candidate(state, candidate, Access::Read, false, true)
+        };
+        self.adopt_candidate(
+            state,
+            Writer::with_alias(candidate, alias),
+            Access::Read,
+            false,
+            true,
+        )
     }
     fn adopt_candidate(
         &self,
         state: &mut State,
-        candidate: StagedSession,
+        mut writer: Writer,
         access: Access,
         new_view: bool,
         write_format: bool,
     ) -> Result<()> {
         use mako_sql_storage::Error as E;
-        let mut writer = Writer::new(candidate, self.database.table);
         let refresh = new_view && (!state.journal.schema_probe || !state.journal.schema_seen);
         let refresh_format = new_view && (!state.journal.schema_probe || !state.format.observed);
         let result = (|| -> mako_sql_storage::Result<_, Failure> {
@@ -364,12 +395,10 @@ impl Session {
                 state.journal.effective.expect("retained SQL policy")
             };
             if let Some(mode) = access.mode(policy) {
-                writer.session.admit_write_mode(mode).map_err(kv)?;
+                writer.admit_write(mode).map_err(kv)?;
             }
             let exclusive = access.excludes(policy);
-            if exclusive
-                && writer.session.exclude_readers().map_err(kv)? != ReaderExclusion::Granted
-            {
+            if exclusive && writer.exclude_readers().map_err(kv)? != ReaderExclusion::Granted {
                 return Err(kv(Error::new(
                     ErrorKind::TryAgain,
                     "SQL readers still active",
@@ -378,7 +407,7 @@ impl Session {
             let membership =
                 if refresh && policy == JournalPolicy::Wal && state.journal.membership.is_none() {
                     Some(Membership {
-                        lease: writer.session.export_connection().map_err(kv)?,
+                        lease: writer.export_connection().map_err(kv)?,
                         source: writer.session.id(),
                     })
                 } else {
@@ -427,7 +456,7 @@ impl Session {
         }
         if access != Access::Read {
             if matches!(state.source, Source::Empty) {
-                let candidate = self.database.begin_storage().map_err(|e| {
+                let candidate = self.database.begin_alias_storage().map_err(|e| {
                     state.error(&e);
                     kv_error(e)
                 })?;
@@ -453,7 +482,7 @@ impl Session {
     }
     fn admit_mode(&self, state: &mut State, mode: WriteMode) -> Result<()> {
         match &mut state.source {
-            Source::Active(writer) => writer.session.admit_write_mode(mode).map_err(|e| {
+            Source::Active(writer) => writer.admit_write(mode).map_err(|e| {
                 state.error(&e);
                 if e.kind() == ErrorKind::Busy {
                     LimboError::BusySnapshot
@@ -473,7 +502,7 @@ impl Session {
                 "SQL exclusion requires a writer candidate".into(),
             ));
         };
-        match writer.session.exclude_readers() {
+        match writer.exclude_readers() {
             Ok(admission) => {
                 state.exclusion_requested = true;
                 if admission == ReaderExclusion::Granted {
@@ -496,7 +525,7 @@ impl Session {
             ));
         }
         if matches!(state.source, Source::Empty) {
-            let candidate = self.database.begin_storage().map_err(|e| {
+            let candidate = self.database.begin_alias_storage().map_err(|e| {
                 state.error(&e);
                 kv_error(e)
             })?;
@@ -579,16 +608,14 @@ impl Session {
                 Ok(())
             }
             Source::Active(writer) if keep => {
+                let alias = writer.alias().clone();
                 let completed = if publish {
                     writer.session.commit_retaining()
                 } else {
                     writer.session.rollback_retaining()
                 };
                 if let Some(session) = completed.reader {
-                    state.source = Source::Retained(Reader {
-                        session,
-                        table: self.database.table,
-                    });
+                    state.source = Source::Retained(Reader { session, alias });
                 }
                 completed.result
             }
