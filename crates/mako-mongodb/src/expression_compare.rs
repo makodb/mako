@@ -60,6 +60,16 @@ impl Operator {
     }
 }
 
+pub(super) fn contains(value: Option<&Value>, values: &[Value]) -> Result<bool> {
+    let mut equal = HashSet::new();
+    for other in values {
+        if compare(value, Some(other), &mut equal)? == Ordering::Equal {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn rank(value: Option<&Value>) -> i32 {
     match value.map(Value::data) {
         None => 0,

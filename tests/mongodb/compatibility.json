@@ -1201,8 +1201,17 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/anyelementtrue/"
     },
     "$arrayElemAt": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayelemat/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayelemat/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/array_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs"
+      ]
     },
     "$arrayToObject": {
       "status": "pending",
@@ -1396,8 +1405,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/filter/"
     },
     "$first": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/first/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/first/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit",
+        "accumulator execution in grouping and window stages"
+      ],
+      "evidence": [
+        "tests/mongodb/array_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs"
+      ]
     },
     "$firstN": {
       "status": "pending",
@@ -1463,8 +1482,18 @@
       ]
     },
     "$in": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/in/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/in/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit",
+        "collation"
+      ],
+      "evidence": [
+        "tests/mongodb/array_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs"
+      ]
     },
     "$indexOfArray": {
       "status": "pending",
@@ -1517,8 +1546,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweekyear/"
     },
     "$last": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/last/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/last/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit",
+        "accumulator execution in grouping and window stages"
+      ],
+      "evidence": [
+        "tests/mongodb/array_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs"
+      ]
     },
     "$lastN": {
       "status": "pending",
@@ -1777,8 +1816,17 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sinh/"
     },
     "$size": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/size/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/size/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/array_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs"
+      ]
     },
     "$slice": {
       "status": "partial",

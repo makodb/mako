@@ -1,0 +1,211 @@
+//! Array expressions access shared values without serializing intermediates.
+use super::{comparison, Context, Expression};
+use crate::error::{Error, Result};
+use crate::expression_value::{Data, Value};
+use bson::Bson;
+
+pub(crate) enum Function {
+    At(Box<[Expression; 2]>),
+    First(Box<Expression>),
+    Last(Box<Expression>),
+    Size(Box<Expression>),
+    In(Box<[Expression; 2]>),
+}
+
+impl Function {
+    pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
+        let values = match operand {
+            Bson::Array(values) => values.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        let mut operands = values
+            .iter()
+            .map(|value| Expression::parse(value, context))
+            .collect::<Result<Vec<_>>>()?;
+        if matches!(operator, "$arrayElemAt" | "$in") {
+            let parts = operands.try_into().map_err(|_| arity())?;
+            return Ok(if operator == "$arrayElemAt" {
+                Self::At(Box::new(parts))
+            } else {
+                Self::In(Box::new(parts))
+            });
+        }
+        if operands.len() != 1 {
+            return Err(arity());
+        }
+        let operand = Box::new(operands.pop().unwrap());
+        Ok(match operator {
+            "$first" => Self::First(operand),
+            "$last" => Self::Last(operand),
+            "$size" => Self::Size(operand),
+            _ => unreachable!("array expression dispatch is explicit"),
+        })
+    }
+
+    pub fn is_constant(&self) -> bool {
+        match self {
+            Self::At(parts) | Self::In(parts) => parts.iter().all(Expression::is_constant),
+            Self::First(operand) | Self::Last(operand) | Self::Size(operand) => {
+                operand.is_constant()
+            }
+        }
+    }
+
+    pub fn optimize(self) -> Result<Self> {
+        Ok(match self {
+            Self::At(parts) => Self::At(optimize_pair(*parts)?),
+            Self::In(parts) => Self::In(optimize_pair(*parts)?),
+            Self::First(operand) => Self::First(Box::new(operand.optimize()?)),
+            Self::Last(operand) => Self::Last(Box::new(operand.optimize()?)),
+            Self::Size(operand) => Self::Size(Box::new(operand.optimize()?)),
+        })
+    }
+
+    pub fn evaluate(&self, root: &Value) -> Result<Option<Value>> {
+        match self {
+            Self::At(parts) => {
+                // Both children run before the nullish check and type validation.
+                let value = parts[0].evaluate(root, None)?;
+                let index = parts[1].evaluate(root, None)?;
+                if nullish(value.as_ref()) || nullish(index.as_ref()) {
+                    return Ok(Some(Value::null()));
+                }
+                let values = array(value.as_ref()).ok_or_else(invalid_array)?;
+                let index = index
+                    .as_ref()
+                    .and_then(Value::scalar)
+                    .filter(|value| crate::compare::rank(value) == 10)
+                    .ok_or_else(|| {
+                        Error::new(28690, "Location28690", "array index must be numeric")
+                    })?;
+                let index = crate::key::numeric_integer(index)?
+                    .and_then(|value| i32::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Error::new(
+                            28691,
+                            "Location28691",
+                            "array index must be a 32-bit integer",
+                        )
+                    })?;
+                Ok(element(values, index))
+            }
+            Self::First(operand) | Self::Last(operand) => {
+                let value = operand.evaluate(root, None)?;
+                if nullish(value.as_ref()) {
+                    return Ok(Some(Value::null()));
+                }
+                let values = array(value.as_ref()).ok_or_else(invalid_array)?;
+                Ok(element(
+                    values,
+                    if matches!(self, Self::First(_)) {
+                        0
+                    } else {
+                        -1
+                    },
+                ))
+            }
+            Self::Size(operand) => {
+                let value = operand.evaluate(root, None)?;
+                let values = array(value.as_ref())
+                    .ok_or_else(|| Error::new(17124, "Location17124", "$size requires an array"))?;
+                let size = i32::try_from(values.len())
+                    .map(Bson::Int32)
+                    .unwrap_or_else(|_| Bson::Int64(values.len() as i64));
+                Ok(Some(Value::from_bson(size)?))
+            }
+            Self::In(parts) => {
+                let value = parts[0].evaluate(root, None)?;
+                let values = parts[1].evaluate(root, None)?;
+                let values = array(values.as_ref()).ok_or_else(|| {
+                    Error::new(
+                        40081,
+                        "Location40081",
+                        "$in requires an array as its second argument",
+                    )
+                })?;
+                Ok(Some(Value::from_bson(Bson::Boolean(
+                    comparison::contains(value.as_ref(), values)?,
+                ))?))
+            }
+        }
+    }
+}
+
+fn optimize_pair(parts: [Expression; 2]) -> Result<Box<[Expression; 2]>> {
+    let [left, right] = parts;
+    Ok(Box::new([left.optimize()?, right.optimize()?]))
+}
+
+fn nullish(value: Option<&Value>) -> bool {
+    value.is_none_or(Value::is_nullish)
+}
+
+fn array(value: Option<&Value>) -> Option<&[Value]> {
+    match value.map(Value::data) {
+        Some(Data::Array(values)) => Some(values),
+        _ => None,
+    }
+}
+
+fn element(values: &[Value], index: i32) -> Option<Value> {
+    let index = if index < 0 {
+        values.len().checked_sub(index.unsigned_abs() as usize)?
+    } else {
+        index as usize
+    };
+    values.get(index).cloned()
+}
+
+fn arity() -> Error {
+    Error::new(
+        16020,
+        "Location16020",
+        "incorrect array expression argument count",
+    )
+}
+
+fn invalid_array() -> Error {
+    Error::new(28689, "Location28689", "array access requires an array")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_array_access_size_and_membership_do_not_expand_intermediates() {
+        let mut left = Value::from_bson(Bson::Int32(1)).unwrap();
+        let mut right = Value::from_bson(Bson::Int64(1)).unwrap();
+        for _ in 0..80 {
+            left = Value::object(vec![("a".into(), left.clone()), ("b".into(), left)]);
+            right = Value::object(vec![("a".into(), right.clone()), ("b".into(), right)]);
+        }
+        assert_eq!(left.bytes(), usize::MAX);
+        let root = Value::object(Vec::new());
+        let array = Value::array(vec![left.clone(), Value::null()]);
+        let first = Function::First(Box::new(Expression::Constant(array.clone())))
+            .evaluate(&root)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.identity(), left.identity());
+        assert_eq!(
+            Function::Size(Box::new(Expression::Constant(array.clone())))
+                .evaluate(&root)
+                .unwrap()
+                .unwrap()
+                .scalar(),
+            Some(&Bson::Int32(2))
+        );
+        assert_eq!(
+            Function::In(Box::new([
+                Expression::Constant(right),
+                Expression::Constant(array)
+            ]))
+            .evaluate(&root)
+            .unwrap()
+            .unwrap()
+            .scalar(),
+            Some(&Bson::Boolean(true))
+        );
+    }
+}

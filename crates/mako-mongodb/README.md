@@ -105,6 +105,11 @@ no logical session timeout. This negotiation does not claim full API support.
   with exact numeric equality and BSON type ordering, including missing values.
   `$type`, `$isNumber` and `$isArray` inspect values without expanding shared
   containers. Type names distinguish missing, null and deprecated BSON types.
+  `$arrayElemAt`, `$first`, `$last`, `$size` and `$in` support array access,
+  counting and literal membership. Access preserves BSON element types and
+  distinguishes an absent result from null. Indices require exact Int32 values;
+  integral Double, Int64 and Decimal128 inputs are accepted within that range.
+  Membership uses BSON equality, including nested values and literal regexes.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
 - `$expr` uses the implemented expressions in find, update and delete filters.

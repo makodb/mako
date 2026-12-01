@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages and 19 expressions have partial support; aggregate command and remaining features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages and 24 expressions have partial support; aggregate command and remaining features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -613,9 +613,34 @@ Mako operation has actually completed.
   differential matrices and four Node driver scenarios. Formatting and Clippy
   pass. Nineteen expressions have partial support; full compatibility remains
   incomplete.
-- Current next work: array access, size and membership expressions, followed
-  by the remaining expressions and pipeline command support,
-  followed by native identifier ordering and broader index support.
+- Added expression `$arrayElemAt`, `$first`, `$last`, `$size` and `$in` in
+  computed projections, query filters and update pipelines. Array access
+  preserves element types and distinguishes out-of-range results from nullish
+  inputs. Indices use exact numeric conversion and reject non-integral or
+  out-of-Int32 values. Both operands run before nullish checks; child parsing
+  precedes arity validation.
+- Membership compares shared values directly with the existing BSON comparator
+  and equal-container memoization. Missing compares equal to undefined and
+  different from null. Regex values use literal equality. Array-expression
+  elements preserve undefined values while missing elements become null.
+- The focused matrix passes 16,221 differential checks covering literal and
+  stored BSON types, empty inputs, numeric index boundaries, parser/optimizer
+  error order, partial multi-updates, cursor failures, and large intermediates.
+  A native test verifies pointer-preserving element access and bounded comparison
+  of independently shared values whose logical size exceeds addressable BSON.
+  Accumulator forms of `$first`/`$last`, collation and aggregate execution remain
+  tracked gaps.
+- The full container suite passes 52 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB adapter tests, the 16,221 array-expression checks, every earlier
+  differential matrix and four Node driver scenarios. Formatting and Clippy
+  pass. Twenty-four expressions have partial support; the complete-support gate
+  remains false.
+- Current next work: the aggregate command, with reusable transform stages,
+  matching over shared intermediate values and a streaming pipeline cursor.
+  Reference probes already cover command parsing, constant folding, stage
+  reordering, zero-size first batches, missing collections and cursor behavior
+  across collection changes. Continue the remaining expressions and stages,
+  native identifier ordering and broader index support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.

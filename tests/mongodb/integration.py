@@ -30,6 +30,7 @@ from conditional_cases import conditional_cases
 from comparison_cases import comparison_cases
 from query_expression_cases import query_expression_cases
 from type_expression_cases import type_expression_cases
+from array_expression_cases import array_expression_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -408,6 +409,7 @@ def main():
                     comparisons = comparison_cases(addresses, client)
                     query_expressions = query_expression_cases(addresses, client)
                     type_expressions = type_expression_cases(addresses, client)
+                    array_expressions = array_expression_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -436,6 +438,7 @@ def main():
                               "python_comparison_cases": comparisons,
                               "python_query_expression_cases": query_expressions,
                               "python_type_expression_cases": type_expressions,
+                              "python_array_expression_cases": array_expressions,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

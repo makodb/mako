@@ -201,6 +201,19 @@ for (const address of addresses) {
         { $set: { inspected: { $cond: [{ $isArray: '$values' }, { $type: '$values' }, 'invalid'] } } },
       ])).modifiedCount, 1);
       assert.equal((await collection.findOne({ _id: 'pipeline' })).inspected, 'array');
+      assert.deepEqual(await collection.findOne({
+        _id: 'pipeline', $expr: { $in: [3, '$values'] },
+      }, { projection: { _id: 0, first: { $first: '$values' }, last: { $last: '$values' },
+        size: { $size: '$values' }, at: { $arrayElemAt: ['$values', 1] } } }),
+      { first: 2, last: 3, size: 2, at: 3 });
+      assert.equal((await collection.updateOne({ _id: 'pipeline' }, [
+        { $set: { selected: { $arrayElemAt: ['$values', -1] } } },
+      ])).modifiedCount, 1);
+      assert.equal((await collection.findOne({ _id: 'pipeline' })).selected, 3);
+      await assert.rejects(collection.updateOne({ _id: 'pipeline' }, [
+        { $set: { a: 9 } }, { $set: { selected: { $size: '$a' } } },
+      ]), error => error.code === 17124);
+      assert.equal((await collection.findOne({ _id: 'pipeline' })).a, 2);
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
       assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);

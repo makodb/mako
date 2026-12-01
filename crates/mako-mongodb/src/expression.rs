@@ -4,6 +4,8 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::{Bson, Document};
 
+#[path = "expression_array.rs"]
+mod arrays;
 #[path = "expression_compare.rs"]
 mod comparison;
 #[path = "expression_control.rs"]
@@ -50,11 +52,13 @@ pub(crate) enum Expression {
     Control(control::Control),
     Compare(comparison::Operator, Box<[Expression; 2]>),
     Inspect(inspection::Operator, Box<Expression>),
+    ArrayFunction(arrays::Function),
 }
 
 impl Expression {
     pub fn optimize(self) -> Result<Self> {
         let expression = match self {
+            Self::ArrayFunction(function) => Self::ArrayFunction(function.optimize()?),
             Self::Inspect(operator, operand) => {
                 Self::Inspect(operator, Box::new(operand.optimize()?))
             }
@@ -101,6 +105,7 @@ impl Expression {
             Self::Control(value) => value.is_constant(),
             Self::Compare(_, parts) => parts.iter().all(Self::is_constant),
             Self::Inspect(_, operand) => operand.is_constant(),
+            Self::ArrayFunction(function) => function.is_constant(),
         }
     }
 
@@ -212,6 +217,9 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$arrayElemAt" | "$first" | "$last" | "$size" | "$in" => Ok(
+                            Self::ArrayFunction(arrays::Function::parse(operator, value, context)?),
+                        ),
                         "$type" | "$isNumber" | "$isArray" => {
                             inspection::parse(operator, value, context)
                         }
@@ -270,6 +278,7 @@ impl Expression {
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::ArrayFunction(function) => function.evaluate(root)?,
             Self::Inspect(operator, operand) => {
                 Some(operator.evaluate(operand.evaluate(root, None)?.as_ref())?)
             }
