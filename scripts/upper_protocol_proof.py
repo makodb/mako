@@ -349,6 +349,14 @@ def audit():
 
 # name, source, unique executable mutation, replacement, module, function.
 CONTROLS = [
+    ('sibling alias inherits original writer exemption', 'reader_exclusion.rs',
+     '    overlap && !owned_source\n        && !(same_origin && (reader_alias == 0 || reader_alias == writer_alias))\n}',
+     '    overlap && !owned_source && !same_origin\n}',
+     'reader_exclusion', 'is_foreign_alias_reader'),
+    ('new alias borrows a sibling pending gate', 'reader_exclusion.rs',
+     '    overlap && !(same_origin && reader_alias == writer_alias)\n}',
+     '    overlap && !same_origin\n}',
+     'reader_exclusion', 'blocks_new_alias_reader'),
     ('reader capture ignores pending exclusion', 'reader_exclusion.rs',
      '    ready && healthy && !blocked\n}', '    ready && healthy\n}',
      'reader_exclusion', 'may_capture'),

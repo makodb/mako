@@ -25,6 +25,26 @@ pub fn is_foreign_reader(overlap: bool, same_origin: bool, owned_source: bool) -
     overlap && !same_origin && !owned_source
 }
 
+/// Alias zero is the original transaction's capture authority. A writer may
+/// exempt that authority and its own alias, but not a sibling alias.
+pub fn is_foreign_alias_reader(overlap: bool, same_origin: bool,
+    reader_alias: u64, writer_alias: u64, owned_source: bool) -> (yes: bool)
+    ensures yes == (overlap && !owned_source
+        && !(same_origin && (reader_alias == 0 || reader_alias == writer_alias))),
+{
+    overlap && !owned_source
+        && !(same_origin && (reader_alias == 0 || reader_alias == writer_alias))
+}
+
+/// A new alias cannot borrow another alias's exclusion, even in the same
+/// original transaction. Re-entry of an existing reader is checked separately.
+pub fn blocks_new_alias_reader(overlap: bool, same_origin: bool,
+    reader_alias: u64, writer_alias: u64) -> (yes: bool)
+    ensures yes == (overlap && !(same_origin && reader_alias == writer_alias)),
+{
+    overlap && !(same_origin && reader_alias == writer_alias)
+}
+
 pub fn may_exempt(ready: bool, healthy: bool, exact_source: bool, completed: bool) -> (yes: bool)
     ensures yes == (ready && healthy && exact_source && completed),
 {

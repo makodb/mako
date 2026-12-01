@@ -45,6 +45,8 @@ fn gate(result: Exclusion) -> GateId {
 
 #[path = "protocol_support/reader_scope_sets.rs"]
 mod scopes;
+#[path = "protocol_support/reader_aliases.rs"]
+mod aliases;
 
 #[test]
 fn pending_exclusion_blocks_new_reads_while_old_readers_finish() {

@@ -944,6 +944,17 @@ mainline `8fbd65013` already included. The preceding full SQL composition gate
 remains bound to `224e2e862`; this checkpoint does not rerun that gate.
 Full corpus, main checkpoint behavior and application API work remain required.
 
+The core reader registry has a separate alias ownership checkpoint. Same-origin
+sibling readers now block an alias writer's exclusion, while its own alias and
+original capture authority remain exempt. Exact completed-source exemptions,
+bounded admission and recovery retain their original identities. Its 31
+reader-exclusion histories include eight new alias cases; 183 protocol library
+tests, strict Clippy and all 92 protocol decision proofs pass. Both new semantic
+rejection controls fail as intended. The record is
+`sql-alias-readers-core-qualified-01.json`. Runtime alias capture/exclusion
+binding, joint retained successors and the full upper adapter audit remain
+required before this supplies SQLite DELETE-mode behavior.
+
 - Turn the compatibility inventory into executable cases with an owner layer
   and exact expected result. Run the applicable upstream Turso corpus and SQLite
   differential, SQL logic, and API tests against the Mako backend.

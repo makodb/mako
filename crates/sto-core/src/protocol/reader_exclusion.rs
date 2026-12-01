@@ -48,6 +48,9 @@ pub enum ReadAdmission {
 #[path = "reader_exclusion/scopes.rs"]
 mod scopes;
 pub use scopes::{AcquiredReader, ReadSetAdmission};
+#[path = "reader_exclusion/aliases.rs"]
+mod aliases;
+pub use aliases::AliasReadAdmission;
 /// A participant's exclusion reply. Registry gate identities remain owned by
 /// that participant until its original transaction physically completes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -72,10 +75,12 @@ pub struct GateState {
 struct Reader {
     origin: Origin,
     scope: Scope,
+    alias: Option<u64>,
 }
 struct Gate {
     origin: Origin,
     scope: Scope,
+    alias: Option<u64>,
     source: Option<Source>,
     state: GateState,
 }
@@ -206,6 +211,12 @@ impl Registry {
         reserved: bool,
         healthy: bool,
     ) -> Result<Exclusion> {
+        self.request_owner(origin, scope, source, None, reserved, healthy)
+    }
+    fn request_owner(
+        &mut self, origin: Origin, scope: Scope, source: Option<Source>,
+        alias: Option<u64>, reserved: bool, healthy: bool,
+    ) -> Result<Exclusion> {
         self.ready(healthy)?;
         self.validate_origin(origin)?;
         if !reserved {
@@ -220,7 +231,7 @@ impl Registry {
             .map(|(&id, _)| id);
         if let Some(serial) = prior {
             let gate = &self.gates[&serial];
-            if gate.source != source || gate.state.phase != Phase::Active {
+            if gate.source != source || gate.alias != alias || gate.state.phase != Phase::Active {
                 return Err(conflict("exclusion source changed or ownership is frozen"));
             }
             return self.advance(self.gate_id(serial), origin, reserved, healthy);
@@ -247,6 +258,7 @@ impl Registry {
                 origin,
                 scope,
                 source,
+                alias,
                 state: GateState {
                     granted: false,
                     phase: Phase::Active,
@@ -278,9 +290,11 @@ impl Registry {
                     .source
                     .as_ref()
                     .is_some_and(|source| source.id == self.reader_id(**serial));
-                core::is_foreign_reader(
+                core::is_foreign_alias_reader(
                     overlap(&gate.scope, &reader.scope),
                     gate.origin == reader.origin,
+                    reader.alias.unwrap_or(0),
+                    gate.alias.unwrap_or(0),
                     source,
                 )
             })
@@ -411,6 +425,10 @@ impl Registry {
                 origin,
                 scope,
                 source: None,
+                // Restart drains all old readers before admission reopens.
+                // Durable exclusion needs its original scope and completion,
+                // not an exemption for an ephemeral alias that no longer runs.
+                alias: None,
                 state: GateState {
                     granted: true,
                     phase: Phase::Prepared,

@@ -281,6 +281,24 @@ to a scoped thread fixed the fixture; no native ownership rule changed.
 Shared-KV alias sessions, retained exports, sibling-reader exclusion and Turso
 ATTACH still require their own integration work and qualification.
 
+The core reader registry now distinguishes aliases of the same original
+transaction. Exact retries retain one reader identity. An alias writer exempts
+its own alias and original capture authority, while a sibling alias keeps its
+gate pending. Pending and granted gates block new sibling captures. Completed
+source exemptions name one exact reader, so they cannot exempt the source's
+other aliases. Durable exclusion still waits for physical completion; recovery
+drains old alias borrowers before reopening admission.
+
+This core-only checkpoint passes 31 reader-exclusion histories, including eight
+new cases, 183 protocol library tests and strict protocol Clippy. The complete
+protocol decision proof verifies 92 obligations. Two new registered semantic
+controls reject sibling exemption and fresh capture through a sibling's gate.
+`/build/logs/sql-alias-readers-core-qualified-01.json` binds these sources and
+results. Runtime capture and exclusion do not yet call the alias registry API.
+The full upper adapter source audit still needs its mappings updated after
+earlier catalog module splits. The isolated proof result does not replace that
+audit or qualify SQL DELETE-mode sibling blocking.
+
 Run these component gates inside the development container:
 
 ```sh
