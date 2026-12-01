@@ -423,14 +423,23 @@ original owner set before binding; read-only access also checks the new attempt
 has not failed. Source publication checks and native alias admission jointly
 refuse capture/admission races.
 
-Development passes 13 new KV histories per engine, 57 staging models and strict
-KV Clippy. The histories cover three successive attempts, stale siblings,
-committed overlays and tombstones, global undo, exact reader exemptions, two
-publication races, pending exports, lost completion, abandonment, invalid sources,
-and mixed legacy readers. The source audit retains all 838 previous checks and
-adds 72, covering 910 sites in 80 files. Full combined regression and upper
-qualification remain pending. SQL ATTACH routing still requires all 32 pinned
-SQLite histories and the failure controls.
+The full 420-input gate passes 186 protocol tests, 31 reader-registry cases,
+57 staging models, 242 runtime histories and 144 KV histories per engine, plus
+strict core/runtime/KV Clippy. Its 13 new KV histories per engine cover three
+successive attempts, stale siblings, committed overlays and tombstones, global
+undo, exact reader exemptions, two publication races, pending exports, lost
+completion, abandonment, invalid sources and mixed legacy readers. Source,
+archive, binary and log hashes are recorded in
+`/build/logs/sql-alias-successors-integration-qualified-01.json`.
+
+The source audit retains all 838 previous checks and adds 72, covering 910 sites
+in 80 files. All 118 upper stages pass in 220.217 seconds. The report is
+`/build/mako-upper/upper/runs/20261201T222043-d03252_l/report.json`; its identity is
+recorded in `/build/logs/sql-alias-successors-upper-qualified-01.json`. Two audit
+mappings were corrected after rustfmt inserted trailing commas; all 419 native
+inputs remain identical to the combined gate. The first audit failure is retained.
+SQL ATTACH routing still requires all 32 pinned SQLite histories and the failure
+controls. Full SQL composition is a separate gate.
 
 Run these component gates inside the development container:
 
