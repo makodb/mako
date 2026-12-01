@@ -2,7 +2,8 @@
 //! input for every computed field, even after other fields have been projected.
 use crate::compare::{compare, rank};
 use crate::error::{Error, Result};
-use crate::expression::{append, field_path, slice, value_size, Expression};
+use crate::expression::{append, field_path, slice, value_size, Context, Expression};
+use crate::expression_value::Value;
 use crate::key::numeric_i32;
 use crate::query::{ElementMatcher, Query};
 use bson::{Bson, Document};
@@ -13,6 +14,9 @@ macro_rules! projection_error {
         Error::new($code, concat!("Location", stringify!($code)), $message)
     };
 }
+
+#[path = "projection_pipeline.rs"]
+mod pipeline;
 
 pub(crate) struct Projection {
     root: Node,
@@ -37,6 +41,7 @@ enum Action {
 
 #[derive(Default)]
 struct Parser {
+    context: Context,
     root: Node,
     mode: Option<bool>,
     id: Option<bool>,
@@ -54,7 +59,14 @@ struct Selection<'a> {
 
 impl Projection {
     pub fn parse(document: &Document) -> Result<Self> {
-        let mut parser = Parser::default();
+        Self::parse_with_context(document, &Context::default())
+    }
+
+    pub fn parse_with_context(document: &Document, context: &Context) -> Result<Self> {
+        let mut parser = Parser {
+            context: context.clone(),
+            ..Parser::default()
+        };
         parser.parse(document, &[])?;
         let include = parser.mode.unwrap_or_else(|| {
             if parser.slices {
@@ -131,8 +143,13 @@ impl Projection {
                 })
             })
             .transpose()?;
+        let root = if self.root.has_computed() {
+            Value::from_document(document.clone())?
+        } else {
+            Value::object(Vec::new())
+        };
         self.root
-            .project_document(&document, &document, self.include, true, positional)
+            .project_document(&document, &root, self.include, true, positional)
     }
 }
 
@@ -240,10 +257,10 @@ impl Parser {
                                 limit: limit as usize,
                             }
                         } else {
-                            Action::Computed(Expression::parse(value)?)
+                            Action::Computed(Expression::parse(value, &self.context)?)
                         }
                     } else {
-                        Action::Computed(Expression::parse(value)?)
+                        Action::Computed(Expression::parse(value, &self.context)?)
                     }
                 }
                 Bson::Document(document) if document.contains_key("$elemMatch") => {
@@ -278,7 +295,7 @@ impl Parser {
                 Bson::Document(document) if document.contains_key("$") => {
                     return Err(projection_error!(31325, "unknown projection expression $"));
                 }
-                _ => Action::Computed(Expression::parse(value)?),
+                _ => Action::Computed(Expression::parse(value, &self.context)?),
             };
             let kind = match &action {
                 Action::Include => 1,
@@ -391,7 +408,7 @@ impl Node {
     fn project_document(
         &self,
         input: &Document,
-        root: &Document,
+        root: &Value,
         include: bool,
         slice_allowed: bool,
         positional: Option<Selection<'_>>,
@@ -434,7 +451,7 @@ impl Node {
     fn project_value(
         &self,
         value: Option<&Bson>,
-        root: &Document,
+        root: &Value,
         include: bool,
         slice_allowed: bool,
         positional: Option<Selection<'_>>,
@@ -466,7 +483,10 @@ impl Node {
                 _ => Ok(value.cloned()),
             },
             Some(Action::Exclude) => Ok(None),
-            Some(Action::Computed(expression)) => expression.evaluate(root),
+            Some(Action::Computed(expression)) => expression
+                .evaluate(root, Some(crate::expression::MAX_RESULT_BYTES))?
+                .map(|value| value.materialize(crate::expression::MAX_RESULT_BYTES))
+                .transpose(),
             Some(Action::Element(matcher)) => {
                 if let Some(Bson::Array(values)) = value {
                     return Ok(matcher

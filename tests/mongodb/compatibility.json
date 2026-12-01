@@ -732,12 +732,13 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
       "gaps": [
-        "pipeline updates and remaining array-path, filter and error ordering audit",
+        "remaining pipeline expressions, stage validation, array-path, filter and error ordering audit",
         "collation, hints, sort, let, c and remaining command options",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
         "schema validation and bypassDocumentValidation",
-        "sessions, retryable writes, transactions and replicated write concerns"
+        "sessions, retryable writes, transactions and replicated write concerns",
+        "exact array-expression memory accounting for object caches and opaque BSON types"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -746,7 +747,9 @@
         "tests/mongodb/arithmetic_cases.py",
         "tests/mongodb/field_update_cases.py",
         "tests/mongodb/array_update_cases.py",
-        "tests/mongodb/array_filter_cases.py"
+        "tests/mongodb/array_filter_cases.py",
+        "tests/mongodb/pipeline_update_cases.py",
+        "crates/mako-mongodb/src/update_pipeline.rs"
       ]
     },
     "updateRole": {
@@ -1142,38 +1145,629 @@
     }
   },
   "expressions": {
-    "$literal": {
-      "status": "partial",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/literal/",
-      "gaps": [
-        "complete expression parser and BSON audit",
-        "aggregation execution context"
-      ],
-      "evidence": [
-        "tests/mongodb/projection_cases.py"
-      ]
+    "$abs": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/abs/"
+    },
+    "$acos": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acos/"
+    },
+    "$acosh": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acosh/"
+    },
+    "$add": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/add/"
+    },
+    "$allElementsTrue": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/allelementstrue/"
+    },
+    "$and": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/and/"
+    },
+    "$anyElementTrue": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/anyelementtrue/"
+    },
+    "$arrayElemAt": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayelemat/"
+    },
+    "$arrayToObject": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arraytoobject/"
+    },
+    "$asin": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/asin/"
+    },
+    "$asinh": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/asinh/"
+    },
+    "$atan": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan/"
+    },
+    "$atan2": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan2/"
+    },
+    "$atanh": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atanh/"
+    },
+    "$avg": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/avg/"
+    },
+    "$binarySize": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/binarysize/"
+    },
+    "$bitAnd": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitand/"
+    },
+    "$bitNot": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitnot/"
+    },
+    "$bitOr": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitor/"
+    },
+    "$bitXor": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitxor/"
+    },
+    "$bsonSize": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonsize/"
+    },
+    "$ceil": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ceil/"
+    },
+    "$cmp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cmp/"
+    },
+    "$concat": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/concat/"
+    },
+    "$concatArrays": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/concatarrays/"
+    },
+    "$cond": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cond/"
     },
     "$const": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/literal/",
       "gaps": [
-        "complete expression parser and BSON audit",
-        "aggregation execution context"
+        "complete expression parser, variables, BSON and resource audit",
+        "aggregate command execution context"
       ],
       "evidence": [
-        "tests/mongodb/projection_cases.py"
+        "tests/mongodb/projection_cases.py",
+        "tests/mongodb/pipeline_update_cases.py"
       ]
+    },
+    "$convert": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/convert/"
+    },
+    "$cos": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cos/"
+    },
+    "$cosh": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cosh/"
+    },
+    "$dateAdd": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateadd/"
+    },
+    "$dateDiff": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datediff/"
+    },
+    "$dateFromParts": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datefromparts/"
+    },
+    "$dateFromString": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datefromstring/"
+    },
+    "$dateSubtract": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datesubtract/"
+    },
+    "$dateToParts": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datetoparts/"
+    },
+    "$dateToString": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datetostring/"
+    },
+    "$dateTrunc": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datetrunc/"
+    },
+    "$dayOfMonth": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofmonth/"
+    },
+    "$dayOfWeek": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofweek/"
+    },
+    "$dayOfYear": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofyear/"
+    },
+    "$degreesToRadians": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/degreestoradians/"
+    },
+    "$divide": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/divide/"
+    },
+    "$eq": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/eq/"
+    },
+    "$exp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/exp/"
+    },
+    "$filter": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/filter/"
+    },
+    "$first": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/first/"
+    },
+    "$firstN": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/firstn/"
+    },
+    "$floor": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/floor/"
+    },
+    "$function": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/function/"
+    },
+    "$getField": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getfield/"
+    },
+    "$gt": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/gt/"
+    },
+    "$gte": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/gte/"
+    },
+    "$hour": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/hour/"
+    },
+    "$ifNull": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ifnull/"
+    },
+    "$in": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/in/"
+    },
+    "$indexOfArray": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexofarray/"
+    },
+    "$indexOfBytes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexofbytes/"
+    },
+    "$indexOfCP": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexofcp/"
+    },
+    "$isArray": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isarray/"
+    },
+    "$isNumber": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isnumber/"
+    },
+    "$isoDayOfWeek": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isodayofweek/"
+    },
+    "$isoWeek": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweek/"
+    },
+    "$isoWeekYear": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweekyear/"
+    },
+    "$last": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/last/"
+    },
+    "$lastN": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/lastn/"
+    },
+    "$let": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/let/"
+    },
+    "$literal": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/literal/",
+      "gaps": [
+        "complete expression parser, variables, BSON and resource audit",
+        "aggregate command execution context"
+      ],
+      "evidence": [
+        "tests/mongodb/projection_cases.py",
+        "tests/mongodb/pipeline_update_cases.py"
+      ]
+    },
+    "$ln": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ln/"
+    },
+    "$log": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log/"
+    },
+    "$log10": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log10/"
+    },
+    "$lt": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lt/"
+    },
+    "$lte": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lte/"
+    },
+    "$ltrim": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ltrim/"
+    },
+    "$map": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/map/"
+    },
+    "$max": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/max/"
+    },
+    "$maxN": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/maxn-array-element/"
+    },
+    "$median": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/median/"
+    },
+    "$mergeObjects": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/mergeobjects/"
+    },
+    "$meta": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/"
+    },
+    "$millisecond": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/millisecond/"
+    },
+    "$min": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/min/"
+    },
+    "$minN": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/minn-array-element/"
+    },
+    "$minute": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/minute/"
+    },
+    "$mod": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/mod/"
+    },
+    "$month": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/month/"
+    },
+    "$multiply": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/multiply/"
+    },
+    "$ne": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ne/"
+    },
+    "$not": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/not/"
+    },
+    "$objectToArray": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/objecttoarray/"
+    },
+    "$or": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/or/"
+    },
+    "$percentile": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/percentile/"
+    },
+    "$pow": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/pow/"
+    },
+    "$radiansToDegrees": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/radianstodegrees/"
+    },
+    "$rand": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rand/"
+    },
+    "$range": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/range/"
+    },
+    "$reduce": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/reduce/"
+    },
+    "$regexFind": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/regexfind/"
+    },
+    "$regexFindAll": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/regexfindall/"
+    },
+    "$regexMatch": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/regexmatch/"
+    },
+    "$replaceAll": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceall/"
+    },
+    "$replaceOne": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceone/"
+    },
+    "$reverseArray": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/reversearray/"
+    },
+    "$round": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/"
+    },
+    "$rtrim": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rtrim/"
+    },
+    "$second": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/second/"
+    },
+    "$setDifference": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setdifference/"
+    },
+    "$setEquals": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setequals/"
+    },
+    "$setField": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setfield/"
+    },
+    "$setIntersection": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setintersection/"
+    },
+    "$setIsSubset": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setissubset/"
+    },
+    "$setUnion": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/setunion/"
+    },
+    "$sin": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sin/"
+    },
+    "$sinh": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sinh/"
+    },
+    "$size": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/size/"
     },
     "$slice": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/slice/",
       "gaps": [
-        "complete expression parser and BSON audit",
-        "aggregation execution context"
+        "complete expression parser, variables, BSON and resource audit",
+        "aggregate command execution context"
       ],
       "evidence": [
-        "tests/mongodb/projection_cases.py"
+        "tests/mongodb/projection_cases.py",
+        "tests/mongodb/pipeline_update_cases.py"
       ]
+    },
+    "$sortArray": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortarray/"
+    },
+    "$split": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/split/"
+    },
+    "$sqrt": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sqrt/"
+    },
+    "$stdDevPop": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/stddevpop/"
+    },
+    "$strLenBytes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/strlenbytes/"
+    },
+    "$strLenCP": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/strlencp/"
+    },
+    "$strcasecmp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/strcasecmp/"
+    },
+    "$substr": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/substr/"
+    },
+    "$substrBytes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/substrbytes/"
+    },
+    "$substrCP": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/substrcp/"
+    },
+    "$subtract": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/subtract/"
+    },
+    "$switch": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/switch/"
+    },
+    "$tan": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tan/"
+    },
+    "$tanh": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tanh/"
+    },
+    "$toBool": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tobool/"
+    },
+    "$toDate": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/todate/"
+    },
+    "$toDecimal": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/todecimal/"
+    },
+    "$toDouble": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/todouble/"
+    },
+    "$toHashedIndexKey": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tohashedindexkey/"
+    },
+    "$toInt": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toint/"
+    },
+    "$toLong": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tolong/"
+    },
+    "$toLower": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tolower/"
+    },
+    "$toObjectId": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toobjectid/"
+    },
+    "$toString": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tostring/"
+    },
+    "$toUUID": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/touuid/"
+    },
+    "$toUpper": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toupper/"
+    },
+    "$trim": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trim/"
+    },
+    "$trunc": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trunc/"
+    },
+    "$tsIncrement": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tsincrement/"
+    },
+    "$tsSecond": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tssecond/"
+    },
+    "$type": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/type/"
+    },
+    "$week": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/week/"
+    },
+    "$year": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/year/"
+    },
+    "$zip": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/zip/"
     }
   },
   "update_operators": {
@@ -1517,7 +2111,7 @@
     "query operator completeness and parser limits",
     "update operator and modifier inventory audit",
     "projection operator completeness",
-    "aggregation stages and full expression inventory",
+    "aggregation stage/expression inventory completeness and scope audit",
     "BSON comparison and indexing",
     "sessions and transaction behavior",
     "authentication and authorization",
@@ -1537,5 +2131,261 @@
     "local_durable_storage": "partial",
     "raft_replication": "pending",
     "distributed_transactions": "pending"
+  },
+  "aggregation_stages": {
+    "$addFields": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/addfields/",
+      "gaps": [
+        "aggregate command execution and cursor contexts",
+        "remaining expressions, variables, collation and command options",
+        "complete parsing, error ordering, depth and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/pipeline_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs"
+      ]
+    },
+    "$bucket": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucket/"
+    },
+    "$bucketAuto": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketauto/"
+    },
+    "$changeStream": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changestream/"
+    },
+    "$changeStreamSplitLargeEvent": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changestreamsplitlargeevent/"
+    },
+    "$collStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/collstats/"
+    },
+    "$count": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/count/"
+    },
+    "$currentOp": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/currentop/"
+    },
+    "$densify": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/"
+    },
+    "$documents": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/documents/"
+    },
+    "$facet": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/"
+    },
+    "$fill": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/fill/"
+    },
+    "$geoNear": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/geonear/"
+    },
+    "$graphLookup": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/graphlookup/"
+    },
+    "$group": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/group/"
+    },
+    "$indexStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexstats/"
+    },
+    "$limit": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/limit/"
+    },
+    "$listClusterCatalog": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listclustercatalog/"
+    },
+    "$listLocalSessions": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listlocalsessions/"
+    },
+    "$listSampledQueries": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsampledqueries/"
+    },
+    "$listSearchIndexes": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsearchindexes/"
+    },
+    "$listSessions": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsessions/"
+    },
+    "$lookup": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/"
+    },
+    "$match": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/match/"
+    },
+    "$merge": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/"
+    },
+    "$out": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/out/"
+    },
+    "$planCacheStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/plancachestats/"
+    },
+    "$project": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/project/",
+      "gaps": [
+        "aggregate command execution and cursor contexts",
+        "remaining expressions, variables, collation and command options",
+        "complete parsing, error ordering, depth and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/pipeline_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs"
+      ]
+    },
+    "$querySettings": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/querysettings/"
+    },
+    "$queryStats": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/querystats/"
+    },
+    "$rankFusion": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rankfusion/"
+    },
+    "$redact": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/redact/"
+    },
+    "$replaceRoot": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceroot/",
+      "gaps": [
+        "aggregate command execution and cursor contexts",
+        "remaining expressions, variables, collation and command options",
+        "complete parsing, error ordering, depth and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/pipeline_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs"
+      ]
+    },
+    "$replaceWith": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replacewith/",
+      "gaps": [
+        "aggregate command execution and cursor contexts",
+        "remaining expressions, variables, collation and command options",
+        "complete parsing, error ordering, depth and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/pipeline_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs"
+      ]
+    },
+    "$sample": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/"
+    },
+    "$search": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/search/query/aggregation-stages/search/"
+    },
+    "$searchMeta": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/search/query/aggregation-stages/searchMeta/"
+    },
+    "$set": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/set/",
+      "gaps": [
+        "aggregate command execution and cursor contexts",
+        "remaining expressions, variables, collation and command options",
+        "complete parsing, error ordering, depth and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/pipeline_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs"
+      ]
+    },
+    "$setWindowFields": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setwindowfields/"
+    },
+    "$shardedDataDistribution": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardeddatadistribution/"
+    },
+    "$skip": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/skip/"
+    },
+    "$sort": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sort/"
+    },
+    "$sortByCount": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortbycount/"
+    },
+    "$unionWith": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unionwith/"
+    },
+    "$unset": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unset/",
+      "gaps": [
+        "aggregate command execution and cursor contexts",
+        "remaining expressions, variables, collation and command options",
+        "complete parsing, error ordering, depth and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/pipeline_update_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs"
+      ]
+    },
+    "$unwind": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unwind/"
+    },
+    "$vectorSearch": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/vector-search/query/aggregation-stages/vector-search-stage/"
+    }
   }
 }

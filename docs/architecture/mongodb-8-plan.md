@@ -491,7 +491,55 @@ Mako operation has actually completed.
   timestamp consumption, null filters and updates beneath dollar-prefixed roots.
   Native checks cover commit positions and durable reopen. Formatting and
   Clippy pass for all three crates. The compatibility gate remains incomplete.
-- Current next work: update pipelines and command-option support.
+- Added the six update pipeline stages: `$set`/`$addFields`, `$project`/`$unset`
+  and `$replaceRoot`/`$replaceWith`. They use aggregation projection rules,
+  including nested-array traversal, same-stage expression snapshots and ordered
+  field construction. Stages execute sequentially; final identifier validation
+  and storage publication stay in the existing per-document transaction.
+- Pipeline execution preserves numeric identifier widths, missing-identifier
+  restoration and the reference's pre-reordering modification counts. Literal
+  replacements can retain dollar-prefixed root fields. Upserts seed query
+  equalities before applying the pipeline. Constant expression failures occur
+  when a matching document executes, unlike find's constant folding.
+- Non-object pipeline entries are command-envelope errors. Malformed stage
+  names and shapes are reported as command errors after ordered/unordered batch
+  execution, including when ordered execution stopped before that statement.
+  Reference probes and stored-BSON comparisons establish these distinct timings.
+- Expressions now use shared values with cached logical BSON sizes and depths.
+  Large intermediate payloads can be removed by later stages without copying
+  every occurrence. Dotted projections memoize repeated shared subtrees within
+  a stage. Saturating arithmetic prevents logical-size overflow from becoming
+  an allocation. Final BSON size, builder size and depth checks precede
+  materialization. Array expressions enforce a logical memory budget; exact
+  allocation accounting for object caches, opaque values and combined resource
+  failures remains an audit item.
+- Added `$$NOW`, standalone `$$USER_ROLES`, and clock/search metadata handling.
+  `$$NOW` stays fixed across stages and every document in a statement. On the
+  standalone reference, `$$CLUSTER_TIME` becomes available after a timestamp
+  update initializes the local clock. Expressions snapshot that value without
+  consuming a tick, and find cursors retain it across later `getMore` calls. Command-level bindings, `let`, `c`, replica-set variables and
+  remaining expression operators are still pending.
+- Expanded the inventory to 150 expressions and 47 stages using the official
+  [expression index](https://www.mongodb.com/docs/v8.0/reference/mql/expressions/)
+  and [stage index](https://www.mongodb.com/docs/v8.0/reference/mql/aggregation-stages/),
+  with name recognition checked against 8.0.38. The six update-capable stages
+  remain partial; the `aggregate` command and full inventory/scope audit remain
+  pending. Known unimplemented operators fail explicitly.
+- The combined workload exposed a connection-thread stack overflow while
+  reading a deeply nested pipeline result. Connection workers now reserve
+  explicit 8 MiB stacks for the recursive BSON library and response construction,
+  with the existing default limit of 32 active connections. This avoids relying
+  on platform defaults and incidental native thread-stack reuse.
+- The full container suite passes 46 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB adapter tests, plus 4,719 pipeline comparisons, all earlier
+  differential matrices and four Node driver scenarios. Pipeline cases cover
+  stage composition, byte-preserving no-ops, rollback, upserts, batch failures,
+  16 MiB/serialization boundaries, shared intermediate values, expression
+  memory limits, maximum depth, fresh connection reads and clock snapshots.
+  Formatting and Clippy pass for all three crates. The compatibility gate
+  remains incomplete.
+- Current next work: conditional and Boolean expressions, followed by remaining
+  pipeline stage validation and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.

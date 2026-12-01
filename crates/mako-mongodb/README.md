@@ -7,7 +7,8 @@ server is a local development deployment without authentication or replication.
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
 lists 160 command reference entries, 31 query operators/modifiers and 22 update
-operators/modifiers, and explicitly marks incomplete support.
+operators/modifiers, 150 expressions and 47 aggregation stages, and explicitly
+marks incomplete support.
 Command options and operator inventories still need a full audit.
 
 ## Run the tests
@@ -133,6 +134,14 @@ no logical session timeout. This negotiation does not claim full API support.
   Two filter passes avoid retaining every element/filter match combination.
   Literal updates below an existing dollar-prefixed root preserve that root;
   creating or directly replacing such a root still validates its name.
+- Update pipelines support `$set`/`$addFields`, `$project`/`$unset` and
+  `$replaceRoot`/`$replaceWith` with the implemented expression subset. Stages
+  read sequential snapshots; fields in one stage read the same input.
+  Root/current/removal variables, `$$NOW` and standalone `$$USER_ROLES` are
+  available. `$$CLUSTER_TIME` snapshots the local clock after a timestamp update
+  initializes it. Shared intermediate values can exceed the final BSON size limit.
+  Array expressions retain a logical memory budget. Exact reference allocation
+  accounting for object caches and opaque values remains an audit item.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
   databases. Listings use the query matcher over catalog metadata and preserve
@@ -143,7 +152,7 @@ no logical session timeout. This negotiation does not claim full API support.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, index hints,
-pipeline updates, secondary indexes, aggregation,
+remaining pipeline expressions/options, secondary indexes, aggregation,
 sessions, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
@@ -252,8 +261,9 @@ and insert/delete share the same storage transaction. A forced-collision test
 checks that distinct identifiers cannot alias. Smaller identifiers retain their
 existing inline key format, including keys exactly at the storage limit.
 
-Each accepted connection owns its STO worker. The listener limits active
-connections; idle sockets have a timeout. Server shutdown closes live sockets
+Each accepted connection owns its STO worker. Connection threads reserve
+8 MiB stacks for nested BSON decoding and response construction; the listener
+limits active connections to 32 by default. Idle sockets have a timeout. Server shutdown closes live sockets
 before joining workers. Cursors belong to the shared server registry so a driver
 can use a different pooled connection for `getMore`. Data cursors check their
 collection incarnation before continuing; catalog cursors retain a snapshot.

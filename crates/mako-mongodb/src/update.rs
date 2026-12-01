@@ -27,6 +27,7 @@ pub(crate) struct Applied {
 
 pub(crate) enum Update {
     Replacement(Document),
+    Pipeline(crate::update_pipeline::Pipeline),
     Fields(Fields),
 }
 
@@ -77,12 +78,37 @@ impl Paths {
 }
 
 impl Update {
+    #[cfg(test)]
     pub fn parse(value: &Bson, multi: bool, filter_values: &[Bson]) -> Result<Self> {
+        Self::parse_with_context(
+            value,
+            multi,
+            filter_values,
+            &crate::expression::Context::default(),
+        )
+    }
+
+    pub fn parse_with_context(
+        value: &Bson,
+        multi: bool,
+        filter_values: &[Bson],
+        context: &crate::expression::Context,
+    ) -> Result<Self> {
+        if let Bson::Array(values) = value {
+            crate::update_pipeline::Pipeline::validate_envelope(values)?;
+        }
         let filters = ArrayFilter::parse_all(filter_values)?;
         let document = match value {
             Bson::Document(document) => document,
-            Bson::Array(_) => {
-                return Err(Error::unsupported("update pipelines are not implemented"))
+            Bson::Array(values) => {
+                if !filters.is_empty() {
+                    return Err(parse_error(
+                        "array filters are not allowed with update pipelines",
+                    ));
+                }
+                return Ok(Self::Pipeline(crate::update_pipeline::Pipeline::parse(
+                    values, context,
+                )?));
             }
             _ => return Err(parse_error("update must be a document or pipeline")),
         };
@@ -248,12 +274,19 @@ impl Update {
         let old_id = old.get("_id");
         let mut force_write = false;
         let mut output = match self {
-            Self::Replacement(replacement) => {
-                let mut output = replacement.clone();
+            Self::Replacement(_) | Self::Pipeline(_) => {
+                let mut output = match self {
+                    Self::Replacement(replacement) => replacement.clone(),
+                    Self::Pipeline(pipeline) => pipeline.apply(old)?,
+                    _ => unreachable!(),
+                };
                 if !output.contains_key("_id") {
                     if let Some(id) = old_id {
                         output.insert("_id", id.clone());
                     }
+                }
+                if matches!(self, Self::Pipeline(_)) {
+                    force_write = codec::encode(&output)? != codec::encode(old)?;
                 }
                 if let Some(id) = output.get("_id") {
                     validate_id(id)?;
@@ -342,8 +375,16 @@ impl Update {
         }
         if encoded.len() > MAX_BSON_BYTES {
             return Err(Error::new(
-                10334,
-                "BSONObjectTooLarge",
+                if matches!(self, Self::Pipeline(_)) {
+                    17419
+                } else {
+                    10334
+                },
+                if matches!(self, Self::Pipeline(_)) {
+                    "Location17419"
+                } else {
+                    "BSONObjectTooLarge"
+                },
                 "updated document exceeds 16 MiB",
             ));
         }

@@ -491,6 +491,14 @@ impl Context {
                     "update must be a document or pipeline",
                 ));
             }
+            if let Bson::Array(values) = &statement["u"] {
+                if values
+                    .iter()
+                    .any(|value| !matches!(value, Bson::Document(_)))
+                {
+                    return Err(type_error("pipeline stage", "object"));
+                }
+            }
             update_flag(statement, "multi")?;
             update_flag(statement, "upsert")?;
             if let Some(filters) = statement
@@ -510,6 +518,13 @@ impl Context {
         }
         let mut count = 0;
         let mut modified = 0i64;
+        // The reference reports malformed stage names/shapes as command errors
+        // after batch execution, even when ordered execution stopped earlier.
+        let pipeline_error = updates.iter().find_map(|statement| {
+            statement.get_array("u").ok().and_then(|stages| {
+                crate::update_pipeline::Pipeline::validate_envelope(stages).err()
+            })
+        });
         let mut errors = Vec::new();
         let mut inserted = Vec::new();
         for (index, statement) in updates.into_iter().enumerate() {
@@ -527,7 +542,12 @@ impl Context {
                     .get_array("arrayFilters")
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let update = Update::parse(&statement["u"], multi, filters)?;
+                let update = Update::parse_with_context(
+                    &statement["u"],
+                    multi,
+                    filters,
+                    &self.engine.store.expression_context(),
+                )?;
                 let mut query = Query::parse(statement.get_document("q").unwrap())?;
                 query.normalize();
                 let mut continuation = None;
@@ -574,6 +594,9 @@ impl Context {
                     }
                 }
             }
+        }
+        if let Some(error) = pipeline_error {
+            return Err(error);
         }
         let mut response = write_response(count, errors);
         response.insert(
@@ -715,7 +738,9 @@ impl Context {
         let mut query = Query::parse(filter)?;
         let projection = match command.get("projection") {
             None => Projection::parse(&empty)?,
-            Some(Bson::Document(document)) => Projection::parse(document)?,
+            Some(Bson::Document(document)) => {
+                Projection::parse_with_context(document, &self.engine.store.expression_context())?
+            }
             _ => return Err(type_error("projection", "object")),
         };
         if projection.needs_position() {

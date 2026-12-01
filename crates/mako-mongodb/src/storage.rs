@@ -55,6 +55,10 @@ impl Store {
         }))
     }
 
+    pub(crate) fn expression_context(&self) -> crate::expression::Context {
+        crate::expression::Context::with_cluster_time(self.clock.current())
+    }
+
     pub fn attach_worker(&self) -> Result<Worker> {
         self.database.attach_worker().map_err(Into::into)
     }
@@ -1123,6 +1127,110 @@ mod tests {
         assert_eq!(
             crate::codec::encode(&reopened).unwrap(),
             crate::codec::encode(&original).unwrap()
+        );
+    }
+
+    #[test]
+    fn pipeline_snapshots_atomic_failures_noops_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = doc! { "_id": 1, "a": 2, "b": 3 };
+        let parse = |stages: Vec<Document>| {
+            Update::parse(
+                &Bson::Array(stages.into_iter().map(Bson::Document).collect()),
+                false,
+                &[],
+            )
+            .unwrap()
+        };
+        let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "rows", &original))
+                .unwrap();
+            let position = store.database.applied().unwrap().index;
+            for stages in [
+                vec![],
+                vec![doc! { "$replaceWith": "$$ROOT" }],
+                vec![doc! { "$set": { "_id": 2 } }, doc! { "$set": { "_id": 1 } }],
+            ] {
+                let update = parse(stages);
+                assert!(
+                    !store
+                        .transaction(&mut worker, |tx| tx
+                            .update_next("test", "rows", None, &query, &update, false))
+                        .unwrap()
+                        .unwrap()
+                        .modified
+                );
+                assert_eq!(store.database.applied().unwrap().index, position);
+            }
+            for (last, code) in [
+                (doc! { "$replaceWith": "$a" }, 40228),
+                (doc! { "$set": { "_id": 2 } }, 66),
+            ] {
+                let update = parse(vec![doc! { "$set": { "a": 9 } }, last]);
+                assert_eq!(
+                    store
+                        .transaction(&mut worker, |tx| tx
+                            .update_next("test", "rows", None, &query, &update, false))
+                        .err()
+                        .unwrap()
+                        .code,
+                    code
+                );
+                assert_eq!(store.database.applied().unwrap().index, position);
+            }
+            let update = parse(vec![
+                doc! { "$set": { "a": "$b", "b": "$a" } },
+                doc! { "$set": { "copy": "$a" } },
+            ]);
+            let failed: Result<()> = store.transaction(&mut worker, |tx| {
+                assert!(
+                    tx.update_next("test", "rows", None, &query, &update, false)?
+                        .unwrap()
+                        .modified
+                );
+                Err(Error::bad_value("abort prepared pipeline update"))
+            });
+            assert!(failed.is_err());
+            assert_eq!(store.database.applied().unwrap().index, position);
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+                    .unwrap()
+                    .unwrap(),
+                original
+            );
+            assert!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+            let remove_id = parse(vec![doc! { "$unset": "_id" }]);
+            assert!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &remove_id, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 2);
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+                .unwrap()
+                .unwrap(),
+            doc! { "_id": 1, "a": 3, "b": 2, "copy": 3 }
         );
     }
 

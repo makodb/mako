@@ -8,6 +8,11 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+// The owned BSON codec and response construction recurse through documents.
+// Pipelines can produce 180 container levels, beyond the wire input limit.
+// Reserve a fixed stack rather than depending on pthread stack-cache reuse.
+const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+
 pub struct Config {
     pub max_connections: usize,
     pub idle_timeout: Duration,
@@ -70,6 +75,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
                     let engine = config.engine.clone();
                     let worker = thread::Builder::new()
                         .name(format!("mongo-{connection_id}"))
+                        .stack_size(WORKER_STACK_BYTES)
                         .spawn(move || {
                             if let Err(error) =
                                 connection(stream, connection_id, &responses, engine)

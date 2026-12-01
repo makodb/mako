@@ -2,6 +2,7 @@
 //! implemented behavior; this crate does not yet implement the complete API.
 #![forbid(unsafe_code)]
 
+mod aggregation_names;
 mod arithmetic;
 mod catalog;
 mod codec;
@@ -10,6 +11,7 @@ mod compare;
 pub mod document;
 pub mod error;
 mod expression;
+mod expression_value;
 mod key;
 mod predicate;
 mod projection;
@@ -20,6 +22,7 @@ mod sort;
 pub mod storage;
 mod update;
 mod update_array;
+mod update_pipeline;
 mod update_value;
 pub mod wire;
 

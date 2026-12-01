@@ -104,6 +104,14 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub fn current(&self) -> Option<Timestamp> {
+        let value = self.last.load(Ordering::Acquire);
+        (value != 0).then_some(Timestamp {
+            time: (value >> 32) as u32,
+            increment: value as u32,
+        })
+    }
+
     #[cfg(test)]
     pub fn with_date(date: DateTime) -> Self {
         Self {

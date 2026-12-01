@@ -1,16 +1,44 @@
-//! Initial expression values for computed projections. Operators are added
-//! explicitly here so unsupported expressions never become literal objects.
+//! Expression evaluation shared by projections and update pipelines. Operators
+//! are registered explicitly so unknown expressions never become literal objects.
 use crate::error::{Error, Result};
+use crate::expression_value::{Data, Value};
 use bson::{Bson, Document};
 
 pub(crate) const MAX_RESULT_BYTES: usize = crate::MAX_BSON_BYTES + 16 * 1024;
 
+/// Values bound once for an expression execution context, including every
+/// document processed by one update statement.
+#[derive(Clone)]
+pub(crate) struct Context {
+    now: bson::DateTime,
+    cluster_time: Option<bson::Timestamp>,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self {
+            now: bson::DateTime::now(),
+            cluster_time: None,
+        }
+    }
+}
+
+impl Context {
+    pub fn with_cluster_time(cluster_time: Option<bson::Timestamp>) -> Self {
+        Self {
+            cluster_time,
+            ..Self::default()
+        }
+    }
+}
+
 pub(crate) enum Expression {
-    Constant(Bson),
+    Constant(Value),
     Field(Vec<String>),
     Array(Vec<Expression>),
     Object(Vec<(String, Expression)>),
     Remove,
+    ClusterTime,
     Slice(Vec<Expression>),
 }
 
@@ -39,7 +67,7 @@ impl Expression {
         };
         if !matches!(expression, Self::Constant(_) | Self::Remove) && expression.is_constant() {
             return Ok(expression
-                .evaluate(&Document::new())?
+                .evaluate(&Value::object(Vec::new()), None)?
                 .map(Self::Constant)
                 .unwrap_or(Self::Remove));
         }
@@ -49,20 +77,70 @@ impl Expression {
     fn is_constant(&self) -> bool {
         match self {
             Self::Constant(_) | Self::Remove => true,
-            Self::Field(_) => false,
+            Self::Field(_) | Self::ClusterTime => false,
             Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
         }
     }
 
-    pub fn parse(value: &Bson) -> Result<Self> {
+    pub fn parse(value: &Bson, context: &Context) -> Result<Self> {
         match value {
             Bson::String(value) if value.starts_with('$') => {
                 let path = if let Some(variable) = value.strip_prefix("$$") {
                     let (name, rest) = variable.split_once('.').unwrap_or((variable, ""));
+                    if name.is_empty()
+                        || !name.chars().enumerate().all(|(index, ch)| {
+                            !ch.is_ascii()
+                                || ch.is_ascii_alphabetic()
+                                || (index > 0 && (ch.is_ascii_digit() || ch == '_'))
+                        })
+                    {
+                        return Err(Error::new(
+                            9,
+                            "FailedToParse",
+                            "invalid expression variable name",
+                        ));
+                    }
+                    if variable.ends_with('.') {
+                        return Err(Error::new(40353, "Location40353", "field path ends in '.'"));
+                    }
+                    if !rest.is_empty() {
+                        field_path(rest)?;
+                    }
                     match name {
                         "ROOT" | "CURRENT" => rest,
                         "REMOVE" => return Ok(Self::Remove),
+                        "NOW" | "USER_ROLES" => {
+                            if !rest.is_empty() {
+                                field_path(rest)?;
+                            }
+                            if name == "NOW" {
+                                return if rest.is_empty() {
+                                    Ok(Self::Constant(Value::from_bson(Bson::DateTime(
+                                        context.now,
+                                    ))?))
+                                } else {
+                                    Ok(Self::Remove)
+                                };
+                            }
+                            return Ok(Self::Constant(Value::array(Vec::new())));
+                        }
+                        "CLUSTER_TIME" => {
+                            return match context.cluster_time {
+                                Some(time) if rest.is_empty() => {
+                                    Ok(Self::Constant(Value::from_bson(Bson::Timestamp(time))?))
+                                }
+                                Some(_) => Ok(Self::Remove),
+                                None => Ok(Self::ClusterTime),
+                            };
+                        }
+                        "SEARCH_META" => {
+                            return Err(Error::new(
+                                6347902,
+                                "Location6347902",
+                                "search metadata is unavailable",
+                            ))
+                        }
                         _ => {
                             return Err(Error::new(
                                 17276,
@@ -90,7 +168,10 @@ impl Expression {
                 Ok(Self::Field(parts))
             }
             Bson::Array(values) => Ok(Self::Array(
-                values.iter().map(Self::parse).collect::<Result<_>>()?,
+                values
+                    .iter()
+                    .map(|value| Self::parse(value, context))
+                    .collect::<Result<_>>()?,
             )),
             Bson::Document(document) => {
                 if let Some((operator, value)) = document
@@ -106,7 +187,9 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
-                        "$literal" | "$const" => Ok(Self::Constant(value.clone())),
+                        "$literal" | "$const" => {
+                            Ok(Self::Constant(Value::from_bson(value.clone())?))
+                        }
                         "$slice" => {
                             let values = value.as_array().ok_or_else(|| {
                                 Error::new(
@@ -123,69 +206,102 @@ impl Expression {
                                 ));
                             }
                             Ok(Self::Slice(
-                                values.iter().map(Self::parse).collect::<Result<_>>()?,
+                                values
+                                    .iter()
+                                    .map(|value| Self::parse(value, context))
+                                    .collect::<Result<_>>()?,
                             ))
                         }
-                        _ => Err(Error::unsupported(format!(
-                            "expression {operator} is not implemented"
-                        ))),
+                        _ if crate::aggregation_names::expression(operator) => Err(
+                            Error::unsupported(format!("expression {operator} is not implemented")),
+                        ),
+                        _ => Err(Error::new(
+                            168,
+                            "InvalidPipelineOperator",
+                            format!("unrecognized expression {operator}"),
+                        )),
                     }
                 } else {
                     Ok(Self::Object(
                         document
                             .iter()
-                            .map(|(name, value)| Ok((name.clone(), Self::parse(value)?)))
+                            .map(|(name, value)| Ok((name.clone(), Self::parse(value, context)?)))
                             .collect::<Result<_>>()?,
                     ))
                 }
             }
-            _ => Ok(Self::Constant(value.clone())),
+            _ => Ok(Self::Constant(Value::from_bson(value.clone())?)),
         }
     }
 
-    pub fn evaluate(&self, root: &Document) -> Result<Option<Bson>> {
-        Ok(match self {
+    pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
+        let result = match self {
             Self::Constant(value) => Some(value.clone()),
             Self::Remove => None,
+            Self::ClusterTime => {
+                return Err(Error::new(
+                    51144,
+                    "Location51144",
+                    "cluster time is unavailable on a standalone server",
+                ))
+            }
             Self::Field(path) => {
                 if path.is_empty() {
-                    Some(Bson::Document(root.clone()))
+                    Some(root.clone())
                 } else {
                     extract(root, path)
                 }
             }
             Self::Array(expressions) => {
                 let mut values = Vec::new();
-                let mut bytes = 5;
+                let mut bytes = 5usize;
+                let mut memory = 0usize;
                 for expression in expressions {
-                    let value = expression.evaluate(root)?.unwrap_or(Bson::Null);
-                    bytes += value_size(&value)? + values.len().to_string().len() + 2;
-                    check_size(bytes)?;
+                    let value = expression
+                        .evaluate(root, limit)?
+                        .unwrap_or_else(Value::null);
+                    memory = memory.saturating_add(value.memory());
+                    if memory > i32::MAX as usize {
+                        return Err(Error::new(
+                            146,
+                            "ExceededMemoryLimit",
+                            "array expression exceeds its memory limit",
+                        ));
+                    }
+                    bytes = bytes
+                        .saturating_add(value.bytes())
+                        .saturating_add(values.len().to_string().len() + 2);
+                    check_limit(bytes, limit)?;
                     values.push(value);
                 }
-                Some(Bson::Array(values))
+                Some(Value::array(values))
             }
             Self::Object(expressions) => {
-                let mut document = Document::new();
-                let mut bytes = 5;
+                let mut fields = Vec::new();
+                let mut bytes = 5usize;
                 for (name, expression) in expressions {
-                    if let Some(value) = expression.evaluate(root)? {
-                        append(&mut document, &mut bytes, name, value)?;
+                    if let Some(value) = expression.evaluate(root, limit)? {
+                        bytes = bytes
+                            .saturating_add(name.len() + 2)
+                            .saturating_add(value.bytes());
+                        check_limit(bytes, limit)?;
+                        fields.push((name.clone(), value));
                     }
                 }
-                Some(Bson::Document(document))
+                Some(Value::object(fields))
             }
             Self::Slice(expressions) => {
                 let values = expressions
                     .iter()
-                    .map(|expression| expression.evaluate(root))
+                    .map(|expression| expression.evaluate(root, limit))
                     .collect::<Result<Vec<_>>>()?;
-                if values.iter().any(|value| {
-                    value.is_none() || matches!(value, Some(Bson::Null | Bson::Undefined))
-                }) {
-                    return Ok(Some(Bson::Null));
+                if values
+                    .iter()
+                    .any(|value| value.as_ref().is_none_or(Value::is_nullish))
+                {
+                    return Ok(Some(Value::null()));
                 }
-                let Some(Bson::Array(array)) = &values[0] else {
+                let Data::Array(array) = values[0].as_ref().unwrap().data() else {
                     return Err(Error::new(
                         28724,
                         "Location28724",
@@ -193,18 +309,23 @@ impl Expression {
                     ));
                 };
                 let number = |index: usize| {
-                    if crate::compare::rank(values[index].as_ref().unwrap()) != 10 {
-                        return Err(Error::new(
-                            if index == 1 { 28725 } else { 28727 },
-                            if index == 1 {
-                                "Location28725"
-                            } else {
-                                "Location28727"
-                            },
-                            "$slice argument must be numeric",
-                        ));
-                    }
-                    crate::key::numeric_integer(values[index].as_ref().unwrap())?
+                    let value = values[index]
+                        .as_ref()
+                        .unwrap()
+                        .scalar()
+                        .filter(|value| crate::compare::rank(value) == 10)
+                        .ok_or_else(|| {
+                            Error::new(
+                                if index == 1 { 28725 } else { 28727 },
+                                if index == 1 {
+                                    "Location28725"
+                                } else {
+                                    "Location28727"
+                                },
+                                "$slice argument must be numeric",
+                            )
+                        })?;
+                    crate::key::numeric_integer(value)?
                         .filter(|number| i32::try_from(*number).is_ok())
                         .ok_or_else(|| {
                             Error::new(
@@ -219,7 +340,7 @@ impl Expression {
                         })
                 };
                 let second = number(1)?;
-                let (skip, limit) = if values.len() == 2 {
+                let (skip, count) = if values.len() == 2 {
                     if second < 0 {
                         (
                             -(second.unsigned_abs().min(array.len() as u64) as i64),
@@ -229,36 +350,48 @@ impl Expression {
                         (0, second as usize)
                     }
                 } else {
-                    let limit = number(2)?;
-                    if limit <= 0 {
+                    let count = number(2)?;
+                    if count <= 0 {
                         return Err(Error::new(
                             28729,
                             "Location28729",
                             "$slice count must be positive",
                         ));
                     }
-                    (second, limit as usize)
+                    (second, count as usize)
                 };
-                Some(Bson::Array(slice(array, skip, limit)))
+                Some(Value::array(slice(array, skip, count)))
             }
-        })
+        };
+        if let Some(value) = &result {
+            value.check_size(limit)?;
+        }
+        Ok(result)
     }
 }
 
-fn extract(document: &Document, path: &[String]) -> Option<Bson> {
+fn check_limit(bytes: usize, limit: Option<usize>) -> Result<()> {
+    if limit.is_some_and(|limit| bytes > limit) {
+        return Err(Error::new(
+            10334,
+            "BSONObjectTooLarge",
+            "expression output exceeds the BSON result limit",
+        ));
+    }
+    Ok(())
+}
+
+fn extract(document: &Value, path: &[String]) -> Option<Value> {
     let value = document.get(&path[0])?;
     if path.len() == 1 {
         return Some(value.clone());
     }
-    match value {
-        Bson::Document(document) => extract(document, &path[1..]),
-        Bson::Array(values) => Some(Bson::Array(
+    match value.data() {
+        Data::Object { .. } => extract(value, &path[1..]),
+        Data::Array(values) => Some(Value::array(
             values
                 .iter()
-                .filter_map(|value| match value {
-                    Bson::Document(document) => extract(document, &path[1..]),
-                    _ => None,
-                })
+                .filter_map(|value| extract(value, &path[1..]))
                 .collect(),
         )),
         _ => None,
@@ -281,7 +414,12 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
                 "field path contains an empty component",
             ));
         }
-        if part.starts_with('$') {
+        if part.starts_with('$')
+            && !matches!(
+                part.as_str(),
+                "$ref" | "$id" | "$db" | "$sortKey" | "$recordId" | "$searchScore"
+            )
+        {
             return Err(Error::new(
                 16410,
                 "Location16410",
@@ -295,7 +433,7 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
     Ok(parts)
 }
 
-pub(crate) fn slice(values: &[Bson], skip: i64, limit: usize) -> Vec<Bson> {
+pub(crate) fn slice<T: Clone>(values: &[T], skip: i64, limit: usize) -> Vec<T> {
     let start = if skip < 0 {
         values.len().saturating_sub(skip.unsigned_abs() as usize)
     } else {

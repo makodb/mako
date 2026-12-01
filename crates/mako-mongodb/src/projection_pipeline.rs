@@ -1,0 +1,257 @@
+//! Aggregation projections share the projection tree but have distinct parsing
+//! rules. Values remain shared until the pipeline's final document is written.
+use super::*;
+use crate::expression_value::Data;
+use std::collections::{HashMap, HashSet};
+
+type Memo = HashMap<(usize, usize), Option<Value>>;
+
+impl Projection {
+    pub fn parse_pipeline(
+        document: &Document,
+        add_fields: bool,
+        context: &Context,
+    ) -> Result<Self> {
+        if !add_fields && document.is_empty() {
+            return Err(projection_error!(
+                51272,
+                "$project needs at least one field"
+            ));
+        }
+        let mut parser = Parser {
+            context: context.clone(),
+            ..Parser::default()
+        };
+        parser.parse_aggregation(document, &[], add_fields)?;
+        let include = !add_fields && parser.mode.unwrap_or(parser.id == Some(true));
+        if include && parser.root.child("_id").is_none() {
+            parser.root.insert(&["_id".into()], Action::Include)?;
+        }
+        Ok(Self {
+            root: parser.root,
+            include,
+            positional: None,
+            bytes: 0,
+        })
+    }
+
+    pub fn parse_unset(paths: &[&str]) -> Result<Self> {
+        let mut root = Node::default();
+        for path in paths {
+            if path.ends_with(".$") || path.contains(".$.") {
+                return Err(projection_error!(
+                    31324,
+                    "positional projection is not allowed in aggregation"
+                ));
+            }
+            root.insert(&field_path(path)?, Action::Exclude)?;
+        }
+        Ok(Self {
+            root,
+            include: false,
+            positional: None,
+            bytes: 0,
+        })
+    }
+
+    pub fn apply_pipeline(&self, input: &Value) -> Result<Value> {
+        if self.root.children.is_empty() {
+            return Ok(input.clone());
+        }
+        self.root.shared_document(
+            input.fields().unwrap(),
+            input,
+            self.include,
+            &mut Memo::new(),
+        )
+    }
+}
+
+impl Parser {
+    fn parse_aggregation(
+        &mut self,
+        document: &Document,
+        parent: &[String],
+        add_fields: bool,
+    ) -> Result<()> {
+        for (name, value) in document {
+            if !add_fields && (name.ends_with(".$") || name.contains(".$.")) {
+                return Err(projection_error!(
+                    31324,
+                    "positional projection is not allowed in aggregation"
+                ));
+            }
+            let mut path = parent.to_vec();
+            path.extend(field_path(name)?);
+            if path.len() > 128 {
+                return Err(Error::bad_value("projection nesting exceeds limit"));
+            }
+            if let Bson::Document(nested) = value {
+                if nested.is_empty() && !add_fields {
+                    return Err(projection_error!(51270, "empty nested projection"));
+                }
+                if add_fields && nested.len() > 1 && nested.keys().next().unwrap().starts_with('$')
+                {
+                    return Err(projection_error!(
+                        40181,
+                        "added-field expression needs exactly one field"
+                    ));
+                }
+                if !nested.is_empty()
+                    && ((!add_fields && nested.len() != 1)
+                        || !nested.keys().next().unwrap().starts_with('$'))
+                {
+                    self.parse_aggregation(nested, &path, add_fields)?;
+                    continue;
+                }
+            }
+            let action = if !add_fields && (matches!(value, Bson::Boolean(_)) || rank(value) == 10)
+            {
+                if matches!(value, Bson::Boolean(false))
+                    || (rank(value) == 10 && compare(value, &Bson::Int32(0))? == Ordering::Equal)
+                {
+                    Action::Exclude
+                } else {
+                    Action::Include
+                }
+            } else {
+                Action::Computed(Expression::parse(value, &self.context).map_err(|error| {
+                    if !add_fields
+                        && error.code == 168
+                        && value.as_document().is_some_and(|document| {
+                            document.keys().next().is_some_and(|name| {
+                                name != "$elemMatch" && !crate::aggregation_names::expression(name)
+                            })
+                        })
+                    {
+                        projection_error!(31325, "unknown projection expression")
+                    } else {
+                        error
+                    }
+                })?)
+            };
+            let kind = match action {
+                Action::Include => 1,
+                Action::Exclude => 0,
+                _ => 2,
+            };
+            self.root.insert(&path, action).map_err(|error| {
+                if add_fields {
+                    projection_error!(40176, "conflicting paths in added fields")
+                } else {
+                    error
+                }
+            })?;
+            if add_fields {
+                continue;
+            }
+            if kind < 2 && path.as_slice() == ["_id"] {
+                self.id = Some(kind == 1);
+                continue;
+            }
+            match (kind, self.mode) {
+                (0, Some(true)) => {
+                    return Err(projection_error!(
+                        31254,
+                        "cannot exclude a field in an inclusion projection"
+                    ))
+                }
+                (1, Some(false)) => {
+                    return Err(projection_error!(
+                        31253,
+                        "cannot include a field in an exclusion projection"
+                    ))
+                }
+                (2, Some(false)) => {
+                    return Err(projection_error!(
+                        31310,
+                        "cannot use computed fields in an exclusion projection"
+                    ))
+                }
+                _ => self.mode = Some(kind != 0),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Node {
+    fn shared_document(
+        &self,
+        fields: &[(String, Value)],
+        root: &Value,
+        include: bool,
+        memo: &mut Memo,
+    ) -> Result<Value> {
+        let mut output = Vec::new();
+        let mut emitted = HashSet::new();
+        for (name, value) in fields {
+            let selected = match self.child(name) {
+                Some(node) if !include || node.has_ordinary() => {
+                    node.shared_value(Some(value), root, include, memo)?
+                }
+                None if !include => Some(value.clone()),
+                _ => None,
+            };
+            if let Some(value) = selected {
+                emitted.insert(name.as_str());
+                output.push((name.clone(), value));
+            }
+        }
+        for (name, node) in &self.children {
+            if node.has_computed() && !emitted.contains(name.as_str()) {
+                let original = fields
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value);
+                if let Some(value) = node.shared_value(original, root, include, memo)? {
+                    output.push((name.clone(), value));
+                }
+            }
+        }
+        Ok(Value::object(output))
+    }
+
+    fn shared_value(
+        &self,
+        value: Option<&Value>,
+        root: &Value,
+        include: bool,
+        memo: &mut Memo,
+    ) -> Result<Option<Value>> {
+        let key = (
+            self as *const Self as usize,
+            value.map_or(0, Value::identity),
+        );
+        if let Some(result) = memo.get(&key) {
+            return Ok(result.clone());
+        }
+        let result = match &self.action {
+            Some(Action::Include) => value.cloned(),
+            Some(Action::Exclude) => None,
+            Some(Action::Computed(expression)) => expression.evaluate(root, None)?,
+            Some(Action::Slice { .. } | Action::Element(_)) => {
+                unreachable!("find-only action in aggregation")
+            }
+            None => match value.map(Value::data) {
+                Some(Data::Object { fields, .. }) => {
+                    Some(self.shared_document(fields, root, include, memo)?)
+                }
+                Some(Data::Array(values)) => {
+                    let mut output = Vec::new();
+                    for value in values {
+                        if let Some(value) = self.shared_value(Some(value), root, include, memo)? {
+                            output.push(value);
+                        }
+                    }
+                    Some(Value::array(output))
+                }
+                _ if self.has_computed() => Some(self.shared_document(&[], root, include, memo)?),
+                _ if !include => value.cloned(),
+                _ => None,
+            },
+        };
+        memo.insert(key, result.clone());
+        Ok(result)
+    }
+}

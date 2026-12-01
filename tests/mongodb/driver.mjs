@@ -150,6 +150,19 @@ for (const address of addresses) {
         $push: { 'items.$[].values': 5 },
       })).modifiedCount, 1);
       assert.deepEqual((await collection.findOne({ _id: 'filtered' })).items.map(item => item.values), [[1, 4, 5], [3, 5]]);
+      await collection.insertOne({ _id: 'pipeline', a: 1, b: 2, values: [1, 2, 3] });
+      assert.equal((await collection.updateOne({ _id: 'pipeline' }, [
+        { $set: { a: '$b', b: '$a' } },
+        { $addFields: { copied: '$a', values: { $slice: ['$values', -2] } } },
+        { $unset: 'b' },
+      ])).modifiedCount, 1);
+      const pipelined = { _id: 'pipeline', a: 2, values: [2, 3], copied: 2 };
+      assert.deepEqual(await collection.findOne({ _id: 'pipeline' }), pipelined);
+      assert.equal((await collection.updateOne({ _id: 'pipeline' }, [{ $replaceWith: '$$ROOT' }])).modifiedCount, 0);
+      await assert.rejects(collection.updateOne({ _id: 'pipeline' }, [
+        { $set: { a: 9 } }, { $replaceWith: '$a' },
+      ]), error => error.code === 40228);
+      assert.deepEqual(await collection.findOne({ _id: 'pipeline' }), pipelined);
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
