@@ -228,10 +228,11 @@ def dbref_query_cases(addresses, client):
 
 
 def large_array_cases(addresses, client):
+    # Maximum-size BSON transformations can exceed five seconds in debug builds.
     length = 16 * 1024 * 1024 - len(BSON.encode({'_id': 1, 'a': ['']}))
     payload = 'p' * length
     for address in addresses:
-        with client(address) as connection:
+        with client(address, socketTimeoutMS=30_000) as connection:
             database = connection.large_array_updates
             rows = database.rows
             rows.insert_one({'_id': 1, 'a': []})

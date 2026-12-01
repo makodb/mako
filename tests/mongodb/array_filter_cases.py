@@ -210,8 +210,9 @@ def filter_clock_cases(addresses, client):
 
 
 def large_filter_cases(addresses, client):
+    # Maximum-size BSON transformations can exceed five seconds in debug builds.
     for address in addresses:
-        with client(address) as connection:
+        with client(address, socketTimeoutMS=30_000) as connection:
             rows = connection.large_array_filters.rows
             original = {'_id': 1, 'a': [{'x': Int64(index), 'y': [0, 1, 2]} for index in range(10_000)]}
             rows.insert_one(original)
