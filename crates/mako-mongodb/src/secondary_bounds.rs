@@ -8,6 +8,10 @@ use crate::{
 };
 use bson::Bson;
 
+#[path = "secondary_step_bounds.rs"]
+mod stepping;
+pub(crate) use stepping::Check;
+
 #[derive(Clone)]
 pub(crate) struct Component {
     pub name: String,
@@ -40,6 +44,16 @@ impl Plan {
                 query.secondary_scoped_bounds(name, index.paths.as_ref().map(|paths| &paths[i]))
             })
             .collect::<Result<Vec<_>>>()?;
+        // A hint with no usable leading predicate selects a whole-index scan.
+        // Trailing predicates remain FETCH filters in that fallback plan.
+        if candidates
+            .first()
+            .is_some_and(|field| field.bounds.is_none())
+        {
+            for field in &mut candidates {
+                *field = Default::default();
+            }
+        }
         for i in 1..names.len() {
             let compatible = index.paths.as_ref().is_some_and(|paths| {
                 (0..i).all(|previous| {

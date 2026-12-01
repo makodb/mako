@@ -26,15 +26,15 @@ impl DocumentTransaction<'_> {
         self.fetch_reference(record)
     }
 
-    pub(crate) fn first_secondary_reference(
+    pub(crate) fn first_secondary_entry(
         &mut self,
         index: &crate::secondary_scan::Index,
-        bounds: &crate::secondary_bounds::Plan,
+        bounds: &crate::index_bounds::Bounds,
         after: Option<&[u8]>,
         reverse: bool,
     ) -> Result<Option<(Vec<u8>, RecordRef)>> {
         let candidate = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            .first_secondary_reference(bounds, after, reverse)?;
+            .first_reference(bounds, after, reverse)?;
         candidate
             .map(|(key, record)| self.record_reference(record).map(|record| (key, record)))
             .transpose()

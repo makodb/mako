@@ -444,7 +444,12 @@
         "crates/mako-mongodb/src/secondary_merge.rs",
         "tests/mongodb/secondary_compound_cases.py",
         "crates/mako-mongodb/src/merge_slots.rs",
-        "tests/mongodb/secondary_merge_resource_cases.py"
+        "tests/mongodb/secondary_merge_resource_cases.py",
+        "crates/mako-mongodb/src/secondary_step.rs",
+        "crates/mako-mongodb/src/secondary_step_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/secondary_work.hex",
+        "tests/mongodb/reference_secondary_work.py",
+        "tests/mongodb/secondary_fallback_cases.py"
       ]
     },
     "findAndModify": {
@@ -994,7 +999,12 @@
         "crates/mako-mongodb/src/secondary_merge.rs",
         "tests/mongodb/secondary_compound_cases.py",
         "crates/mako-mongodb/src/merge_slots.rs",
-        "tests/mongodb/secondary_merge_resource_cases.py"
+        "tests/mongodb/secondary_merge_resource_cases.py",
+        "crates/mako-mongodb/src/secondary_step.rs",
+        "crates/mako-mongodb/src/secondary_step_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/secondary_work.hex",
+        "tests/mongodb/reference_secondary_work.py",
+        "tests/mongodb/secondary_fallback_cases.py"
       ]
     }
   },

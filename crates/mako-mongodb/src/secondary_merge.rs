@@ -2,10 +2,12 @@
 //! documents and residual filters are evaluated when a head is returned.
 use crate::{
     error::Result,
+    index_scan::Step,
     merge_slots::Slots,
     record_set::RecordSet,
     secondary_bounds::Plan,
     secondary_scan::Index,
+    secondary_step::Scan,
     sort::Sort,
     storage::{DocumentTransaction, RecordRef},
 };
@@ -18,9 +20,8 @@ struct Head {
 }
 
 struct Branch {
-    plan: Plan,
+    scan: Scan,
     head: Option<Head>,
-    eof: bool,
 }
 
 pub(crate) struct Merge {
@@ -94,25 +95,31 @@ impl Merge {
             })
             .collect();
         let mut scan_budget = 8 * 1024 * 1024;
+        let reverse = reverse.unwrap_or(false);
         let branches: Vec<_> = prefixes
             .into_iter()
-            .map(|points| Branch {
-                plan: plan.point_prefix(
-                    points
-                        .iter()
-                        .enumerate()
-                        .map(|(field, point)| variants[field][*point].clone())
-                        .collect(),
-                    &mut scan_budget,
+            .enumerate()
+            .map(|(slot, points)| Branch {
+                scan: Scan::new(
+                    plan.point_prefix(
+                        points
+                            .iter()
+                            .enumerate()
+                            .map(|(field, point)| variants[field][*point].clone())
+                            .collect(),
+                        &mut scan_budget,
+                    ),
+                    reverse,
+                    false,
+                    slot,
                 ),
                 head: None,
-                eof: false,
             })
             .collect();
         Some(Self {
             slots: Slots::new(branches.len() * 2),
             branches,
-            reverse: reverse.unwrap_or(false),
+            reverse,
             prefix,
             fields: sort.fields.len(),
             seen: paths
@@ -129,19 +136,11 @@ impl Merge {
     ) -> Result<Option<(Vec<u8>, RecordRef)>> {
         let records = self.branches.len();
         for (i, branch) in self.branches.iter_mut().enumerate() {
-            while branch.head.is_none() && !branch.eof {
-                let after = self.slots.get(i)?;
-                let candidate = tx.first_secondary_reference(
-                    index,
-                    &branch.plan,
-                    after.as_deref(),
-                    self.reverse,
-                )?;
-                drop(after);
-                let Some((key, record)) = candidate else {
-                    branch.eof = true;
-                    self.slots.remove(i);
-                    break;
+            while branch.head.is_none() && !branch.scan.exhausted() {
+                let (key, record) = match branch.scan.work(tx, index, &mut self.slots)? {
+                    Step::Advanced(row) => row,
+                    Step::NeedTime => continue,
+                    Step::Eof => break,
                 };
                 let accepted = if let Some(seen) = &mut self.seen {
                     seen.insert(key[key.len() - 12..].to_vec())?
@@ -149,11 +148,10 @@ impl Merge {
                     true
                 };
                 let sort_span = if accepted {
-                    Some(branch.plan.sort_span(&key, self.prefix, self.fields)?)
+                    Some(branch.scan.plan.sort_span(&key, self.prefix, self.fields)?)
                 } else {
                     None
                 };
-                self.slots.set(i, key)?;
                 if let Some(sort) = sort_span {
                     let (key, generation) = record.into_parts();
                     self.slots.set(records + i, key)?;

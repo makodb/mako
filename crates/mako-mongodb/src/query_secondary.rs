@@ -185,10 +185,21 @@ impl Context<'_> {
 
     fn conjunction(&self, children: Vec<FieldBounds>) -> FieldBounds {
         let mut result = FieldBounds::default();
+        let mut unrestricted: Option<FieldBounds> = None;
         let mut competing = false;
         for child in children {
             let Some(next) = child.bounds else { continue };
             if next == Bounds::all() {
+                if let Some(previous) = &mut unrestricted {
+                    if previous.scope != child.scope {
+                        previous.scope = None;
+                    }
+                } else {
+                    unrestricted = Some(FieldBounds {
+                        bounds: Some(next),
+                        scope: child.scope,
+                    });
+                }
                 continue;
             }
             if let Some(previous) = &result.bounds {
@@ -210,6 +221,9 @@ impl Context<'_> {
                 result.bounds = Some(next);
                 result.scope = child.scope;
             }
+        }
+        if result.bounds.is_none() {
+            return unrestricted.unwrap_or_default();
         }
         if competing {
             result.bounds = Some(Bounds::all());

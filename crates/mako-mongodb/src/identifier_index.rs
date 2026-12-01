@@ -669,23 +669,6 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         )
     }
 
-    pub fn first_secondary_reference(
-        &mut self,
-        plan: &crate::secondary_bounds::Plan,
-        after: Option<&[u8]>,
-        reverse: bool,
-    ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
-        let mut found = None;
-        self.visit_entries(&plan.scan, after, reverse, true, |tree, key, entry, _| {
-            if !plan.matches(key)? {
-                return Ok(true);
-            }
-            found = Some((key.to_vec(), tree.record(entry)?));
-            Ok(false)
-        })?;
-        Ok(found)
-    }
-
     /// Count nodes without materializing identifiers or documents. Used only
     /// when a trial reaches its fixed work budget and needs the collection-size
     /// allowance. A durable count can replace this traversal independently.

@@ -429,7 +429,13 @@ retain only a range observation in STO and preserve conflict certification.
 Explicit `find` hints can use ordinary secondary indexes by name or key pattern.
 Scans apply compound bounds before multikey deduplication, seek through equality
 prefixes, and combine shared array bounds only within the same object `$elemMatch`.
+When the leading field has no usable predicate, a hinted scan visits the whole
+index and leaves trailing predicates for document filtering. Usable leading
+predicates with unrestricted bounds retain their array scope for compounding.
 Eligible point unions can merge up to 200 ordered scans to supply a suffix sort.
+Each merge branch advances through individual index entries and gap seeks. Its
+work-step, seek, deduplication and EOF behavior matches 288 pinned reference
+traces; secondary candidate trials are still pending.
 These cursors retain the index identity, planning-time multikey decision and
 record incarnations across batches. Buffered merge heads check that their original
 index key still exists before fetching the current document. Removing that key

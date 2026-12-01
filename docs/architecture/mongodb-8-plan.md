@@ -81,7 +81,8 @@ All returned documents and byte bounds are checked.
 STO retains its 1 MiB key limit. Identifiers whose canonical encoding exceeds
 that bound now use digest buckets with full-value collision checks and separate
 record slots. Small identifiers retain their original keys. Ordered secondary
-indexes still need their own representation. `raft-host` admits 8 MiB commands
+indexes now use bounded tree entries and resolve oversized keys from durable
+documents. `raft-host` admits 8 MiB commands
 and the RocksDB Raft service has its own transport bound. Distributed full-size
 document support remains pending; the larger local command allowance does not
 change those transport contracts.
@@ -1378,6 +1379,27 @@ Mako operation has actually completed.
   predicate's document order does not select a fixed bound. These observations
   guide the next candidate-enumeration/trial work; they are not conformance
   checks and do not close that gap.
+- Secondary merge branches now use explicit index work steps, including gap
+  seeks, duplicate elimination and EOF. An independent lexicographic interval
+  checker handles mixed index directions and reverse scans without expanding
+  the Cartesian product. Its 288 checked-in traces match MongoDB 8.0.38 for
+  output order, the work step producing each row, total works, examined keys,
+  seeks and duplicate counts. The fixture generator retains the full reference
+  explains for review. This supplies a stepping primitive for candidate trials;
+  it does not yet implement candidate enumeration or selection.
+- Corrected hinted fallback scans: an absent or unindexable leading predicate
+  leaves every index component unrestricted, with trailing predicates applied
+  after fetching documents. A usable leading predicate with unrestricted bounds
+  still retains its array scope, allowing valid compounding with trailing fields.
+  All 2,128 new driver comparisons pass, including mixed directions, blocking
+  and index sorts, limits, initial empty batches and same-element scope cases.
+- All 101 library tests and 20 native integration tests pass, with formatting
+  and all-target Clippy. The range and hint regressions pass 18,094 and 10,032
+  checks respectively; all 4,106 compound, 1,826 secondary cursor and eight
+  merge-resource checks pass, as do seven Node driver scenarios. The current full run remains tied
+  to source `6a6bedbe0`; its inputs and executable stay frozen. New fallback
+  tests have a guarded registration prepared for the next full run, whose
+  target will be 158,006 Python checks after adding these 2,128 cases.
 - Current next work: implement independent multikey predicate candidate selection
   and general compound OR plans,
   then automatic query plans,
