@@ -17,6 +17,85 @@ fn publish(row: &sto_masstree::rows::Row, bytes: Option<&[u8]>, version: u64, ti
     guard.install(&mut write, version, time).unwrap();
     guard.release(1).unwrap();
 }
+
+#[test]
+fn catalog_owner_facts_follow_guard_identity_installation_and_cleanup() {
+    let (_, worker, rows) = setup();
+    let (one, _) = rows.resolve(&worker, b"a/one").unwrap();
+    let (two, _) = rows.resolve(&worker, b"a/two").unwrap();
+    let (three, _) = rows.resolve(&worker, b"a/three").unwrap();
+    let (outside, _) = rows.resolve(&worker, b"b/one").unwrap();
+    let mut first = one.lock(0).unwrap();
+    let pin = rows.capture_catalog_pin(b"a/").unwrap();
+    let mut second = two.lock(0).unwrap();
+    let mut foreign = three.lock(1).unwrap();
+    let mut other = outside.lock(0).unwrap();
+    assert!(one.lock(1).is_err());
+    let facts = pin.facts_for_owner(0).unwrap();
+    assert_eq!(facts.publication, pin.facts().unwrap());
+    assert_eq!((facts.publication.writers, facts.owned_writers), (3, 2));
+    assert_eq!(pin.facts_for_owner(1).unwrap().owned_writers, 1);
+    let mut write = first.prepare(&Value::new(Some(b"new")).unwrap()).unwrap();
+    first.install(&mut write, 2, commit(10)).unwrap();
+    let facts = pin.facts_for_owner(0).unwrap();
+    assert_eq!(
+        (
+            facts.publication.current,
+            facts.publication.writers,
+            facts.owned_writers
+        ),
+        (1, 3, 2)
+    );
+    first.release(1).unwrap();
+    second.release(0).unwrap();
+    other.release(0).unwrap();
+    let facts = pin.facts_for_owner(0).unwrap();
+    assert_eq!((facts.publication.writers, facts.owned_writers), (1, 0));
+    foreign.release(0).unwrap();
+    assert_eq!(pin.facts_for_owner(0).unwrap().publication.writers, 0);
+}
+
+#[test]
+fn catalog_owner_facts_cover_borrowed_tickets_and_checked_native_tags() {
+    let (_, worker, rows) = setup();
+    let (one, _) = rows.resolve(&worker, b"a/one").unwrap();
+    let (two, _) = rows.resolve(&worker, b"a/two").unwrap();
+    let pin = rows.capture_catalog_pin(b"a/").unwrap();
+    let maximum = sto_core::OwnerId::MAX_VALUE;
+    let mut first = rows.lock_ticket(one.token(), 0).unwrap();
+    let mut second = rows.lock_ticket(two.token(), maximum).unwrap();
+    assert_eq!(pin.facts_for_owner(0).unwrap().owned_writers, 1);
+    assert_eq!(pin.facts_for_owner(maximum).unwrap().owned_writers, 1);
+    assert_eq!(pin.facts_for_owner(1).unwrap().owned_writers, 0);
+    assert!(pin.facts_for_owner(maximum + 1).is_err());
+    assert!(two.lock(u32::MAX).is_err());
+    assert!(two.lock(maximum + 1).is_err());
+    assert_eq!(pin.facts().unwrap().writers, 2);
+    rows.release_ticket(&mut first, 0).unwrap();
+    rows.release_ticket(&mut second, 0).unwrap();
+    assert!(pin.facts().unwrap().is_current());
+}
+
+#[test]
+fn abandoned_native_owner_facts_cannot_certify_a_retained_catalog() {
+    let (_, worker, rows) = setup();
+    let (row, _) = rows.resolve(&worker, b"a/key").unwrap();
+    let pin = rows.capture_catalog_pin(b"a/").unwrap();
+    let mut guard = row.lock(0).unwrap();
+    let mut write = guard
+        .prepare(&Value::new(Some(b"unknown")).unwrap())
+        .unwrap();
+    guard.install(&mut write, 2, commit(10)).unwrap();
+    drop(guard);
+    assert!(matches!(
+        pin.facts_for_owner(0),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(matches!(
+        pin.facts(),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+}
 #[test]
 fn native_buffers_are_retained_without_copy_and_outlive_rows() {
     let (_, worker, rows) = setup();

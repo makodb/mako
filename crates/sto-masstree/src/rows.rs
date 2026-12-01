@@ -278,6 +278,17 @@ impl CatalogPin {
         self.budget.snapshots.check().map_err(snapshot_error)?;
         Ok(facts)
     }
+    /// The caller supplies the same unencoded owner ID as Row::check/lock,
+    /// obtained from the validating STO context. This is validation evidence,
+    /// not lock authority. Ordinary view certification must still use facts().
+    pub fn facts_for_owner(&self, owner: u32) -> Result<sto_core::catalog::OwnerFacts, Error> {
+        let owner = sto_core::OwnerId::new(owner)
+            .map_err(|_| Error::Native(NativeStatus::Invalid))?;
+        self.budget.snapshots.check().map_err(snapshot_error)?;
+        let facts = self.pin.facts_for_owner(owner).map_err(catalog_error)?;
+        self.budget.snapshots.check().map_err(snapshot_error)?;
+        Ok(facts)
+    }
 }
 impl snapshots::Clock for Arc<BudgetOwner> {
     fn publication(&self) -> u64 {
@@ -414,7 +425,15 @@ impl Budget {
     }
     fn row_writer_for(&self, owner: u32, table: u64, key: &[u8]) -> Result<Publication, Error> {
         // Register before native locking, even when no catalog pin exists yet.
-        let writer = self.catalogs.writer(table, key).map_err(catalog_error)?;
+        // This helper receives the encoded native tag; zero is unlocked.
+        let id = owner
+            .checked_sub(1)
+            .and_then(|id| sto_core::OwnerId::new(id).ok())
+            .ok_or(Error::Native(NativeStatus::Invalid))?;
+        let writer = self
+            .catalogs
+            .writer_for_owner(table, key, id)
+            .map_err(catalog_error)?;
         let mut publication = self.writer_for(owner)?;
         publication.catalog = Some(CatalogWriter {
             registry: self.catalogs.clone(),

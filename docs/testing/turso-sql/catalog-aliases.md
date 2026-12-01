@@ -61,6 +61,29 @@ These are native component results. They do not qualify SQLite ATTACH,
 distributed writer adoption, or the Masstree implementation. The SQLite
 reference histories remain the expected frontend behavior.
 
+The next storage contract records an optional native `OwnerId` in the existing
+catalog writer reservation. `Pin::facts_for_owner` samples total publication
+facts and the owner's reservation count under one registry lock. It includes
+locks that predate capture and retains them through installation and physical
+cleanup. Untagged writers remain foreign to every owner. Publication generations
+still include every effective write. Ordinary view certification and writer
+adoption continue to require the original zero-writer facts.
+
+Masstree guards and borrowed lock tickets now register their actual native
+owner. The wrapper accepts the same unencoded owner ID as native row locking and
+checks the global fence around the sample. Future alias scan predicates must
+obtain the owner from STO's validation context. These facts do not grant lock
+authority or replace native point and absence checks.
+
+`/build/logs/sql-catalog-owner-qualified-01.json` binds this candidate's 196
+inputs and both native archives to 148 default and 177 protocol-enabled core
+tests, 81 RocksDB, 66 Masstree and 37 wrapper cases. All strict Clippy checks
+pass. Four new core tests and three native tests cover scoped ownership,
+preexisting locks, untagged writers, cancellation, physical installation,
+cleanup, borrowed tickets, checked owner tags and unknown outcomes. The initial
+development core filter selected zero tests and is not counted; both complete
+core suites execute the new cases.
+
 Run this component gate inside the development container:
 
 ```sh

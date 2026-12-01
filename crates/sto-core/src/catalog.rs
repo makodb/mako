@@ -132,6 +132,7 @@ enum Phase {
 struct WriterState {
     table: u64,
     key: Vec<u8>,
+    owner: Option<crate::OwnerId>,
     phase: Phase,
 }
 impl WriterState {
@@ -180,6 +181,14 @@ pub struct Facts {
     pub captured: u64,
     pub current: u64,
     pub writers: u64,
+}
+/// One atomic sample of scoped publication and native writer ownership.
+/// The owner identity must come from the validating transaction context in the
+/// same native lock domain. It grants no permission to acquire or release locks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OwnerFacts {
+    pub publication: Facts,
+    pub owned_writers: u64,
 }
 impl Facts {
     pub fn is_current(self) -> bool {
@@ -291,6 +300,29 @@ impl Registry {
     /// One reservation per row installation. Coalesced batches may register
     /// several keys; each key is published exactly once. Values stay in STO.
     pub fn writer(&self, table: u64, key: &[u8]) -> Result<Writer> {
+        self.writer_inner(table, key, None)
+    }
+
+    /// Register the owner of the physical lock before attempting acquisition.
+    /// One registry must use one owner-ID domain. Retain the reservation until
+    /// physical cleanup, just as for an untagged writer. A failed acquisition
+    /// may drop its preflight reservation. Untagged writers stay foreign to all
+    /// owners, and publication generations always include every writer.
+    pub fn writer_for_owner(
+        &self,
+        table: u64,
+        key: &[u8],
+        owner: crate::OwnerId,
+    ) -> Result<Writer> {
+        self.writer_inner(table, key, Some(owner))
+    }
+
+    fn writer_inner(
+        &self,
+        table: u64,
+        key: &[u8],
+        owner: Option<crate::OwnerId>,
+    ) -> Result<Writer> {
         if key.len() > crate::limits::MAX_KEY {
             return Err(Error::Capacity);
         }
@@ -322,6 +354,7 @@ impl Registry {
             WriterState {
                 table,
                 key: key.to_vec(),
+                owner,
                 phase: Phase::Preparing,
             },
         );
@@ -362,6 +395,29 @@ impl Pin {
             captured: self.0.captured,
             current: entry.generation,
             writers: entry.writers,
+        })
+    }
+    /// Preserve all publication and writer facts while reporting how many
+    /// reservations belong to the supplied native owner. This includes writers
+    /// that predate capture and writers awaiting cleanup after installation.
+    /// Use ordinary `facts` for read-view certification and writer adoption.
+    pub fn facts_for_owner(&self, owner: crate::OwnerId) -> Result<OwnerFacts> {
+        let state = self.0.domain.lock()?;
+        let entry = state.scopes.get(&self.0.scope.id).ok_or(Error::Fenced)?;
+        let owned_writers = state
+            .writers
+            .values()
+            .filter(|writer| {
+                writer.owner == Some(owner) && self.0.scope.contains(writer.table, &writer.key)
+            })
+            .count() as u64;
+        Ok(OwnerFacts {
+            publication: Facts {
+                captured: self.0.captured,
+                current: entry.generation,
+                writers: entry.writers,
+            },
+            owned_writers,
         })
     }
 }

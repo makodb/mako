@@ -1,6 +1,141 @@
 use super::*;
 
 #[test]
+fn owner_facts_are_scoped_and_include_writers_predating_capture() {
+    let registry = Registry::default();
+    let own = crate::OwnerId::new(0).unwrap();
+    let other = crate::OwnerId::new(1).unwrap();
+    let mut writers = vec![
+        registry.writer_for_owner(1, b"a/key", own).unwrap(),
+        registry.writer_for_owner(1, b"a/deep/key", own).unwrap(),
+        registry.writer_for_owner(1, b"a/foreign", other).unwrap(),
+        registry.writer(1, b"a/untagged").unwrap(),
+        registry.writer_for_owner(1, b"b/key", own).unwrap(),
+        registry.writer_for_owner(2, b"a/key", own).unwrap(),
+    ];
+    let pin = registry.capture(1, b"a/").unwrap();
+    let narrow = registry.capture(1, b"a/deep/").unwrap();
+    let facts = pin.facts_for_owner(own).unwrap();
+    assert_eq!(facts.publication, pin.facts().unwrap());
+    assert_eq!((facts.publication.writers, facts.owned_writers), (4, 2));
+    assert_eq!(pin.facts_for_owner(other).unwrap().owned_writers, 1);
+    assert_eq!(narrow.facts_for_owner(own).unwrap().owned_writers, 1);
+    assert_eq!(narrow.facts_for_owner(other).unwrap().owned_writers, 0);
+    for writer in &mut writers {
+        publish(writer);
+    }
+    let facts = pin.facts_for_owner(own).unwrap();
+    assert_eq!(
+        (
+            facts.publication.current,
+            facts.publication.writers,
+            facts.owned_writers
+        ),
+        (4, 4, 2)
+    );
+    assert!(!facts.publication.is_current());
+    for writer in writers {
+        writer.complete().unwrap();
+    }
+    let facts = pin.facts_for_owner(own).unwrap();
+    assert_eq!(
+        (
+            facts.publication.current,
+            facts.publication.writers,
+            facts.owned_writers
+        ),
+        (4, 0, 0)
+    );
+    assert!(!facts.publication.is_current());
+}
+
+#[test]
+fn owner_facts_keep_untagged_and_external_writers_visible_through_cleanup() {
+    let registry = Registry::default();
+    let owner = crate::OwnerId::new(crate::OwnerId::MAX_VALUE).unwrap();
+    let pin = registry.capture(1, b"").unwrap();
+    let owned = registry
+        .writer_for_owner(1, b"a", owner)
+        .unwrap()
+        .retain_for_atomic_batch()
+        .unwrap();
+    let untagged = registry
+        .writer(1, b"b")
+        .unwrap()
+        .retain_for_atomic_batch()
+        .unwrap();
+    let facts = pin.facts_for_owner(owner).unwrap();
+    assert_eq!((facts.publication.writers, facts.owned_writers), (2, 1));
+    registry
+        .publish_atomic(
+            &[(1, b"a".as_slice()), (1, b"b".as_slice())],
+            |(table, key)| (*table, *key),
+            || Ok::<_, ()>(()),
+        )
+        .unwrap();
+    let facts = pin.facts_for_owner(owner).unwrap();
+    assert_eq!(
+        (
+            facts.publication.current,
+            facts.publication.writers,
+            facts.owned_writers
+        ),
+        (2, 2, 1)
+    );
+    owned.complete().unwrap();
+    let facts = pin.facts_for_owner(owner).unwrap();
+    assert_eq!((facts.publication.writers, facts.owned_writers), (1, 0));
+    untagged.complete().unwrap();
+    assert_eq!(pin.facts_for_owner(owner).unwrap().publication.writers, 0);
+}
+
+#[test]
+fn cancelled_owner_reservations_return_capacity_without_publishing() {
+    let registry = small();
+    let own = crate::OwnerId::new(0).unwrap();
+    let pin = registry.capture(1, b"a/").unwrap();
+    for _ in 0..100 {
+        let a = registry.writer_for_owner(1, b"a/a", own).unwrap();
+        let b = registry.writer_for_owner(1, b"a/b", own).unwrap();
+        let c = registry.writer(1, b"a/c").unwrap();
+        assert!(matches!(
+            registry.writer_for_owner(1, b"a/d", own),
+            Err(Error::Capacity)
+        ));
+        assert_eq!(pin.facts_for_owner(own).unwrap().owned_writers, 2);
+        drop(a);
+        b.cancel().unwrap();
+        drop(c);
+        assert_eq!(
+            pin.facts_for_owner(own).unwrap(),
+            OwnerFacts {
+                publication: Facts {
+                    captured: 0,
+                    current: 0,
+                    writers: 0
+                },
+                owned_writers: 0,
+            }
+        );
+    }
+}
+
+#[test]
+fn uncertain_owned_installation_fences_all_fact_readers() {
+    let registry = Registry::default();
+    let owner = crate::OwnerId::new(7).unwrap();
+    let pin = registry.capture(1, b"a/").unwrap();
+    let other = registry.capture(1, b"b/").unwrap();
+    let mut writer = registry.writer_for_owner(1, b"a/key", owner).unwrap();
+    writer.start_install().unwrap();
+    drop(writer);
+    for view in [pin, other] {
+        assert_eq!(view.facts(), Err(Error::Fenced));
+        assert_eq!(view.facts_for_owner(owner), Err(Error::Fenced));
+    }
+}
+
+#[test]
 fn prefix_ranges_enforce_authority_even_for_empty_requests() {
     use Bound::*;
     assert!(contains_range(b"", Unbounded, Unbounded));
