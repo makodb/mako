@@ -1174,8 +1174,33 @@ Mako operation has actually completed.
   Validation passes 77 library tests and all-target Clippy. This is an internal
   foundation: createIndexes/dropIndexes, secondary key storage, maintenance and
   query access remain pending.
-- Current next work: add durable secondary index key storage and maintenance
-  and create/drop commands, then connect indexed query access. Continue remaining
+- Ordered secondary key generation now matches 648 reference key counts and
+  5,372 unique-index collision results. It handles compound direction, numeric
+  equivalence, sparse omissions, shared array paths, nested empty arrays and
+  parallel-array errors. Numeric path components through arrays remain explicitly
+  unsupported. Multikey path metadata, additional index families and resource
+  limits still need implementation or audit before broader query integration.
+- Secondary entries use the durable balanced tree with an 8 KiB key prefix, a
+  compact document locator and a key ordinal. Long comparisons regenerate the
+  key from the document. Locators preserve legacy cursor incarnations and are
+  maintained with inserts, replacements, modifier updates, upserts and deletes.
+  Unique checks and every affected index share the document transaction.
+  Collection and database cleanup now reclaim secondary trees and locators;
+  ready secondary definitions are included in catalog snapshots.
+- New native tests verify rollback after unique and parallel-array errors,
+  competing unique writes, forward/reverse pagination, restart, rename and drop
+  cleanup. They cover compound encodings larger than 32 MiB and 63 indexes over
+  a 900 KiB primary key, with secondary entries below 100 bytes in that case.
+  Validation passes 83 library tests, 20 MongoDB integration tests, 45 storage
+  engine tests, formatting and all-target Clippy. Public create/drop commands,
+  build recovery and secondary query access remain pending.
+- The expanded full regression on the preceding catalog foundation stopped on
+  a five-second client timeout in an existing 16 MiB array-update test. All 11
+  large-array checks passed separately on the unchanged binary with the original
+  timeout. The full 131,207-check run needs a successful completion; the earlier
+  129,414-check full result remains verified.
+- Current next work: connect resumable secondary index construction and atomic
+  create/drop commands, then indexed query access. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

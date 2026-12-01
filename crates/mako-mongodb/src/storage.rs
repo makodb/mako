@@ -24,6 +24,8 @@ use sto_rocksdb::{
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
 const RECORD_GENERATION_KIND: u8 = 7;
+const RECORD_LOCATOR_ID_KIND: u8 = 8;
+pub(crate) const RECORD_LOCATOR_KIND: u8 = 9;
 
 pub(crate) struct UpdateStep {
     pub continuation: Option<([u8; 12], Vec<u8>)>,
@@ -128,6 +130,8 @@ impl Store {
                         identifier_index::NODE_KIND,
                         identifier_index::ENTRY_KIND,
                         RECORD_GENERATION_KIND,
+                        RECORD_LOCATOR_ID_KIND,
+                        RECORD_LOCATOR_KIND,
                     ] {
                         let prefix = identifier_index::prefix(kind, &id);
                         next = tx
@@ -439,7 +443,7 @@ impl DocumentTransaction<'_> {
                 return Ok(Some(metadata));
             }
             if create {
-                self.queue_cleanup(&metadata.id)?;
+                self.queue_collection_cleanup(&metadata)?;
             }
         }
         if !create {
@@ -481,6 +485,14 @@ impl DocumentTransaction<'_> {
         Ok(())
     }
 
+    fn queue_collection_cleanup(&mut self, metadata: &Collection) -> Result<()> {
+        self.queue_cleanup(&metadata.id)?;
+        for index in &metadata.indexes {
+            self.queue_cleanup(&index.id)?;
+        }
+        Ok(())
+    }
+
     fn queue_cleanup(&mut self, id: &[u8; 12]) -> Result<()> {
         let mut marker = vec![2];
         marker.extend(id);
@@ -518,7 +530,7 @@ impl DocumentTransaction<'_> {
             let metadata = Collection::decode(&value)?;
             if metadata.database_epoch == epoch {
                 self.inner.delete(self.table, &key)?;
-                self.queue_cleanup(&metadata.id)?;
+                self.queue_collection_cleanup(&metadata)?;
             }
             start = exclusive_after(&key);
         }
@@ -542,7 +554,7 @@ impl DocumentTransaction<'_> {
         };
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
-        self.queue_cleanup(&metadata.id)?;
+        self.queue_collection_cleanup(&metadata)?;
         self.cache_invalidations
             .push(crate::plan_cache::Invalidation::Collection(
                 database.into(),
@@ -579,7 +591,7 @@ impl DocumentTransaction<'_> {
         // A target from a dropped database is invisible but still needs its
         // data reclaimed when this rename replaces its catalog slot.
         if let Some(value) = self.inner.get(self.table, &to)? {
-            self.queue_cleanup(&Collection::decode(&value)?.id)?;
+            self.queue_collection_cleanup(&Collection::decode(&value)?)?;
         }
         metadata.database_epoch = self.database_epoch(target.0)?;
         if source.0 != target.0 {
@@ -706,6 +718,25 @@ impl DocumentTransaction<'_> {
         } else {
             spec
         })?;
+        for index in &metadata.indexes {
+            if index.build.is_some() {
+                continue;
+            }
+            let root = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+                .root()?;
+            if !root.is_some_and(|root| root.ready) {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "secondary index is not ready",
+                ));
+            }
+            snapshot.push(&if build_info {
+                doc! {"spec": &index.spec}
+            } else {
+                index.spec.clone()
+            })?;
+        }
         Ok((name, snapshot.finish()?))
     }
 
@@ -718,6 +749,116 @@ impl DocumentTransaction<'_> {
         Ok(self
             .metadata(database, collection, create)?
             .map(|collection| collection.id))
+    }
+
+    /// Keep primary keys out of every secondary entry. The forward mapping
+    /// preserves a locator for legacy rows without changing their cursor
+    /// incarnation; the reverse mapping resolves a compact index reference.
+    fn record_locator(&mut self, record: &[u8], create: bool) -> Result<Option<Vec<u8>>> {
+        let mut forward = record_generation_key(record)?;
+        forward[0] = RECORD_LOCATOR_ID_KIND;
+        let id = match self.inner.get(self.table, &forward)? {
+            Some(id) => id,
+            None if !create => return Ok(None),
+            None => {
+                let id = self
+                    .inner
+                    .get(self.table, &record_generation_key(record)?)?
+                    .unwrap_or_else(|| ObjectId::new().bytes().to_vec());
+                if id.len() != 12 {
+                    return Err(Error::new(
+                        1,
+                        "InternalError",
+                        "invalid document incarnation",
+                    ));
+                }
+                self.inner.put(self.table, &forward, &id)?;
+                id
+            }
+        };
+        if id.len() != 12 {
+            return Err(Error::new(1, "InternalError", "invalid document locator"));
+        }
+        let mut locator = vec![RECORD_LOCATOR_KIND];
+        locator.extend(&record[1..13]);
+        locator.extend(id);
+        match self.inner.get(self.table, &locator)? {
+            Some(value) if value == record => (),
+            None if create => self.inner.put(self.table, &locator, record)?,
+            _ => {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "inconsistent document locator",
+                ))
+            }
+        }
+        Ok(Some(locator))
+    }
+
+    fn insert_secondary_indexes(
+        &mut self,
+        metadata: &Collection,
+        document: &Document,
+        record: &[u8],
+    ) -> Result<()> {
+        if metadata.indexes.is_empty() {
+            return Ok(());
+        }
+        let locator = self.record_locator(record, true)?.expect("created locator");
+        for index in &metadata.indexes {
+            let unique = index.spec.get_bool("unique").unwrap_or(false);
+            Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
+                .insert_secondary(document, &locator, unique)?;
+        }
+        Ok(())
+    }
+
+    fn remove_secondary_indexes(
+        &mut self,
+        metadata: &Collection,
+        document: &Document,
+        record: &[u8],
+    ) -> Result<()> {
+        if metadata.indexes.is_empty() {
+            return Ok(());
+        }
+        let locator = self.record_locator(record, false)?;
+        for index in &metadata.indexes {
+            let Some(locator) = &locator else {
+                if index.build.is_some() {
+                    continue;
+                }
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "missing indexed document locator",
+                ));
+            };
+            Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
+                .remove_secondary(document, locator, index.build.is_some())?;
+        }
+        Ok(())
+    }
+
+    fn erase_record(
+        &mut self,
+        metadata: &Collection,
+        document: &Document,
+        record: &[u8],
+    ) -> Result<()> {
+        self.remove_secondary_indexes(metadata, document, record)?;
+        Tree::new(&mut self.inner, self.table, metadata.id, false).remove(document)?;
+        if let Some(locator) = self.record_locator(record, false)? {
+            self.inner.delete(self.table, &locator)?;
+            let mut forward = record_generation_key(record)?;
+            forward[0] = RECORD_LOCATOR_ID_KIND;
+            self.inner.delete(self.table, &forward)?;
+        }
+        self.inner.delete(self.table, record)?;
+        self.inner
+            .delete(self.table, &record_generation_key(record)?)?;
+        Ok(())
     }
 
     pub fn insert(
@@ -742,9 +883,10 @@ impl DocumentTransaction<'_> {
                 "document exceeds 16 MiB",
             ));
         }
-        let namespace = self
-            .collection(database, collection, true)?
+        let metadata = self
+            .metadata(database, collection, true)?
             .expect("created collection");
+        let namespace = metadata.id;
         let (key, existing) = self.locate(&namespace, &encoded_id)?;
         if existing.is_some() {
             let preview = if encoded_id.len() > 512 {
@@ -779,6 +921,7 @@ impl DocumentTransaction<'_> {
             &ObjectId::new().bytes(),
         )?;
         Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
+        self.insert_secondary_indexes(&metadata, &ordered, &key)?;
         Ok(id)
     }
 
@@ -795,18 +938,14 @@ impl DocumentTransaction<'_> {
 
     pub fn delete(&mut self, database: &str, collection: &str, id: &Bson) -> Result<bool> {
         let encoded_id = encode_id(id)?;
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(false);
         };
-        let (key, existing) = self.locate(&namespace, &encoded_id)?;
+        let (key, existing) = self.locate(&metadata.id, &encoded_id)?;
         let Some(existing) = existing else {
             return Ok(false);
         };
-        Tree::new(&mut self.inner, self.table, namespace, false)
-            .remove(&decode_document(existing)?)?;
-        self.inner.delete(self.table, &key)?;
-        self.inner
-            .delete(self.table, &record_generation_key(&key)?)?;
+        self.erase_record(&metadata, &decode_document(existing)?, &key)?;
         Ok(true)
     }
 
@@ -1270,7 +1409,10 @@ impl DocumentTransaction<'_> {
             let encoded = crate::codec::encode(&new.document)?;
             let modified = new.modified;
             if modified {
+                let metadata = metadata.as_ref().expect("matched collection");
+                self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
+                self.insert_secondary_indexes(metadata, &new.document, &key)?;
             }
             return Ok(Some(UpdateStep {
                 continuation: Some((metadata.unwrap().generation, key)),
@@ -1367,11 +1509,7 @@ impl DocumentTransaction<'_> {
             let Some(value) = value else {
                 return Ok(None);
             };
-            Tree::new(&mut self.inner, self.table, metadata.id, false)
-                .remove(&decode_document(&value)?)?;
-            self.inner.delete(self.table, &key)?;
-            self.inner
-                .delete(self.table, &record_generation_key(&key)?)?;
+            self.erase_record(&metadata, &decode_document(&value)?, &key)?;
             return Ok(Some((key, value.len())));
         }
         let (mut start, upper) = scan_range(&metadata.id, after)?;
@@ -1379,11 +1517,7 @@ impl DocumentTransaction<'_> {
             let size = value.len();
             if query.matches(&decode_document(value)?)? {
                 let document = self.inner.get(self.table, &key)?.expect("scanned record");
-                Tree::new(&mut self.inner, self.table, metadata.id, false)
-                    .remove(&decode_document(document)?)?;
-                self.inner.delete(self.table, &key)?;
-                self.inner
-                    .delete(self.table, &record_generation_key(&key)?)?;
+                self.erase_record(&metadata, &decode_document(document)?, &key)?;
                 return Ok(Some((key, size)));
             }
             start = exclusive_after(&key);
@@ -1519,6 +1653,571 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn install_secondary(
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        spec: Document,
+    ) -> Result<[u8; 12]> {
+        let mut metadata = tx.metadata(database, collection, true)?.unwrap();
+        let index = crate::catalog::Index {
+            id: ObjectId::new().bytes(),
+            spec: crate::index_spec::normalize(&spec)?,
+            build: None,
+        };
+        Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?.initialize(true)?;
+        let (mut start, upper) = scan_range(&metadata.id, None)?;
+        while let Some((key, bytes)) = tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop() {
+            let locator = tx.record_locator(&key, true)?.unwrap();
+            Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?
+                .insert_secondary(
+                    &decode_document(bytes)?,
+                    &locator,
+                    index.spec.get_bool("unique").unwrap_or(false),
+                )?;
+            start = exclusive_after(&key);
+        }
+        let id = index.id;
+        metadata.indexes.push(index);
+        tx.inner.put(
+            tx.table,
+            &catalog_key(database, collection)?,
+            &metadata.encode()?,
+        )?;
+        Ok(id)
+    }
+
+    fn secondary_documents(
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        name: &str,
+        reverse: bool,
+    ) -> Result<Vec<Document>> {
+        let metadata = tx.metadata(database, collection, false)?.unwrap();
+        let index = metadata
+            .indexes
+            .iter()
+            .find(|index| index.spec.get_str("name") == Ok(name))
+            .unwrap();
+        let mut documents = Vec::new();
+        Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?.visit(
+            None,
+            reverse,
+            |_, document| {
+                documents.push(document);
+                Ok(true)
+            },
+        )?;
+        Ok(documents)
+    }
+
+    #[test]
+    fn secondary_indexes_maintain_writes_and_rollback_across_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                install_secondary(
+                    tx,
+                    "secondary",
+                    "rows",
+                    doc! {"key":{"a":1,"b":-1},"name":"compound"},
+                )?;
+                install_secondary(
+                    tx,
+                    "secondary",
+                    "rows",
+                    doc! {"key":{"u":-1},"name":"unique","unique":true,"sparse":true},
+                )?;
+                install_secondary(
+                    tx,
+                    "secondary",
+                    "rows",
+                    doc! {"key":{"items.x":1,"items.y":-1},"name":"arrays"},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        for id in 0..64 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert(
+                        "secondary",
+                        "rows",
+                        &doc! {
+                            "_id":id,"a":id%5,"b":id%7,"u":id,
+                            "items":[{"x":id,"y":0},{"x":id+1,"y":1},{"x":id,"y":0}]
+                        },
+                    )
+                })
+                .unwrap();
+        }
+        let original = store
+            .transaction(&mut worker, |tx| {
+                let compound = secondary_documents(tx, "secondary", "rows", "compound", false)?;
+                let mut expected: Vec<_> = (0..64).collect();
+                expected.sort_by_key(|id| (id % 5, -(id % 7), *id));
+                assert_eq!(
+                    compound
+                        .iter()
+                        .map(|row| row.get_i32("_id").unwrap())
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                let metadata = tx.metadata("secondary", "rows", false)?.unwrap();
+                let index = &metadata.indexes[0];
+                for reverse in [false, true] {
+                    let mut after = None;
+                    let mut paged = Vec::new();
+                    loop {
+                        let mut next = after.clone();
+                        let mut count = 0;
+                        let exhausted =
+                            Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?
+                                .visit(after.as_deref(), reverse, |key, document| {
+                                    paged.push(document.get_i32("_id").unwrap());
+                                    next = Some(key.to_vec());
+                                    count += 1;
+                                    Ok(count < 3)
+                                })?;
+                        after = next;
+                        if exhausted {
+                            break;
+                        }
+                    }
+                    let mut order = expected.clone();
+                    if reverse {
+                        order.reverse();
+                    }
+                    assert_eq!(paged, order);
+                }
+                let descending = secondary_documents(tx, "secondary", "rows", "unique", false)?;
+                assert_eq!(
+                    descending
+                        .iter()
+                        .map(|row| row.get_i32("u").unwrap())
+                        .collect::<Vec<_>>(),
+                    (0..64).rev().collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    secondary_documents(tx, "secondary", "rows", "arrays", false)?.len(),
+                    128
+                );
+                Ok(compound)
+            })
+            .unwrap();
+        for document in [
+            doc! {"_id":100,"a":-999,"u":1},
+            doc! {"_id":100,"a":[1,2],"b":[3,4],"u":100},
+        ] {
+            let expected = if document.get("a").unwrap().as_array().is_some() {
+                171
+            } else {
+                11000
+            };
+            let error = store
+                .transaction(&mut worker, |tx| tx.insert("secondary", "rows", &document))
+                .unwrap_err();
+            assert_eq!(error.code, expected);
+        }
+        let failed_update =
+            Update::parse(&Bson::Document(doc! {"$set":{"a":-99,"u":1}}), false, &[]).unwrap();
+        let query = Query::parse(&doc! {"_id":2}).unwrap();
+        let error = store
+            .transaction(&mut worker, |tx| {
+                tx.update_next("secondary", "rows", None, &query, &failed_update, false)
+            })
+            .err()
+            .unwrap();
+        assert_eq!(error.code, 11000);
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.delete("secondary", "rows", &Bson::Int32(0))?;
+            tx.insert("secondary", "rows", &doc! {"_id":100,"u":100})?;
+            Err(Error::bad_value("abort staged secondary changes"))
+        });
+        assert!(aborted.is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    secondary_documents(tx, "secondary", "rows", "compound", false)?,
+                    original
+                );
+                assert!(tx.get("secondary", "rows", &Bson::Int32(100))?.is_none());
+                assert_eq!(
+                    secondary_documents(tx, "secondary", "rows", "arrays", false)?.len(),
+                    128
+                );
+                Ok(())
+            })
+            .unwrap();
+        // Exercise replacement, modifier update, upsert, point delete and scan delete.
+        for update in [
+            doc! {"a":-2,"b":8,"u":200,"items":[{"x":-1,"y":2}]},
+            doc! {"$set":{"a":-3,"items":[{"x":-2,"y":1},{"x":-2,"y":1}]}},
+        ] {
+            let update = Update::parse(&Bson::Document(update), false, &[]).unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.update_next("secondary", "rows", None, &query, &update, false)
+                })
+                .unwrap();
+        }
+        store
+            .transaction(&mut worker, |tx| {
+                let upsert = Update::parse(&Bson::Document(doc! {"$set":{"a":-10}}), false, &[])?;
+                tx.update_next(
+                    "secondary",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":70})?,
+                    &upsert,
+                    true,
+                )?;
+                tx.insert("secondary", "rows", &doc! {"_id":71,"a":-11})?;
+                let generation = tx.collection_generation("secondary", "rows")?;
+                tx.delete_next(
+                    "secondary",
+                    "rows",
+                    generation,
+                    None,
+                    &Query::parse(&doc! {"_id":0})?,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        for id in (3..64).step_by(3) {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.delete("secondary", "rows", &Bson::Int32(id))
+                })
+                .unwrap();
+        }
+        let snapshot = store
+            .transaction(&mut worker, |tx| {
+                let generation = tx.collection_generation("secondary", "rows")?;
+                let deleted = tx.delete_batch(
+                    "secondary",
+                    "rows",
+                    generation,
+                    None,
+                    &Query::parse(&doc! {"a":4})?,
+                )?;
+                assert!(deleted.count > 0);
+                let compound = secondary_documents(tx, "secondary", "rows", "compound", false)?;
+                assert!(!compound.iter().any(|row| row.get_i32("a") == Ok(4)));
+                let unique = secondary_documents(tx, "secondary", "rows", "unique", false)?;
+                assert_eq!(unique.len() + 2, compound.len());
+                let arrays = secondary_documents(tx, "secondary", "rows", "arrays", false)?;
+                assert_eq!(arrays.len(), 2 * compound.len() - 3);
+                assert_eq!(compound[0].get_i32("_id"), Ok(71));
+                Ok((compound, unique, arrays))
+            })
+            .unwrap();
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    secondary_documents(tx, "secondary", "rows", "compound", false)?,
+                    snapshot.0
+                );
+                assert_eq!(
+                    secondary_documents(tx, "secondary", "rows", "unique", true)?,
+                    snapshot.1.iter().rev().cloned().collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    secondary_documents(tx, "secondary", "rows", "arrays", false)?,
+                    snapshot.2
+                );
+                tx.rename_collection(("secondary", "rows"), ("renamed", "rows"), false)?;
+                assert_eq!(
+                    secondary_documents(tx, "renamed", "rows", "compound", false)?,
+                    snapshot.0
+                );
+                tx.drop_database("renamed")?;
+                Ok(())
+            })
+            .unwrap();
+        while store.reclaim_batch(&mut worker).unwrap() {}
+        store
+            .transaction(&mut worker, |tx| {
+                for kind in [0, 1, 2, 4, 5, 6, 7, 8, 9] {
+                    assert!(
+                        tx.inner
+                            .scan(tx.table, &[kind], Some(&[kind + 1]), 1)?
+                            .is_empty(),
+                        "kind {kind}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn secondary_unique_indexes_serialize_competing_writers() {
+        use std::sync::Barrier;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                install_secondary(
+                    tx,
+                    "unique",
+                    "rows",
+                    doc! {"key":{"a":1},"name":"a","unique":true},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let threads: Vec<_> = (0..2)
+            .map(|id| {
+                let store = Arc::clone(&store);
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut worker = store.attach_worker().unwrap();
+                    barrier.wait();
+                    store
+                        .transaction(&mut worker, |tx| {
+                            tx.insert("unique", "rows", &doc! {"_id":id,"a":[1,1,2]})
+                        })
+                        .map(|_| 0)
+                        .unwrap_or_else(|error| error.code)
+                })
+            })
+            .collect();
+        let mut outcomes: Vec<_> = threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        outcomes.sort();
+        assert_eq!(outcomes, vec![0, 11000]);
+        store
+            .transaction(&mut worker, |tx| {
+                let rows = secondary_documents(tx, "unique", "rows", "a", false)?;
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0], rows[1]);
+                assert_eq!(tx.scan_batch("unique", "rows", None, 10)?.rows.len(), 1);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn secondary_locators_preserve_legacy_incarnations_and_catalog_snapshots() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let record = store
+            .transaction(&mut worker, |tx| {
+                tx.insert("legacy", "rows", &doc! {"_id":1,"a":2})?;
+                let namespace = tx.collection("legacy", "rows", false)?.unwrap();
+                let (record, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(1))?)?;
+                tx.inner
+                    .delete(tx.table, &record_generation_key(&record)?)?;
+                Ok(record)
+            })
+            .unwrap();
+        let reference = store
+            .transaction(&mut worker, |tx| tx.record_reference(record.clone()))
+            .unwrap();
+        assert_eq!(reference.generation, None);
+        store
+            .transaction(&mut worker, |tx| {
+                install_secondary(tx, "legacy", "rows", doc! {"key":{"a":1},"name":"a"})?;
+                Ok(())
+            })
+            .unwrap();
+        let locator = store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(tx.record_reference(record.clone())?, reference);
+                assert_eq!(tx.fetch_reference(&reference)?.unwrap().get_i32("a"), Ok(2));
+                let (_, mut snapshot) = tx.list_indexes(
+                    "legacy",
+                    &crate::index_catalog::Target::Name("rows".into()),
+                    false,
+                )?;
+                assert_eq!(snapshot.page(100)?.0.len(), 2);
+                let locator = tx.record_locator(&record, false)?.unwrap();
+                assert_eq!(locator.len(), 25);
+                Ok(locator)
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.delete("legacy", "rows", &Bson::Int32(1))?;
+                assert!(tx.inner.get(tx.table, &locator)?.is_none());
+                tx.insert("legacy", "rows", &doc! {"_id":1,"a":3})?;
+                assert_ne!(tx.record_locator(&record, false)?.unwrap(), locator);
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.fetch_reference(&reference)?.is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn secondary_entries_do_not_duplicate_large_primary_keys() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let id = Bson::String("x".repeat(900 * 1024));
+        store
+            .transaction(&mut worker, |tx| {
+                for number in 0..63 {
+                    let field = format!("f{number}");
+                    install_secondary(
+                        tx,
+                        "compact",
+                        "rows",
+                        doc! {"key":{field:1},"name":format!("index{number}")},
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("compact", "rows", &doc! {"_id":id.clone()})?;
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("compact", "rows", false)?.unwrap();
+                for index in &metadata.indexes {
+                    let prefix = identifier_index::prefix(identifier_index::ENTRY_KIND, &index.id);
+                    let entries =
+                        tx.inner
+                            .scan(tx.table, &prefix, Some(&prefix_successor(&prefix)), 2)?;
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(entries[0].0.len(), 25);
+                    assert!(entries[0].1.len() < 100);
+                }
+                let update = Update::parse(&Bson::Document(doc! {"$set":{"f3":2}}), false, &[])?;
+                tx.update_next(
+                    "compact",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":id.clone()})?,
+                    &update,
+                    false,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.delete("compact", "rows", &id)?);
+                for kind in [6, 7, 8, 9] {
+                    assert!(tx
+                        .inner
+                        .scan(tx.table, &[kind], Some(&[kind + 1]), 1)?
+                        .is_empty());
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn secondary_long_compound_keys_use_bounded_entries_and_recompute_after_updates() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let identity = store
+            .transaction(&mut worker, |tx| {
+                install_secondary(
+                    tx,
+                    "long",
+                    "rows",
+                    doc! {"key":{"a":1,"a.payload":-1},"name":"long","unique":true},
+                )
+            })
+            .unwrap();
+        let base = "\0".repeat(MAX_BSON_BYTES - 1024);
+        for id in 0..3 {
+            let value = format!("{base}{id}");
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("long", "rows", &doc! {"_id":id,"a":{"payload":value}})
+                })
+                .unwrap();
+        }
+        let duplicate = store
+            .transaction(&mut worker, |tx| {
+                tx.insert(
+                    "long",
+                    "rows",
+                    &doc! {"_id":99,"a":{"payload":format!("{base}1")}},
+                )
+            })
+            .unwrap_err();
+        assert_eq!(duplicate.code, 11000);
+        let update = Update::parse(
+            &Bson::Document(doc! {"$set":{"a.payload":format!("{base}4")}}),
+            false,
+            &[],
+        )
+        .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.update_next(
+                    "long",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":1})?,
+                    &update,
+                    false,
+                )?;
+                tx.delete("long", "rows", &Bson::Int32(2))?;
+                let prefix = identifier_index::prefix(identifier_index::ENTRY_KIND, &identity);
+                let entries =
+                    tx.inner
+                        .scan(tx.table, &prefix, Some(&prefix_successor(&prefix)), 10)?;
+                assert_eq!(entries.len(), 2);
+                assert!(entries
+                    .iter()
+                    .all(|(key, value)| key.len() == 25 && value.len() <= 8192 + 34));
+                let rows = secondary_documents(tx, "long", "rows", "long", false)?;
+                assert_eq!(
+                    rows.iter()
+                        .map(|row| row.get_i32("_id").unwrap())
+                        .collect::<Vec<_>>(),
+                    vec![0, 1]
+                );
+                Ok(())
+            })
+            .unwrap();
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let rows = secondary_documents(tx, "long", "rows", "long", true)?;
+                assert_eq!(
+                    rows.iter()
+                        .map(|row| row.get_i32("_id").unwrap())
+                        .collect::<Vec<_>>(),
+                    vec![1, 0]
+                );
+                assert!(tx.get("long", "rows", &Bson::Int32(99))?.is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn clear_command_removes_warmed_choices_without_writing_or_affecting_other_namespaces() {

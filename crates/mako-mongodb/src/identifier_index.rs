@@ -1,5 +1,7 @@
 //! Durable AVL index over document references. Tree links are small independent
 //! records, so balancing never rewrites a large identifier or document pointer.
+//! Secondary entries hold a compact locator and key ordinal. Long comparisons
+//! regenerate the key from the document while preserving the identifier format.
 use crate::{
     error::{Error, Result},
     ordered_key,
@@ -32,6 +34,7 @@ struct Entry {
     prefix: Vec<u8>,
     complete: bool,
     record: Vec<u8>,
+    ordinal: Option<u32>,
 }
 
 pub(crate) struct Tree<'borrow, 'worker> {
@@ -39,10 +42,11 @@ pub(crate) struct Tree<'borrow, 'worker> {
     table: u64,
     namespace: Id,
     read_only: bool,
+    pattern: Option<crate::index_key::Pattern>,
 }
 
 fn invalid() -> Error {
-    Error::new(1, "InternalError", "invalid identifier index")
+    Error::new(1, "InternalError", "invalid ordered index")
 }
 
 pub(crate) fn prefix(kind: u8, namespace: &Id) -> Vec<u8> {
@@ -63,7 +67,20 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             table,
             namespace,
             read_only,
+            pattern: None,
         }
+    }
+
+    pub fn secondary(
+        transaction: &'borrow mut Transaction<'worker>,
+        table: u64,
+        namespace: Id,
+        spec: &Document,
+        read_only: bool,
+    ) -> Result<Self> {
+        let mut tree = Self::new(transaction, table, namespace, read_only);
+        tree.pattern = Some(crate::index_key::Pattern::new(spec)?);
+        Ok(tree)
     }
 
     fn key(&self, kind: u8, id: Option<Id>) -> Vec<u8> {
@@ -163,23 +180,42 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         let bytes = self
             .get(&self.key(ENTRY_KIND, Some(id)))?
             .ok_or_else(invalid)?;
-        if bytes.len() < 5 || bytes[0] > 1 {
+        if bytes.len() < 5 || bytes[0] > 3 {
             return Err(invalid());
         }
+        let secondary = bytes[0] & 2 != 0;
+        if secondary != self.pattern.is_some() {
+            return Err(invalid());
+        }
+        let offset = if secondary { 9 } else { 5 };
         let length = u32::from_le_bytes(bytes[1..5].try_into().map_err(|_| invalid())?) as usize;
-        if length > PREFIX || 5 + length >= bytes.len() {
+        if length > PREFIX || offset + length >= bytes.len() {
+            return Err(invalid());
+        }
+        let record = bytes[offset + length..].to_vec();
+        if secondary && (record.len() != 25 || record[0] != crate::storage::RECORD_LOCATOR_KIND) {
             return Err(invalid());
         }
         Ok(Entry {
-            complete: bytes[0] == 1,
-            prefix: bytes[5..5 + length].to_vec(),
-            record: bytes[5 + length..].to_vec(),
+            complete: bytes[0] & 1 != 0,
+            prefix: bytes[offset..offset + length].to_vec(),
+            record,
+            ordinal: if secondary {
+                Some(u32::from_le_bytes(
+                    bytes[5..9].try_into().map_err(|_| invalid())?,
+                ))
+            } else {
+                None
+            },
         })
     }
 
     fn save_entry(&mut self, id: Id, entry: &Entry) -> Result<()> {
-        let mut bytes = vec![u8::from(entry.complete)];
+        let mut bytes = vec![u8::from(entry.complete) | (u8::from(entry.ordinal.is_some()) << 1)];
         bytes.extend((entry.prefix.len() as u32).to_le_bytes());
+        if let Some(ordinal) = entry.ordinal {
+            bytes.extend(ordinal.to_le_bytes());
+        }
         bytes.extend(&entry.prefix);
         bytes.extend(&entry.record);
         self.transaction
@@ -187,9 +223,34 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(())
     }
 
+    fn record(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        if entry.ordinal.is_some() {
+            self.get(&entry.record)?.ok_or_else(invalid)
+        } else {
+            Ok(entry.record.clone())
+        }
+    }
+
     fn document(&mut self, entry: &Entry) -> Result<Document> {
-        let bytes = self.get(&entry.record)?.ok_or_else(invalid)?;
+        let record = self.record(entry)?;
+        let bytes = self.get(&record)?.ok_or_else(invalid)?;
         crate::codec::decode(&bytes)
+    }
+
+    fn ordered_entry_key(&self, entry: &Entry, document: &Document) -> Result<Vec<u8>> {
+        match (&self.pattern, entry.ordinal) {
+            (Some(pattern), Some(ordinal)) => {
+                let mut key = pattern
+                    .keys(document)?
+                    .into_iter()
+                    .nth(ordinal as usize)
+                    .ok_or_else(invalid)?;
+                key.extend(&entry.record[13..]);
+                Ok(key)
+            }
+            (None, None) => ordered_key::encode(document.get("_id").ok_or_else(invalid)?),
+            _ => Err(invalid()),
+        }
     }
 
     fn compare(&mut self, id: Id, key: &[u8]) -> Result<Ordering> {
@@ -198,11 +259,122 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             return Ok(entry.prefix.as_slice().cmp(key));
         }
         let document = self.document(&entry)?;
-        Ok(
-            ordered_key::encode(document.get("_id").ok_or_else(invalid)?)?
-                .as_slice()
-                .cmp(key),
-        )
+        Ok(self
+            .ordered_entry_key(&entry, &document)?
+            .as_slice()
+            .cmp(key))
+    }
+
+    fn conflicting_record(&mut self, key: &[u8], record: &[u8]) -> Result<bool> {
+        let mut start = key.to_vec();
+        start.extend([0; 12]);
+        let mut id = self.root()?.ok_or_else(invalid)?.id;
+        let mut candidate = None;
+        let mut depth = 0;
+        while id != NIL {
+            depth += 1;
+            if depth > 128 {
+                return Err(invalid());
+            }
+            let node = self.node(id)?;
+            if self.compare(id, &start)? == Ordering::Less {
+                id = node.right;
+            } else {
+                candidate = Some(id);
+                id = node.left;
+            }
+        }
+        let Some(id) = candidate else {
+            return Ok(false);
+        };
+        let entry = self.entry(id)?;
+        let full = if entry.complete {
+            entry.prefix.clone()
+        } else {
+            let document = self.document(&entry)?;
+            self.ordered_entry_key(&entry, &document)?
+        };
+        Ok(full.len() == key.len() + 12 && full.starts_with(key) && entry.record != record)
+    }
+
+    pub fn insert_secondary(
+        &mut self,
+        document: &Document,
+        locator: &[u8],
+        unique: bool,
+    ) -> Result<()> {
+        if locator.len() != 25 || locator[0] != crate::storage::RECORD_LOCATOR_KIND {
+            return Err(invalid());
+        }
+        let keys = self.pattern.as_ref().ok_or_else(invalid)?.keys(document)?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut root = self.root()?.ok_or_else(invalid)?;
+        for (ordinal, mut key) in keys.into_iter().enumerate() {
+            // The root is published within this transaction after each key so
+            // duplicate checks and resumable builds see earlier staged entries.
+            if unique && self.conflicting_record(&key, locator)? {
+                return Err(Error::new(
+                    11000,
+                    "DuplicateKey",
+                    "duplicate secondary index key",
+                ));
+            }
+            key.extend(&locator[13..]);
+            let entry = Entry {
+                prefix: key[..key.len().min(PREFIX)].to_vec(),
+                complete: key.len() <= PREFIX,
+                record: locator.to_vec(),
+                ordinal: Some(u32::try_from(ordinal).map_err(|_| invalid())?),
+            };
+            root.id = self.insert_at(root.id, &key, &entry, 0)?;
+            self.save_root(&root)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_secondary(
+        &mut self,
+        document: &Document,
+        locator: &[u8],
+        building: bool,
+    ) -> Result<()> {
+        if locator.len() != 25 || locator[0] != crate::storage::RECORD_LOCATOR_KIND {
+            return Err(invalid());
+        }
+        let keys = self.pattern.as_ref().ok_or_else(invalid)?.keys(document)?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut root = self.root()?.ok_or_else(invalid)?;
+        for mut key in keys {
+            key.extend(&locator[13..]);
+            if building && !self.contains(&key)? {
+                continue;
+            }
+            root.id = self.remove_at(root.id, &key, 0)?;
+            self.save_root(&root)?;
+        }
+        Ok(())
+    }
+
+    fn contains(&mut self, key: &[u8]) -> Result<bool> {
+        let mut id = self.root()?.ok_or_else(invalid)?.id;
+        let mut depth = 0;
+        while id != NIL {
+            depth += 1;
+            if depth > 128 {
+                return Err(invalid());
+            }
+            let node = self.node(id)?;
+            id = match self.compare(id, key)? {
+                Ordering::Less => node.right,
+                Ordering::Greater => node.left,
+                Ordering::Equal => return Ok(true),
+            };
+        }
+        Ok(false)
     }
 
     fn rotate_left(&mut self, id: Id, mut node: Node) -> Result<Id> {
@@ -251,6 +423,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             prefix: key[..key.len().min(PREFIX)].to_vec(),
             complete: key.len() <= PREFIX,
             record: record.to_vec(),
+            ordinal: None,
         };
         root.id = self.insert_at(root.id, &key, &entry, 0)?;
         self.save_root(&root)
@@ -352,7 +525,15 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         reverse: bool,
         visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
-        self.visit_bounds(&crate::index_bounds::Bounds::all(), after, reverse, visitor)
+        let bounds = if self.pattern.is_some() {
+            crate::index_bounds::Bounds::range(
+                crate::index_bounds::Endpoint::new(Vec::<u8>::new(), true),
+                crate::index_bounds::Endpoint::new(vec![255], true),
+            )
+        } else {
+            crate::index_bounds::Bounds::all()
+        };
+        self.visit_bounds(&bounds, after, reverse, visitor)
     }
 
     pub fn visit_bounds(
@@ -378,8 +559,8 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         reverse: bool,
     ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
         let mut found = None;
-        self.visit_entries(bounds, after, reverse, |_, key, entry, _| {
-            found = Some((key.to_vec(), entry.record.clone()));
+        self.visit_entries(bounds, after, reverse, |tree, key, entry, _| {
+            found = Some((key.to_vec(), tree.record(entry)?));
             Ok(false)
         })?;
         Ok(found)
@@ -520,9 +701,9 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                 Some(self.document(&entry)?)
             };
             let key = match &document {
-                Some(document) => std::borrow::Cow::Owned(ordered_key::encode(
-                    document.get("_id").ok_or_else(invalid)?,
-                )?),
+                Some(document) => {
+                    std::borrow::Cow::Owned(self.ordered_entry_key(&entry, document)?)
+                }
                 None => std::borrow::Cow::Borrowed(entry.prefix.as_slice()),
             };
             if !visitor(self, &key, &entry, document)? {
