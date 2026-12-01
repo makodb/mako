@@ -2,6 +2,59 @@ use crate::error::{Error, Result};
 use crate::{MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{doc, Bson, DateTime, Document};
 
+/// Optional flags retain their presence: omitted and explicit false are
+/// different Stable API contracts for cursor continuation.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ApiParameters {
+    version: Option<String>,
+    strict: Option<bool>,
+    deprecation_errors: Option<bool>,
+}
+
+impl ApiParameters {
+    pub fn from_validated(command: &Document) -> Self {
+        Self {
+            version: command.get_str("apiVersion").ok().map(str::to_owned),
+            strict: command.get_bool("apiStrict").ok(),
+            deprecation_errors: command.get_bool("apiDeprecationErrors").ok(),
+        }
+    }
+
+    pub fn validate_continuation(&self, command: &Document) -> Result<()> {
+        let requested = Self::from_validated(command);
+        if requested != *self {
+            return Err(Error::new(
+                347,
+                "APIMismatchError",
+                format!(
+                    "API parameter mismatch: getMore used params {requested}, the cursor-creating command used {self}"
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for ApiParameters {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = Vec::new();
+        if let Some(version) = &self.version {
+            fields.push(format!("apiVersion: {version:?}"));
+        }
+        if let Some(strict) = self.strict {
+            fields.push(format!("apiStrict: {strict}"));
+        }
+        if let Some(errors) = self.deprecation_errors {
+            fields.push(format!("apiDeprecationErrors: {errors}"));
+        }
+        if fields.is_empty() {
+            formatter.write_str("{}")
+        } else {
+            write!(formatter, "{{ {} }}", fields.join(", "))
+        }
+    }
+}
+
 pub fn execute(command: &Document, connection_id: i64) -> Document {
     dispatch(command, connection_id).unwrap_or_else(|error| error.response())
 }

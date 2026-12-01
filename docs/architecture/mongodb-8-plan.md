@@ -1113,15 +1113,25 @@ Mako operation has actually completed.
   The new matrix is registered after the preceding full regression passed. The
   expanded full suite contains 129,414 Python checks and scenarios, 137 native
   tests and four Node driver scenarios; its cache-enabled run is pending.
-- A new cursor audit compares six Stable API parameter combinations at creation
-  and getMore for find, aggregation and both catalog cursors. The reference rejects all 120 mismatched
-  combinations with `APIMismatchError`; Mako currently accepts them. The 12
-  identical combinations in the original find/aggregate audit match, as do all 24
-  in the expanded audit. Mismatches preserve the cursor for a retry with its original
-  API parameters. This is failing audit evidence and a recorded
-  getMore gap, separate from passing regression counts. Fix cursor API consistency
-  next, then implement selective and complete cache clearing using the saved
-  reference command and cache-effect probes.
+- The initial cursor audit found 120 API-parameter differences across find,
+  aggregation and both catalog cursors. Cursors now retain `apiVersion` and the
+  optional strict/deprecation flags. getMore compares their presence and values
+  after request and namespace validation. A mismatch returns `APIMismatchError`
+  with the reference parameter rendering and preserves the cursor for retry.
+  The check precedes batch execution, including deferred collection-generation
+  checks. Empty collection names now fail with `InvalidNamespace` before lookup.
+- New differential coverage passes 888 cases: 800 combinations of all ten valid
+  API configurations over eight cursor paths, 40 validation-precedence cases and
+  48 collection-lifecycle cases. These verify ordinary, sorted, candidate-trial
+  and catalog cursors, cross-connection retries, exact mismatch messages and
+  behavior after drop, rename, rename-back, recreation and database drop.
+  Independent wire connections keep the API audit separate from implicit session
+  ownership. The earlier two-PyMongo-client fixture hit reference session errors
+  and was corrected before counting comparisons. Validation also passes 72 library
+  tests, 20 native integration tests, formatting, all-target Clippy and four Node
+  driver scenarios. The new modules await registration
+  until the preceding cache-enabled full regression completes. Selective and
+  complete cache clearing are next, using saved reference command/effect probes.
 - Current next work: finish remaining candidate planning and cache semantics, then add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

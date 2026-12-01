@@ -31,6 +31,7 @@ struct Cursors {
 struct Cursor {
     database: String,
     collection: String,
+    api: command::ApiParameters,
     generation: Option<[u8; 12]>,
     source: CursorSource,
     remaining: Option<usize>,
@@ -425,6 +426,7 @@ impl Context {
         let mut cursor = Cursor {
             database: database.into(),
             collection: "$cmd.listCollections".into(),
+            api: command::ApiParameters::from_validated(command),
             generation: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
@@ -444,6 +446,7 @@ impl Context {
         let mut cursor = Cursor {
             database: database.into(),
             collection,
+            api: command::ApiParameters::from_validated(command),
             generation: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
@@ -844,6 +847,7 @@ impl Context {
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
+            api: command::ApiParameters::from_validated(command),
             generation: None,
             source: CursorSource::Aggregate(Box::new(pipeline)),
             remaining: None,
@@ -995,6 +999,7 @@ impl Context {
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
+            api: command::ApiParameters::from_validated(command),
             generation: None,
             source: if let Some(plans) = trial {
                 CursorSource::Trial(Box::new(
@@ -1100,6 +1105,13 @@ impl Context {
             }
             _ => return Err(type_error("getMore", "long")),
         };
+        if collection.is_empty() {
+            return Err(Error::new(
+                73,
+                "InvalidNamespace",
+                format!("Invalid namespace for getMore: {database}"),
+            ));
+        }
         let engine = Arc::clone(&self.engine);
         let mut cursors = engine
             .cursors
@@ -1119,6 +1131,8 @@ impl Context {
                 "getMore namespace does not match the cursor namespace",
             ));
         }
+        // A rejected continuation must neither advance nor destroy the cursor.
+        cursor.api.validate_continuation(command)?;
         let (batch, more) = match self.page(cursor, batch_size) {
             Ok(result) => result,
             Err(error) => {

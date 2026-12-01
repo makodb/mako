@@ -421,7 +421,11 @@ Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener
 limits active connections to 32 by default. Idle sockets have a timeout. Server shutdown closes live sockets
 before joining workers. Cursors belong to the shared server registry so a driver
-can use a different pooled connection for `getMore`. Data cursors check their
+can use a different pooled connection for `getMore`. Every cursor retains its
+Stable API parameters. Continuations must match both the value and presence of
+`apiVersion`, `apiStrict` and `apiDeprecationErrors`; a mismatch returns
+`APIMismatchError` without advancing or closing the cursor. Namespace and request
+validation precede this check. Data cursors check their
 collection incarnation before continuing; catalog cursors retain a snapshot.
 If a collection returns to its original namespace before `getMore`, a rename
 within the same database can preserve the cursor, matching the reference server.

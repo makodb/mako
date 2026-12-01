@@ -79,7 +79,9 @@
         "tests/mongodb/identifier_cache_cases.py",
         "crates/mako-mongodb/src/plan_cache.rs",
         "crates/mako-mongodb/src/query_cache.rs",
-        "crates/mako-mongodb/src/plan_trial.rs"
+        "crates/mako-mongodb/src/plan_trial.rs",
+        "tests/mongodb/cursor_api_cases.py",
+        "tests/mongodb/cursor_api_lifetime_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -388,7 +390,9 @@
         "tests/mongodb/identifier_cache_cases.py",
         "crates/mako-mongodb/src/plan_cache.rs",
         "crates/mako-mongodb/src/query_cache.rs",
-        "crates/mako-mongodb/src/plan_trial.rs"
+        "crates/mako-mongodb/src/plan_trial.rs",
+        "tests/mongodb/cursor_api_cases.py",
+        "tests/mongodb/cursor_api_lifetime_cases.py"
       ]
     },
     "findAndModify": {
@@ -533,7 +537,9 @@
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/query_expression_cases.py",
         "tests/mongodb/cursor_batch_cases.py",
-        "crates/mako-mongodb/src/catalog.rs"
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/cursor_api_cases.py",
+        "tests/mongodb/cursor_api_lifetime_cases.py"
       ]
     },
     "listCommands": {
@@ -557,7 +563,9 @@
         "crates/mako-mongodb/src/index_catalog.rs",
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/index_catalog_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/cursor_api_cases.py",
+        "tests/mongodb/cursor_api_lifetime_cases.py"
       ]
     },
     "listShards": {
@@ -895,15 +903,16 @@
         "tailable cursors",
         "session ownership",
         "deadline and cancellation",
-        "remaining command fields and parser validation",
-        "Stable API parameter equality between cursor creation and getMore, including APIMismatchError"
+        "remaining command fields and parser validation"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/cursor_resource_cases.py",
         "tests/mongodb/cursor_batch_cases.py",
-        "tests/mongodb/index_catalog_cases.py"
+        "tests/mongodb/index_catalog_cases.py",
+        "tests/mongodb/cursor_api_cases.py",
+        "tests/mongodb/cursor_api_lifetime_cases.py"
       ]
     }
   },
