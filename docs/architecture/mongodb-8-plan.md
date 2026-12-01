@@ -538,7 +538,30 @@ Mako operation has actually completed.
   memory limits, maximum depth, fresh connection reads and clock snapshots.
   Formatting and Clippy pass for all three crates. The compatibility gate
   remains incomplete.
-- Current next work: conditional and Boolean expressions, followed by remaining
+- Added `$and`, `$or`, `$not`, `$cond`, `$ifNull` and `$switch` to computed find
+  projections and update pipelines. They retain exact numeric truthiness,
+  missing/null distinctions, BSON result types and lazy runtime branches.
+  Argument validation preserves the tested error precedence and codes.
+- Find optimization visits conditional children separately from runtime
+  execution. `$switch` optimizes its default first, removes constant false
+  cases without visiting their results, and stops at a constant true case.
+  A switch with no possible branch or default reports 40069 during optimization;
+  a runtime switch with no matching case reports 40066. Boolean constant folding
+  and `$ifNull` pruning preserve their own tested evaluation order.
+- Conditional operands and expression `$slice` can consume intermediate values
+  larger than the final BSON limit. A 24 MiB shared array can become a Boolean
+  result or a smaller slice. Array expression memory checks still run before
+  later stages reduce a value. The general resource and deprecated BSON audits
+  remain open.
+- The full container suite passes 47 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB adapter tests, plus 8,175 conditional expression checks, all earlier
+  differential matrices and four Node driver scenarios. New cases compare BSON
+  results, write counts, parse/runtime errors, ordered batches, cursor failures
+  and large shared intermediates. Native checks cover commit positions, no-ops,
+  rollback and durable BSON types. Formatting and Clippy pass. Nine of the
+  150 inventoried expressions now have partial support; the completeness gate
+  remains false.
+- Current next work: comparison expressions and `$expr`, followed by remaining
   pipeline stage validation and command-option support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

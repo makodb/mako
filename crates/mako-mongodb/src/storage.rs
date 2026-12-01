@@ -1235,6 +1235,101 @@ mod tests {
     }
 
     #[test]
+    fn conditional_updates_preserve_noops_rollback_and_durable_types() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = doc! { "_id": 1, "a": 7i64, "b": false };
+        let query = Query::parse(&doc! { "_id": 1 }).unwrap();
+        let parse = |stages: Vec<Document>| {
+            Update::parse(
+                &Bson::Array(stages.into_iter().map(Bson::Document).collect()),
+                false,
+                &[],
+            )
+            .unwrap()
+        };
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| tx.insert("test", "rows", &original))
+                .unwrap();
+            let position = store.database.applied().unwrap().index;
+            let noop = parse(vec![doc! { "$set": {
+                "a": { "$cond": [{ "$and": ["$a", { "$not": ["$b"] }] }, "$a", { "$slice": [1, 1] }] },
+                "absent": { "$ifNull": ["$missing", "$$REMOVE"] }
+            } }]);
+            assert!(
+                !store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &noop, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position);
+
+            let failure = parse(vec![
+                doc! { "$set": { "a": 8 } },
+                doc! { "$set": {
+                    "b": { "$switch": { "branches": [{ "case": "$b", "then": true }] } }
+                } },
+            ]);
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &failure, false))
+                    .err()
+                    .unwrap()
+                    .code,
+                40066
+            );
+            assert_eq!(store.database.applied().unwrap().index, position);
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+                    .unwrap()
+                    .unwrap(),
+                original
+            );
+
+            let update = parse(vec![doc! { "$set": {
+                "picked": { "$switch": { "branches": [
+                    { "case": "$b", "then": { "$slice": [1, 1] } },
+                    { "case": { "$or": ["$b", "$a"] }, "then": { "$ifNull": ["$missing", "$a"] } }
+                ] } }
+            } }]);
+            assert!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+            assert!(
+                !store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &query, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let reopened = store
+            .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            codec::encode(&reopened).unwrap(),
+            codec::encode(&doc! { "_id": 1, "a": 7i64, "b": false, "picked": 7i64 }).unwrap()
+        );
+    }
+
+    #[test]
     fn updates_rollback_reopen_and_reject_recreated_collection() {
         let directory = tempfile::tempdir().unwrap();
         {

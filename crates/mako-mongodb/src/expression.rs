@@ -4,6 +4,9 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::{Bson, Document};
 
+#[path = "expression_control.rs"]
+mod control;
+
 pub(crate) const MAX_RESULT_BYTES: usize = crate::MAX_BSON_BYTES + 16 * 1024;
 
 /// Values bound once for an expression execution context, including every
@@ -40,11 +43,13 @@ pub(crate) enum Expression {
     Remove,
     ClusterTime,
     Slice(Vec<Expression>),
+    Control(control::Control),
 }
 
 impl Expression {
     pub fn optimize(self) -> Result<Self> {
         let expression = match self {
+            Self::Control(value) => value.optimize()?,
             Self::Array(values) => Self::Array(
                 values
                     .into_iter()
@@ -80,6 +85,7 @@ impl Expression {
             Self::Field(_) | Self::ClusterTime => false,
             Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
+            Self::Control(value) => value.is_constant(),
         }
     }
 
@@ -187,6 +193,9 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$and" | "$or" | "$not" | "$cond" | "$ifNull" | "$switch" => Ok(
+                            Self::Control(control::Control::parse(operator, value, context)?),
+                        ),
                         "$literal" | "$const" => {
                             Ok(Self::Constant(Value::from_bson(value.clone())?))
                         }
@@ -236,6 +245,7 @@ impl Expression {
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),
             Self::Remove => None,
             Self::ClusterTime => {
@@ -293,7 +303,7 @@ impl Expression {
             Self::Slice(expressions) => {
                 let values = expressions
                     .iter()
-                    .map(|expression| expression.evaluate(root, limit))
+                    .map(|expression| expression.evaluate(root, None))
                     .collect::<Result<Vec<_>>>()?;
                 if values
                     .iter()

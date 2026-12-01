@@ -96,7 +96,11 @@ no logical session timeout. This negotiation does not claim full API support.
   and support positional `$`, find `$slice` and `$elemMatch`. Positional
   projection records the matching array offset and preserves it across sorted
   and paginated reads. Computed fields support field references, literals,
-  arrays, object expressions and expression `$slice`.
+  arrays, object expressions, expression `$slice`, `$and`, `$or`, `$not`, `$cond`,
+  `$ifNull` and `$switch`. Conditional results preserve missing values and BSON
+  types. Find optimization follows the tested constant-folding order; update
+  pipelines retain lazy branch evaluation. Boolean coercion and expression
+  `$slice` can consume large shared intermediates before checking result size.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
 - `delete` uses the same predicates for one or all matching documents, with

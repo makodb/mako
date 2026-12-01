@@ -1166,8 +1166,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/allelementstrue/"
     },
     "$and": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/and/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/and/",
+      "gaps": [
+        "aggregate and query expression execution contexts",
+        "complete expression parser, variables, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/conditional_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$anyElementTrue": {
       "status": "pending",
@@ -1246,8 +1256,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/concatarrays/"
     },
     "$cond": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cond/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cond/",
+      "gaps": [
+        "aggregate and query expression execution contexts",
+        "complete expression parser, variables, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/conditional_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$const": {
       "status": "partial",
@@ -1370,8 +1390,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/hour/"
     },
     "$ifNull": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ifnull/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ifnull/",
+      "gaps": [
+        "aggregate and query expression execution contexts",
+        "complete expression parser, variables, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/conditional_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$in": {
       "status": "pending",
@@ -1514,16 +1544,36 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ne/"
     },
     "$not": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/not/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/not/",
+      "gaps": [
+        "aggregate and query expression execution contexts",
+        "complete expression parser, variables, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/conditional_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$objectToArray": {
       "status": "pending",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/objecttoarray/"
     },
     "$or": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/or/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/or/",
+      "gaps": [
+        "aggregate and query expression execution contexts",
+        "complete expression parser, variables, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/conditional_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$percentile": {
       "status": "pending",
@@ -1678,8 +1728,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/subtract/"
     },
     "$switch": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/switch/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/switch/",
+      "gaps": [
+        "aggregate and query expression execution contexts",
+        "complete expression parser, variables, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/conditional_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$tan": {
       "status": "pending",

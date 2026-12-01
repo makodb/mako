@@ -158,6 +158,22 @@ for (const address of addresses) {
       ])).modifiedCount, 1);
       const pipelined = { _id: 'pipeline', a: 2, values: [2, 3], copied: 2 };
       assert.deepEqual(await collection.findOne({ _id: 'pipeline' }), pipelined);
+      const conditional = {
+        $cond: [{ $and: ['$a', { $not: ['$missing'] }] },
+          { $ifNull: ['$missing', '$copied', 0] }, { $slice: [1, 1] }],
+      };
+      assert.equal((await collection.updateOne({ _id: 'pipeline' }, [
+        { $set: { chosen: conditional, fallback: { $switch: {
+          branches: [{ case: { $or: [false, '$missing'] }, then: 'unused' }], default: '$a',
+        } } } },
+      ])).modifiedCount, 1);
+      assert.deepEqual(await collection.findOne({ _id: 'pipeline' }, {
+        projection: { _id: 0, chosen: 1, fallback: 1, missing: { $ifNull: ['$missing', '$$REMOVE'] } },
+      }), { chosen: 2, fallback: 2 });
+      await assert.rejects(collection.findOne({ _id: 'pipeline' }, {
+        projection: { chosen: conditional },
+      }), error => error.code === 28724);
+      await collection.updateOne({ _id: 'pipeline' }, [{ $unset: ['chosen', 'fallback'] }]);
       assert.equal((await collection.updateOne({ _id: 'pipeline' }, [{ $replaceWith: '$$ROOT' }])).modifiedCount, 0);
       await assert.rejects(collection.updateOne({ _id: 'pipeline' }, [
         { $set: { a: 9 } }, { $replaceWith: '$a' },
