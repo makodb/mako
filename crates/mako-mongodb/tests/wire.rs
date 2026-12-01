@@ -129,12 +129,10 @@ fn concatenated_frames_remain_separate() {
     assert!(wire::read_request(&mut input).unwrap().is_none());
 }
 
-#[test]
-fn deeply_nested_input_is_rejected_before_owned_bson_decoding() {
-    // Build raw bytes iteratively so the fixture does not depend on the BSON
-    // serializer's own recursion policy.
+fn nested_frame(depth: usize) -> Vec<u8> {
+    // Build raw bytes iteratively, independently of serializer recursion limits.
     let mut document = bson::to_vec(&doc! { "leaf": 1 }).unwrap();
-    for _ in 0..140 {
+    for _ in 0..depth {
         let mut parent = ((document.len() + 8) as i32).to_le_bytes().to_vec();
         parent.extend([3, b'x', 0]);
         parent.extend(document);
@@ -143,8 +141,44 @@ fn deeply_nested_input_is_rejected_before_owned_bson_decoding() {
     }
     let mut payload = vec![0; 5];
     payload.extend(document);
-    let error = wire::decode(&frame(OP_MSG, &payload)).unwrap_err();
-    assert!(error.to_string().contains("nesting"));
+    frame(OP_MSG, &payload)
+}
+
+#[test]
+fn wire_depth_boundary_is_checked_before_owned_bson_decoding() {
+    // Match the fixed connection-worker stack when decoding accepted documents.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            for depth in [128, 179, 199, 200, 201, 2000] {
+                let request = wire::decode(&nested_frame(depth)).unwrap();
+                if depth <= 200 {
+                    assert!(request.command_error.is_none(), "depth {depth}");
+                    assert!(!request.command.is_empty());
+                } else {
+                    let error = request.command_error.unwrap();
+                    assert_eq!(error.code, 15);
+                    assert_eq!(error.name, "Overflow");
+                    assert!(request.command.is_empty());
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn overflow_does_not_consume_or_execute_the_following_frame() {
+    let first = nested_frame(2000);
+    let ping = doc! { "ping": 1, "$db": "admin" };
+    let mut input = Cursor::new([first, message(ping.clone(), 0)].concat());
+    let rejected = wire::read_request(&mut input).unwrap().unwrap();
+    assert_eq!(rejected.command_error.unwrap().code, 15);
+    let following = wire::read_request(&mut input).unwrap().unwrap();
+    assert!(following.command_error.is_none());
+    assert_eq!(following.command, ping);
+    assert!(wire::read_request(&mut input).unwrap().is_none());
 }
 
 #[test]

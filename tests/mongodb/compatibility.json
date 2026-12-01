@@ -553,7 +553,7 @@
         "write concern variants",
         "validation bypass",
         "document validation rules",
-        "full BSON nesting boundaries; current wire depth cap remains 128 versus reference default 200"
+        "remaining BSON nesting audit; identifier validation and equality-key encoding still cap nesting at 128"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -562,7 +562,8 @@
         "crates/mako-mongodb/src/insert.rs",
         "tests/mongodb/timestamp_write_cases.py",
         "tests/mongodb/timestamp_context_cases.py",
-        "tests/mongodb/insert_growth_cases.py"
+        "tests/mongodb/insert_growth_cases.py",
+        "tests/mongodb/wire_depth_cases.py"
       ]
     },
     "invalidateUserCache": {

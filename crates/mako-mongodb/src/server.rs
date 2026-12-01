@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 // The owned BSON codec and response construction recurse through documents.
-// Pipelines can produce 180 container levels, beyond the wire input limit.
+// Wire commands can contain 200 levels; stored documents have a separate limit.
 // Reserve a fixed stack rather than depending on pthread stack-cache reuse.
 const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
@@ -127,9 +127,10 @@ fn connection(
         .transpose()
         .map_err(io::Error::other)?;
     while let Some(request) = wire::read_request(&mut stream)? {
-        let response = match &mut context {
-            Some(context) => context.execute(&request.command, connection_id),
-            None => command::execute(&request.command, connection_id),
+        let response = match (&request.command_error, &mut context) {
+            (Some(error), _) => error.response(),
+            (None, Some(context)) => context.execute(&request.command, connection_id),
+            (None, None) => command::execute(&request.command, connection_id),
         };
         wire::write_response(
             &mut stream,

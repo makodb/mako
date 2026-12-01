@@ -65,7 +65,11 @@ no logical session timeout. This negotiation does not claim full API support.
 ## Implemented subset
 
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
-  checksum validation, message limits, and bounded nesting.
+  checksum validation, message limits, and the default 200-level BSON wire
+  depth limit. Empty containers count toward that limit; JavaScript code with
+  scope adds two levels. Overflow is rejected before owned decoding and returns
+  a command error without closing the connection, including legacy handshakes.
+  Storage applies its separate 180-level limit to nonempty objects and arrays.
 - `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use

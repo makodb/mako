@@ -1,6 +1,6 @@
 //! Bounded, synchronous MongoDB framing. No allocation trusts an unvalidated
 //! client length. Malformed frames are connection-fatal; command errors are BSON.
-use crate::{MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
+use crate::{error::Error, MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{Bson, Document};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -12,6 +12,7 @@ pub const OP_MSG: i32 = 2013;
 // MongoDB's BSONObjMaxWireMessageSize allows command metadata around a full
 // user document. The storage layer checks the separate 16 MiB document limit.
 const MAX_WIRE_BSON_BYTES: usize = MAX_BSON_BYTES + 32 * 1024;
+const MAX_WIRE_DEPTH: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyKind {
@@ -25,6 +26,9 @@ pub struct Request {
     pub command: Document,
     pub reply: ReplyKind,
     pub more_to_come: bool,
+    /// Framing succeeded, but BSON validation rejected the command before it
+    /// could be decoded into owned values. Never execute its partial document.
+    pub command_error: Option<Error>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -66,6 +70,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
         return Err(invalid("client responseTo must be zero"));
     }
     let opcode = input.i32()?;
+    let mut command_error = None;
     match opcode {
         OP_MSG => {
             let flags = input.i32()? as u32;
@@ -92,7 +97,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                         if body.is_some() {
                             return Err(invalid("multiple OP_MSG bodies"));
                         }
-                        body = Some(input.document()?);
+                        body = Some(input.document(&mut command_error)?);
                     }
                     1 => {
                         let length = input.i32()?;
@@ -109,7 +114,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                             if documents.len() >= MAX_WRITE_BATCH_SIZE {
                                 return Err(invalid("too many documents in sequence"));
                             }
-                            documents.push(Bson::Document(sequence.document()?));
+                            documents.push(Bson::Document(sequence.document(&mut command_error)?));
                         }
                         sequences.push((name, documents));
                     }
@@ -128,6 +133,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 command,
                 reply: ReplyKind::Message,
                 more_to_come: flags & 2 != 0,
+                command_error,
             })
         }
         OP_QUERY => {
@@ -143,22 +149,31 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
             if input.i32()? != 0 || !matches!(input.i32()?, -1 | 1) {
                 return Err(invalid("invalid legacy handshake query"));
             }
-            let mut command = input.document()?;
+            let mut command = input.document(&mut command_error)?;
             if !input.0.is_empty() {
                 return Err(invalid("trailing legacy query data"));
             }
-            if !matches!(
-                command.keys().next().map(String::as_str),
-                Some("hello" | "isMaster" | "ismaster")
-            ) {
+            if command_error.is_none()
+                && !matches!(
+                    command.keys().next().map(String::as_str),
+                    Some("hello" | "isMaster" | "ismaster")
+                )
+            {
                 return Err(invalid("only hello and isMaster accept OP_QUERY"));
             }
             command.insert("$db", database);
+            // Legacy query conversion reports BSON validation failures under
+            // InvalidBSON instead of preserving OP_MSG's Overflow status.
+            if let Some(error) = &mut command_error {
+                error.code = 22;
+                error.name = "InvalidBSON";
+            }
             Ok(Request {
                 id,
                 command,
                 reply: ReplyKind::Legacy,
                 more_to_come: false,
+                command_error,
             })
         }
         _ => Err(invalid(format!("unsupported opcode {opcode}"))),
@@ -230,7 +245,7 @@ impl<'a> Input<'a> {
         let bytes = self.take(end + 1)?;
         std::str::from_utf8(&bytes[..end]).map_err(|_| invalid("invalid UTF-8 cstring"))
     }
-    fn document(&mut self) -> io::Result<Document> {
+    fn document(&mut self, command_error: &mut Option<Error>) -> io::Result<Document> {
         if self.0.len() < 4 {
             return Err(invalid("truncated BSON length"));
         }
@@ -241,16 +256,23 @@ impl<'a> Input<'a> {
         let bytes = self.take(length as usize)?;
         let raw =
             bson::RawDocument::from_bytes(bytes).map_err(|error| invalid(error.to_string()))?;
-        validate_document(raw, 0)?;
+        if !validate_document(raw, 0)? {
+            *command_error = Some(Error::new(
+                15,
+                "Overflow",
+                "BSONObj exceeds maximum nested object depth",
+            ));
+            return Ok(Document::new());
+        }
         crate::codec::decode(bytes).map_err(|error| invalid(error.to_string()))
     }
 }
 
 // Validate before the owned BSON decoder recurses. The wire envelope can add
 // levels around a user document; the storage layer enforces its separate limit.
-fn validate_document(document: &bson::RawDocument, depth: usize) -> io::Result<()> {
-    if depth > 128 {
-        return Err(invalid("BSON nesting exceeds the wire decoder limit"));
+fn validate_document(document: &bson::RawDocument, depth: usize) -> io::Result<bool> {
+    if depth > MAX_WIRE_DEPTH {
+        return Ok(false);
     }
     let mut fields = HashSet::new();
     for element in document.iter() {
@@ -258,27 +280,33 @@ fn validate_document(document: &bson::RawDocument, depth: usize) -> io::Result<(
         if !fields.insert(name) {
             return Err(invalid("duplicate BSON field"));
         }
-        validate_value(value, depth)?;
+        if !validate_value(value, depth)? {
+            return Ok(false);
+        }
     }
-    Ok(())
+    Ok(true)
 }
 
-fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<()> {
-    if depth > 128 {
-        return Err(invalid("BSON nesting exceeds the wire decoder limit"));
-    }
+fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<bool> {
     match value {
         bson::RawBsonRef::Document(document) => validate_document(document, depth + 1),
         bson::RawBsonRef::Array(array) => {
+            // The array itself counts, even when it contains no elements.
+            if depth >= MAX_WIRE_DEPTH {
+                return Ok(false);
+            }
             for value in array {
-                validate_value(
+                if !validate_value(
                     value.map_err(|error| invalid(error.to_string()))?,
                     depth + 1,
-                )?;
+                )? {
+                    return Ok(false);
+                }
             }
-            Ok(())
+            Ok(true)
         }
-        bson::RawBsonRef::JavaScriptCodeWithScope(code) => validate_document(code.scope, depth + 1),
-        _ => Ok(()),
+        // The BSON validator counts the code wrapper and its scope separately.
+        bson::RawBsonRef::JavaScriptCodeWithScope(code) => validate_document(code.scope, depth + 2),
+        _ => Ok(true),
     }
 }

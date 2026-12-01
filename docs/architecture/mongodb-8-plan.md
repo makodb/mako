@@ -1580,3 +1580,28 @@ Mako operation has actually completed.
   checks and 260 size checks. The next full target is 183,592 Python checks,
   611 Rust tests/doctests and seven Node scenarios. Completion of that full run
   must be verified separately; focused checks do not establish full support.
+- Wire validation now accepts the default 200 nesting levels, including empty
+  containers and the two levels contributed by JavaScript code with scope.
+  Body documents and document-sequence entries validate independently before
+  assembly, preserving their different envelope depths. Exceeding the wire
+  limit rejects the whole command before any write, while an accepted wire
+  document can still receive a per-document storage-depth error.
+- Deep BSON returns OP_MSG error 15 (`Overflow`), or legacy-handshake error 22
+  (`InvalidBSON`), and leaves the connection usable. Unacknowledged requests
+  suppress the error reply and permit the following request. Validation stops
+  at the bounded depth before allocating an owned recursive BSON tree. The
+  pinned [BSON validator](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/bson/bson_validate.cpp)
+  and raw-socket probes establish these boundaries. Identifier validation and
+  equality-key encoding still have a separate 128-level guard; that remaining
+  BSON gap is tracked explicitly for the next increment.
+- Nesting validation passes 343 new raw-wire/reference comparisons and 100
+  existing protocol, document and identifier cases. All 107 library tests,
+  21 native integration tests, seven Node scenarios, formatting and all-target
+  Clippy pass. The native boundary test accepts depth 200 on the fixed worker
+  stack and rejects depth 2,000 before owned decoding.
+- The full size run on `978424910` remains active with 73 frozen test inputs
+  and executable. Its 611 Rust tests/doctests, formatting, Clippy and build
+  have passed; its Python/Node phase still needs completion. Registration
+  of the 343 wire-depth checks is prepared outside its frozen files and guarded
+  on verified completion. That next full target is 183,935 Python checks,
+  612 Rust tests/doctests and seven Node scenarios.
