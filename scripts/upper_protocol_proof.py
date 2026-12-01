@@ -184,6 +184,8 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                   'let staged = self.next_effect(target, &lower, &upper, reverse);',
                                   'if matches!(target, Target::Table(_)) { self.legacy_reads.set(true); }',
                                   'if let Err(error) = self.healthy() { return Err(self.abort_error(error)); '
+                                  '}',
+                                  'pub fn catalog_scopes(&self) -> Option<&SqlScopes> { self.scope.as_ref() '
                                   '}'],
  'crates/mako-kv/src/staged/aliases.rs': ['self.alias_target(alias)?',
                                           'pub fn exclude_alias_readers(',
@@ -234,7 +236,15 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                    'let inherited = next_in(&self.inherited, target, lower, '
                                                    'upper, reverse);',
                                                    'private.0 .1 >= inherited.0 .1',
-                                                   'private.0 .1 <= inherited.0 .1'],
+                                                   'private.0 .1 <= inherited.0 .1',
+                                                   'pub fn begin_alias_reader(&mut self) -> '
+                                                   'Result<StagedSession>',
+                                                   'if self.state.aliases.is_empty()',
+                                                   'self.begin_alias_attempt(None)',
+                                                   'self.begin_alias_attempt(Some((writer, mode)))',
+                                                   'if let Some((writer, mode)) = writer { let selected = '
+                                                   'candidate.successor_alias(writer)?; '
+                                                   'candidate.admit_alias_write(&selected, mode)?; }'],
  'crates/mako-rocksdb/src/runtime.rs': ['RuntimeBackend::open_config_checked_with_peers(',
                                         'self.0.begin()',
                                         'self.0.resolve(id)'],

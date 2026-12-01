@@ -251,15 +251,15 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 38 accounting units across 1,316 owned source files:
-**378,601 nonblank lines**
-and 401,897 physical lines including blanks. Excluded
+**378,681 nonblank lines**
+and 401,980 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 13,301 | 5,467 | 7,834 | 0 | 0 | 0 | 3 / 4 | 174 |
+| `mako-kv` | 13,371 | 5,494 | 7,877 | 0 | 0 | 0 | 3 / 4 | 176 |
 | `mako-rocksdb` | 4,178 | 1,562 | 2,587 | 0 | 29 | 0 | 3 / 0 | 147 |
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
 | `mako-runtime` | 42,461 | 21,136 | 20,884 | 0 | 441 | 0 | 9 / 5 | 367 |
@@ -282,7 +282,7 @@ and 401,897 physical lines including blanks. Excluded
 | `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 25,446 | 0 | 1,474 | 0 | 23,972 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 25,456 | 0 | 1,474 | 0 | 23,982 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 6 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -295,7 +295,7 @@ and 401,897 physical lines including blanks. Excluded
 | `sto-rocksdb` | 8,878 | 5,051 | 3,827 | 0 | 0 | 0 | 2 / 2 | 170 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **378,601** | **180,287** | **120,266** | **46,778** | **31,154** | **116** | | |
+| **Total** | **378,681** | **180,314** | **120,309** | **46,778** | **31,164** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -412,7 +412,7 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 27,163 | 46,775 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,029 | 60,723 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,056 | 60,793 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,051 | 8,878 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,562 | 4,178 |
@@ -423,8 +423,8 @@ The same protocol handles one participant and many participants.
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,061 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,077 | 76,425 |
-| **Total** | | 180,287 | 378,601 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,077 | 76,435 |
+| **Total** | | 180,314 | 378,681 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns

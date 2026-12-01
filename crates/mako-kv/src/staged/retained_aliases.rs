@@ -3,6 +3,20 @@ use super::*;
 use crate::{AliasCapture, CatalogAlias};
 
 impl RetainedSession {
+    /// Continue every retained alias without admitting a writer. A later
+    /// attachment may capture a new catalog while the earlier aliases keep
+    /// their immutable data and committed overlays.
+    pub fn begin_alias_reader(&mut self) -> Result<StagedSession> {
+        self.check()?;
+        if self.state.aliases.is_empty() {
+            return Err(
+                Error::unsupported("alias continuation requires retained aliases")
+                    .with_transaction(self.id()),
+            );
+        }
+        self.begin_alias_attempt(None)
+    }
+
     pub fn begin_alias_successor(
         &mut self,
         writer: &CatalogAlias,
@@ -20,6 +34,13 @@ impl RetainedSession {
                     .with_transaction(self.id()),
             );
         }
+        self.begin_alias_attempt(Some((writer, mode)))
+    }
+
+    fn begin_alias_attempt(
+        &self,
+        writer: Option<(&CatalogAlias, WriteMode)>,
+    ) -> Result<StagedSession> {
         let inner = self.base.begin_alias_session()?;
         let mut candidate =
             StagedSession::capture_scoped(inner, self.state.limits, self.base_scope.clone())?;
@@ -100,8 +121,11 @@ impl RetainedSession {
                     "inherited alias values exceed private state budget",
                 ));
             }
-            let selected = candidate.successor_alias(writer)?;
-            candidate.admit_alias_write(&selected, mode)
+            if let Some((writer, mode)) = writer {
+                let selected = candidate.successor_alias(writer)?;
+                candidate.admit_alias_write(&selected, mode)?;
+            }
+            Ok(())
         })();
         match result {
             Ok(()) => Ok(candidate),

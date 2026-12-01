@@ -432,6 +432,16 @@ adds 72, covering 910 sites in 80 files. Full combined regression and upper
 qualification remain pending. SQL ATTACH routing still requires all 32 pinned
 SQLite histories and the failure controls.
 
+A retained alias reader can now open a shared continuation without admitting a
+writer. It imports every earlier alias, then allows scope extension and capture
+of a fresh attached catalog. The added history commits main=20, publishes a
+foreign main=30 and aux=40, then reads old main=20 alongside fresh aux=40. It
+writes aux=41, refuses the stale main writer without losing that write, and keeps
+both old values through retained completion. The 14 successor histories pass on
+both engines, together with 57 staging models and strict KV Clippy. Six audit
+checks cover the read-only continuation and exact authorized-scope accessor;
+all previous 910 checks remain. SQL ATTACH is still in development.
+
 Run these component gates inside the development container:
 
 ```sh

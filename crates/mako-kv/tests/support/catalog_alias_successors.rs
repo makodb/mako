@@ -15,6 +15,50 @@ fn captured(tx: &mut StagedSession, scope: SqlScope) -> CatalogAlias {
 }
 
 #[test]
+fn retained_read_only_attempt_attaches_a_fresh_catalog_without_refreshing_old_aliases() {
+    let cluster = Cluster::new_sql_tables();
+    let mut tx =
+        StagedSession::begin_sql_scoped(&cluster.backend, main(), Limits::default()).unwrap();
+    let first = captured(&mut tx, main());
+    tx.put_alias(&first, b"a/row", b"20").unwrap();
+    let done = tx.commit_retaining();
+    done.result.unwrap();
+    let mut reader = done.reader.unwrap();
+    publish(&cluster, main(), b"a/row", b"30");
+    publish(&cluster, aux(), b"z/row", b"40");
+    let mut next = reader.begin_alias_reader().unwrap();
+    let old = next.successor_alias(&first).unwrap();
+    assert_eq!(next.catalog_scopes().unwrap().as_slice(), [main()]);
+    assert_eq!(next.get_alias(&old, b"a/row").unwrap().unwrap(), b"20");
+    assert_eq!(
+        next.extend_catalog_scopes(scopes()).unwrap(),
+        mako_kv::CatalogAdmission::Admitted
+    );
+    let fresh = captured(&mut next, aux());
+    assert_eq!(next.get_alias(&fresh, b"z/row").unwrap().unwrap(), b"40");
+    next.put_alias(&fresh, b"z/row", b"41").unwrap();
+    assert_eq!(
+        next.put_alias(&old, b"a/row", b"refuse")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Busy
+    );
+    let done = next.commit_retaining();
+    done.result.unwrap();
+    let mut retained = done.reader.unwrap();
+    assert_eq!(retained.get_alias(&old, b"a/row").unwrap().unwrap(), b"20");
+    assert_eq!(
+        retained.get_alias(&fresh, b"z/row").unwrap().unwrap(),
+        b"41"
+    );
+    assert_eq!(reader.get_alias(&first, b"a/row").unwrap().unwrap(), b"20");
+    let mut check = cluster.backend.begin_sql_scopes(scopes()).unwrap();
+    assert_eq!(check.get(1, b"a/row").unwrap().unwrap(), b"30");
+    assert_eq!(check.get(2, b"z/row").unwrap().unwrap(), b"41");
+    check.rollback().unwrap();
+}
+
+#[test]
 fn successor_keeps_stale_siblings_and_never_replays_their_committed_values() {
     let cluster = Cluster::new_sql_tables();
     publish(&cluster, main(), b"a/row", b"20");
