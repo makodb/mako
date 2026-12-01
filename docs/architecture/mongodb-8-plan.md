@@ -890,11 +890,11 @@ Mako operation has actually completed.
   batching, namespace and UUID errors, field-order precedence, raw BSON,
   snapshot lifetime and driver helpers. The new cursor tests also corrected
   `getMore` namespace mismatches to return code 13 without consuming the cursor.
-- Focused validation passes 1,662 index-catalog comparisons and scenarios,
-  114 native tests, formatting, Clippy and four extended Node driver scenarios.
-  The broader Python regression is running; this entry does not claim its
-  result. Fifteen commands are now partial, with the inventory still unaudited
-  and the complete-support gate false.
+- Full regression validation for `916024d1b` passes 100,038 reported Python
+  checks and scenarios, including 1,662 index-catalog cases and the earlier
+  5,904 identifier-shortcut cases. All 114 native tests, formatting, Clippy and
+  four extended Node driver scenarios pass. Fifteen commands are now partial,
+  with the inventory still unaudited and the complete-support gate false.
 - Current next work: add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
