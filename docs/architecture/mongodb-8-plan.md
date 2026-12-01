@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages and 16 expressions have partial support; aggregate command and remaining features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -561,8 +561,45 @@ Mako operation has actually completed.
   rollback and durable BSON types. Formatting and Clippy pass. Nine of the
   150 inventoried expressions now have partial support; the completeness gate
   remains false.
-- Current next work: comparison expressions and `$expr`, followed by remaining
-  pipeline stage validation and command-option support.
+- Added the seven comparison expressions and `$expr` filters. Comparisons walk
+  shared arrays and objects directly, preserve BSON type ordering and exact
+  numeric equality, and memoize equal container pairs. Missing and undefined
+  compare equal and sort before null. The native sharing test covers repeated
+  intermediate objects whose logical size exceeds the addressable BSON size.
+- Query expressions share per-command or per-statement clock snapshots with
+  projections and update pipelines. A document's expression representation is
+  built lazily and reused across its predicates. Parsing finishes before query
+  optimization; find also parses the projection before optimizing the filter
+  and then the projection. Catalog filters retain runtime expression behavior.
+  Restricted upsert, array-filter, element-match and positional projection
+  contexts preserve their tested error codes.
+- Identifier-sorted expression filters execute as sorted rows are consumed,
+  preserving tested first-batch/getMore error timing, skip and limit behavior.
+  Forced collection scans still evaluate filters before a blocking sort. The
+  implementation currently builds a temporary ordered stream; a persistent
+  identifier-order index and its complete memory/concurrency behavior remain
+  open. The existing sort memory and disk-use policy still applies.
+- Multi-delete staging now uses the reference's default ten-document and
+  2 MiB targets. Reference probes measured the 144-byte fetched-document
+  overhead and both sides of the byte boundary. A predicate failure discards
+  the current staged transaction while earlier batches remain committed.
+  Failed statements contribute zero to the reply's deleted count. Time-based
+  draining, configurable staging targets, concurrent mutations and replicated
+  delete behavior remain part of the operational audit.
+- Upserts create a missing collection before per-statement update/query
+  parsing, so failures can leave an empty collection. Command-envelope failures
+  still precede creation. Replacement and pipeline upserts now distinguish an
+  array identifier from a changed immutable identifier in the tested cases.
+- The full container suite passes 50 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB adapter tests, plus 5,071 comparison checks, 6,033 query-expression
+  checks, all earlier differential matrices and four Node driver scenarios.
+  New cases cover exact BSON types, shared intermediates, parser and optimizer
+  ordering, reverse sorts, forced collection scans, clock snapshots and both
+  sides of the delete staging byte boundary. Formatting and Clippy pass.
+  Sixteen expressions and 25 query operators now have partial support. The
+  completeness gate remains false.
+- Current next work: remaining expression and pipeline command support,
+  followed by native identifier ordering and broader index support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and
   deprecated wire types in the conformance audit.

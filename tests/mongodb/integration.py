@@ -27,6 +27,8 @@ from array_update_cases import array_update_cases
 from array_filter_cases import array_filter_cases
 from pipeline_update_cases import pipeline_update_cases, pipeline_cold_clock_cases
 from conditional_cases import conditional_cases
+from comparison_cases import comparison_cases
+from query_expression_cases import query_expression_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -402,6 +404,8 @@ def main():
                     filters = array_filter_cases(addresses, client)
                     pipelines = cold_clock + pipeline_update_cases(addresses, client)
                     conditionals = conditional_cases(addresses, client)
+                    comparisons = comparison_cases(addresses, client)
+                    query_expressions = query_expression_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -427,6 +431,8 @@ def main():
                               "python_array_filter_cases": filters,
                               "python_pipeline_update_cases": pipelines,
                               "python_conditional_cases": conditionals,
+                              "python_comparison_cases": comparisons,
+                              "python_query_expression_cases": query_expressions,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

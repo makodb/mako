@@ -92,6 +92,10 @@ impl Sort {
         Ok(())
     }
 
+    pub fn sorts_identifier(&self) -> bool {
+        self.fields.len() == 1 && self.fields[0].0 == ["_id"]
+    }
+
     fn key(&self, document: &Document) -> Result<Vec<Bson>> {
         let parts = self
             .fields
@@ -581,6 +585,17 @@ impl Sorted {
         projection: &crate::projection::Projection,
         query: &crate::query::Query,
     ) -> Result<(Vec<Document>, bool)> {
+        self.page_filtered(size, skip, projection, query, false)
+    }
+
+    pub fn page_filtered(
+        &mut self,
+        size: usize,
+        skip: &mut usize,
+        projection: &crate::projection::Projection,
+        query: &crate::query::Query,
+        filter: bool,
+    ) -> Result<(Vec<Document>, bool)> {
         let mut batch = Vec::new();
         let mut bytes = 0;
         while batch.len() < size && bytes < crate::MAX_BSON_BYTES {
@@ -590,6 +605,9 @@ impl Sorted {
                     let Some(document) = self.next()? else {
                         break;
                     };
+                    if filter && !query.matches(&document)? {
+                        continue;
+                    }
                     if *skip != 0 {
                         *skip -= 1;
                         continue;

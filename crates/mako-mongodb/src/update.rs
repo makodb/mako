@@ -289,11 +289,23 @@ impl Update {
                     force_write = codec::encode(&output)? != codec::encode(old)?;
                 }
                 if let Some(id) = output.get("_id") {
-                    validate_id(id)?;
+                    if inserting && matches!(id, Bson::Array(_)) {
+                        return Err(Error::new(
+                            54,
+                            "NotSingleValueField",
+                            "upsert identifier cannot be an array",
+                        ));
+                    }
+                    if !inserting {
+                        validate_id(id)?;
+                    }
                     if let Some(old_id) = old_id {
                         if compare(id, old_id)? != Ordering::Equal {
                             return Err(immutable());
                         }
+                    }
+                    if inserting {
+                        validate_id(id)?;
                     }
                 }
                 output

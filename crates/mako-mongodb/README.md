@@ -101,11 +101,20 @@ no logical session timeout. This negotiation does not claim full API support.
   types. Find optimization follows the tested constant-folding order; update
   pipelines retain lazy branch evaluation. Boolean coercion and expression
   `$slice` can consume large shared intermediates before checking result size.
+  `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte` and `$cmp` compare shared values
+  with exact numeric equality and BSON type ordering, including missing values.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
+- `$expr` uses the implemented expressions in find, update and delete filters.
+  Filters and projections share clock bindings. Parse errors precede constant
+  folding, and find folds the filter before the projection. Catalog filters
+  retain runtime evaluation. Upserts, nested element matches, positional find
+  projections and array filters enforce their tested expression restrictions.
 - `delete` uses the same predicates for one or all matching documents, with
-  ordered/unordered batches and write counts. Each document deletion commits
-  separately; generation checks prevent resuming in a recreated collection.
+  ordered/unordered batches and write counts. Multi-deletes stage up to ten
+  documents or 2 MiB before committing. Predicate errors discard that batch;
+  previously committed batches survive. Failed statements contribute no delete
+  count. Generation checks prevent resuming in a recreated collection.
 - `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, `$inc`,
   `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$bit`, `$push`, `$addToSet`,
   `$pop`, `$pull`, `$pullAll`, dotted
@@ -115,6 +124,8 @@ no logical session timeout. This negotiation does not claim full API support.
   Each document change commits atomically. Earlier successful documents remain
   committed if a later document in a multi-update fails. Ordered batches stop
   at the failed statement; unordered batches continue.
+  Upserts create a missing collection before per-statement parsing, including
+  when a later update or filter error leaves the collection empty.
 - Numeric updates preserve BSON types, promote Int32 overflow to Int64 and
   reject Int64 overflow. Decimal128 arithmetic rounds to 34 significant digits
   and handles subnormals, signed zero, infinity and NaN. True no-ops preserve

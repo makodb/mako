@@ -55,6 +55,7 @@ enum CursorSource {
         rows: Sorted,
         projection: Box<Projection>,
         query: Query,
+        filter: bool,
     },
     Catalog {
         snapshot: Snapshot,
@@ -104,19 +105,26 @@ impl Cursor {
             projection,
             allow_disk,
             reverse,
+            force_scan,
             ..
         } = &mut self.source
         {
             if let Some(sort) = sort.take() {
+                // An identifier-ordered plan evaluates expressions as rows
+                // are consumed. Retain full rows until that deferred filter.
+                let filter = sort.sorts_identifier() && query.uses_expression() && !*force_scan;
                 let top = self
                     .remaining
-                    .and_then(|limit| limit.checked_add(self.skip));
+                    .and_then(|limit| limit.checked_add(self.skip))
+                    .filter(|_| !filter);
                 let mut sorter = Sorter::new(*sort, *allow_disk, top);
+                let all = Query::parse(&Document::new())?;
+                let full = Projection::parse(&Document::new())?;
                 tx.sort_documents(
                     &self.database,
                     &self.collection,
-                    query,
-                    projection,
+                    if filter { &all } else { query },
+                    if filter { &full } else { projection },
                     *reverse,
                     &mut sorter,
                 )?;
@@ -128,6 +136,7 @@ impl Cursor {
                     rows,
                     projection,
                     query,
+                    filter,
                 };
             }
         }
@@ -135,9 +144,14 @@ impl Cursor {
             rows,
             projection,
             query,
+            filter,
         } = &mut self.source
         {
-            let (batch, more) = rows.page(size, &mut self.skip, projection, query)?;
+            let (batch, more) = if *filter {
+                rows.page_filtered(size, &mut self.skip, projection, query, true)?
+            } else {
+                rows.page(size, &mut self.skip, projection, query)?
+            };
             if let Some(remaining) = &mut self.remaining {
                 *remaining -= batch.len();
             }
@@ -538,17 +552,24 @@ impl Context {
                 }
                 let multi = update_flag(statement, "multi")?;
                 let upsert = update_flag(statement, "upsert")?;
+                if upsert {
+                    // Collection creation precedes per-statement update/query
+                    // parsing and survives a later parse or execution failure.
+                    self.engine.store.transaction(&mut self.worker, |tx| {
+                        tx.create_collection(database, collection)
+                    })?;
+                }
                 let filters = statement
                     .get_array("arrayFilters")
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let update = Update::parse_with_context(
-                    &statement["u"],
-                    multi,
-                    filters,
-                    &self.engine.store.expression_context(),
+                let context = self.engine.store.expression_context();
+                let update = Update::parse_with_context(&statement["u"], multi, filters, &context)?;
+                let mut query = Query::parse_with_context(
+                    statement.get_document("q").unwrap(),
+                    &context,
+                    upsert,
                 )?;
-                let mut query = Query::parse(statement.get_document("q").unwrap())?;
                 query.normalize();
                 let mut continuation = None;
                 let mut matched = 0i64;
@@ -634,29 +655,41 @@ impl Context {
                 let query = deletion
                     .get_document("q")
                     .map_err(|_| type_error("q", "object"))?;
-                let query = Query::parse(query)?;
+                let query = Query::parse_with_context(
+                    query,
+                    &self.engine.store.expression_context(),
+                    false,
+                )?;
                 let generation = self.engine.store.transaction(&mut self.worker, |tx| {
                     tx.collection_generation(database, collection)
                 })?;
                 let mut after = None;
+                let mut count = 0;
                 loop {
-                    match self.engine.store.transaction(&mut self.worker, |tx| {
-                        tx.delete_next(database, collection, generation, after.as_deref(), &query)
-                    })? {
-                        None => break,
-                        Some(key) => {
-                            after = Some(key);
-                            removed += 1;
-                        }
-                    }
                     if limit == 1 {
+                        count += i64::from(
+                            self.engine
+                                .store
+                                .transaction(&mut self.worker, |tx| {
+                                    tx.delete_next(database, collection, generation, None, &query)
+                                })?
+                                .is_some(),
+                        );
+                        break;
+                    }
+                    let batch = self.engine.store.transaction(&mut self.worker, |tx| {
+                        tx.delete_batch(database, collection, generation, after.as_deref(), &query)
+                    })?;
+                    count += batch.count as i64;
+                    after = batch.after;
+                    if batch.exhausted {
                         break;
                     }
                 }
-                Ok(())
+                Ok(count)
             })();
             match operation {
-                Ok(()) => (),
+                Ok(count) => removed += count,
                 Err(error) => {
                     errors.push(write_error(index, error));
                     if ordered {
@@ -735,14 +768,22 @@ impl Context {
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let batch_size = find_count(command, "batchSize", 101)?.min(MAX_BATCH);
         let single_batch = boolean(command, "singleBatch", false)?;
-        let mut query = Query::parse(filter)?;
-        let projection = match command.get("projection") {
-            None => Projection::parse(&empty)?,
-            Some(Bson::Document(document)) => {
-                Projection::parse_with_context(document, &self.engine.store.expression_context())?
-            }
+        let context = self.engine.store.expression_context();
+        let mut query = Query::parse_unoptimized(filter, &context)?;
+        let mut projection = match command.get("projection") {
+            None => Projection::parse_unoptimized(&empty, &context)?,
+            Some(Bson::Document(document)) => Projection::parse_unoptimized(document, &context)?,
             _ => return Err(type_error("projection", "object")),
         };
+        if projection.needs_position() && query.uses_expression() {
+            return Err(Error::new(
+                224,
+                "QueryFeatureNotAllowed",
+                "$expr is not allowed with positional projection",
+            ));
+        }
+        query.optimize()?;
+        projection.optimize()?;
         if projection.needs_position() {
             query.normalize();
         }

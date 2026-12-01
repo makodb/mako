@@ -4,6 +4,8 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::{Bson, Document};
 
+#[path = "expression_compare.rs"]
+mod comparison;
 #[path = "expression_control.rs"]
 mod control;
 
@@ -44,11 +46,16 @@ pub(crate) enum Expression {
     ClusterTime,
     Slice(Vec<Expression>),
     Control(control::Control),
+    Compare(comparison::Operator, Box<[Expression; 2]>),
 }
 
 impl Expression {
     pub fn optimize(self) -> Result<Self> {
         let expression = match self {
+            Self::Compare(operator, parts) => {
+                let [left, right] = *parts;
+                Self::Compare(operator, Box::new([left.optimize()?, right.optimize()?]))
+            }
             Self::Control(value) => value.optimize()?,
             Self::Array(values) => Self::Array(
                 values
@@ -79,14 +86,19 @@ impl Expression {
         Ok(expression)
     }
 
-    fn is_constant(&self) -> bool {
+    pub fn is_constant(&self) -> bool {
         match self {
             Self::Constant(_) | Self::Remove => true,
             Self::Field(_) | Self::ClusterTime => false,
             Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
+            Self::Compare(_, parts) => parts.iter().all(Self::is_constant),
         }
+    }
+
+    pub fn evaluate_bool(&self, root: &Value) -> Result<bool> {
+        control::truthy(self.evaluate(root, None)?.as_ref())
     }
 
     pub fn parse(value: &Bson, context: &Context) -> Result<Self> {
@@ -193,6 +205,9 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" | "$cmp" => {
+                            comparison::parse(operator, value, context)
+                        }
                         "$and" | "$or" | "$not" | "$cond" | "$ifNull" | "$switch" => Ok(
                             Self::Control(control::Control::parse(operator, value, context)?),
                         ),
@@ -245,6 +260,11 @@ impl Expression {
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::Compare(operator, parts) => {
+                let left = parts[0].evaluate(root, None)?;
+                let right = parts[1].evaluate(root, None)?;
+                Some(operator.evaluate(left.as_ref(), right.as_ref())?)
+            }
             Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),
             Self::Remove => None,

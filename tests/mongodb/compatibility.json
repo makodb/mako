@@ -200,11 +200,13 @@
         "remaining query operators and predicate validation",
         "collation",
         "hint",
-        "write concern variants"
+        "write concern variants",
+        "time-based batch draining, custom staging parameters and concurrent/index-backed delete plans"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "distinct": {
@@ -305,7 +307,8 @@
         "tests/mongodb/natural_cases.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/positional_cases.py",
-        "tests/mongodb/array_update_cases.py"
+        "tests/mongodb/array_update_cases.py",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "findAndModify": {
@@ -445,7 +448,8 @@
       "evidence": [
         "tests/mongodb/catalog_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "listCommands": {
@@ -749,7 +753,8 @@
         "tests/mongodb/array_update_cases.py",
         "tests/mongodb/array_filter_cases.py",
         "tests/mongodb/pipeline_update_cases.py",
-        "crates/mako-mongodb/src/update_pipeline.rs"
+        "crates/mako-mongodb/src/update_pipeline.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "updateRole": {
@@ -901,8 +906,19 @@
       ]
     },
     "$expr": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/expr/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/expr/",
+      "gaps": [
+        "remaining expressions, command let variables and collation",
+        "complete optimizer, index planning, BSON and error ordering audit",
+        "native index-backed identifier ordering and cursor concurrency"
+      ],
+      "evidence": [
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
     },
     "$geoIntersects": {
       "status": "pending",
@@ -1169,14 +1185,15 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/and/",
       "gaps": [
-        "aggregate and query expression execution contexts",
+        "aggregate execution context and remaining query expression/variable support",
         "complete expression parser, variables, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/conditional_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_control.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "$anyElementTrue": {
@@ -1244,8 +1261,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ceil/"
     },
     "$cmp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cmp/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cmp/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$concat": {
       "status": "pending",
@@ -1259,14 +1286,15 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cond/",
       "gaps": [
-        "aggregate and query expression execution contexts",
+        "aggregate execution context and remaining query expression/variable support",
         "complete expression parser, variables, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/conditional_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_control.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "$const": {
@@ -1346,8 +1374,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/divide/"
     },
     "$eq": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/eq/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/eq/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$exp": {
       "status": "pending",
@@ -1378,12 +1416,32 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getfield/"
     },
     "$gt": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/gt/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/gt/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$gte": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/gte/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/gte/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$hour": {
       "status": "pending",
@@ -1393,14 +1451,15 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ifnull/",
       "gaps": [
-        "aggregate and query expression execution contexts",
+        "aggregate execution context and remaining query expression/variable support",
         "complete expression parser, variables, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/conditional_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_control.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "$in": {
@@ -1476,12 +1535,32 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log10/"
     },
     "$lt": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lt/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lt/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$lte": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lte/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lte/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$ltrim": {
       "status": "pending",
@@ -1540,21 +1619,32 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/multiply/"
     },
     "$ne": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ne/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ne/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete collation, parser, deprecated BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/comparison_cases.py",
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_compare.rs"
+      ]
     },
     "$not": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/not/",
       "gaps": [
-        "aggregate and query expression execution contexts",
+        "aggregate execution context and remaining query expression/variable support",
         "complete expression parser, variables, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/conditional_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_control.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "$objectToArray": {
@@ -1565,14 +1655,15 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/or/",
       "gaps": [
-        "aggregate and query expression execution contexts",
+        "aggregate execution context and remaining query expression/variable support",
         "complete expression parser, variables, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/conditional_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_control.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "$percentile": {
@@ -1731,14 +1822,15 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/switch/",
       "gaps": [
-        "aggregate and query expression execution contexts",
+        "aggregate execution context and remaining query expression/variable support",
         "complete expression parser, variables, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/conditional_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_control.rs",
-        "crates/mako-mongodb/src/storage.rs"
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/query_expression_cases.py"
       ]
     },
     "$tan": {

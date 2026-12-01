@@ -180,6 +180,19 @@ for (const address of addresses) {
       ]), error => error.code === 40228);
       assert.deepEqual(await collection.findOne({ _id: 'pipeline' }), pipelined);
       const database = client.db(stable ? 'node_catalog_stable' : 'node_catalog_plain');
+      assert.deepEqual(await collection.findOne({
+        _id: 'pipeline', $expr: { $eq: ['$a', '$copied'] },
+      }, { projection: { _id: 0, cmp: { $cmp: ['$a', 3] }, absent: { $eq: ['$missing', null] } } }),
+      { cmp: -1, absent: false });
+      assert.equal((await collection.updateOne({
+        _id: 'pipeline', $expr: { $lt: ['$a', 3] },
+      }, [{ $set: { checked: { $gte: ['$a', '$copied'] } } }])).modifiedCount, 1);
+      assert.equal((await collection.findOne({ _id: 'pipeline' })).checked, true);
+      await assert.rejects(collection.updateOne({ $expr: true }, { $set: { checked: true } },
+        { upsert: true }), error => error.code === 224);
+      assert.equal((await collection.deleteOne({
+        _id: 'pipeline', $expr: { $ne: ['$a', '$copied'] },
+      })).deletedCount, 0);
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
       assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);

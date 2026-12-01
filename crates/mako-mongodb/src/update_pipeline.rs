@@ -127,7 +127,7 @@ impl Pipeline {
                     let query = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
-                    crate::query::Query::parse(query)?;
+                    crate::query::Query::validate_unoptimized(query, context)?;
                     Stage::Forbidden
                 }
                 "$sort" => {

@@ -63,6 +63,16 @@ impl Projection {
     }
 
     pub fn parse_with_context(document: &Document, context: &Context) -> Result<Self> {
+        let mut projection = Self::parse_unoptimized(document, context)?;
+        projection.optimize()?;
+        Ok(projection)
+    }
+
+    pub fn optimize(&mut self) -> Result<()> {
+        self.root.optimize()
+    }
+
+    pub fn parse_unoptimized(document: &Document, context: &Context) -> Result<Self> {
         let mut parser = Parser {
             context: context.clone(),
             ..Parser::default()
@@ -84,7 +94,6 @@ impl Projection {
                 },
             ));
         }
-        parser.root.optimize()?;
         Ok(Self {
             root: parser.root,
             include,
@@ -295,7 +304,23 @@ impl Parser {
                 Bson::Document(document) if document.contains_key("$") => {
                     return Err(projection_error!(31325, "unknown projection expression $"));
                 }
-                _ => Action::Computed(Expression::parse(value, &self.context)?),
+                _ => {
+                    Action::Computed(Expression::parse(value, &self.context).map_err(|error| {
+                        if error.code == 168
+                            && value
+                                .as_document()
+                                .and_then(|document| document.keys().next())
+                                .is_some_and(|name| {
+                                    name.starts_with('$')
+                                        && !crate::aggregation_names::expression(name)
+                                })
+                        {
+                            projection_error!(31325, "unknown projection expression")
+                        } else {
+                            error
+                        }
+                    })?)
+                }
             };
             let kind = match &action {
                 Action::Include => 1,

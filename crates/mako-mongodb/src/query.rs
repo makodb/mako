@@ -2,6 +2,8 @@
 //! branch before execution, including branches that could short-circuit.
 use crate::compare::{compare, is_nan, rank};
 use crate::error::{Error, Result};
+use crate::expression::{Context, Expression as Computation};
+use crate::expression_value::Value;
 use crate::key::numeric_integer;
 use crate::predicate::{Bits, Modulo, Types};
 use crate::regex::Regex;
@@ -20,9 +22,20 @@ pub(crate) struct ElementMatcher {
 }
 
 #[derive(Clone, Copy)]
-enum ParseMode {
-    Query,
+enum ParseMode<'a> {
+    Query(&'a Context),
+    Nested,
+    Upsert,
     Restricted,
+}
+
+impl ParseMode<'_> {
+    fn nested(self) -> Self {
+        match self {
+            Self::Query(_) | Self::Upsert => Self::Nested,
+            other => other,
+        }
+    }
 }
 
 pub(crate) struct ArrayFilter {
@@ -142,7 +155,7 @@ impl ElementMatcher {
 
     pub fn parse(document: &Document) -> Result<Self> {
         let expression = bson::doc! { "$elemMatch": document.clone() };
-        let Condition::And(mut conditions) = parse_operators(&expression, 0, ParseMode::Query)?
+        let Condition::And(mut conditions) = parse_operators(&expression, 0, ParseMode::Nested)?
         else {
             unreachable!()
         };
@@ -166,6 +179,8 @@ enum Expression {
     Or(Vec<Expression>),
     Nor(Vec<Expression>),
     Field(Arc<[String]>, Condition),
+    Computed(Computation),
+    Always(bool),
 }
 
 enum Condition {
@@ -195,7 +210,38 @@ enum Comparison {
 
 impl Query {
     pub fn parse(document: &Document) -> Result<Self> {
-        let root = parse_expression(document, 0, ParseMode::Query)?;
+        Self::parse_with_context(document, &Context::default(), false)
+    }
+
+    pub fn parse_with_context(
+        document: &Document,
+        context: &Context,
+        upsert: bool,
+    ) -> Result<Self> {
+        let mode = if upsert {
+            ParseMode::Upsert
+        } else {
+            ParseMode::Query(context)
+        };
+        let root = parse_expression(document, 0, mode)?;
+        let mut query = Self::from_root(document, root)?;
+        query.optimize()?;
+        Ok(query)
+    }
+
+    pub fn validate_unoptimized(document: &Document, context: &Context) -> Result<()> {
+        parse_expression(document, 0, ParseMode::Query(context))?;
+        Ok(())
+    }
+
+    pub fn parse_unoptimized(document: &Document, context: &Context) -> Result<Self> {
+        Self::from_root(
+            document,
+            parse_expression(document, 0, ParseMode::Query(context))?,
+        )
+    }
+
+    fn from_root(document: &Document, root: Expression) -> Result<Self> {
         let bytes = bson::to_vec(document)
             .map_err(|error| Error::bad_value(error.to_string()))?
             .len()
@@ -203,8 +249,19 @@ impl Query {
         Ok(Self { root, bytes })
     }
 
+    pub fn optimize(&mut self) -> Result<()> {
+        let computed = self.root.has_computation();
+        let root = std::mem::replace(&mut self.root, Expression::Always(false)).optimize()?;
+        self.root = if computed { root.normalize() } else { root };
+        Ok(())
+    }
+
     pub fn matches(&self, document: &Document) -> Result<bool> {
         self.root.matches(document)
+    }
+
+    pub fn uses_expression(&self) -> bool {
+        self.root.has_computation()
     }
 
     /// Normalize predicates for positional matching and upsert equality extraction.
@@ -286,19 +343,27 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     });
                 }
                 "$comment" => (),
-                "$expr" if matches!(mode, ParseMode::Restricted) => {
+                "$expr" if matches!(mode, ParseMode::Restricted | ParseMode::Upsert) => {
                     return Err(Error::new(
                         224,
                         "QueryFeatureNotAllowed",
                         "$expr is not allowed in this match context",
                     ))
                 }
+                "$expr" => {
+                    let ParseMode::Query(context) = mode else {
+                        return Err(Error::bad_value(
+                            "$expr is only allowed at the query's top level",
+                        ));
+                    };
+                    expressions.push(Expression::Computed(Computation::parse(value, context)?));
+                }
                 "$where" | "$text" if matches!(mode, ParseMode::Restricted) => {
                     return Err(Error::bad_value(
                         "special query operator is not allowed in this match context",
                     ))
                 }
-                "$expr" | "$where" | "$text" | "$jsonSchema" => {
+                "$where" | "$text" | "$jsonSchema" => {
                     return Err(Error::unsupported(format!(
                         "query operator {name} is not implemented"
                     )))
@@ -469,7 +534,11 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
                 {
                     Condition::ElemValue(Box::new(parse_operators(expression, depth + 1, mode)?))
                 } else {
-                    Condition::ElemObject(Box::new(parse_expression(expression, depth + 1, mode)?))
+                    Condition::ElemObject(Box::new(parse_expression(
+                        expression,
+                        depth + 1,
+                        mode.nested(),
+                    )?))
                 }
             }
             "$type" => Condition::Types(Types::parse(value)?),
@@ -497,6 +566,61 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
 }
 
 impl Expression {
+    fn has_computation(&self) -> bool {
+        match self {
+            Self::Computed(_) => true,
+            Self::And(children) | Self::Or(children) | Self::Nor(children) => {
+                children.iter().any(Self::has_computation)
+            }
+            _ => false,
+        }
+    }
+
+    fn optimize(self) -> Result<Self> {
+        Ok(match self {
+            Self::Computed(expression) => {
+                let expression = expression.optimize()?;
+                if expression.is_constant() {
+                    Self::Always(expression.evaluate_bool(&Value::object(Vec::new()))?)
+                } else {
+                    Self::Computed(expression)
+                }
+            }
+            Self::And(children) => Self::optimize_list(children, 0)?,
+            Self::Or(children) => Self::optimize_list(children, 1)?,
+            Self::Nor(children) => Self::optimize_list(children, 2)?,
+            other => other,
+        })
+    }
+
+    fn optimize_list(children: Vec<Self>, operator: u8) -> Result<Self> {
+        let children = children
+            .into_iter()
+            .map(Self::optimize)
+            .collect::<Result<Vec<_>>>()?;
+        let mut kept = Vec::new();
+        for child in children {
+            if let Self::Always(value) = child {
+                if operator == 0 && !value {
+                    return Ok(Self::Always(false));
+                }
+                if operator != 0 && value {
+                    return Ok(Self::Always(operator == 1));
+                }
+            } else {
+                kept.push(child);
+            }
+        }
+        if kept.is_empty() {
+            return Ok(Self::Always(operator != 1));
+        }
+        Ok(match operator {
+            0 => Self::And(kept),
+            1 => Self::Or(kept),
+            _ => Self::Nor(kept),
+        })
+    }
+
     fn filter_identifier<'a>(&'a self, name: &mut Option<&'a str>) -> Result<()> {
         match self {
             Self::And(children) | Self::Or(children) | Self::Nor(children) => {
@@ -514,6 +638,7 @@ impl Expression {
                 }
                 *name = Some(&path[0]);
             }
+            Self::Computed(_) | Self::Always(_) => (),
         }
         Ok(())
     }
@@ -538,6 +663,8 @@ impl Expression {
                 Ok(negate)
             }
             Self::Field(path, condition) => condition.matches_relative(value, &path[1..]),
+            Self::Always(value) => Ok(*value),
+            Self::Computed(_) => unreachable!("array filters reject expressions"),
         }
     }
 
@@ -569,6 +696,7 @@ impl Expression {
             }
             Self::And(children) => Self::normalize_list(children, false),
             Self::Or(children) => Self::normalize_list(children, true),
+            Self::Nor(children) => Self::Nor(children.into_iter().map(Self::normalize).collect()),
             other => other,
         }
     }
@@ -610,6 +738,9 @@ impl Expression {
             Self::Or(output)
         } else {
             output.sort_by(|left, right| match (left, right) {
+                (Self::Computed(_), Self::Computed(_)) => Ordering::Equal,
+                (Self::Computed(_), _) => Ordering::Greater,
+                (_, Self::Computed(_)) => Ordering::Less,
                 (Self::Field(left_path, left), Self::Field(right_path, right)) => left
                     .position_order()
                     .cmp(&right.position_order())
@@ -660,14 +791,26 @@ impl Expression {
                 })
             }
             Self::Field(_, condition) => condition.regex_bytes(),
+            Self::Computed(_) | Self::Always(_) => 0,
         }
     }
 
     fn matches(&self, document: &Document) -> Result<bool> {
+        self.matches_cached(document, &mut None)
+    }
+
+    fn matches_cached(&self, document: &Document, value: &mut Option<Value>) -> Result<bool> {
         match self {
+            Self::Always(value) => Ok(*value),
+            Self::Computed(expression) => {
+                if value.is_none() {
+                    *value = Some(Value::from_document(document.clone())?);
+                }
+                expression.evaluate_bool(value.as_ref().unwrap())
+            }
             Self::And(children) => {
                 for child in children {
-                    if !child.matches(document)? {
+                    if !child.matches_cached(document, value)? {
                         return Ok(false);
                     }
                 }
@@ -676,7 +819,7 @@ impl Expression {
             Self::Or(children) | Self::Nor(children) => {
                 let negate = matches!(self, Self::Nor(_));
                 for child in children {
-                    if child.matches(document)? {
+                    if child.matches_cached(document, value)? {
                         return Ok(!negate);
                     }
                 }

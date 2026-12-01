@@ -289,7 +289,7 @@ fn optimize_all(operands: Vec<Expression>) -> Result<Vec<Expression>> {
     operands.into_iter().map(Expression::optimize).collect()
 }
 
-fn truthy(value: Option<&Value>) -> Result<bool> {
+pub(super) fn truthy(value: Option<&Value>) -> Result<bool> {
     Ok(match value.map(Value::scalar) {
         None | Some(Some(Bson::Null | Bson::Undefined | Bson::Boolean(false))) => false,
         Some(Some(value)) if crate::compare::rank(value) == 10 => {

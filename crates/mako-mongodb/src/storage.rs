@@ -158,6 +158,12 @@ pub struct ScanBatch {
     pub has_more: bool,
 }
 
+pub(crate) struct DeletedBatch {
+    pub after: Option<Vec<u8>>,
+    pub count: usize,
+    pub exhausted: bool,
+}
+
 struct BatchCollector<F> {
     batch: ScanBatch,
     bytes: usize,
@@ -378,7 +384,10 @@ impl DocumentTransaction<'_> {
         filter: &Document,
         name_only: bool,
     ) -> Result<Snapshot> {
-        let query = Query::parse(filter)?;
+        let query = Query::parse_unoptimized(
+            filter,
+            &crate::expression::Context::with_cluster_time(self.clock.current()),
+        )?;
         let prefix = catalog_prefix(database)?;
         let epoch = self.database_epoch(database)?;
         let upper = prefix_successor(&prefix);
@@ -727,6 +736,55 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         query: &Query,
     ) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .delete_next_sized(database, collection, generation, after, query)?
+            .map(|(key, _)| key))
+    }
+
+    pub(crate) fn delete_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        after: Option<&[u8]>,
+        query: &Query,
+    ) -> Result<DeletedBatch> {
+        let mut batch = DeletedBatch {
+            after: after.map(Vec::from),
+            count: 0,
+            exhausted: false,
+        };
+        let mut bytes = 0;
+        // The reference's default multi-delete staging limits are ten
+        // documents or 2 MiB, including 144 bytes per fetched document.
+        // Any predicate error aborts this staged batch before publication.
+        while batch.count < 10 && bytes < 2 * 1024 * 1024 {
+            let Some((key, size)) = self.delete_next_sized(
+                database,
+                collection,
+                generation,
+                batch.after.as_deref(),
+                query,
+            )?
+            else {
+                batch.exhausted = true;
+                break;
+            };
+            batch.after = Some(key);
+            batch.count += 1;
+            bytes += size + 144;
+        }
+        Ok(batch)
+    }
+
+    fn delete_next_sized(
+        &mut self,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        after: Option<&[u8]>,
+        query: &Query,
+    ) -> Result<Option<(Vec<u8>, usize)>> {
         let metadata = self.metadata(database, collection, false)?;
         if metadata.as_ref().map(|collection| collection.generation) != generation {
             return Err(Error::new(
@@ -743,17 +801,18 @@ impl DocumentTransaction<'_> {
                 return Ok(None);
             }
             let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
-            if value.is_none() {
+            let Some(value) = value else {
                 return Ok(None);
-            }
+            };
             self.inner.delete(self.table, &key)?;
-            return Ok(Some(key));
+            return Ok(Some((key, value.len())));
         }
         let (mut start, upper) = scan_range(&metadata.id, after)?;
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            let size = value.len();
             if query.matches(&decode_document(value)?)? {
                 self.inner.delete(self.table, &key)?;
-                return Ok(Some(key));
+                return Ok(Some((key, size)));
             }
             start = exclusive_after(&key);
         }
@@ -1326,6 +1385,137 @@ mod tests {
         assert_eq!(
             codec::encode(&reopened).unwrap(),
             codec::encode(&doc! { "_id": 1, "a": 7i64, "b": false, "picked": 7i64 }).unwrap()
+        );
+    }
+
+    #[test]
+    fn expression_filters_preserve_atomic_updates_noops_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let less = Query::parse(&doc! { "$expr": { "$lt": ["$a", "$b"] } }).unwrap();
+        let equal = Query::parse(&doc! { "$expr": { "$eq": ["$a", "$b"] } }).unwrap();
+        let bad = Query::parse(&doc! { "$expr": { "$slice": ["$a", 1] } }).unwrap();
+        let update =
+            Update::parse(&Bson::Document(doc! { "$set": { "a": 2_i64 } }), false, &[]).unwrap();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("test", "rows", &doc! { "_id": 1, "a": 1_i64, "b": 2 })
+                })
+                .unwrap();
+            let position = store.database.applied().unwrap().index;
+            assert!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &less, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+            assert!(store
+                .transaction(&mut worker, |tx| tx
+                    .update_next("test", "rows", None, &less, &update, false))
+                .unwrap()
+                .is_none());
+            assert!(
+                !store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &equal, &update, false))
+                    .unwrap()
+                    .unwrap()
+                    .modified
+            );
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx
+                        .update_next("test", "rows", None, &bad, &update, false))
+                    .err()
+                    .unwrap()
+                    .code,
+                28724
+            );
+            let generation = store
+                .transaction(&mut worker, |tx| tx.collection_generation("test", "rows"))
+                .unwrap();
+            let failure: Result<()> = store.transaction(&mut worker, |tx| {
+                assert!(tx
+                    .delete_next("test", "rows", generation, None, &equal)?
+                    .is_some());
+                Err(Error::bad_value("abort expression-filtered deletion"))
+            });
+            assert!(failure.is_err());
+            assert_eq!(store.database.applied().unwrap().index, position + 1);
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let row = store
+            .transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            codec::encode(&row).unwrap(),
+            codec::encode(&doc! { "_id": 1, "a": 2_i64, "b": 2 }).unwrap()
+        );
+        assert!(equal.matches(&row).unwrap());
+    }
+
+    #[test]
+    fn staged_deletes_abort_the_current_batch_and_keep_prior_commits() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let query = Query::parse(&doc! { "$expr": { "$slice": ["$a", 1] } }).unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 0..12 {
+                    let value = if id == 11 {
+                        Bson::Int32(1)
+                    } else {
+                        Bson::Array(vec![Bson::Int32(1)])
+                    };
+                    tx.insert("test", "rows", &doc! { "_id": id, "a": value })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let generation = store
+            .transaction(&mut worker, |tx| tx.collection_generation("test", "rows"))
+            .unwrap();
+        let position = store.database.applied().unwrap().index;
+        let first = store
+            .transaction(&mut worker, |tx| {
+                tx.delete_batch("test", "rows", generation, None, &query)
+            })
+            .unwrap();
+        assert_eq!(first.count, 10);
+        assert!(!first.exhausted);
+        assert_eq!(store.database.applied().unwrap().index, position + 1);
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.delete_batch(
+                    "test",
+                    "rows",
+                    generation,
+                    first.after.as_deref(),
+                    &query
+                ))
+                .err()
+                .unwrap()
+                .code,
+            28724
+        );
+        assert_eq!(store.database.applied().unwrap().index, position + 1);
+        let rows = store
+            .transaction(&mut worker, |tx| tx.scan("test", "rows", None, 20))
+            .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|(_, row)| row.get_i32("_id").unwrap())
+                .collect::<Vec<_>>(),
+            vec![10, 11]
         );
     }
 
