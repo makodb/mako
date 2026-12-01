@@ -34,6 +34,8 @@ mod exclusion;
 mod exclusion_requests;
 #[path = "connection_request_tests.rs"]
 mod connections;
+#[path = "catalog_recovery_tests.rs"]
+mod catalogs;
 
 struct Disk(PathBuf);
 impl Disk {
@@ -59,12 +61,23 @@ struct Node {
 }
 impl Node {
     fn open(root: &Path, owner: u32, create: bool) -> Self {
+        Self::open_with_engine(root, owner, create, false)
+    }
+    fn open_with_engine(root: &Path, owner: u32, create: bool, masstree: bool) -> Self {
         let log = LocalLog::new(Duration::from_secs(5)).unwrap();
+        let database = if masstree {
+            #[cfg(feature = "masstree-engine")]
+            { mako_storage_masstree::database().unwrap() }
+            #[cfg(not(feature = "masstree-engine"))]
+            { panic!("catalog recovery fixture requires masstree-engine") }
+        } else {
+            mako_storage_rocksdb::database(root.join("data"), owner as u64, true).unwrap()
+        };
         let store = Store::with_engine(
             owner,
             false,
             log.clone(),
-            mako_storage_rocksdb::database(root.join("data"), owner as u64, true).unwrap(),
+            database,
         )
         .unwrap();
         let schema = Schema::new(

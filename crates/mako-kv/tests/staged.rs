@@ -1,7 +1,7 @@
 use mako_kv::{
     staged::{Limits, StagedSession},
     Backend, Bound, Error, ErrorKind, Outcome, ReaderExclusion, Result, Row, Session, SqlScope,
-    TransactionId, WriteAdmission, WriteMode,
+    SqlScopes, TransactionId, WriteAdmission, WriteMode,
 };
 use std::{
     collections::BTreeMap,
@@ -14,6 +14,8 @@ mod queued;
 mod retained;
 #[path = "support/scoped_staging.rs"]
 mod scoped_staging;
+#[path = "support/multi_scope_staging.rs"]
+mod multi_scope_staging;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 
@@ -80,6 +82,9 @@ struct State {
     export_gate: Option<queued::Gate>,
     sql_scope: Option<SqlScope>,
     requested_scopes: Vec<SqlScope>,
+    scope_set: Option<SqlScopes>,
+    scope_set_after_capture: Option<SqlScopes>,
+    requested_scope_sets: Vec<SqlScopes>,
     admissions: std::collections::VecDeque<WriteAdmission>,
     admitted_modes: Vec<WriteMode>,
     exclusions: std::collections::VecDeque<Result<ReaderExclusion>>,
@@ -118,10 +123,21 @@ impl Backend for Model {
             captured: false,
             exported: None,
             scope: state.sql_scope.clone(),
+            scopes: state
+                .scope_set
+                .clone()
+                .or_else(|| state.sql_scope.clone().map(SqlScopes::from)),
         }))
     }
     fn begin_sql_scoped(&self, scope: SqlScope) -> Result<Box<dyn Session>> {
         self.0.lock().unwrap().requested_scopes.push(scope);
+        self.begin()
+    }
+    fn begin_sql_scopes(&self, scopes: SqlScopes) -> Result<Box<dyn Session>> {
+        if let [scope] = scopes.as_slice() {
+            return self.begin_sql_scoped(scope.clone());
+        }
+        self.0.lock().unwrap().requested_scope_sets.push(scopes);
         self.begin()
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
@@ -143,6 +159,7 @@ struct Attempt {
     captured: bool,
     exported: Option<Arc<retained::ModelView>>,
     scope: Option<SqlScope>,
+    scopes: Option<SqlScopes>,
 }
 impl Attempt {
     fn complete_view(&self, outcome: Outcome, unknown: bool, lost: bool) {
@@ -176,6 +193,9 @@ impl Attempt {
 impl Session for Attempt {
     fn sql_scope(&self) -> Option<SqlScope> {
         self.scope.clone()
+    }
+    fn sql_scopes(&self) -> Option<SqlScopes> {
+        self.scopes.clone()
     }
     fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
         let mut state = self.model.0.lock().unwrap();
@@ -239,6 +259,9 @@ impl Session for Attempt {
         }
         if let Some(error) = self.model.0.lock().unwrap().capture_failure.clone() {
             return Err(error);
+        }
+        if let Some(scopes) = self.model.0.lock().unwrap().scope_set_after_capture.clone() {
+            self.scopes = Some(scopes);
         }
         self.captured = true;
         Ok(())

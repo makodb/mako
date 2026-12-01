@@ -12,6 +12,7 @@ pub mod redo;
 pub mod remote;
 pub mod read_lease;
 pub mod reader_exclusion;
+pub mod scope_set;
 pub mod write_reservations;
 pub mod wire;
 

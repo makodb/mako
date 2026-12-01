@@ -40,6 +40,15 @@ pub(crate) struct Held {
     pub connection_source: Option<ConnectionLeaseId>,
 }
 impl Held {
+    pub(crate) fn frozen(&self) -> Result<sto_core::protocol::journal::writers::Writer> {
+        self.check_exclusion_shape()?;
+        if self.promotion_pending {
+            return Err(Error::new(ErrorCode::Invalid, "writer promotion is not confirmed"));
+        }
+        sto_core::protocol::journal::writers::Writer::new(
+            self.claim.clone(), self.exclusion.is_some(), self.connection_exclusion.is_some(),
+        )
+    }
     fn check_exclusion_shape(&self) -> Result<()> {
         if self.connection_exclusion.is_some() && self.exclusion.is_none() {
             return Err(Error::new(

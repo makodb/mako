@@ -1,8 +1,10 @@
 #![cfg(feature = "native-storage")]
 use mako_runtime::{
-    node::{Config, PersistenceConfig},
+    node::Config,
     transactions::{self, File, Settings, Stats},
 };
+#[cfg(feature = "replication")]
+use mako_runtime::node::PersistenceConfig;
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader},

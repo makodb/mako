@@ -17,7 +17,7 @@ mod scope;
 pub mod staged;
 
 pub use error::{Error, ErrorKind, Result};
-pub use scope::SqlScope;
+pub use scope::{SqlScope, SqlScopes};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::reader_exclusion::Admission as ReaderExclusion;
 pub use sto_core::protocol::wire::{Bound, Row};
@@ -70,7 +70,9 @@ pub trait ConnectionLease: Send + Sync {
     /// bound to its completed membership. This does not reuse the old snapshot
     /// or admit a writer. A failed candidate leaves a valid source usable.
     fn begin_session(&self) -> Result<Box<dyn Session>> {
-        Err(Error::unsupported("connection-bound sessions are unsupported"))
+        Err(Error::unsupported(
+            "connection-bound sessions are unsupported",
+        ))
     }
     fn check(&self) -> Result<()>;
     fn outcome(&self) -> Result<Outcome>;
@@ -96,6 +98,17 @@ pub trait Backend: Send + Sync {
     fn begin_sql_scoped(&self, _scope: SqlScope) -> Result<Box<dyn Session>> {
         Err(Error::unsupported("scoped SQL storage is unsupported"))
     }
+    /// Start one attempt authorized for every exact catalog scope. Providers
+    /// must return the same canonical set and capture one common certified view.
+    /// The default preserves existing single-scope implementations and refuses
+    /// multiple scopes before starting any work.
+    fn begin_sql_scopes(&self, scopes: SqlScopes) -> Result<Box<dyn Session>> {
+        if let [scope] = scopes.as_slice() {
+            self.begin_sql_scoped(scope.clone())
+        } else {
+            Err(Error::unsupported("multiple SQL scopes are unsupported"))
+        }
+    }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }
@@ -116,6 +129,11 @@ pub trait Session: Send {
     /// Wrappers must forward this metadata so private overlays can enforce it.
     fn sql_scope(&self) -> Option<SqlScope> {
         None
+    }
+    /// Immutable ownership for a multi-catalog SQL attempt. Existing providers
+    /// inherit the exact singleton reported by sql_scope.
+    fn sql_scopes(&self) -> Option<SqlScopes> {
+        self.sql_scope().map(SqlScopes::from)
     }
     /// Capture a common retained view before any data access. Implementations
     /// that cannot provide this guarantee must refuse. Repetition cannot refresh
@@ -173,7 +191,9 @@ pub trait Session: Send {
     /// Export from this certified SQL capture before native writes. Duplicate
     /// calls share one owner. Only confirmed completion activates that owner.
     fn export_connection(&mut self) -> Result<std::sync::Arc<dyn ConnectionLease>> {
-        Err(Error::unsupported("SQL connection membership is unsupported"))
+        Err(Error::unsupported(
+            "SQL connection membership is unsupported",
+        ))
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()>;

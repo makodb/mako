@@ -4,7 +4,8 @@
 //! No mutations reach the participant until commit. Undo only changes private
 //! effects; read dependencies and the original snapshot remain retained.
 use crate::{
-    Backend, Bound, Error, ErrorKind, Result, Row, Session, SqlScope, TransactionId, WriteMode,
+    Backend, Bound, Error, ErrorKind, Result, Row, Session, SqlScope, SqlScopes, TransactionId,
+    WriteMode,
 };
 use std::collections::BTreeMap;
 mod retained;
@@ -94,7 +95,7 @@ pub struct StagedSession {
     bytes: usize,
     limits: Limits,
     write_mode: Option<WriteMode>,
-    scope: Option<SqlScope>,
+    scope: Option<SqlScopes>,
     failed: Option<Error>,
 }
 
@@ -109,22 +110,36 @@ impl StagedSession {
         scope: SqlScope,
         limits: Limits,
     ) -> Result<Self> {
-        let inner = backend.begin_sql_scoped(scope.clone())?;
-        Self::capture_scoped(inner, limits, Some(scope))
+        Self::begin_sql_scopes(backend, scope.into(), limits)
+    }
+    pub fn begin_sql_scopes(
+        backend: &dyn Backend,
+        scopes: SqlScopes,
+        limits: Limits,
+    ) -> Result<Self> {
+        let inner = backend.begin_sql_scopes(scopes.clone())?;
+        Self::capture_scoped(inner, limits, Some(scopes))
     }
     pub fn begin_connection(
         source: &dyn crate::ConnectionLease,
         scope: SqlScope,
         limits: Limits,
     ) -> Result<Self> {
-        Self::capture_scoped(source.begin_session()?, limits, Some(scope))
+        Self::begin_connection_scopes(source, scope.into(), limits)
+    }
+    pub fn begin_connection_scopes(
+        source: &dyn crate::ConnectionLease,
+        scopes: SqlScopes,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::capture_scoped(source.begin_session()?, limits, Some(scopes))
     }
     fn capture_scoped(
         inner: Box<dyn Session>,
         limits: Limits,
-        expected: Option<SqlScope>,
+        expected: Option<SqlScopes>,
     ) -> Result<Self> {
-        if inner.sql_scope() != expected {
+        if inner.sql_scopes() != expected {
             let id = inner.id();
             let error = Error::invalid("provider changed the SQL storage scope");
             return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
@@ -133,10 +148,14 @@ impl StagedSession {
     }
     pub(crate) fn capture(mut inner: Box<dyn Session>, limits: Limits) -> Result<Self> {
         let id = inner.id();
+        let scope = inner.sql_scopes();
         if let Err(error) = inner.capture_read_view() {
             return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
         }
-        let scope = inner.sql_scope();
+        if inner.sql_scopes() != scope {
+            let error = Error::invalid("provider changed the SQL storage scopes during capture");
+            return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
+        }
         Ok(Self {
             inner: Some(inner),
             id,
@@ -159,7 +178,10 @@ impl StagedSession {
     pub fn export_connection(&mut self) -> Result<std::sync::Arc<dyn crate::ConnectionLease>> {
         self.healthy()?;
         if self.scope.is_none() {
-            return Err(Error::unsupported("connection membership requires a SQL scope").with_transaction(self.id));
+            return Err(
+                Error::unsupported("connection membership requires a SQL scope")
+                    .with_transaction(self.id),
+            );
         }
         self.call(|inner| inner.export_connection())
     }
@@ -194,7 +216,8 @@ impl StagedSession {
     pub fn exclude_readers(&mut self) -> Result<crate::ReaderExclusion> {
         self.healthy()?;
         if self.scope.is_none() {
-            return Err(Error::unsupported("reader exclusion requires a SQL scope").with_transaction(self.id));
+            return Err(Error::unsupported("reader exclusion requires a SQL scope")
+                .with_transaction(self.id));
         }
         self.admit_write_mode(WriteMode::Reserved)?;
         self.call(|inner| inner.exclude_readers())
@@ -203,7 +226,10 @@ impl StagedSession {
     pub fn exclude_connections(&mut self) -> Result<crate::ReaderExclusion> {
         self.healthy()?;
         if self.scope.is_none() {
-            return Err(Error::unsupported("connection exclusion requires a SQL scope").with_transaction(self.id));
+            return Err(
+                Error::unsupported("connection exclusion requires a SQL scope")
+                    .with_transaction(self.id),
+            );
         }
         self.admit_write_mode(WriteMode::Reserved)?;
         self.call(|inner| inner.exclude_connections())

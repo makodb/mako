@@ -38,7 +38,7 @@ pub(crate) struct NativeEngine {
     read_only_view: bool,
     exported_read_view: Option<sto_core::protocol::read_lease::Id>,
     exported_connection: Option<ConnectionLeaseId>,
-    writer_claim: Option<crate::writer_claims::Held>,
+    writer_claims: Vec<crate::writer_claims::Held>,
     reader_claim: Option<Arc<crate::writer_claims::Reader>>,
     captured_view: bool,
     staged_writes: bool,
@@ -65,7 +65,7 @@ impl NativeEngine {
             read_only_view: false,
             exported_read_view: None,
             exported_connection: None,
-            writer_claim: None,
+            writer_claims: Vec::new(),
             reader_claim: None,
             captured_view: false,
             staged_writes: false,
@@ -100,17 +100,33 @@ impl NativeEngine {
             term: self.term.expect("claim has an original term"),
         }
     }
-    // Call only after confirmed physical install or abort, never just after a
-    // saved completion. A failure retains the claim and quarantines protection.
+    fn frozen_writers(&self) -> Result<Option<sto_core::protocol::journal::writers::Writers>> {
+        if self.writer_claims.is_empty() { return Ok(None); }
+        let writers = self.writer_claims.iter().map(|held| held.frozen()).collect::<Result<Vec<_>>>()?;
+        sto_core::protocol::journal::writers::Writers::new(writers).map(Some)
+    }
+    fn restore_writers(
+        store: &Store,
+        origin: sto_core::protocol::read_lease::Origin,
+        writers: Option<&sto_core::protocol::journal::writers::Writers>,
+    ) -> Result<Vec<crate::writer_claims::Held>> {
+        writers.into_iter().flat_map(|writers| writers.as_slice()).map(|writer| {
+            store.writer_claims.restore(origin, writer.claim().clone(), writer.excludes_readers(), writer.excludes_connections())
+        }).collect()
+    }
+    // Call only after confirmed physical install or abort. Remove each claim
+    // only after its cleanup succeeds; a failure keeps the rest and fences admission.
     fn finish_writer(&mut self) -> Result<()> {
-        if let Some(held) = &self.writer_claim {
-            let store = self.store()?;
-            if let Err(error) = store.writer_claims.finish(held, self.writer_origin()) {
+        if self.writer_claims.is_empty() { return Ok(()); }
+        let store = self.store()?;
+        let origin = self.writer_origin();
+        while let Some(held) = self.writer_claims.last() {
+            if let Err(error) = store.writer_claims.finish(held, origin) {
                 store.fence(error.clone());
                 if let Some(protection) = self.protection.take() { store.quarantine(protection); }
                 return Err(error);
             }
-            self.writer_claim = None;
+            self.writer_claims.pop();
         }
         Ok(())
     }
@@ -176,7 +192,7 @@ impl NativeEngine {
         if let Some(reader) = &self.reader_claim {
             reader.check(self.protection.as_ref().expect("executing epoch"))?;
         }
-        if let Some(held) = &self.writer_claim {
+        for held in &self.writer_claims {
             if held.promotion_pending { return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before locking")); }
             store.writer_claims.before_lock(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
         }
@@ -265,7 +281,7 @@ impl NativeEngine {
             // Abort may release a participant after its prepare might be saved.
             participant.retain();
             let rows = result?;
-            if let Some(held) = &self.writer_claim {
+            for held in &self.writer_claims {
                 store.writer_claims.prepare(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
             }
             self.prepared_rows = Some(rows);
@@ -274,19 +290,26 @@ impl NativeEngine {
             self.receipt = receipt.cloned();
         }
         let rows = self.prepared_rows.as_ref().expect("frozen redo").clone();
-        let record = if let Some(held) = &self.writer_claim {
-            if self.receipt.is_some() {
-                return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
+        let record = match self.writer_claims.as_slice() {
+            [] => Record::Prepare { transaction: transaction.clone(), rows, receipt: self.receipt.clone() },
+            [held] => {
+                if self.receipt.is_some() {
+                    return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
+                }
+                if held.connection_exclusion.is_some() {
+                    Record::PrepareConnectionExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+                } else if held.exclusion.is_some() {
+                    Record::PrepareExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+                } else {
+                    Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+                }
             }
-            if held.connection_exclusion.is_some() {
-                Record::PrepareConnectionExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
-            } else if held.exclusion.is_some() {
-                Record::PrepareExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
-            } else {
-                Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+            _ => {
+                if self.receipt.is_some() {
+                    return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
+                }
+                Record::PrepareCatalogs { transaction: transaction.clone(), rows, writers: self.frozen_writers()?.expect("nonempty writer claims") }
             }
-        } else {
-            Record::Prepare { transaction: transaction.clone(), rows, receipt: self.receipt.clone() }
         };
         store.journal.apply(&record)?;
         self.phase = core::prepared(self.phase, true);
@@ -400,30 +423,19 @@ impl NativeEngine {
         }
         let store = self.store()?;
         let prepared = entry.participant.expect("unresolved participant");
-        if prepared.connection_exclusion && !prepared.reader_exclusion {
-            return Err(Error::new(ErrorCode::Invalid, "saved connection exclusion has no reader exclusion"));
-        }
-        if prepared.reader_exclusion && prepared.writer.as_ref().is_none_or(|claim|
-            claim.mode != sto_core::protocol::write_reservations::Mode::Reserved)
-        {
-            return Err(Error::new(ErrorCode::Invalid, "saved reader exclusion has no Reserved writer"));
-        }
+        let saved_writers = prepared.saved_writers()?;
         let transaction = entry.transaction;
         store
             .term
             .fetch_max(transaction.commit_time.term().get(), Ordering::AcqRel);
         if self.retained {
             if self.transaction.as_ref() == Some(&transaction) {
-                if self.writer_claim.as_ref().map(|held| &held.claim) != prepared.writer.as_ref()
-                    || self.writer_claim.as_ref().is_some_and(|held| held.exclusion.is_some()) != prepared.reader_exclusion
-                    || self.writer_claim.as_ref().is_some_and(|held| held.connection_exclusion.is_some()) != prepared.connection_exclusion
-                {
+                if self.frozen_writers()? != saved_writers {
                     return Err(Error::new(ErrorCode::Unknown, "saved prepared ownership differs from retained ownership"));
                 }
                 // Reacquire authority for a new term without dropping locks.
                 self.protection = Some(store.protect_recovered()?);
-                self.writer_claim = prepared.writer.clone()
-                    .map(|claim| store.writer_claims.restore(self.writer_origin(), claim, prepared.reader_exclusion, prepared.connection_exclusion)).transpose()?;
+                self.writer_claims = Self::restore_writers(&store, self.writer_origin(), saved_writers.as_ref())?;
                 return Ok(());
             }
             self.abort_unprepared()?;
@@ -434,7 +446,7 @@ impl NativeEngine {
             participant_lease: transaction.member(store.owner).expect("recovered member").lease,
             term: transaction.commit_time.term().get(),
         };
-        let writer_claim = prepared.writer.clone().map(|claim| store.writer_claims.restore(origin, claim, prepared.reader_exclusion, prepared.connection_exclusion)).transpose()?;
+        let writer_claims = Self::restore_writers(&store, origin, saved_writers.as_ref())?;
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self
             .worker
@@ -513,7 +525,7 @@ impl NativeEngine {
         self.transaction = Some(transaction);
         self.prepared_rows = Some(rows);
         self.receipt = prepared.receipt;
-        self.writer_claim = writer_claim;
+        self.writer_claims = writer_claims;
         self.last_progress = Instant::now() - Duration::from_millis(IDLE_MILLIS + 1_000);
         if let Err(error) = &result {
             store.fence(error.clone());
@@ -569,7 +581,7 @@ impl ParticipantEngine for NativeEngine {
             self.read_only_view = false;
             self.exported_read_view = None;
             self.exported_connection = None;
-            self.writer_claim = None;
+            self.writer_claims.clear();
             self.reader_claim = None;
             self.captured_view = false;
             self.staged_writes = false;
@@ -616,19 +628,21 @@ impl ParticipantEngine for NativeEngine {
                 reader.check(self.protection.as_ref().expect("executing epoch"))?;
                 reader.action(&request.action)?;
             }
-            if let Some(held) = &self.writer_claim {
+            for held in &self.writer_claims {
                 if !matches!(request.action, Action::CancelWriter { .. }) {
                     store.writer_claims.renew(held, origin, self.protection.as_ref().expect("executing epoch"))?;
                 }
-                if let Action::Stage { writes } = &request.action {
-                    if held.promotion_pending {
-                        return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before mutation"));
-                    }
-                    if writes.iter().any(|write| write.access.table.table != held.claim.scope.table()
-                        || write.access.table.warehouse != 0 || !write.key.starts_with(held.claim.scope.prefix()))
-                    {
-                        return Err(Error::new(ErrorCode::Invalid, "mutation is outside the scoped writer claim"));
-                    }
+            }
+            if let Action::Stage { writes } = &request.action {
+                if self.writer_claims.iter().any(|held| held.promotion_pending) {
+                    return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before mutation"));
+                }
+                if !self.writer_claims.is_empty() && writes.iter().any(|write| {
+                    write.access.table.warehouse != 0 || !self.writer_claims.iter().any(|held| {
+                        write.access.table.table == held.claim.scope.table() && write.key.starts_with(held.claim.scope.prefix())
+                    })
+                }) {
+                    return Err(Error::new(ErrorCode::Invalid, "mutation is outside the scoped writer claims"));
                 }
             }
             Ok(())
@@ -655,7 +669,7 @@ impl ParticipantEngine for NativeEngine {
         let protection = self.protection.as_ref().expect("executing epoch");
         let result = if let Action::CaptureScopedReadView { owner, scope } = &request.action {
             if *owner != store.owner || (self.captured_view && self.reader_claim.is_none())
-                || self.staged_writes || self.writer_claim.is_some()
+                || self.staged_writes || !self.writer_claims.is_empty()
             {
                 Err(Error::new(ErrorCode::Invalid, "scoped reader requires its original effect-free capture"))
             } else {
@@ -672,16 +686,16 @@ impl ParticipantEngine for NativeEngine {
             }
         } else if let Action::AcquireWriter { owner, claim } = &request.action {
             if *owner != store.owner || !self.captured_view || self.staged_writes
-                || self.writer_claim.as_ref().is_some_and(|held| held.claim != *claim)
+                || self.writer_claims.iter().any(|held| held.claim != *claim)
             {
                 Err(Error::new(ErrorCode::Invalid, "writer claim requires its captured, effect-free participant and fixed scope/mode"))
             } else {
                 store.writer_claims.acquire(origin, claim, protection).and_then(|acquisition| {
                     if let sto_core::protocol::write_reservations::Acquisition::Granted(id) = acquisition {
-                        if let Some(held) = &self.writer_claim {
+                        if let Some(held) = self.writer_claims.first() {
                             if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
                         } else {
-                            self.writer_claim = Some(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, connection_exclusion: None, connection_source: None });
+                            self.writer_claims.push(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, connection_exclusion: None, connection_source: None });
                         }
                     }
                     protection.check()?;
@@ -693,7 +707,7 @@ impl ParticipantEngine for NativeEngine {
                 if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.scope() != scope) {
                     return Err(Error::new(ErrorCode::Invalid, "reader exclusion requires its original scoped capture"));
                 }
-                let held = self.writer_claim.as_mut().ok_or_else(|| Error::new(ErrorCode::Invalid, "reader exclusion requires a writer"))?;
+                let held = self.writer_claims.iter_mut().find(|held| held.claim.scope == *scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "reader exclusion requires a writer"))?;
                 if held.claim.scope != *scope {
                     return Err(Error::new(ErrorCode::Invalid, "reader exclusion scope changed"));
                 }
@@ -712,7 +726,7 @@ impl ParticipantEngine for NativeEngine {
                 if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.scope() != scope) {
                     return Err(Error::new(ErrorCode::Invalid, "connection exclusion requires its original scoped capture"));
                 }
-                let held = self.writer_claim.as_mut().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection exclusion requires a writer"))?;
+                let held = self.writer_claims.iter_mut().find(|held| held.claim.scope == *scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "connection exclusion requires a writer"))?;
                 if held.claim.scope != *scope {
                     return Err(Error::new(ErrorCode::Invalid, "connection exclusion scope changed"));
                 }
@@ -731,7 +745,7 @@ impl ParticipantEngine for NativeEngine {
                 || claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
             {
                 Err(Error::new(ErrorCode::Invalid, "promotion requires its captured owner and Reserved mode"))
-            } else if let Some(held) = &mut self.writer_claim {
+            } else if let Some(held) = self.writer_claims.iter_mut().find(|held| held.claim.scope == claim.scope) {
                 if held.claim.scope != claim.scope {
                     Err(Error::new(ErrorCode::Invalid, "writer promotion scope changed"))
                 } else {
@@ -744,7 +758,7 @@ impl ParticipantEngine for NativeEngine {
                 Err(Error::new(ErrorCode::Invalid, "writer promotion requires existing Shared ownership"))
             }
         } else if let Action::ConfirmWriterPromotion { id } | Action::RevertWriterPromotion { id } = &request.action {
-            if let Some(held) = &mut self.writer_claim {
+            if let Some(held) = self.writer_claims.iter_mut().find(|held| held.id == *id) {
                 if held.id != *id {
                     Err(Error::new(ErrorCode::Conflict, "writer promotion identity changed"))
                 } else {
@@ -755,17 +769,13 @@ impl ParticipantEngine for NativeEngine {
                 }
             } else { Err(Error::new(ErrorCode::Conflict, "writer claim is missing")) }
         } else if let Action::CancelWriter { id } = &request.action {
-            if let Some(held) = &self.writer_claim {
-                if held.id != *id {
-                    Err(Error::new(ErrorCode::Conflict, "writer claim cancellation identity changed"))
-                } else {
-                    store.writer_claims.cancel(held, origin, !self.staged_writes).map(|()| {
-                        self.writer_claim = None;
-                        Value::Done
-                    })
-                }
+            if let Some(index) = self.writer_claims.iter().position(|held| held.id == *id) {
+                store.writer_claims.cancel(&self.writer_claims[index], origin, !self.staged_writes).map(|()| {
+                    self.writer_claims.remove(index);
+                    Value::Done
+                })
             } else {
-                Err(Error::new(ErrorCode::Conflict, "writer claim is missing"))
+                Err(Error::new(ErrorCode::Conflict, "writer claim is missing or cancellation identity changed"))
             }
         } else if let Action::ExportConnectionLease { owner } = &request.action {
             if *owner != store.owner || !self.captured_view || self.reader_claim.is_none()
@@ -836,7 +846,7 @@ impl Drop for NativeEngine {
         let aborted = self.worker.abort().map_err(engine);
         if aborted.is_ok() && !frozen { let _ = self.finish_writer(); }
         if let Err(error) = aborted {
-            if self.writer_claim.is_some() {
+            if !self.writer_claims.is_empty() {
                 if let Some(store) = self.store.upgrade() {
                     store.fence(error);
                     if let Some(protection) = self.protection.take() { store.quarantine(protection); }

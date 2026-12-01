@@ -80,3 +80,21 @@ experimental SQL adapter and its remaining compatibility gaps are described in
 [sql/README.md](../../sql/README.md).
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).
+
+`SqlScopes` describes a canonical collection of nonoverlapping catalog prefixes.
+It permits at most 128 scopes and 1 MiB of aggregate prefix metadata. A point
+must belong to one entry, and a scan must fit wholly inside one entry. Adjacent
+prefixes do not authorize a combined scan. Construction rejects duplicate and
+overlapping entries so that their distinct admission identities remain explicit.
+
+`StagedSession::begin_sql_scopes` and `begin_connection_scopes` require the
+provider to return that exact collection. They share one native attempt,
+private overlay, savepoint history and completion across the collection.
+Exported readers retain the same ownership; a successor with changed ownership
+is aborted without changing the original reader. Existing single-scope providers
+use the same path through the default methods.
+
+This is an isolated contract implementation for persistent ATTACH. The current
+runtime still refuses more than one scope before beginning an attempt. Native
+multi-scope reader/writer admission, retained leases, prepare records and
+recovery remain required before SQL can use this capability.
