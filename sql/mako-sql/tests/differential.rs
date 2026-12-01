@@ -29,6 +29,13 @@ impl Backend for support::Cluster {
     ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.backend.begin_sql_scoped(scope)
     }
+    fn read_sql_metadata(
+        &self,
+        scope: mako_kv::SqlScope,
+        key: &[u8],
+    ) -> mako_kv::Result<mako_kv::MetadataRead> {
+        self.backend.read_sql_metadata(scope, key)
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }
@@ -1309,4 +1316,133 @@ fn view_trigger_schema_changes_and_correlated_filters_match_sqlite() {
         "SELECT * FROM t ORDER BY k","PRAGMA integrity_check",
     ];
     compare(&steps, None);
+}
+#[test]
+fn temp_tables_schema_and_savepoints_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for mode in ["MEMORY", "FILE"] {
+        steps.extend([
+            format!("PRAGMA temp_store={mode}"),
+            "CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE)".into(),
+            "INSERT INTO main.t VALUES(1,'main')".into(),
+            "SAVEPOINT outer".into(),
+            "CREATE TEMP TABLE discarded(k)".into(),
+            "INSERT INTO discarded VALUES(1)".into(),
+            "ROLLBACK TO outer".into(),
+            "RELEASE outer".into(),
+            "SELECT name FROM temp.sqlite_schema ORDER BY name".into(),
+            "CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE)".into(),
+            "CREATE INDEX temp.by_v ON t(v DESC)".into(),
+            "INSERT INTO t VALUES(2,'a'),(3,'b')".into(),
+            "BEGIN".into(),
+            "SAVEPOINT s".into(),
+            "UPDATE t SET v=v||'!' RETURNING k,v".into(),
+            "INSERT INTO t VALUES(4,'c'),(5,'b!')".into(),
+            "SELECT * FROM t ORDER BY k".into(),
+            "ALTER TABLE t ADD COLUMN n INTEGER DEFAULT 9".into(),
+            "SELECT * FROM t ORDER BY k".into(),
+            "DROP TABLE t".into(),
+            "ROLLBACK TO s".into(),
+            "RELEASE s".into(),
+            "COMMIT".into(),
+            "SELECT * FROM t ORDER BY k".into(),
+            "SELECT * FROM main.t ORDER BY k".into(),
+            "SELECT name,type,tbl_name FROM temp.sqlite_schema ORDER BY name".into(),
+            "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+            "DROP TABLE temp.t".into(),
+            "DROP TABLE main.t".into(),
+        ]);
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn temp_cross_schema_trigger_errors_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for mode in ["MEMORY", "FILE"] {
+        for suffix in ["", " WITHOUT ROWID"] {
+            for target in ["main.t", "temp.s"] {
+                for policy in ["ABORT,'stop'", "FAIL,'stop'", "ROLLBACK,'stop'", "IGNORE"] {
+                    let destination = if target == "main.t" { "s" } else { "t" };
+                    steps.extend([
+                        format!("PRAGMA temp_store={mode}"),
+                        format!("CREATE TABLE t(k INTEGER PRIMARY KEY){suffix}"),
+                        format!("CREATE TEMP TABLE s(k INTEGER PRIMARY KEY){suffix}"),
+                        "CREATE TABLE kept(k)".into(),
+                        format!("CREATE TEMP TRIGGER ai AFTER INSERT ON {target} BEGIN INSERT INTO {destination} VALUES(NEW.k); SELECT RAISE({policy}) WHERE NEW.k=2; END"),
+                        "BEGIN".into(),"INSERT INTO kept VALUES(7)".into(),"SAVEPOINT before_rows".into(),
+                        format!("INSERT INTO {target} VALUES(1),(2),(3) RETURNING k"),
+                        "SELECT * FROM main.t ORDER BY k".into(),"SELECT * FROM temp.s ORDER BY k".into(),"SELECT * FROM kept".into(),
+                        "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+                        "ROLLBACK".into(),
+                        "SELECT * FROM main.t ORDER BY k".into(),"SELECT * FROM temp.s ORDER BY k".into(),"SELECT * FROM kept".into(),
+                        "DROP TRIGGER ai".into(),"DROP TABLE temp.s".into(),"DROP TABLE main.t".into(),"DROP TABLE kept".into(),
+                    ]);
+                }
+            }
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn temp_schema_failures_and_store_changes_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for mode in ["MEMORY", "FILE"] {
+        steps.extend([
+            format!("PRAGMA temp_store={mode}"),
+            "CREATE TABLE kept(k)".into(),
+            "CREATE TEMP TABLE s(k)".into(),
+            "INSERT INTO s VALUES(1),(1)".into(),
+            "BEGIN".into(),
+            "INSERT INTO kept VALUES(9)".into(),
+            "CREATE TEMP TABLE failed AS SELECT abs(-9223372036854775808) AS k".into(),
+            "CREATE UNIQUE INDEX temp.bad ON s(k)".into(),
+            "SELECT name,type FROM temp.sqlite_schema ORDER BY name".into(),
+            "SELECT * FROM s ORDER BY k".into(),
+            "SELECT * FROM kept".into(),
+            "COMMIT".into(),
+            "BEGIN".into(),
+            "PRAGMA temp_store=DEFAULT".into(),
+            "ROLLBACK".into(),
+            "SELECT * FROM s ORDER BY k".into(),
+            "PRAGMA temp_store=DEFAULT".into(),
+            "SELECT name,type FROM temp.sqlite_schema ORDER BY name".into(),
+            "SELECT * FROM kept".into(),
+            "DROP TABLE kept".into(),
+        ]);
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn stored_create_text_and_temp_metadata_match_sqlite() {
+    compare(&[
+        "/* prefix */ create table main.\"t q\"(k INTEGER PRIMARY KEY,n INTEGER)",
+        "create index main.ix on \"t q\"(n DESC) /* tail */  ;",
+        "create view main.v AS select k,n from \"t q\" /* keep */",
+        "create trigger main.vi instead of insert on v begin insert into \"t q\" values(new.k,new.n); end /* discard */",
+        "SELECT name,hex(sql) FROM sqlite_schema ORDER BY name",
+        "INSERT INTO v VALUES(1,10)",
+        "BEGIN", "SAVEPOINT s", "DROP VIEW v", "DROP INDEX ix",
+        "ALTER TABLE \"t q\" ADD COLUMN extra TEXT",
+        "ROLLBACK TO s", "RELEASE s", "COMMIT",
+        "SELECT name,hex(sql) FROM sqlite_schema ORDER BY name",
+        "PRAGMA temp_store=MEMORY",
+        "create temporary table IF NOT EXISTS temp.[s q](a INTEGER PRIMARY KEY,b TEXT) without rowid",
+        "create index temp.sx on [s q](b)",
+        "create temporary view temp.sv AS SELECT a,b FROM [s q]",
+        "CREATE TEMP TRIGGER st INSTEAD OF INSERT ON sv BEGIN INSERT INTO [s q] VALUES(NEW.a,NEW.b); END",
+        "SELECT name,hex(sql) FROM temp.sqlite_schema ORDER BY name",
+        "INSERT INTO sv VALUES(2,'private')",
+        "PRAGMA temp.user_version=17", "PRAGMA temp.application_id=29",
+        "PRAGMA temp.user_version", "PRAGMA temp.application_id",
+        "PRAGMA main.user_version", "PRAGMA main.application_id",
+        "PRAGMA temp.synchronous", "PRAGMA temp.locking_mode",
+        "PRAGMA temp.wal_checkpoint", "PRAGMA temp.integrity_check",
+        "SELECT * FROM sv", "SELECT * FROM v",
+        "PRAGMA temp_store='file'", "PRAGMA temp_store",
+        "SELECT name FROM temp.sqlite_schema ORDER BY name",
+        "PRAGMA temp.user_version", "SELECT * FROM v",
+    ], None);
 }

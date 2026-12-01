@@ -1,0 +1,3754 @@
+diff --git a/ast/fmt.rs b/ast/fmt.rs
+index c1590f884..34f5b7910 100644
+--- a/ast/fmt.rs
++++ b/ast/fmt.rs
+@@ -7,6 +7,16 @@ use crate::TableInternalId;
+ 
+ /// Context to be used in ToSqlString
+ pub trait ToSqlContext {
++    /// Observe identifiers visited by the structural SQL writer. Source
++    /// editors can collect marked token replacements without aligning text.
++    fn observe_name(&self, _name: &Name) {}
++
++    /// A source editor needs the CHECK expression's identifiers even when
++    /// the ordinary SQL writer can copy its captured text.
++    fn preserve_check_source(&self) -> bool {
++        true
++    }
++
+     /// Given an id, get the table name
+     /// First Option indicates whether the table exists
+     ///
+@@ -1599,7 +1609,8 @@ impl WriteSql for GroupBy {
+ 
+ impl_display_for_write_sql!(Name);
+ impl WriteSql for Name {
+-    fn write_sql<C: ToSqlContext>(&self, s: &mut SqlWriter<'_>, _: &C) -> fmt::Result {
++    fn write_sql<C: ToSqlContext>(&self, s: &mut SqlWriter<'_>, context: &C) -> fmt::Result {
++        context.observe_name(self);
+         s.text(&self.as_ident())
+     }
+ }
+@@ -1910,7 +1921,7 @@ impl WriteSql for ColumnConstraint {
+                     // reports failed CHECKs with this text). Put the closing
+                     // paren on a new line when a line comment might otherwise
+                     // swallow it. Closed block comments are safe as-is.
+-                    Some(src) if !src.is_empty() => {
++                    Some(src) if !src.is_empty() && context.preserve_check_source() => {
+                         s.text(src)?;
+                         if src.contains("--") {
+                             s.text("\n")?;
+@@ -2036,7 +2047,7 @@ impl WriteSql for TableConstraint {
+                     // reports failed CHECKs with this text). Put the closing
+                     // paren on a new line when a line comment might otherwise
+                     // swallow it. Closed block comments are safe as-is.
+-                    Some(src) if !src.is_empty() => {
++                    Some(src) if !src.is_empty() && context.preserve_check_source() => {
+                         s.text(src)?;
+                         if src.contains("--") {
+                             s.text("\n")?;
+diff --git a/ast/lib.rs b/ast/lib.rs
+index c5ac90451..c0402258b 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -1369,6 +1369,17 @@ pub struct GroupBy {
+ pub struct Name {
+     quote: Option<char>,
+     value: String,
++    // Keep parsed ranges out of each planner value and share them across AST clones.
++    source: Option<std::sync::Arc<NameSource>>,
++}
++
++/// Byte ranges refer to the input from which this AST was parsed. A semantic
++/// rename marks only the names that resolve to the renamed object. Equality,
++/// hashing and serialization continue to describe the identifier's value.
++#[derive(Clone, Debug, PartialEq, Eq)]
++enum NameSource {
++    Parsed(std::ops::Range<usize>),
++    Renamed(std::ops::Range<usize>),
+ }
+ 
+ impl PartialEq for Name {
+@@ -1425,6 +1436,7 @@ impl Name {
+         Self {
+             value: s,
+             quote: None,
++            source: None,
+         }
+     }
+     /// Parse name from the bytes (e.g. handle quoting and handle escaped quotes)
+@@ -1435,6 +1447,7 @@ impl Name {
+         Self {
+             value: String::new(),
+             quote: None,
++            source: None,
+         }
+     }
+     /// Create a name parsed from a bracket-quoted identifier (`[name]`),
+@@ -1443,6 +1456,7 @@ impl Name {
+         Self {
+             value: s,
+             quote: Some('['),
++            source: None,
+         }
+     }
+     /// Parse name from the string (e.g. handle quoting and handle escaped quotes)
+@@ -1466,6 +1480,7 @@ impl Name {
+             Name {
+                 value: s,
+                 quote: Some(bytes[0] as char),
++                source: None,
+             }
+         } else if bytes[0] == b'[' {
+             assert!(s.len() >= 2);
+@@ -1476,11 +1491,53 @@ impl Name {
+         }
+     }
+ 
++    /// Attach the exact token range while parsing the source statement.
++    pub fn with_source_span(mut self, span: std::ops::Range<usize>) -> Self {
++        assert!(span.start < span.end, "an identifier token is not empty");
++        self.source = Some(std::sync::Arc::new(NameSource::Parsed(span)));
++        self
++    }
++
++    /// The original identifier token, before a semantic rewrite.
++    pub fn source_span(&self) -> Option<&std::ops::Range<usize>> {
++        match self.source.as_deref() {
++            None => None,
++            Some(NameSource::Parsed(span) | NameSource::Renamed(span)) => Some(span),
++        }
++    }
++
++    /// Source edits are explicit, including a rename to the same spelling.
++    pub fn renamed_source_span(&self) -> Option<&std::ops::Range<usize>> {
++        match self.source.as_deref() {
++            Some(NameSource::Renamed(span)) => Some(span),
++            _ => None,
++        }
++    }
++
++    /// Change a resolved identifier while retaining the token it replaces.
++    pub fn renamed(&self, value: &str) -> Self {
++        self.renamed_as(&Self::exact(value.to_owned()))
++    }
++
++    /// Preserve the requested name's quoting for dialects that render an AST.
++    pub fn renamed_as(&self, replacement: &Self) -> Self {
++        let mut name = replacement.clone();
++        name.source = self
++            .source_span()
++            .map(|span| std::sync::Arc::new(NameSource::Renamed(span.clone())));
++        name
++    }
++
+     /// Return string value of the name
+     pub fn as_str(&self) -> &str {
+         &self.value
+     }
+ 
++    /// Whether the parser saw a quoted identifier.
++    pub fn is_quoted(&self) -> bool {
++        self.quote.is_some()
++    }
++
+     /// Convert value to the string literal (e.g. single-quoted string with escaped single quotes)
+     pub fn as_literal(&self) -> String {
+         format!("'{}'", self.value.replace("'", "''"))
+diff --git a/core/dialect/cannot_parse.rs b/core/dialect/cannot_parse.rs
+index aa6c8600a..00579679a 100644
+--- a/core/dialect/cannot_parse.rs
++++ b/core/dialect/cannot_parse.rs
+@@ -46,6 +46,15 @@ impl Dialect for DialectThatCannotParse {
+         Err(asked_to_parse(input))
+     }
+ 
++    fn format_renamed_schema_sql(
++        &self,
++        original: &str,
++        _stmt: &ast::Stmt,
++        _force_quotes: bool,
++    ) -> Result<String> {
++        Err(asked_to_parse(original))
++    }
++
+     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+         Arc::new(DialectThatCannotParse)
+     }
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 170970753..102135ecb 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -153,6 +153,11 @@ pub trait Dialect: Send + Sync + 'static {
+         true
+     }
+ 
++    /// Report a column that is absent from an UPDATE destination list.
++    fn missing_update_column_error(&self, _table: &str, column: &str) -> LimboError {
++        LimboError::ParseError(format!("no such column: {column}"))
++    }
++
+     /// Parse the first statement in `sql` into the engine AST.
+     ///
+     /// Returns the parsed command, if any, and the number of input bytes
+@@ -243,6 +248,12 @@ pub trait Dialect: Send + Sync + 'static {
+         self.format_schema_sql(input, format_table_sql(tbl_name, body)?)
+     }
+ 
++    /// The table name stored in the catalog row. SQLite retains its declared
++    /// spelling; a dialect with another catalog can keep its normalized key.
++    fn stored_table_name<'a>(&self, written: &'a str, _normalized: &'a str) -> &'a str {
++        written
++    }
++
+     /// Choose the stored text of a CREATE statement. SQLite preserves its
+     /// source spelling after normalizing the CREATE prefix; other dialects
+     /// can keep the canonical SQLite representation of their translated AST.
+@@ -267,6 +278,21 @@ pub trait Dialect: Send + Sync + 'static {
+             .format_altered_column_sql(original, input, canonical)
+     }
+ 
++    /// Format a semantic table or column rename. SQLite replaces only marked
++    /// identifier tokens in the original SQL. Table names and explicitly
++    /// quoted new column names set `force_quotes`; originally quoted tokens
++    /// retain quoting in either case. Other dialects can render their AST.
++    /// A dialect that returns itself from get_internal_dialect must override.
++    fn format_renamed_schema_sql(
++        &self,
++        original: &str,
++        stmt: &Stmt,
++        force_quotes: bool,
++    ) -> Result<String> {
++        self.get_internal_dialect()
++            .format_renamed_schema_sql(original, stmt, force_quotes)
++    }
++
+     /// Produce stored SQL after the engine rewrites a `CREATE TABLE` AST.
+     ///
+     /// Schema rewrites cannot reuse the original frontend text because it no
+diff --git a/core/schema/alter_table.rs b/core/schema/alter_table.rs
+index 13a2eed3c..ec83a2efc 100644
+--- a/core/schema/alter_table.rs
++++ b/core/schema/alter_table.rs
+@@ -19,7 +19,7 @@ pub fn rewrite_fk_parent_cols_if_self_ref(
+     if clause.tbl_name.as_str().eq_ignore_ascii_case(table) {
+         for c in &mut clause.columns {
+             if c.col_name.as_str().eq_ignore_ascii_case(from) {
+-                c.col_name = ast::Name::exact(to.to_owned());
++                c.col_name = c.col_name.renamed(to);
+             }
+         }
+     }
+@@ -38,13 +38,13 @@ pub fn rename_identifiers(expr: &mut ast::Expr, from: &str, to: &str) {
+                 ast::Expr::Id(ref name) | ast::Expr::Name(ref name)
+                     if name.as_str().eq_ignore_ascii_case(from) =>
+                 {
+-                    *e = ast::Expr::Id(ast::Name::exact(to.to_owned()));
++                    *e = ast::Expr::Id(name.renamed(to));
+                 }
+                 ast::Expr::Qualified(ref tbl, ref col_name)
+                     if col_name.as_str().eq_ignore_ascii_case(from) =>
+                 {
+                     let tbl = tbl.clone();
+-                    *e = ast::Expr::Qualified(tbl, ast::Name::exact(to.to_owned()));
++                    *e = ast::Expr::Qualified(tbl, col_name.renamed(to));
+                 }
+                 _ => {}
+             }
+@@ -74,6 +74,7 @@ mod rename_column_view {
+         target_db_name: &str,
+         old_column: &str,
+         new_column: &str,
++        force_quotes: bool,
+     ) -> Result<Option<RewrittenView>> {
+         let mut visiting_views = HashSet::default();
+         rewrite_view_sql_for_column_rename_inner(
+@@ -85,6 +86,7 @@ mod rename_column_view {
+             target_db_name,
+             old_column,
+             new_column,
++            force_quotes,
+             &mut visiting_views,
+         )
+     }
+@@ -99,6 +101,7 @@ mod rename_column_view {
+         target_db_name: &str,
+         old_column: &str,
+         new_column: &str,
++        force_quotes: bool,
+         visiting_views: &mut HashSet<String>,
+     ) -> Result<Option<RewrittenView>> {
+         let cmd = crate::dialect::parse_statement(dialect, view_sql)
+@@ -134,6 +137,7 @@ mod rename_column_view {
+                 target_db_name,
+                 old_column,
+                 new_column,
++                force_quotes,
+             );
+             let sql_changed =
+                 rewrite_view_select_for_column_rename(&mut select, &ctx, &[], visiting_views)?;
+@@ -161,7 +165,7 @@ mod rename_column_view {
+                     columns: view_columns,
+                     select: select.clone(),
+                 };
+-                new_stmt.to_string()
++                dialect.format_renamed_schema_sql(view_sql, &new_stmt, force_quotes)?
+             } else {
+                 view_sql.to_string()
+             };
+@@ -276,9 +280,11 @@ mod rename_column_view {
+         old_column: &'a str,
+         old_column_norm: String,
+         new_column: &'a str,
++        force_quotes: bool,
+     }
+ 
+     impl<'a> ViewRewriteCtx<'a> {
++        #[allow(clippy::too_many_arguments)]
+         fn new(
+             dialect: &'a dyn crate::dialect::Dialect,
+             schema: &'a Schema,
+@@ -287,6 +293,7 @@ mod rename_column_view {
+             target_db_name: &'a str,
+             old_column: &'a str,
+             new_column: &'a str,
++            force_quotes: bool,
+         ) -> Self {
+             Self {
+                 dialect,
+@@ -301,6 +308,7 @@ mod rename_column_view {
+                 old_column,
+                 old_column_norm: normalize_ident(old_column),
+                 new_column,
++                force_quotes,
+             }
+         }
+     }
+@@ -652,6 +660,7 @@ mod rename_column_view {
+                             &ctx.target_db_norm,
+                             ctx.old_column,
+                             ctx.new_column,
++                            ctx.force_quotes,
+                             visiting_views,
+                         )? {
+                             rename_map = build_rename_map_from_columns(
+@@ -866,7 +875,7 @@ mod rename_column_view {
+                     resolve_qualified(sources, &ns_norm, local_qualifiers);
+                 if let Some(source) = source {
+                     return apply_rename(source, &mut |name| {
+-                        *col = ast::Name::exact(name);
++                        *col = col.renamed(&name);
+                     });
+                 }
+                 if local_ambiguous {
+@@ -876,7 +885,7 @@ mod rename_column_view {
+                     let (source, ambiguous) = resolve_qualified(scope, &ns_norm, local_qualifiers);
+                     if let Some(source) = source {
+                         return apply_rename(source, &mut |name| {
+-                            *col = ast::Name::exact(name);
++                            *col = col.renamed(&name);
+                         });
+                     }
+                     if ambiguous {
+@@ -897,7 +906,7 @@ mod rename_column_view {
+                     resolve_qualified(sources, &ns_norm, std::slice::from_ref(&schema_norm));
+                 if let Some(source) = source {
+                     return apply_rename(source, &mut |name| {
+-                        *col = ast::Name::exact(name);
++                        *col = col.renamed(&name);
+                     });
+                 }
+                 if local_ambiguous {
+@@ -908,7 +917,7 @@ mod rename_column_view {
+                         resolve_qualified(scope, &ns_norm, std::slice::from_ref(&schema_norm));
+                     if let Some(source) = source {
+                         return apply_rename(source, &mut |name| {
+-                            *col = ast::Name::exact(name);
++                            *col = col.renamed(&name);
+                         });
+                     }
+                     if ambiguous {
+@@ -917,6 +926,7 @@ mod rename_column_view {
+                 }
+             }
+             ast::Expr::Id(col) | ast::Expr::Name(col) => {
++                let original = col.clone();
+                 if !col.as_str().eq_ignore_ascii_case(old_column_norm) {
+                     return false;
+                 }
+@@ -924,7 +934,7 @@ mod rename_column_view {
+                 let (source, local_ambiguous) = resolve_unqualified(sources, &col_norm);
+                 if let Some(source) = source {
+                     return apply_rename(source, &mut |name| {
+-                        *expr = ast::Expr::Id(ast::Name::exact(name));
++                        *expr = ast::Expr::Id(original.renamed(&name));
+                     });
+                 }
+                 if local_ambiguous {
+@@ -934,7 +944,7 @@ mod rename_column_view {
+                     let (source, ambiguous) = resolve_unqualified(scope, &col_norm);
+                     if let Some(source) = source {
+                         return apply_rename(source, &mut |name| {
+-                            *expr = ast::Expr::Id(ast::Name::exact(name));
++                            *expr = ast::Expr::Id(original.renamed(&name));
+                         });
+                     }
+                     if ambiguous {
+@@ -1008,7 +1018,7 @@ mod rename_column_view {
+ 
+         for col in cols {
+             if col.as_str().eq_ignore_ascii_case(old_column_norm) {
+-                *col = ast::Name::exact(replacement.to_string());
++                *col = col.renamed(replacement);
+                 changed = true;
+             }
+         }
+@@ -1229,7 +1239,7 @@ pub fn rewrite_fk_parent_table_if_needed(
+     new_tbl: &str,
+ ) -> bool {
+     if clause.tbl_name.as_str().eq_ignore_ascii_case(old_tbl) {
+-        clause.tbl_name = ast::Name::exact(new_tbl.to_owned());
++        clause.tbl_name = clause.tbl_name.renamed(new_tbl);
+         return true;
+     }
+     false
+@@ -1267,7 +1277,7 @@ pub fn rewrite_trigger_cmd_table_refs(cmd: &mut ast::TriggerCmd, old_tbl: &str,
+             ..
+         } => {
+             if tbl_name.as_str().eq_ignore_ascii_case(old_tbl) {
+-                *tbl_name = ast::Name::exact(new_tbl.to_owned());
++                *tbl_name = tbl_name.renamed(new_tbl);
+             }
+             let scope = TableRenameScope::new(old_tbl, new_tbl);
+             let expr_scope = from
+@@ -1290,7 +1300,7 @@ pub fn rewrite_trigger_cmd_table_refs(cmd: &mut ast::TriggerCmd, old_tbl: &str,
+             ..
+         } => {
+             if tbl_name.as_str().eq_ignore_ascii_case(old_tbl) {
+-                *tbl_name = ast::Name::exact(new_tbl.to_owned());
++                *tbl_name = tbl_name.renamed(new_tbl);
+             }
+             rewrite_select_table_refs(select, old_tbl, new_tbl);
+             if let Some(ref mut upsert) = upsert {
+@@ -1302,7 +1312,7 @@ pub fn rewrite_trigger_cmd_table_refs(cmd: &mut ast::TriggerCmd, old_tbl: &str,
+             where_clause,
+         } => {
+             if tbl_name.as_str().eq_ignore_ascii_case(old_tbl) {
+-                *tbl_name = ast::Name::exact(new_tbl.to_owned());
++                *tbl_name = tbl_name.renamed(new_tbl);
+             }
+             if let Some(ref mut wc) = where_clause {
+                 rewrite_check_expr_table_refs(wc, old_tbl, new_tbl);
+@@ -1532,7 +1542,7 @@ impl<'a> TableRenameScope<'a> {
+     fn rewrite_table(&self, name: &mut ast::QualifiedName) {
+         match self.new_qualifier {
+             Some(qualifier) => name.namespace = Some(ast::Name::exact(qualifier.to_owned())),
+-            None => name.name = self.new_name(),
++            None => name.name = self.new_name(&name.name),
+         }
+     }
+ 
+@@ -1540,8 +1550,8 @@ impl<'a> TableRenameScope<'a> {
+         name.as_str().eq_ignore_ascii_case(self.old_tbl)
+     }
+ 
+-    fn new_name(&self) -> ast::Name {
+-        ast::Name::exact(self.new_tbl.to_owned())
++    fn new_name(&self, original: &ast::Name) -> ast::Name {
++        original.renamed(self.new_tbl)
+     }
+ }
+ 
+@@ -1607,7 +1617,7 @@ fn rewrite_one_select_table_refs(one: &mut ast::OneSelect, scope: TableRenameSco
+                     }
+                     ast::ResultColumn::TableStar(ref mut name) => {
+                         if inner_scope.renames_qualifier(name) {
+-                            *name = inner_scope.new_name();
++                            *name = inner_scope.new_name(name);
+                         }
+                     }
+                     ast::ResultColumn::Star => {}
+@@ -1662,7 +1672,7 @@ fn rewrite_select_table_entry_table_refs(
+         }
+         ast::SelectTable::TableCall(ref mut name, ref mut args, _) => {
+             if scope.renames_table_function(name) {
+-                name.name = scope.new_name();
++                name.name = scope.new_name(&name.name);
+             }
+             for arg in args {
+                 rewrite_expr_table_refs(arg, from_scope);
+@@ -1686,10 +1696,18 @@ fn rewrite_expr_table_refs(expr: &mut ast::Expr, scope: TableRenameScope) {
+         expr,
+         &mut |e: &mut ast::Expr| -> crate::Result<WalkControl> {
+             match e {
++                ast::Expr::DoublyQualified(db, tbl, _) => {
++                    if scope.new_qualifier.is_none()
++                        && scope.is_old_name(tbl)
++                        && scope.qualifier_names_table_namespace(db)
++                    {
++                        *tbl = scope.new_name(tbl);
++                    }
++                }
+                 ast::Expr::Qualified(tbl, col) => {
+                     if scope.renames_qualifier(tbl) {
+                         let col = col.clone();
+-                        *e = ast::Expr::Qualified(scope.new_name(), col);
++                        *e = ast::Expr::Qualified(scope.new_name(tbl), col);
+                     }
+                 }
+                 ast::Expr::Exists(select) | ast::Expr::Subquery(select) => {
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index dc9461305..f38a67593 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -40,7 +40,6 @@ use crate::{
+             ColumnMask, ColumnUsedMask, JoinedTable, Operation, OuterQueryReference,
+             TableReferences,
+         },
+-        trigger::create_trigger_to_sql,
+     },
+     util::{check_expr_references_column, normalize_ident, parse_numeric_literal},
+     vdbe::{
+@@ -1489,6 +1488,7 @@ pub fn translate_alter_table(
+             }
+ 
+             let from = from.as_str();
++            let force_quotes = col_name.is_quoted();
+             let col_name = col_name.as_str();
+             row_security::reject_change_of_policy_column(resolver, namespace, table_name, from)?;
+ 
+@@ -1799,6 +1799,7 @@ pub fn translate_alter_table(
+                         table_name,
+                         from,
+                         col_name,
++                        force_quotes,
+                         trigger_entry.namespace.database_id,
+                         database_id,
+                         resolver,
+@@ -1853,6 +1854,7 @@ pub fn translate_alter_table(
+                             &target_db_name,
+                             from,
+                             col_name,
++                            force_quotes,
+                         )? {
+                             validate_renamed_view_trigger_columns(
+                                 resolver,
+@@ -1885,6 +1887,7 @@ pub fn translate_alter_table(
+                                     &target_db_name,
+                                     from,
+                                     col_name,
++                                    force_quotes,
+                                 )? {
+                                     validate_renamed_view_trigger_columns(
+                                         resolver,
+@@ -2841,7 +2844,7 @@ fn rewrite_trigger_sql_for_table_rename(
+         if qualifier_matches && tbl_name.name.as_str().eq_ignore_ascii_case(old_table_name) {
+             ast::QualifiedName {
+                 namespace: tbl_name.namespace,
+-                name: ast::Name::exact(new_table_name.to_string()),
++                name: tbl_name.name.renamed(new_table_name),
+                 alias: None,
+             }
+         } else {
+@@ -2856,18 +2859,21 @@ fn rewrite_trigger_sql_for_table_rename(
+         rewrite_trigger_cmd_table_refs(cmd, old_table_name, new_table_name);
+     }
+ 
+-    Ok(ast::Stmt::CreateTrigger {
+-        temporary,
+-        if_not_exists,
+-        trigger_name,
+-        time,
+-        event,
+-        tbl_name: new_tbl_name,
+-        for_each_row,
+-        when_clause,
+-        commands,
+-    }
+-    .to_string())
++    dialect.format_renamed_schema_sql(
++        trigger_sql,
++        &ast::Stmt::CreateTrigger {
++            temporary,
++            if_not_exists,
++            trigger_name,
++            time,
++            event,
++            tbl_name: new_tbl_name,
++            for_each_row,
++            when_clause,
++            commands,
++        },
++        true,
++    )
+ }
+ 
+ /// Check if a trigger contains qualified references to a specific column in its owning table.
+@@ -2880,6 +2886,7 @@ fn rewrite_trigger_sql_for_column_rename(
+     table_name: &str,
+     old_column_name: &str,
+     new_column_name: &str,
++    force_quotes: bool,
+     trigger_database_id: usize,
+     target_database_id: usize,
+     resolver: &Resolver,
+@@ -2905,7 +2912,7 @@ fn rewrite_trigger_sql_for_column_rename(
+     };
+ 
+     let old_col_norm = normalize_ident(old_column_name);
+-    let new_col_norm = normalize_ident(new_column_name);
++    let new_col_norm = new_column_name.to_string();
+ 
+     // Get the trigger's owning table to check unqualified column references
+     let trigger_table_name_raw = tbl_name.name.as_str();
+@@ -2953,7 +2960,7 @@ fn rewrite_trigger_sql_for_column_rename(
+                 for col in &mut cols {
+                     let col_norm = normalize_ident(col.as_str());
+                     if col_norm == old_col_norm {
+-                        *col = ast::Name::from_string(new_col_norm.clone());
++                        *col = col.renamed(&new_col_norm);
+                     }
+                 }
+                 ast::TriggerEvent::UpdateOf(cols)
+@@ -2985,7 +2992,7 @@ fn rewrite_trigger_sql_for_column_rename(
+                             && is_renaming_trigger_table
+                             && trigger_table.get_column(&col_norm).is_some()
+                         {
+-                            *col = ast::Name::from_string(&*new_col_norm);
++                            *col = col.renamed(&new_col_norm);
+                         }
+                     }
+                     Ok(WalkControl::Continue)
+@@ -3028,6 +3035,8 @@ fn rewrite_trigger_sql_for_column_rename(
+             &target_table_name,
+             &old_col_norm,
+             &new_col_norm,
++            is_renaming_trigger_table,
++            target_database_id,
+             trigger_database_id,
+             resolver,
+         )?;
+@@ -3042,22 +3051,28 @@ fn rewrite_trigger_sql_for_column_rename(
+         trigger_table_name_raw,
+         &target_table_name,
+         &old_col_norm,
++        is_renaming_trigger_table,
++        target_database_id,
+         trigger_database_id,
+         resolver,
+     )?;
+ 
+     // Reconstruct the SQL
+-    let new_sql = create_trigger_to_sql(
+-        temporary,
+-        if_not_exists,
+-        &trigger_name,
+-        time,
+-        &new_event,
+-        &tbl_name,
+-        for_each_row,
+-        new_when_clause.as_deref(),
+-        &new_commands,
+-    );
++    let new_sql = dialect.format_renamed_schema_sql(
++        trigger_sql,
++        &ast::Stmt::CreateTrigger {
++            temporary,
++            if_not_exists,
++            trigger_name: trigger_name.clone(),
++            time,
++            event: new_event.clone(),
++            tbl_name: tbl_name.clone(),
++            for_each_row,
++            when_clause: new_when_clause.clone(),
++            commands: new_commands.clone(),
++        },
++        force_quotes,
++    )?;
+ 
+     // Validate the rewritten trigger against the dropped column.
+     //
+@@ -3079,6 +3094,16 @@ fn rewrite_trigger_sql_for_column_rename(
+     // `is_renaming_trigger_table` restores that coverage without
+     // breaking cross-table body refs.
+     if trigger_database_id == crate::TEMP_DB_ID && is_renaming_trigger_table {
++        let mut renamed_table = trigger_table.as_ref().clone();
++        // SQLite validates a TEMP table's rewritten trigger against the old
++        // columns and can reject a NEW/OLD reference to the renamed column.
++        // A TEMP trigger on main uses main's updated column definition.
++        if target_database_id != crate::TEMP_DB_ID {
++            let (column_index, _) = renamed_table
++                .get_column(old_column_name)
++                .expect("validated rename names the owning table's column");
++            renamed_table.columns_mut()[column_index].name = Some(new_column_name.to_owned());
++        }
+         let rewritten_trigger = crate::schema::Trigger::new(
+             trigger_name.name.as_str().to_string(),
+             new_sql.clone(),
+@@ -3094,7 +3119,7 @@ fn rewrite_trigger_sql_for_column_rename(
+         if let Some(bad_column) = validate_trigger_columns_after_drop(
+             &rewritten_trigger,
+             &target_table_name,
+-            trigger_table.as_ref(),
++            &renamed_table,
+             resolver,
+             trigger_database_id,
+             target_database_id,
+@@ -3112,15 +3137,59 @@ fn rewrite_trigger_sql_for_column_rename(
+ 
+ #[derive(Clone, Copy)]
+ enum ColumnRenameMode<'a> {
+-    Validate,
+-    Rewrite { new_col_norm: &'a str },
++    Validate {
++        owning_table_is_target: bool,
++        target_database_id: usize,
++    },
++    Rewrite {
++        new_col_norm: &'a str,
++        owning_table_is_target: bool,
++        target_database_id: usize,
++    },
+ }
+ 
+ impl<'a> ColumnRenameMode<'a> {
++    fn target_database_id(self) -> usize {
++        match self {
++            Self::Validate {
++                target_database_id, ..
++            }
++            | Self::Rewrite {
++                target_database_id, ..
++            } => target_database_id,
++        }
++    }
++
++    fn targets_table(
++        self,
++        resolver: &Resolver,
++        trigger_database_id: usize,
++        name: &str,
++        explicit_db: Option<&str>,
++        target: &str,
++    ) -> bool {
++        name.eq_ignore_ascii_case(target)
++            && trigger_table_namespace(resolver, trigger_database_id, name, explicit_db)
++                .is_some_and(|namespace| namespace.database_id == self.target_database_id())
++    }
++
++    fn owning_table_is_target(self) -> bool {
++        match self {
++            Self::Validate {
++                owning_table_is_target,
++                ..
++            }
++            | Self::Rewrite {
++                owning_table_is_target,
++                ..
++            } => owning_table_is_target,
++        }
++    }
++
+     fn rewritten_name(self) -> Option<&'a str> {
+         match self {
+-            Self::Validate => None,
+-            Self::Rewrite { new_col_norm } => Some(new_col_norm),
++            Self::Validate { .. } => None,
++            Self::Rewrite { new_col_norm, .. } => Some(new_col_norm),
+         }
+     }
+ }
+@@ -3139,6 +3208,7 @@ impl TargetQualifiers {
+         target_table_name: &str,
+         old_col_norm: &str,
+         database_id: usize,
++        mode: ColumnRenameMode<'_>,
+         resolver: &Resolver,
+     ) -> Result<Self> {
+         let mut names = self.names.clone();
+@@ -3153,7 +3223,14 @@ impl TargetQualifiers {
+             );
+             match select_table {
+                 ast::SelectTable::Table(name, alias, _)
+-                    if !is_cte && name.name.as_str().eq_ignore_ascii_case(target_table_name) =>
++                    if !is_cte
++                        && mode.targets_table(
++                            resolver,
++                            database_id,
++                            &normalize_ident(name.name.as_str()),
++                            name.namespace.as_ref().map(|db| db.as_str()),
++                            target_table_name,
++                        ) =>
+                 {
+                     from_has_target_table = true;
+                     let alias = alias
+@@ -3247,6 +3324,7 @@ fn apply_expr_column_ref_with_context(
+     is_renaming_trigger_table: bool,
+     context_table: Option<(&BTreeTable, &str, bool)>,
+     from_target_qualifiers: &TargetQualifiers,
++    resolver: &Resolver,
+ ) -> Result<()> {
+     match e {
+         ast::Expr::Qualified(..) | ast::Expr::DoublyQualified(..) => {
+@@ -3255,6 +3333,13 @@ fn apply_expr_column_ref_with_context(
+                 ast::Expr::DoublyQualified(db, ns, col) => (Some(&*db), &*ns, col),
+                 _ => unreachable!("outer match arm only admits (Doubly)Qualified"),
+             };
++            if let Some(db) = db {
++                let namespace = resolver
++                    .resolve_namespace(&ast::QualifiedName::fullname(db.clone(), ns.clone()))?;
++                if namespace.database_id != mode.target_database_id() {
++                    return Ok(());
++                }
++            }
+             let ns_norm = normalize_ident(ns.as_str());
+             let col_norm = normalize_ident(col.as_str());
+ 
+@@ -3282,7 +3367,7 @@ fn apply_expr_column_ref_with_context(
+             if ns_norm.eq_ignore_ascii_case("new") || ns_norm.eq_ignore_ascii_case("old") {
+                 if is_renaming_trigger_table && trigger_table.get_column(&col_norm).is_some() {
+                     if let Some(new_col_norm) = mode.rewritten_name() {
+-                        *col = ast::Name::from_string(new_col_norm);
++                        *col = col.renamed(new_col_norm);
+                     } else {
+                         return Err(no_such_column_error(&error_column_ref));
+                     }
+@@ -3297,7 +3382,7 @@ fn apply_expr_column_ref_with_context(
+             {
+                 let _ = (ctx_name_norm, is_renaming_ctx);
+                 if let Some(new_col_norm) = mode.rewritten_name() {
+-                    *col = ast::Name::from_string(new_col_norm);
++                    *col = col.renamed(new_col_norm);
+                 } else {
+                     return Err(no_such_column_error(&error_column_ref));
+                 }
+@@ -3313,13 +3398,13 @@ fn apply_expr_column_ref_with_context(
+                     if ctx_is_different_table {
+                         return Err(no_such_column_error(&error_column_ref));
+                     }
+-                    *col = ast::Name::from_string(new_col_norm);
++                    *col = col.renamed(new_col_norm);
+                 } else {
+                     return Err(no_such_column_error(&error_column_ref));
+                 }
+             } else if from_target_qualifiers.names.contains(&ns_norm) {
+                 if let Some(new_col_norm) = mode.rewritten_name() {
+-                    *col = ast::Name::from_string(new_col_norm);
++                    *col = col.renamed(new_col_norm);
+                 } else {
+                     return Err(no_such_column_error(&error_column_ref));
+                 }
+@@ -3335,7 +3420,7 @@ fn apply_expr_column_ref_with_context(
+                 if ctx_table.get_column(&col_norm).is_some() {
+                     if is_renaming_ctx {
+                         if let Some(new_col_norm) = mode.rewritten_name() {
+-                            *e = ast::Expr::Id(ast::Name::from_string(new_col_norm));
++                            *e = ast::Expr::Id(col.renamed(new_col_norm));
+                         } else {
+                             return Err(no_such_column_error(old_col_norm));
+                         }
+@@ -3359,7 +3444,7 @@ fn apply_expr_column_ref_with_context(
+                     || !from_target_qualifiers.names.is_empty())
+             {
+                 if let Some(new_col_norm) = mode.rewritten_name() {
+-                    *e = ast::Expr::Id(ast::Name::from_string(new_col_norm));
++                    *e = ast::Expr::Id(col.renamed(new_col_norm));
+                 } else {
+                     return Err(no_such_column_error(old_col_norm));
+                 }
+@@ -3385,13 +3470,19 @@ fn apply_expr_for_column_rename(
+     database_id: usize,
+     resolver: &Resolver,
+ ) -> Result<()> {
+-    let is_renaming_trigger_table = trigger_table_name.eq_ignore_ascii_case(target_table_name);
++    let is_renaming_trigger_table = mode.owning_table_is_target();
+ 
+     let context_table_info: Option<(Arc<BTreeTable>, String, bool)> = if let Some(ctx_name) =
+         context_table_name
+     {
+         let ctx_name_norm = normalize_ident(ctx_name);
+-        let is_renaming = ctx_name_norm == *target_table_name;
++        let is_renaming = mode.targets_table(
++            resolver,
++            database_id,
++            &ctx_name_norm,
++            None,
++            target_table_name,
++        );
+         let table = resolve_trigger_command_table_for_alter(resolver, database_id, &ctx_name_norm)
+             .ok_or_else(|| {
+                 LimboError::ParseError(format!("context table not found: {ctx_name_norm}"))
+@@ -3459,6 +3550,7 @@ fn apply_expr_for_column_rename(
+                             (table.as_ref(), name.as_str(), *is_renaming)
+                         }),
+                     from_target_qualifiers,
++                    resolver,
+                 )?;
+             }
+         }
+@@ -3481,7 +3573,7 @@ fn apply_result_expr_for_column_rename(
+     resolver: &Resolver,
+ ) -> Result<()> {
+     let traversal = match mode {
+-        ColumnRenameMode::Validate => ColumnRenameExprTraversal::Normal,
++        ColumnRenameMode::Validate { .. } => ColumnRenameExprTraversal::Normal,
+         ColumnRenameMode::Rewrite { .. } => ColumnRenameExprTraversal::RewriteResultExpr,
+     };
+     apply_expr_for_column_rename(
+@@ -3512,7 +3604,13 @@ fn apply_upsert_for_column_rename(
+     resolver: &Resolver,
+ ) -> Result<()> {
+     let insert_table_name_norm = normalize_ident(insert_table_name);
+-    let insert_targets_renamed_table = insert_table_name_norm == *target_table_name;
++    let insert_targets_renamed_table = mode.targets_table(
++        resolver,
++        database_id,
++        &insert_table_name_norm,
++        None,
++        target_table_name,
++    );
+ 
+     if let Some(index) = &mut upsert.index {
+         for target in &mut index.targets {
+@@ -3563,7 +3661,7 @@ fn apply_upsert_for_column_rename(
+                 for col_name in &mut set.col_names {
+                     if col_name.as_str().eq_ignore_ascii_case(old_col_norm) {
+                         if let Some(new_col_norm) = mode.rewritten_name() {
+-                            *col_name = ast::Name::from_string(new_col_norm);
++                            *col_name = col_name.renamed(new_col_norm);
+                         } else {
+                             return Err(no_such_column_error(old_col_norm));
+                         }
+@@ -3699,6 +3797,7 @@ fn apply_select_for_column_rename(
+             target_table_name,
+             old_col_norm,
+             database_id,
++            mode,
+             resolver,
+         )?,
+         ast::OneSelect::Values(_) => outer_target_qualifiers.clone(),
+@@ -3788,6 +3887,7 @@ fn apply_one_select_for_column_rename(
+                 target_table_name,
+                 old_col_norm,
+                 database_id,
++                mode,
+                 resolver,
+             )?;
+ 
+@@ -3965,6 +4065,7 @@ fn apply_from_clause_for_column_rename(
+                 target_table_name,
+                 old_col_norm,
+                 database_id,
++                mode,
+                 resolver,
+             )?;
+             &lateral_target_qualifiers
+@@ -3981,6 +4082,7 @@ fn apply_from_clause_for_column_rename(
+             target_table_name,
+             old_col_norm,
+             database_id,
++            mode,
+             resolver,
+         )?;
+         let join = &mut from_clause.joins[join_index];
+@@ -4149,15 +4251,19 @@ fn apply_trigger_cmd_for_column_rename(
+                 target_table_name,
+                 old_col_norm,
+                 database_id,
++                mode,
+                 resolver,
+             )?;
+ 
++            // SQLite rewrites the destination list by table spelling, even
++            // when a TEMP table shadows the main target. Expressions below
++            // use the resolved database. Keep this observable distinction.
+             if is_renaming_update_table {
+                 for set in sets.iter_mut() {
+                     for col_name in &mut set.col_names {
+                         if col_name.as_str().eq_ignore_ascii_case(old_col_norm) {
+                             if let Some(new_col_norm) = mode.rewritten_name() {
+-                                *col_name = ast::Name::from_string(new_col_norm);
++                                *col_name = col_name.renamed(new_col_norm);
+                             } else {
+                                 return Err(no_such_column_error(old_col_norm));
+                             }
+@@ -4219,11 +4325,12 @@ fn apply_trigger_cmd_for_column_rename(
+             upsert,
+             ..
+         } => {
++            // Like UPDATE destinations, SQLite matches this list by name.
+             if tbl_name.as_str().eq_ignore_ascii_case(target_table_name) {
+                 for col_name in col_names.iter_mut() {
+                     if col_name.as_str().eq_ignore_ascii_case(old_col_norm) {
+                         if let Some(new_col_norm) = mode.rewritten_name() {
+-                            *col_name = ast::Name::from_string(new_col_norm);
++                            *col_name = col_name.renamed(new_col_norm);
+                         } else {
+                             return Err(no_such_column_error(old_col_norm));
+                         }
+@@ -4305,11 +4412,13 @@ fn validate_trigger_after_column_rename(
+     trigger_table_name: &str,
+     target_table_name: &str,
+     old_col_norm: &str,
++    owning_table_is_target: bool,
++    target_database_id: usize,
+     database_id: usize,
+     resolver: &Resolver,
+ ) -> Result<()> {
+     let mut event = event.clone();
+-    if trigger_table_name.eq_ignore_ascii_case(target_table_name) {
++    if owning_table_is_target {
+         if let ast::TriggerEvent::UpdateOf(cols) = &mut event {
+             for col in cols {
+                 if normalize_ident(col.as_str()) == *old_col_norm {
+@@ -4322,7 +4431,10 @@ fn validate_trigger_after_column_rename(
+     if let Some(when_expr) = when_clause {
+         let mut when_expr = when_expr.clone();
+         apply_expr_for_column_rename(
+-            ColumnRenameMode::Validate,
++            ColumnRenameMode::Validate {
++                owning_table_is_target,
++                target_database_id,
++            },
+             &mut when_expr,
+             ColumnRenameExprTraversal::Normal,
+             trigger_table,
+@@ -4339,7 +4451,10 @@ fn validate_trigger_after_column_rename(
+     for cmd in commands {
+         let mut cmd = cmd.clone();
+         apply_trigger_cmd_for_column_rename(
+-            ColumnRenameMode::Validate,
++            ColumnRenameMode::Validate {
++                owning_table_is_target,
++                target_database_id,
++            },
+             &mut cmd,
+             trigger_table,
+             trigger_table_name,
+@@ -4369,7 +4484,7 @@ fn rename_excluded_column_refs(
+             if ns.as_str().eq_ignore_ascii_case("excluded")
+                 && col.as_str().eq_ignore_ascii_case(old_col_norm)
+             {
+-                *col = ast::Name::from_string(new_col_norm);
++                *col = col.renamed(new_col_norm);
+             }
+         }
+         Ok(WalkControl::Continue)
+@@ -4386,12 +4501,18 @@ fn rewrite_trigger_cmd_for_column_rename(
+     target_table_name: &str,
+     old_col_norm: &str,
+     new_col_norm: &str,
++    owning_table_is_target: bool,
++    target_database_id: usize,
+     database_id: usize,
+     resolver: &Resolver,
+ ) -> Result<ast::TriggerCmd> {
+     let mut cmd = cmd;
+     apply_trigger_cmd_for_column_rename(
+-        ColumnRenameMode::Rewrite { new_col_norm },
++        ColumnRenameMode::Rewrite {
++            new_col_norm,
++            owning_table_is_target,
++            target_database_id,
++        },
+         &mut cmd,
+         trigger_table,
+         trigger_table_name,
+@@ -4417,20 +4538,20 @@ fn validate_trigger_columns_after_drop(
+     altered_database_id: usize,
+ ) -> Result<Option<String>> {
+     let trigger_table_norm = normalize_ident(&trigger.table_name);
++    let owning_database_id = trigger.target_database_id.unwrap_or(trigger_database_id);
+     let allow_bare_owning_columns =
+         trigger_database_id == altered_database_id && trigger_table_norm == *altered_table_norm;
+ 
+     // Determine the trigger's owning table columns (post-drop if it's the altered table)
+-    let owning_table_columns: Option<Vec<String>> = if trigger_database_id == altered_database_id
+-        && trigger_table_norm == *altered_table_norm
+-    {
+-        Some(referenceable_column_names(post_drop_table))
+-    } else {
+-        resolver.with_schema(trigger_database_id, |s| {
+-            s.get_table(NamespaceId::ROOT, &trigger_table_norm)
+-                .and_then(|t| t.btree().map(|bt| referenceable_column_names(&bt)))
+-        })
+-    };
++    let owning_table_columns: Option<Vec<String>> =
++        if owning_database_id == altered_database_id && trigger_table_norm == *altered_table_norm {
++            Some(referenceable_column_names(post_drop_table))
++        } else {
++            resolver.with_schema(owning_database_id, |s| {
++                s.get_table(NamespaceId::ROOT, &trigger_table_norm)
++                    .and_then(|t| t.btree().map(|bt| referenceable_column_names(&bt)))
++            })
++        };
+ 
+     // Validate WHEN clause — NEW/OLD refs resolve against the trigger's owning table
+     if let Some(ref when_expr) = trigger.when_clause {
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index d14f4a3b6..79849f9ae 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -1521,13 +1521,20 @@ pub fn translate_create_table(
+         }
+     }
+ 
++    let stored_table_name = resolver.mangle_name(
++        namespace,
++        resolver
++            .catalog
++            .dialect
++            .stored_table_name(tbl_name.name.as_str(), &normalized_tbl_name),
++    );
+     let automatic_indexes: Vec<AutomaticIndex> = index_regs
+         .into_iter()
+         .flatten()
+         .map(|(idx, root_reg)| AutomaticIndex {
+             name: format!(
+                 "{PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX}{}_{}",
+-                mangled_tbl_name, idx
++                stored_table_name, idx
+             ),
+             root_reg,
+         })
+@@ -1620,7 +1627,7 @@ pub fn translate_create_table(
+ 
+     let escaped_tbl_name = escape_sql_string_literal(&mangled_tbl_name);
+     let mut parse_schema_where_clause = String::with_capacity(
+-        "tbl_name = '' AND type != 'trigger'".len()
++        "tbl_name = '' COLLATE NOCASE AND type != 'trigger'".len()
+             + escaped_tbl_name.len()
+             + if created_sequence_table {
+                 " OR tbl_name = 'sqlite_sequence'".len()
+@@ -1630,7 +1637,7 @@ pub fn translate_create_table(
+     );
+     parse_schema_where_clause.push_str("tbl_name = '");
+     parse_schema_where_clause.push_str(&escaped_tbl_name);
+-    parse_schema_where_clause.push_str("' AND type != 'trigger'");
++    parse_schema_where_clause.push_str("' COLLATE NOCASE AND type != 'trigger'");
+     if created_sequence_table {
+         parse_schema_where_clause.push_str(" OR tbl_name = 'sqlite_sequence'");
+     }
+@@ -1928,7 +1935,7 @@ pub fn translate_create_virtual_table(
+     });
+     let escaped_table_name = escape_sql_string_literal(&table_name);
+     let parse_schema_where_clause =
+-        format!("tbl_name = '{escaped_table_name}' AND type != 'trigger'");
++        format!("tbl_name = '{escaped_table_name}' COLLATE NOCASE AND type != 'trigger'");
+     program.emit_insn(Insn::ParseSchema {
+         db: crate::MAIN_DB_ID,
+         where_clause: Some(parse_schema_where_clause),
+diff --git a/core/translate/schema/sqlite_schema_alter_rows.rs b/core/translate/schema/sqlite_schema_alter_rows.rs
+index 8847c598b..03e4ae658 100644
+--- a/core/translate/schema/sqlite_schema_alter_rows.rs
++++ b/core/translate/schema/sqlite_schema_alter_rows.rs
+@@ -41,7 +41,11 @@ pub(super) fn emit_rename_table_rows(
+         program,
+         ctx,
+         AlterTableFunc::RenameTable,
+-        &[old_name_argument.to_string(), stored_new_name.to_string()],
++        &[
++            old_name_argument.to_string(),
++            stored_new_name.to_string(),
++            table.written_new_name.to_string(),
++        ],
+         table.written_old_name,
+     );
+     if table.is_virtual {
+@@ -118,6 +122,12 @@ pub(super) fn emit_rename_column_rows(
+             resolver.mangle_name(namespace, column.table),
+             column.written_old_name.to_string(),
+             new_definition.to_string(),
++            if column.new_name.is_quoted() {
++                "quoted"
++            } else {
++                "bare"
++            }
++            .to_string(),
+         ],
+         column.written_table_name,
+     );
+@@ -517,7 +527,11 @@ fn emit_update_of_table_sql(
+                 rhs: expected,
+                 target_pc: skip,
+                 flags: CmpInsFlags::default(),
+-                collation: CollationSeq::for_internal_values(),
++                collation: if index == 1 {
++                    CollationSeq::NOCASE
++                } else {
++                    CollationSeq::for_internal_values()
++                },
+             });
+         }
+         let arguments = program.alloc_registers(3);
+diff --git a/core/translate/schema/sqlite_schema_rows.rs b/core/translate/schema/sqlite_schema_rows.rs
+index 6b39201d6..473cb8884 100644
+--- a/core/translate/schema/sqlite_schema_rows.rs
++++ b/core/translate/schema/sqlite_schema_rows.rs
+@@ -86,7 +86,13 @@ fn emit_create_table_rows(
+         database_id: ctx.database_id,
+         id: table.namespace,
+     };
+-    let stored_name = resolver.mangle_name(namespace, table.name);
++    let stored_name = resolver.mangle_name(
++        namespace,
++        resolver
++            .catalog
++            .dialect
++            .stored_table_name(table.written_name.as_str(), table.name),
++    );
+     let sql = table_sql(resolver, namespace, table)?;
+ 
+     let sqlite_schema_cursor_id = ctx.sqlite_schema_cursor(program);
+@@ -1308,7 +1314,9 @@ fn emit_create_internal_table(
+     emit_schema_cookie(resolver, program);
+     program.emit_insn(Insn::ParseSchema {
+         db: MAIN_DB_ID,
+-        where_clause: Some(format!("tbl_name = '{table_name}' AND type != 'trigger'")),
++        where_clause: Some(format!(
++            "tbl_name = '{table_name}' COLLATE NOCASE AND type != 'trigger'"
++        )),
+         trigger_target_database_id: None,
+     });
+     Ok(InternalTable {
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 66fb6e27b..8f01ac5f3 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -661,7 +661,10 @@ pub(super) fn collect_update_set_clauses(
+                 None => match rowid_name_column_index(table, &ident) {
+                     Some(idx) => idx,
+                     None => {
+-                        crate::bail_parse_error!("no such column: {}.{}", table_name, col_name)
++                        return Err(resolver
++                            .catalog
++                            .dialect
++                            .missing_update_column_error(table_name, col_name.as_str()))
+                     }
+                 },
+             };
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index c7f3e4f38..beac61fa5 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -161,7 +161,7 @@ use super::{
+     },
+     CommitState,
+ };
+-use crate::ast::{self, ForeignKeyClause, Name, QualifiedName, ResolveType};
++use crate::ast::{self, ForeignKeyClause, ResolveType};
+ use crate::sync::RwLock;
+ 
+ use super::sorter::Sorter;
+@@ -11438,14 +11438,15 @@ pub fn op_function(
+                         }
+                     };
+ 
++                    let supports_namespaces = connection.dialect().supports_namespaces();
+                     let original_rename_to = {
+-                        match &state.registers[*start_reg + 6].get_value() {
++                        match &state.registers[*start_reg + if supports_namespaces { 6 } else { 7 }]
++                            .get_value()
++                        {
+                             Value::Text(rename_to) => rename_to,
+                             _ => panic!("rename_to parameter should be TEXT"),
+                         }
+                     };
+-                    let rename_to = normalize_ident(original_rename_to.as_str());
+-                    let supports_namespaces = connection.dialect().supports_namespaces();
+                     let row_namespace =
+                         crate::namespace::demangle_name(supports_namespaces, &name).0;
+ 
+@@ -11453,20 +11454,24 @@ pub fn op_function(
+                     // name. Another table can share the prefix (`t` and `t_x`),
+                     // so its `sqlite_autoindex_t_x_1` must stay untouched.
+                     let renamed_autoindex = if normalize_ident(&tbl_name) == rename_from {
+-                        crate::util::renamed_automatic_index_name(&name, &rename_from, &rename_to)
++                        crate::util::renamed_automatic_index_name(
++                            &name,
++                            &tbl_name,
++                            original_rename_to.as_str(),
++                        )
+                     } else {
+                         None
+                     };
+                     let new_name = if let Some(index_name) = renamed_autoindex {
+                         index_name
+-                    } else if name == rename_from {
+-                        rename_to.clone()
++                    } else if normalize_ident(&name) == rename_from {
++                        original_rename_to.to_string()
+                     } else {
+                         name
+                     };
+ 
+-                    let new_tbl_name = if tbl_name == rename_from {
+-                        rename_to.clone()
++                    let new_tbl_name = if normalize_ident(&tbl_name) == rename_from {
++                        original_rename_to.to_string()
+                     } else {
+                         tbl_name
+                     };
+@@ -11506,9 +11511,10 @@ pub fn op_function(
+                                     break 'sql None;
+                                 }
+ 
+-                                Some(
+-                                    ast::Stmt::CreateIndex {
+-                                        tbl_name: ast::Name::exact(original_rename_to.to_string()),
++                                Some(connection.dialect().format_renamed_schema_sql(
++                                    sql.as_str(),
++                                    &ast::Stmt::CreateIndex {
++                                        tbl_name: tbl_name.renamed(original_rename_to.as_str()),
+                                         unique,
+                                         if_not_exists,
+                                         idx_name,
+@@ -11516,9 +11522,9 @@ pub fn op_function(
+                                         where_clause,
+                                         using,
+                                         with_clause,
+-                                    }
+-                                    .to_string(),
+-                                )
++                                    },
++                                    true,
++                                )?)
+                             }
+                             ast::Stmt::CreateTable {
+                                 tbl_name,
+@@ -11575,7 +11581,7 @@ pub fn op_function(
+                                             rewrite_check_expr_table_refs(
+                                                 expr,
+                                                 &rename_from,
+-                                                &rename_to,
++                                                original_rename_to.as_str(),
+                                             );
+                                             // The captured source text no longer
+                                             // matches the rewritten expression.
+@@ -11592,7 +11598,7 @@ pub fn op_function(
+                                                 rewrite_check_expr_table_refs(
+                                                     expr,
+                                                     &rename_from,
+-                                                    &rename_to,
++                                                    original_rename_to.as_str(),
+                                                 );
+                                                 *source = None;
+                                             }
+@@ -11605,7 +11611,9 @@ pub fn op_function(
+                                     let new_stmt = ast::Stmt::CreateTable {
+                                         tbl_name: ast::QualifiedName {
+                                             namespace: None,
+-                                            name: ast::Name::exact(original_rename_to.to_string()),
++                                            name: tbl_name
++                                                .name
++                                                .renamed(original_rename_to.as_str()),
+                                             alias: None,
+                                         },
+                                         temporary,
+@@ -11616,11 +11624,11 @@ pub fn op_function(
+                                             options,
+                                         },
+                                     };
+-                                    Some(
+-                                        connection
+-                                            .dialect()
+-                                            .format_rewritten_table_sql(&new_stmt)?,
+-                                    )
++                                    Some(connection.dialect().format_renamed_schema_sql(
++                                        sql.as_str(),
++                                        &new_stmt,
++                                        true,
++                                    )?)
+                                 } else {
+                                     // Other tables: only emit if we actually changed their FK targets.
+                                     if !any_change {
+@@ -11636,11 +11644,11 @@ pub fn op_function(
+                                             options,
+                                         },
+                                     };
+-                                    Some(
+-                                        connection
+-                                            .dialect()
+-                                            .format_rewritten_table_sql(&new_stmt)?,
+-                                    )
++                                    Some(connection.dialect().format_renamed_schema_sql(
++                                        sql.as_str(),
++                                        &new_stmt,
++                                        true,
++                                    )?)
+                                 }
+                             }
+                             ast::Stmt::CreateVirtualTable(ast::CreateVirtualTable {
+@@ -11657,16 +11665,20 @@ pub fn op_function(
+                                         ast::Stmt::CreateVirtualTable(ast::CreateVirtualTable {
+                                             tbl_name: ast::QualifiedName {
+                                                 namespace: tbl_name.namespace,
+-                                                name: ast::Name::exact(
+-                                                    original_rename_to.to_string(),
+-                                                ),
++                                                name: tbl_name
++                                                    .name
++                                                    .renamed(original_rename_to.as_str()),
+                                                 alias: None,
+                                             },
+                                             if_not_exists,
+                                             module_name,
+                                             args,
+                                         });
+-                                    Some(new_stmt.to_string())
++                                    Some(connection.dialect().format_renamed_schema_sql(
++                                        sql.as_str(),
++                                        &new_stmt,
++                                        true,
++                                    )?)
+                                 }
+                             }
+                             ast::Stmt::CreateTrigger {
+@@ -11686,7 +11698,9 @@ pub fn op_function(
+                                 let new_trigger_tbl_name = if trigger_tbl == rename_from {
+                                     ast::QualifiedName {
+                                         namespace: trigger_tbl_name.namespace,
+-                                        name: ast::Name::exact(original_rename_to.to_string()),
++                                        name: trigger_tbl_name
++                                            .name
++                                            .renamed(original_rename_to.as_str()),
+                                         alias: None,
+                                     }
+                                 } else {
+@@ -11711,8 +11725,9 @@ pub fn op_function(
+                                     );
+                                 }
+ 
+-                                Some(
+-                                    ast::Stmt::CreateTrigger {
++                                Some(connection.dialect().format_renamed_schema_sql(
++                                    sql.as_str(),
++                                    &ast::Stmt::CreateTrigger {
+                                         temporary,
+                                         if_not_exists,
+                                         trigger_name,
+@@ -11722,9 +11737,9 @@ pub fn op_function(
+                                         for_each_row,
+                                         when_clause,
+                                         commands,
+-                                    }
+-                                    .to_string(),
+-                                )
++                                    },
++                                    true,
++                                )?)
+                             }
+                             view @ ast::Stmt::CreateView { .. } => {
+                                 // The view text names the table as its own SQL
+@@ -11742,12 +11757,14 @@ pub fn op_function(
+                                         table_qualifiers(schema, table_namespace)
+                                     });
+                                 rewrite_view_for_table_rename(
++                                    connection.dialect().as_ref(),
++                                    sql.as_str(),
+                                     view,
+                                     from,
+                                     to,
+                                     row_namespace == table_namespace,
+                                     qualifiers.as_deref(),
+-                                )
++                                )?
+                                 .map(|(new_sql, _)| new_sql)
+                             }
+                             _ => None,
+@@ -11783,7 +11800,12 @@ pub fn op_function(
+                         .dialect()
+                         .parse_internal_column_definition(column_def)?;
+ 
+-                    let _rename_to = normalize_ident(column_def.col_name.as_str());
++                    let rename = matches!(alter_func, AlterTableFunc::RenameColumn);
++                    let force_quotes = rename
++                        && matches!(
++                            state.registers[*start_reg + 8].get_value(),
++                            Value::Text(value) if value.as_str() == "quoted"
++                        );
+ 
+                     let new_sql = 'sql: {
+                         let Value::Text(sql) = sql else {
+@@ -11850,19 +11872,25 @@ pub fn op_function(
+                                     )?;
+                                 }
+ 
+-                                Some(
+-                                    ast::Stmt::CreateIndex {
+-                                        tbl_name,
+-                                        columns,
+-                                        unique,
+-                                        if_not_exists,
+-                                        idx_name,
+-                                        where_clause,
+-                                        using,
+-                                        with_clause,
+-                                    }
+-                                    .to_string(),
+-                                )
++                                let new_stmt = ast::Stmt::CreateIndex {
++                                    tbl_name,
++                                    columns,
++                                    unique,
++                                    if_not_exists,
++                                    idx_name,
++                                    where_clause,
++                                    using,
++                                    with_clause,
++                                };
++                                Some(if rename {
++                                    connection.dialect().format_renamed_schema_sql(
++                                        sql.as_str(),
++                                        &new_stmt,
++                                        force_quotes,
++                                    )?
++                                } else {
++                                    new_stmt.to_string()
++                                })
+                             }
+                             ast::Stmt::CreateTable {
+                                 tbl_name,
+@@ -11899,7 +11927,8 @@ pub fn op_function(
+                                     match alter_func {
+                                         AlterTableFunc::AlterColumn => *column = column_def.clone(),
+                                         AlterTableFunc::RenameColumn => {
+-                                            column.col_name = column_def.col_name.clone()
++                                            column.col_name =
++                                                column.col_name.renamed_as(&column_def.col_name)
+                                         }
+                                         _ => unreachable!(),
+                                     }
+@@ -11941,9 +11970,9 @@ pub fn op_function(
+                                                     if normalize_ident(child_col.col_name.as_str())
+                                                         == rename_from
+                                                     {
+-                                                        child_col.col_name = Name::exact(
+-                                                            column_def.col_name.as_str().to_owned(),
+-                                                        );
++                                                        child_col.col_name = child_col
++                                                            .col_name
++                                                            .renamed(column_def.col_name.as_str());
+                                                     }
+                                                 }
+                                                 rewrite_fk_parent_cols_if_self_ref(
+@@ -11998,9 +12027,9 @@ pub fn op_function(
+                                                     if normalize_ident(parent_col.col_name.as_str())
+                                                         == rename_from
+                                                     {
+-                                                        parent_col.col_name = Name::exact(
+-                                                            column_def.col_name.as_str().to_owned(),
+-                                                        );
++                                                        parent_col.col_name = parent_col
++                                                            .col_name
++                                                            .renamed(column_def.col_name.as_str());
+                                                         fk_updated = true;
+                                                     }
+                                                 }
+@@ -12037,7 +12066,15 @@ pub fn op_function(
+                                     temporary,
+                                     if_not_exists,
+                                 };
+-                                Some(connection.dialect().format_rewritten_table_sql(&new_stmt)?)
++                                Some(if rename {
++                                    connection.dialect().format_renamed_schema_sql(
++                                        sql.as_str(),
++                                        &new_stmt,
++                                        force_quotes,
++                                    )?
++                                } else {
++                                    connection.dialect().format_rewritten_table_sql(&new_stmt)?
++                                })
+                             }
+                             // Trigger SQL is rewritten by separate UPDATE statements
+                             // generated by alter.rs (via rewrite_trigger_sql_for_column_rename),
+@@ -17592,32 +17629,6 @@ pub fn op_cast(
+ 
+ /// Regenerate trigger SQL from its in-memory fields to keep trigger.sql
+ /// in sync after table/column renames.
+-fn regenerate_trigger_sql(trigger: &crate::schema::Trigger) -> String {
+-    use crate::translate::trigger::create_trigger_to_sql;
+-
+-    let trigger_name = QualifiedName {
+-        namespace: None,
+-        name: Name::from_string(&trigger.name),
+-        alias: None,
+-    };
+-    let tbl_name = QualifiedName {
+-        namespace: None,
+-        name: Name::from_string(&trigger.table_name),
+-        alias: None,
+-    };
+-    create_trigger_to_sql(
+-        trigger.temporary,
+-        false, // IF NOT EXISTS is stripped from stored schema SQL
+-        &trigger_name,
+-        Some(trigger.time),
+-        &trigger.event,
+-        &tbl_name,
+-        trigger.for_each_row,
+-        trigger.when_clause.as_ref(),
+-        &trigger.commands,
+-    )
+-}
+-
+ fn sql_might_reference_identifier(sql: &str, ident: &str) -> bool {
+     if ident.is_empty() {
+         return true;
+@@ -17630,21 +17641,42 @@ fn sql_might_reference_identifier(sql: &str, ident: &str) -> bool {
+ }
+ 
+ fn rewrite_trigger_for_table_rename(
++    dialect: &dyn crate::dialect::Dialect,
+     trigger: &mut crate::schema::Trigger,
+     normalized_from: &str,
+-    normalized_to: &str,
+-) {
+-    let old_sql = trigger.sql.clone();
+-    for cmd in &mut trigger.commands {
+-        rewrite_trigger_cmd_table_refs(cmd, normalized_from, normalized_to);
++    to: &str,
++) -> Result<()> {
++    let Some(ast::Cmd::Stmt(mut stmt @ ast::Stmt::CreateTrigger { .. })) =
++        crate::dialect::parse_statement(dialect, &trigger.sql)?
++    else {
++        return Err(LimboError::InternalError(
++            "cached trigger is not CREATE TRIGGER".into(),
++        ));
++    };
++    let ast::Stmt::CreateTrigger {
++        tbl_name,
++        when_clause,
++        commands,
++        ..
++    } = &mut stmt
++    else {
++        unreachable!()
++    };
++    if trigger.table_name.eq_ignore_ascii_case(to)
++        && tbl_name.name.as_str().eq_ignore_ascii_case(normalized_from)
++    {
++        tbl_name.name = tbl_name.name.renamed(to);
+     }
+-    if let Some(ref mut when) = trigger.when_clause {
+-        rewrite_check_expr_table_refs(when, normalized_from, normalized_to);
++    for cmd in commands.iter_mut() {
++        rewrite_trigger_cmd_table_refs(cmd, normalized_from, to);
+     }
+-    let new_sql = regenerate_trigger_sql(trigger);
+-    if new_sql != old_sql {
+-        trigger.sql = new_sql;
++    if let Some(when) = when_clause {
++        rewrite_check_expr_table_refs(when, normalized_from, to);
+     }
++    trigger.commands = commands.clone();
++    trigger.when_clause = when_clause.as_deref().cloned();
++    trigger.sql = dialect.format_renamed_schema_sql(&trigger.sql, &stmt, true)?;
++    Ok(())
+ }
+ 
+ pub fn op_rename_table(
+@@ -17765,7 +17797,12 @@ pub fn op_rename_table(
+             for trigger_arc in &mut triggers {
+                 let trigger = Arc::make_mut(trigger_arc);
+                 normalized_to.clone_into(&mut trigger.table_name);
+-                rewrite_trigger_for_table_rename(trigger, &normalized_from, &normalized_to);
++                rewrite_trigger_for_table_rename(
++                    conn.dialect().as_ref(),
++                    trigger,
++                    &normalized_from,
++                    to,
++                )?;
+             }
+             schema.insert_triggers(*namespace, normalized_to.to_owned(), triggers);
+         }
+@@ -17820,7 +17857,12 @@ pub fn op_rename_table(
+                 continue;
+             }
+             let trigger = Arc::make_mut(trigger_arc);
+-            rewrite_trigger_for_table_rename(trigger, &normalized_from, &normalized_to);
++            rewrite_trigger_for_table_rename(
++                conn.dialect().as_ref(),
++                trigger,
++                &normalized_from,
++                to,
++            )?;
+         }
+ 
+         let qualifiers = table_qualifiers(schema, *namespace);
+@@ -17835,12 +17877,14 @@ pub fn op_rename_table(
+                     continue;
+                 };
+                 if let Some(rewrite) = rewrite_view_for_table_rename(
++                    conn.dialect().as_ref(),
++                    &view.sql,
+                     stmt,
+                     &normalized_from,
+                     to,
+                     view_namespace == *namespace,
+                     qualifiers.as_deref(),
+-                ) {
++                )? {
+                     view_rewrites.push((view_namespace, view_name.to_string(), rewrite));
+                 }
+             }
+@@ -17877,7 +17921,12 @@ pub fn op_rename_table(
+                     if targets_renamed_database {
+                         let trigger = Arc::make_mut(&mut trigger_arc);
+                         normalized_to.clone_into(&mut trigger.table_name);
+-                        rewrite_trigger_for_table_rename(trigger, &normalized_from, &normalized_to);
++                        rewrite_trigger_for_table_rename(
++                            conn.dialect().as_ref(),
++                            trigger,
++                            &normalized_from,
++                            to,
++                        )?;
+                         triggers_to_rename.push_back(trigger_arc);
+                     } else {
+                         triggers_to_keep.push_back(trigger_arc);
+@@ -17902,7 +17951,12 @@ pub fn op_rename_table(
+                     continue;
+                 }
+                 let trigger = Arc::make_mut(trigger_arc);
+-                rewrite_trigger_for_table_rename(trigger, &normalized_from, &normalized_to);
++                rewrite_trigger_for_table_rename(
++                    conn.dialect().as_ref(),
++                    trigger,
++                    &normalized_from,
++                    to,
++                )?;
+             }
+             Ok(())
+         })??;
+@@ -17916,13 +17970,16 @@ pub fn op_rename_table(
+ /// with namespaces, `unqualified_names_table` says whether the view is in
+ /// the table's namespace, and `table_qualifiers` are the names of that
+ /// namespace; without namespaces both are ignored.
++#[allow(clippy::too_many_arguments)]
+ fn rewrite_view_for_table_rename(
++    dialect: &dyn crate::dialect::Dialect,
++    original: &str,
+     view: ast::Stmt,
+     normalized_from: &str,
+     to: &str,
+     unqualified_names_table: bool,
+     table_qualifiers: Option<&[String]>,
+-) -> Option<(String, ast::Select)> {
++) -> Result<Option<(String, ast::Select)>> {
+     let ast::Stmt::CreateView {
+         temporary,
+         if_not_exists,
+@@ -17945,17 +18002,17 @@ fn rewrite_view_for_table_rename(
+         None => rewrite_select_table_refs(&mut select, normalized_from, to),
+     }
+     if select == old_select {
+-        return None;
++        return Ok(None);
+     }
+-    let new_sql = ast::Stmt::CreateView {
++    let new_stmt = ast::Stmt::CreateView {
+         temporary,
+         if_not_exists,
+         view_name,
+         columns,
+         select: select.clone(),
+-    }
+-    .to_string();
+-    Some((new_sql, select))
++    };
++    let new_sql = dialect.format_renamed_schema_sql(original, &new_stmt, true)?;
++    Ok(Some((new_sql, select)))
+ }
+ 
+ /// The qualifiers that name `namespace` in the body of a view, or None when
+@@ -18284,6 +18341,7 @@ pub fn op_alter_column(
+                         &target_db_name,
+                         &old_column_name,
+                         &new_name,
++                        definition.col_name.is_quoted(),
+                     )? {
+                         rewrites.push((
+                             NamespaceRef {
+@@ -18314,6 +18372,7 @@ pub fn op_alter_column(
+                             &target_db_name,
+                             &old_column_name,
+                             &new_name,
++                            definition.col_name.is_quoted(),
+                         )? {
+                             rewrites.push((
+                                 NamespaceRef::root_of(crate::TEMP_DB_ID),
+diff --git a/docs/sql-reference/statements/alter-table.mdx b/docs/sql-reference/statements/alter-table.mdx
+index f1c44451b..d676906e4 100644
+--- a/docs/sql-reference/statements/alter-table.mdx
++++ b/docs/sql-reference/statements/alter-table.mdx
+@@ -45,6 +45,10 @@ Renaming a table updates all references to the table in:
+ - CHECK constraints
+ - Views that reference the table
+ 
++SQLite schema text keeps its original comments and spacing during a rename.
++Only identifiers that refer to the table change, and the new table name uses
++double quotes. An alias or a CTE with the same spelling keeps its own name.
++
+ <Info>
+ The new table name must not collide with an existing table, view, or index name in the same database.
+ </Info>
+@@ -78,6 +82,18 @@ Renaming a column updates all references to the column in:
+ - Triggers that reference the column
+ - CHECK constraints that reference the column
+ - Foreign key constraint definitions
++- Views that reference the column
++
++The stored SQL retains comments, spacing, aliases and string literals. A renamed
++column uses double quotes when its original token or the requested new name was
++quoted. Renames also preserve the target of `NEW` and `OLD` in TEMP triggers
++when a main table and a TEMP table share a name. Transaction and savepoint
++rollback restore the earlier schema text.
++
++SQLite rejects some column renames on a TEMP table when its trigger uses
++`NEW` or `OLD` with the renamed column. Turso preserves that rejection and the
++original schema. A TEMP trigger on a main table uses the main table's updated
++column definition.
+ 
+ ### Restrictions
+ 
+@@ -85,8 +101,8 @@ A column rename fails if:
+ 
+ - The column does not exist in the table.
+ - The new column name conflicts with an existing column in the same table.
+-- A trigger on the table uses a qualified reference (e.g., `table_name.column_name`) to the column in its body.
+-- A trigger's WHEN clause references the column.
++- A rewritten trigger contains a qualified column reference that cannot resolve.
++- A trigger's WHEN clause has a bare column reference that cannot resolve.
+ - An FTS index lists the column in its `weights` option and the new name cannot be written there, for example because it contains a comma or an equals sign.
+ - The column is in an FTS index and the new name is one that an FTS index cannot include (see [FTS limitations](/docs/sql-reference/functions/fts#current-limitations)).
+ 
+@@ -341,3 +357,17 @@ As in SQLite, a trailing line comment in an added definition can hide the
+ closing parenthesis. A comma inside a comment before the last dropped column
+ can also make the edited text invalid. These statements fail and preserve the
+ original schema and rows, including earlier work in an explicit transaction.
++
++## Renaming with TEMP shadows
++
++Column references in trigger expressions resolve against the database that
++owns the referenced table. A TEMP table with the same name as a main table
++keeps its original columns when the main table is renamed.
++
++SQLite treats INSERT and UPDATE destination column lists differently. A column
++rename can rewrite those lists by table name even when a TEMP table shadows
++the main table. Such a trigger can fail when it next runs. Turso preserves
++SQLite's stored SQL and error behavior in this case.
++
++Automatic index names retain the declared table name's case. Renaming the table
++updates those names together with the catalog's table name.
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index 8556dda24..8d240455d 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -74,6 +74,10 @@ impl Dialect for PostgresDialect {
+         false
+     }
+ 
++    fn missing_update_column_error(&self, table: &str, column: &str) -> LimboError {
++        LimboError::ParseError(format!("no such column: {table}.{column}"))
++    }
++
+     fn compares_timestamp_with_timestamptz(&self) -> bool {
+         true
+     }
+@@ -234,6 +238,10 @@ impl Dialect for PostgresDialect {
+         .to_string())
+     }
+ 
++    fn stored_table_name<'a>(&self, _written: &'a str, normalized: &'a str) -> &'a str {
++        normalized
++    }
++
+     fn format_schema_sql(&self, _input: &str, canonical: String) -> Result<String> {
+         // The translated AST is SQLite syntax even when the source is PostgreSQL.
+         Ok(canonical)
+@@ -261,6 +269,19 @@ impl Dialect for PostgresDialect {
+         Ok(encode_pg_schema_sql(&sql))
+     }
+ 
++    fn format_renamed_schema_sql(
++        &self,
++        _original: &str,
++        stmt: &turso_core::ast::Stmt,
++        _force_quotes: bool,
++    ) -> Result<String> {
++        if matches!(stmt, turso_core::ast::Stmt::CreateTable { .. }) {
++            self.format_rewritten_table_sql(stmt)
++        } else {
++            Ok(stmt.to_string())
++        }
++    }
++
+     fn format_rewritten_table_sql(&self, stmt: &turso_core::ast::Stmt) -> Result<String> {
+         let turso_core::ast::Stmt::CreateTable { tbl_name, body, .. } = stmt else {
+             return Err(LimboError::InternalError(
+diff --git a/sqlite/conformance/sqlite-sqltests/schema-rename-autoindex.sqltest b/sqlite/conformance/sqlite-sqltests/schema-rename-autoindex.sqltest
+new file mode 100644
+index 000000000..21fbafe35
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/schema-rename-autoindex.sqltest
+@@ -0,0 +1,90 @@
++@database :memory:
++
++test stored-rename-autoindex-mixed-case-rowid {
++CREATE TABLE Camel(a UNIQUE,b PRIMARY KEY);
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE Camel RENAME TO MiXeD;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE MiXeD RENAME a TO Renamed;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO MiXeD VALUES(1,2);
++SELECT CAST(renamed AS TEXT) FROM MiXeD WHERE renamed=1;
++}
++expect {
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|index|sqlite_autoindex_Camel_2|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C286120554E495155452C62205052494D415259204B455929
++    main|index|sqlite_autoindex_MiXeD_1|MiXeD|
++    main|index|sqlite_autoindex_MiXeD_2|MiXeD|
++    main|table|MiXeD|MiXeD|435245415445205441424C4520224D6958654422286120554E495155452C62205052494D415259204B455929
++    main|index|sqlite_autoindex_MiXeD_1|MiXeD|
++    main|index|sqlite_autoindex_MiXeD_2|MiXeD|
++    main|table|MiXeD|MiXeD|435245415445205441424C4520224D69586544222852656E616D656420554E495155452C62205052494D415259204B455929
++    1
++}
++
++test stored-rename-autoindex-mixed-case-without-rowid {
++CREATE TABLE Camel(a,b,PRIMARY KEY(a,b),UNIQUE(b)) WITHOUT ROWID;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE Camel RENAME TO MiXeD;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE MiXeD RENAME b TO Renamed;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO MiXeD VALUES(1,2);
++SELECT CAST(renamed AS TEXT) FROM MiXeD WHERE renamed=2;
++}
++expect {
++    main|index|sqlite_autoindex_Camel_2|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C28612C622C5052494D415259204B455928612C62292C554E495155452862292920574954484F555420524F574944
++    main|index|sqlite_autoindex_MiXeD_2|MiXeD|
++    main|table|MiXeD|MiXeD|435245415445205441424C4520224D695865442228612C622C5052494D415259204B455928612C62292C554E495155452862292920574954484F555420524F574944
++    main|index|sqlite_autoindex_MiXeD_2|MiXeD|
++    main|table|MiXeD|MiXeD|435245415445205441424C4520224D695865442228612C52656E616D65642C5052494D415259204B455928612C52656E616D6564292C554E495155452852656E616D6564292920574954484F555420524F574944
++    2
++}
++
++test stored-rename-autoindex-mixed-case-temp {
++CREATE TEMP TABLE Camel(a UNIQUE,b PRIMARY KEY);
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE temp.Camel RENAME TO MiXeD;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE temp.MiXeD RENAME a TO Renamed;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.MiXeD VALUES(1,2);
++SELECT CAST(renamed AS TEXT) FROM temp.MiXeD WHERE renamed=1;
++}
++expect {
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|index|sqlite_autoindex_Camel_2|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C286120554E495155452C62205052494D415259204B455929
++    temp|index|sqlite_autoindex_MiXeD_1|MiXeD|
++    temp|index|sqlite_autoindex_MiXeD_2|MiXeD|
++    temp|table|MiXeD|MiXeD|435245415445205441424C4520224D6958654422286120554E495155452C62205052494D415259204B455929
++    temp|index|sqlite_autoindex_MiXeD_1|MiXeD|
++    temp|index|sqlite_autoindex_MiXeD_2|MiXeD|
++    temp|table|MiXeD|MiXeD|435245415445205441424C4520224D69586544222852656E616D656420554E495155452C62205052494D415259204B455929
++    1
++}
++
++test stored-rename-autoindex-quote-containing-name {
++CREATE TABLE "t q"(a UNIQUE,b PRIMARY KEY);
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE "t q" RENAME TO "New Name";
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++ALTER TABLE "New Name" RENAME a TO Renamed;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO "New Name" VALUES(1,2);
++SELECT CAST(renamed AS TEXT) FROM "New Name" WHERE renamed=1;
++}
++expect {
++    main|index|sqlite_autoindex_t q_1|t q|
++    main|index|sqlite_autoindex_t q_2|t q|
++    main|table|t q|t q|435245415445205441424C45202274207122286120554E495155452C62205052494D415259204B455929
++    main|index|sqlite_autoindex_New Name_1|New Name|
++    main|index|sqlite_autoindex_New Name_2|New Name|
++    main|table|New Name|New Name|435245415445205441424C4520224E6577204E616D6522286120554E495155452C62205052494D415259204B455929
++    main|index|sqlite_autoindex_New Name_1|New Name|
++    main|index|sqlite_autoindex_New Name_2|New Name|
++    main|table|New Name|New Name|435245415445205441424C4520224E6577204E616D65222852656E616D656420554E495155452C62205052494D415259204B455929
++    1
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/schema-rename-lifecycle.sqltest b/sqlite/conformance/sqlite-sqltests/schema-rename-lifecycle.sqltest
+new file mode 100644
+index 000000000..815a48928
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/schema-rename-lifecycle.sqltest
+@@ -0,0 +1,150 @@
++@database :memory:
++
++test stored-rename-lifecycle-repeated-table-and-column-renames {
++CREATE TABLE [t q]([a q],b CHECK([a q]>0));
++CREATE TABLE log(v);
++create trigger if not exists tr after insert on [t q] begin insert into log values(new.[a q]); end;
++CREATE INDEX ix ON [t q]([a q]) WHERE b>0;
++ALTER TABLE [t q] RENAME TO [much longer];
++ALTER TABLE [much longer] RENAME TO u;
++ALTER TABLE u RENAME [a q] TO renamed;
++INSERT INTO u VALUES(7,1);
++SELECT CAST(renamed AS TEXT) FROM u WHERE renamed=7;
++SELECT CAST(v AS TEXT) FROM log;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    7
++    7
++    main|index|ix|43524541544520494E444558206978204F4E20227522282272656E616D6564222920574845524520623E30
++    main|table|log|435245415445205441424C45206C6F67287629
++    main|table|u|435245415445205441424C4520227522282272656E616D6564222C6220434845434B282272656E616D6564223E302929
++    main|trigger|tr|435245415445205452494747455220747220616674657220696E73657274206F6E2022752220626567696E20696E7365727420696E746F206C6F672076616C756573286E65772E2272656E616D656422293B20656E64
++}
++
++test stored-rename-lifecycle-savepoint-undo-restores-source-and-trigger {
++create table t(a /* kept */,b);
++CREATE TABLE log(v);
++CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES(new.a); END;
++SAVEPOINT s;
++ALTER TABLE t RENAME TO u;
++ALTER TABLE u RENAME a TO [long name];
++ROLLBACK TO s;
++RELEASE s;
++INSERT INTO t VALUES(4,5);
++SELECT CAST(v AS TEXT) FROM log;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    4
++    main|table|log|435245415445205441424C45206C6F67287629
++    main|table|t|435245415445205441424C4520742861202F2A206B657074202A2F2C6229
++    main|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E207420424547494E20494E5345525420494E544F206C6F672056414C554553286E65772E61293B20454E44
++}
++
++test stored-rename-lifecycle-full-undo-restores-source {
++CREATE TABLE t(a /* original */,b);
++CREATE VIEW v AS SELECT a,b FROM t;
++BEGIN;
++ALTER TABLE t RENAME a TO c;
++ALTER TABLE t RENAME TO u;
++ROLLBACK;
++INSERT INTO t VALUES(1,2);
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|2
++    main|table|t|435245415445205441424C4520742861202F2A206F726967696E616C202A2F2C6229
++    main|view|v|435245415445205649455720762041532053454C45435420612C622046524F4D2074
++}
++
++test stored-rename-lifecycle-mixed-case-table-lifecycle {
++CREATE TABLE Camel(AbC,b);
++CREATE INDEX ix ON camel(abc);
++INSERT INTO CAMEL VALUES(3,4);
++ALTER TABLE camel RENAME abc TO ReNamed;
++ALTER TABLE CAMEL ADD COLUMN extra;
++ALTER TABLE camel DROP COLUMN extra;
++SELECT CAST(renamed AS TEXT) FROM CAMEL WHERE renamed=3;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++DROP INDEX ix;
++DROP TABLE camel;
++SELECT CAST(count(*) AS TEXT) FROM sqlite_schema;
++}
++expect {
++    3
++    main|index|ix|43524541544520494E444558206978204F4E2063616D656C2852654E616D656429
++    main|table|Camel|435245415445205441424C452043616D656C2852654E616D65642C6229
++    0
++}
++
++test stored-rename-lifecycle-temp-trigger-on-main-survives-column-rename {
++CREATE TABLE t(a);
++CREATE TEMP TABLE t(a);
++CREATE TEMP TABLE log(v);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN INSERT INTO log VALUES(new.a); END;
++ALTER TABLE main.t RENAME a TO c;
++INSERT INTO main.t VALUES(9);
++INSERT INTO temp.t VALUES(10);
++SELECT CAST(v AS TEXT) FROM log;
++SELECT CAST(a AS TEXT) FROM temp.t;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    9
++    10
++    main|table|t|435245415445205441424C452074286329
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286129
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E7420424547494E20494E5345525420494E544F206C6F672056414C554553286E65772E63293B20454E44
++}
++
++test stored-rename-lifecycle-temp-owned-trigger-stays-on-shadow {
++CREATE TABLE t(a);
++CREATE TEMP TABLE t(a);
++CREATE TEMP TABLE log(v);
++CREATE TEMP TRIGGER tr AFTER INSERT ON temp.t BEGIN INSERT INTO log VALUES(new.a); END;
++ALTER TABLE main.t RENAME a TO c;
++INSERT INTO main.t VALUES(9);
++INSERT INTO temp.t VALUES(10);
++SELECT CAST(v AS TEXT) FROM log;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    10
++    main|table|t|435245415445205441424C452074286329
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286129
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E2074656D702E7420424547494E20494E5345525420494E544F206C6F672056414C554553286E65772E61293B20454E44
++}
++
++test stored-rename-lifecycle-column-rename-retains-quoted-constraint-expression {
++CREATE TABLE t("a" /*x*/, b CHECK("a" /*keep*/>0));
++ALTER TABLE t RENAME a TO c;
++ALTER TABLE t RENAME c TO d;
++INSERT INTO t VALUES(1,2);
++SELECT CAST(d AS TEXT) FROM t;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1
++    main|table|t|435245415445205441424C45207428226422202F2A782A2F2C206220434845434B28226422202F2A6B6565702A2F3E302929
++}
++
++test stored-rename-lifecycle-table-rename-preserves-qualified-correlated-view {
++CREATE TABLE t(a);
++CREATE TABLE other(a);
++CREATE VIEW v AS SELECT main.t.a FROM t WHERE EXISTS(SELECT 1 FROM other WHERE other.a=main.t.a);
++ALTER TABLE t RENAME TO u;
++INSERT INTO u VALUES(5);
++INSERT INTO other VALUES(5);
++SELECT CAST(a AS TEXT) FROM v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    5
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|u|435245415445205441424C4520227522286129
++    main|view|v|435245415445205649455720762041532053454C454354206D61696E2E2275222E612046524F4D20227522205748455245204558495354532853454C45435420312046524F4D206F74686572205748455245206F746865722E613D6D61696E2E2275222E6129
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/schema-rename-namespace.sqltest b/sqlite/conformance/sqlite-sqltests/schema-rename-namespace.sqltest
+new file mode 100644
+index 000000000..719aacd11
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/schema-rename-namespace.sqltest
+@@ -0,0 +1,194 @@
++@database :memory:
++
++test stored-rename-namespace-select-shadow {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN INSERT INTO log SELECT a FROM t; END;
++ALTER TABLE main.t RENAME a TO renamed;
++INSERT INTO owner VALUES(1);
++SELECT CAST(renamed AS TEXT),CAST(b AS TEXT) FROM main.t ORDER BY renamed;
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM temp.t ORDER BY a;
++SELECT CAST(v AS TEXT) FROM log ORDER BY v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|10
++    2|20
++    2
++    main|table|owner|435245415445205441424C45206F776E6572287829
++    main|table|t|435245415445205441424C4520742872656E616D656420554E495155452C6229
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286120554E495155452C6229
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E6F776E657220424547494E20494E5345525420494E544F206C6F672053454C45435420612046524F4D20743B20454E44
++}
++
++test stored-rename-namespace-select-both {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN INSERT INTO log SELECT main.t.a+temp.t.a FROM main.t JOIN temp.t; END;
++ALTER TABLE main.t RENAME a TO renamed;
++INSERT INTO owner VALUES(1);
++SELECT CAST(renamed AS TEXT),CAST(b AS TEXT) FROM main.t ORDER BY renamed;
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM temp.t ORDER BY a;
++SELECT CAST(v AS TEXT) FROM log ORDER BY v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|10
++    2|20
++    3
++    main|table|owner|435245415445205441424C45206F776E6572287829
++    main|table|t|435245415445205441424C4520742872656E616D656420554E495155452C6229
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286120554E495155452C6229
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E6F776E657220424547494E20494E5345525420494E544F206C6F672053454C454354206D61696E2E742E72656E616D65642B74656D702E742E612046524F4D206D61696E2E74204A4F494E2074656D702E743B20454E44
++}
++
++test stored-rename-namespace-update-shadow-error {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN UPDATE t SET a=a+1,b=b+1 WHERE a=2; END;
++ALTER TABLE main.t RENAME a TO renamed;
++INSERT INTO owner VALUES(1);
++}
++expect error {
++    no such column: renamed
++}
++
++test stored-rename-namespace-update-shadow {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN UPDATE t SET a=a+1,b=b+1 WHERE a=2; END;
++ALTER TABLE main.t RENAME a TO renamed;
++SELECT CAST(renamed AS TEXT),CAST(b AS TEXT) FROM main.t ORDER BY renamed;
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM temp.t ORDER BY a;
++SELECT CAST(v AS TEXT) FROM log ORDER BY v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|10
++    2|20
++    main|table|owner|435245415445205441424C45206F776E6572287829
++    main|table|t|435245415445205441424C4520742872656E616D656420554E495155452C6229
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286120554E495155452C6229
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E6F776E657220424547494E205550444154452074205345542072656E616D65643D612B312C623D622B3120574845524520613D323B20454E44
++}
++
++test stored-rename-namespace-insert-shadow-error {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN INSERT INTO t(a,b) VALUES(3,30); END;
++ALTER TABLE main.t RENAME a TO renamed;
++INSERT INTO owner VALUES(1);
++}
++expect error {
++    table t has no column named renamed
++}
++
++test stored-rename-namespace-insert-shadow {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN INSERT INTO t(a,b) VALUES(3,30); END;
++ALTER TABLE main.t RENAME a TO renamed;
++SELECT CAST(renamed AS TEXT),CAST(b AS TEXT) FROM main.t ORDER BY renamed;
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM temp.t ORDER BY a;
++SELECT CAST(v AS TEXT) FROM log ORDER BY v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|10
++    2|20
++    main|table|owner|435245415445205441424C45206F776E6572287829
++    main|table|t|435245415445205441424C4520742872656E616D656420554E495155452C6229
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286120554E495155452C6229
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E6F776E657220424547494E20494E5345525420494E544F20742872656E616D65642C62292056414C55455328332C3330293B20454E44
++}
++
++test stored-rename-namespace-delete-shadow {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN DELETE FROM t WHERE a=2; END;
++ALTER TABLE main.t RENAME a TO renamed;
++INSERT INTO owner VALUES(1);
++SELECT CAST(renamed AS TEXT),CAST(b AS TEXT) FROM main.t ORDER BY renamed;
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM temp.t ORDER BY a;
++SELECT CAST(v AS TEXT) FROM log ORDER BY v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|10
++    main|table|owner|435245415445205441424C45206F776E6572287829
++    main|table|t|435245415445205441424C4520742872656E616D656420554E495155452C6229
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286120554E495155452C6229
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E6F776E657220424547494E2044454C4554452046524F4D207420574845524520613D323B20454E44
++}
++
++test stored-rename-namespace-upsert-shadow-error {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN INSERT INTO t(a,b) VALUES(2,30) ON CONFLICT(a) DO UPDATE SET b=excluded.b+a; END;
++ALTER TABLE main.t RENAME a TO renamed;
++INSERT INTO owner VALUES(1);
++}
++expect error {
++    table t has no column named renamed
++}
++
++test stored-rename-namespace-upsert-shadow {
++CREATE TABLE t(a UNIQUE,b);
++CREATE TEMP TABLE t(a UNIQUE,b);
++CREATE TABLE owner(x);
++CREATE TEMP TABLE log(v);
++INSERT INTO main.t VALUES(1,10);
++INSERT INTO temp.t VALUES(2,20);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.owner BEGIN INSERT INTO t(a,b) VALUES(2,30) ON CONFLICT(a) DO UPDATE SET b=excluded.b+a; END;
++ALTER TABLE main.t RENAME a TO renamed;
++SELECT CAST(renamed AS TEXT),CAST(b AS TEXT) FROM main.t ORDER BY renamed;
++SELECT CAST(a AS TEXT),CAST(b AS TEXT) FROM temp.t ORDER BY a;
++SELECT CAST(v AS TEXT) FROM log ORDER BY v;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    1|10
++    2|20
++    main|table|owner|435245415445205441424C45206F776E6572287829
++    main|table|t|435245415445205441424C4520742872656E616D656420554E495155452C6229
++    temp|table|log|435245415445205441424C45206C6F67287629
++    temp|table|t|435245415445205441424C452074286120554E495155452C6229
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E6F776E657220424547494E20494E5345525420494E544F20742872656E616D65642C62292056414C55455328322C333029204F4E20434F4E464C49435428612920444F205550444154452053455420623D6578636C756465642E622B613B20454E44
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/schema-rename-text.sqltest b/sqlite/conformance/sqlite-sqltests/schema-rename-text.sqltest
+new file mode 100644
+index 000000000..054f29a2b
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/schema-rename-text.sqltest
+@@ -0,0 +1,572 @@
++@database :memory:
++
++test stored-rename-text-rename-table {
++CREATE TABLE t(a /* a */, b TEXT);
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u|435245415445205441424C45202275222861202F2A2061202A2F2C2062205445585429
++}
++
++test stored-rename-text-rename-table-quoted {
++CREATE TABLE [t q](a);
++ALTER TABLE [t q] RENAME TO "u""q";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u"q|435245415445205441424C4520227522227122286129
++}
++
++test stored-rename-text-rename-table-index {
++CREATE TABLE t(a,b);
++create index ix on t(a DESC) where b>0;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|index|ix|43524541544520494E444558206978206F6E20227522286120444553432920776865726520623E30
++    main|table|u|435245415445205441424C452022752228612C6229
++}
++
++test stored-rename-text-rename-table-foreign-key {
++CREATE TABLE t(a PRIMARY KEY);
++CREATE TABLE child(x REFERENCES t(a));
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|child|435245415445205441424C45206368696C642878205245464552454E4345532022752228612929
++    main|table|u|435245415445205441424C45202275222861205052494D415259204B455929
++}
++
++test stored-rename-text-rename-table-self-check {
++CREATE TABLE t(a PRIMARY KEY, b REFERENCES t(a), CHECK(t.a>0));
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u|435245415445205441424C45202275222861205052494D415259204B45592C2062205245464552454E434553202275222861292C20434845434B282275222E613E302929
++}
++
++test stored-rename-text-rename-table-view {
++CREATE TABLE t(a,b);
++create view v AS select t.a, 't' AS literal from t /* tail */;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u|435245415445205441424C452022752228612C6229
++    main|view|v|435245415445205649455720762041532073656C656374202275222E612C20277427204153206C69746572616C2066726F6D20227522202F2A207461696C202A2F
++}
++
++test stored-rename-text-rename-table-alias {
++CREATE TABLE t(a);
++CREATE TABLE other(a);
++CREATE VIEW v AS SELECT t.a FROM other AS t JOIN main.t AS source ON source.a=t.a;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|u|435245415445205441424C4520227522286129
++    main|view|v|435245415445205649455720762041532053454C45435420742E612046524F4D206F746865722041532074204A4F494E206D61696E2E22752220415320736F75726365204F4E20736F757263652E613D742E61
++}
++
++test stored-rename-text-rename-table-trigger {
++CREATE TABLE t(a,b);
++CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET b='t' WHERE a=new.a; END;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u|435245415445205441424C452022752228612C6229
++    main|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E2022752220424547494E20555044415445202275222053455420623D27742720574845524520613D6E65772E613B20454E44
++}
++
++test stored-rename-text-rename-column {
++CREATE TABLE t(a /* a */, b TEXT);
++ALTER TABLE t RENAME COLUMN a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C4520742863202F2A2061202A2F2C2062205445585429
++}
++
++test stored-rename-text-rename-column-quoted {
++CREATE TABLE t([a q] /* kept */, b);
++ALTER TABLE t RENAME [a q] TO [c q];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C452074282263207122202F2A206B657074202A2F2C206229
++}
++
++test stored-rename-text-rename-column-index-check {
++CREATE TABLE t(a,b CHECK(a>0));
++CREATE INDEX ix ON t(a DESC) WHERE b>a;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|index|ix|43524541544520494E444558206978204F4E2074286320444553432920574845524520623E63
++    main|table|t|435245415445205441424C45207428632C6220434845434B28633E302929
++}
++
++test stored-rename-text-rename-column-generated {
++CREATE TABLE t(a,b AS (a+1));
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C622041532028632B312929
++}
++
++test stored-rename-text-rename-column-foreign-key {
++CREATE TABLE t(a PRIMARY KEY);
++CREATE TABLE child(x REFERENCES t(a));
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|child|435245415445205441424C45206368696C642878205245464552454E434553207428632929
++    main|table|t|435245415445205441424C4520742863205052494D415259204B455929
++}
++
++test stored-rename-text-rename-column-view {
++CREATE TABLE t(a,b);
++CREATE VIEW v AS SELECT a,b,'a' AS literal FROM t;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|435245415445205649455720762041532053454C45435420632C622C276127204153206C69746572616C2046524F4D2074
++}
++
++test stored-rename-text-rename-column-trigger {
++CREATE TABLE t(a,b);
++CREATE TRIGGER tr AFTER UPDATE OF a ON t WHEN new.a>0 BEGIN UPDATE t SET b=new.a WHERE a=old.a; END;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6229
++    main|trigger|tr|435245415445205452494747455220747220414654455220555044415445204F462063204F4E2074205748454E206E65772E633E3020424547494E2055504441544520742053455420623D6E65772E6320574845524520633D6F6C642E633B20454E44
++}
++
++test stored-rename-text-table-cte-shadow {
++CREATE TABLE t(a);
++CREATE VIEW v AS WITH t(a) AS (SELECT 1) SELECT t.a, source.a AS real_a FROM t JOIN main.t AS source;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u|435245415445205441424C4520227522286129
++    main|view|v|4352454154452056494557207620415320574954482074286129204153202853454C4543542031292053454C45435420742E612C20736F757263652E61204153207265616C5F612046524F4D2074204A4F494E206D61696E2E22752220415320736F75726365
++}
++
++test stored-rename-text-table-nested-alias {
++CREATE TABLE t(a);
++CREATE TABLE other(a);
++CREATE VIEW v AS SELECT t.a,(SELECT t.a FROM other AS t) AS inner_a FROM t;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|u|435245415445205441424C4520227522286129
++    main|view|v|435245415445205649455720762041532053454C454354202275222E612C2853454C45435420742E612046524F4D206F7468657220415320742920415320696E6E65725F612046524F4D20227522
++}
++
++test stored-rename-text-table-correlated {
++CREATE TABLE t(a);
++CREATE TABLE other(a);
++CREATE VIEW v AS SELECT t.a FROM t WHERE EXISTS(SELECT 1 FROM other WHERE other.a=t.a);
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|u|435245415445205441424C4520227522286129
++    main|view|v|435245415445205649455720762041532053454C454354202275222E612046524F4D20227522205748455245204558495354532853454C45435420312046524F4D206F74686572205748455245206F746865722E613D2275222E6129
++}
++
++test stored-rename-text-table-trigger-alias {
++CREATE TABLE t(a);
++CREATE TABLE other(a);
++CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO other SELECT t.a FROM other AS t WHERE t.a=new.a; END;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|u|435245415445205441424C4520227522286129
++    main|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E2022752220424547494E20494E5345525420494E544F206F746865722053454C45435420742E612046524F4D206F74686572204153207420574845524520742E613D6E65772E613B20454E44
++}
++
++test stored-rename-text-table-unrelated-trigger {
++CREATE TABLE t(a);
++CREATE TABLE other(a);
++create trigger tr after insert on other begin select 't' /* keep t */; end;
++ALTER TABLE t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|u|435245415445205441424C4520227522286129
++    main|trigger|tr|435245415445205452494747455220747220616674657220696E73657274206F6E206F7468657220626567696E2073656C65637420277427202F2A206B6565702074202A2F3B20656E64
++}
++
++test stored-rename-text-table-temp-shadow {
++CREATE TABLE t(a);
++CREATE TEMP TABLE t(a);
++CREATE TEMP VIEW v AS SELECT * FROM t;
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN SELECT new.a; END;
++ALTER TABLE main.t RENAME TO u;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|u|435245415445205441424C4520227522286129
++    temp|table|t|435245415445205441424C452074286129
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E22752220424547494E2053454C454354206E65772E613B20454E44
++    temp|view|v|435245415445205649455720762041532053454C454354202A2046524F4D2074
++}
++
++test stored-rename-text-table-case-only {
++CREATE TABLE t(a /* keep */);
++ALTER TABLE t RENAME TO T;
++}
++expect error {
++    there is already another table or index with this name: T
++}
++
++test stored-rename-text-table-mixed-case {
++CREATE TABLE Camel(a);
++CREATE VIEW v AS SELECT CaMeL.a FROM cAmEl;
++ALTER TABLE cAmEl RENAME TO Renamed;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|Renamed|435245415445205441424C45202252656E616D656422286129
++    main|view|v|435245415445205649455720762041532053454C454354202252656E616D6564222E612046524F4D202252656E616D656422
++}
++
++test stored-rename-text-table-unicode {
++CREATE TABLE [été](a);
++CREATE VIEW v AS SELECT [été].a FROM [été];
++ALTER TABLE [été] RENAME TO [雪 q];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|雪 q|435245415445205441424C452022E99BAA207122286129
++    main|view|v|435245415445205649455720762041532053454C4543542022E99BAA2071222E612046524F4D2022E99BAA207122
++}
++
++test stored-rename-text-column-cte-alias {
++CREATE TABLE t(a,b);
++CREATE VIEW v AS WITH x(a) AS (SELECT a FROM t) SELECT a FROM x;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|4352454154452056494557207620415320574954482078286129204153202853454C45435420632046524F4D2074292053454C45435420612046524F4D2078
++}
++
++test stored-rename-text-column-derived-alias {
++CREATE TABLE t(a,b);
++CREATE VIEW v AS SELECT source.a FROM (SELECT a AS a FROM t) AS source;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|435245415445205649455720762041532053454C45435420736F757263652E612046524F4D202853454C454354206320415320612046524F4D20742920415320736F75726365
++}
++
++test stored-rename-text-column-table-alias {
++CREATE TABLE t(a,b);
++CREATE TABLE other(a);
++CREATE VIEW v AS SELECT a.a AS kept, t.a AS changed FROM other AS a JOIN t;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|435245415445205649455720762041532053454C45435420612E61204153206B6570742C20742E63204153206368616E6765642046524F4D206F746865722041532061204A4F494E2074
++}
++
++test stored-rename-text-column-correlated {
++CREATE TABLE t(a,b);
++CREATE TABLE other(a);
++CREATE VIEW v AS SELECT t.a FROM t WHERE EXISTS(SELECT 1 FROM other WHERE other.a=t.a);
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F74686572286129
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|435245415445205649455720762041532053454C45435420742E632046524F4D2074205748455245204558495354532853454C45435420312046524F4D206F74686572205748455245206F746865722E613D742E6329
++}
++
++test stored-rename-text-column-window-name {
++CREATE TABLE t(a,b);
++CREATE VIEW v AS SELECT a,sum(b) OVER a AS s FROM t WINDOW a AS (ORDER BY b);
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|435245415445205649455720762041532053454C45435420632C73756D286229204F564552206120415320732046524F4D20742057494E444F57206120415320284F52444552204259206229
++}
++
++test stored-rename-text-column-window-expression {
++CREATE TABLE t(a,b);
++CREATE VIEW v AS SELECT a,sum(b) OVER (PARTITION BY a ORDER BY b) AS s FROM t;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6229
++    main|view|v|435245415445205649455720762041532053454C45435420632C73756D286229204F5645522028504152544954494F4E2042592063204F5244455220425920622920415320732046524F4D2074
++}
++
++test stored-rename-text-column-constraint-name {
++CREATE TABLE t(a,b CONSTRAINT a CHECK(a>0), CONSTRAINT a UNIQUE(a));
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428632C6220434F4E53545241494E54206120434845434B28633E30292C20434F4E53545241494E54206120554E4951554528632929
++}
++
++test stored-rename-text-column-index-name {
++CREATE TABLE t(a,b);
++CREATE INDEX a ON t(a COLLATE binary) WHERE b>a;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|index|a|43524541544520494E4445582061204F4E2074286320434F4C4C4154452062696E6172792920574845524520623E63
++    main|table|t|435245415445205441424C45207428632C6229
++}
++
++test stored-rename-text-column-trigger-other-update {
++CREATE TABLE t(a,b);
++CREATE TABLE other(a,b);
++CREATE TRIGGER tr AFTER UPDATE OF a ON t BEGIN UPDATE other SET a=new.a WHERE other.a=old.a; END;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F7468657228612C6229
++    main|table|t|435245415445205441424C45207428632C6229
++    main|trigger|tr|435245415445205452494747455220747220414654455220555044415445204F462063204F4E207420424547494E20555044415445206F746865722053455420613D6E65772E63205748455245206F746865722E613D6F6C642E633B20454E44
++}
++
++test stored-rename-text-column-trigger-other-insert {
++CREATE TABLE t(a,b);
++CREATE TABLE other(a,b);
++CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO other(a,b) VALUES(new.a,new.b); END;
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|other|435245415445205441424C45206F7468657228612C6229
++    main|table|t|435245415445205441424C45207428632C6229
++    main|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E207420424547494E20494E5345525420494E544F206F7468657228612C62292056414C554553286E65772E632C6E65772E62293B20454E44
++}
++
++test stored-rename-text-column-temp-shadow {
++CREATE TABLE t(a);
++CREATE TEMP TABLE t(a);
++CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN SELECT new.a; END;
++ALTER TABLE main.t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C452074286329
++    temp|table|t|435245415445205441424C452074286129
++    temp|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E206D61696E2E7420424547494E2053454C454354206E65772E633B20454E44
++}
++
++test stored-rename-text-column-case-only {
++CREATE TABLE t(a /* keep */,b);
++CREATE VIEW v AS SELECT a FROM t;
++ALTER TABLE t RENAME a TO A;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C4520742841202F2A206B656570202A2F2C6229
++    main|view|v|435245415445205649455720762041532053454C45435420412046524F4D2074
++}
++
++test stored-rename-text-column-mixed-case {
++CREATE TABLE Camel(AbC,b);
++CREATE VIEW v AS SELECT aBc FROM Camel;
++ALTER TABLE cAmEl RENAME abc TO ReNamed;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|Camel|435245415445205441424C452043616D656C2852654E616D65642C6229
++    main|view|v|435245415445205649455720762041532053454C4543542052654E616D65642046524F4D2043616D656C
++}
++
++test stored-rename-text-column-keyword {
++CREATE TABLE t(a,b);
++CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT new.a; END;
++ALTER TABLE t RENAME a TO "select";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C452074282273656C656374222C6229
++    main|trigger|tr|435245415445205452494747455220747220414654455220494E53455254204F4E207420424547494E2053454C454354206E65772E2273656C656374223B20454E44
++}
++
++test stored-rename-text-column-unicode {
++CREATE TABLE t([été] /* keep */,b);
++CREATE VIEW v AS SELECT [été] FROM t;
++ALTER TABLE t RENAME [été] TO [雪 q];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C4520742822E99BAA207122202F2A206B656570202A2F2C6229
++    main|view|v|435245415445205649455720762041532053454C4543542022E99BAA2071222046524F4D2074
++}
++
++test stored-rename-text-column-quote-0-0 {
++CREATE TABLE t(a /* keep */,b);
++ALTER TABLE t RENAME a TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C4520742863202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-0-1 {
++CREATE TABLE t(a /* keep */,b);
++ALTER TABLE t RENAME a TO "c";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-0-2 {
++CREATE TABLE t(a /* keep */,b);
++ALTER TABLE t RENAME a TO [c];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-1-0 {
++CREATE TABLE t("a" /* keep */,b);
++ALTER TABLE t RENAME "a" TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-1-1 {
++CREATE TABLE t("a" /* keep */,b);
++ALTER TABLE t RENAME "a" TO "c";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-1-2 {
++CREATE TABLE t("a" /* keep */,b);
++ALTER TABLE t RENAME "a" TO [c];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-2-0 {
++CREATE TABLE t('a' /* keep */,b);
++ALTER TABLE t RENAME 'a' TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-2-1 {
++CREATE TABLE t('a' /* keep */,b);
++ALTER TABLE t RENAME 'a' TO "c";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-2-2 {
++CREATE TABLE t('a' /* keep */,b);
++ALTER TABLE t RENAME 'a' TO [c];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-3-0 {
++CREATE TABLE t(`a` /* keep */,b);
++ALTER TABLE t RENAME `a` TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-3-1 {
++CREATE TABLE t(`a` /* keep */,b);
++ALTER TABLE t RENAME `a` TO "c";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-3-2 {
++CREATE TABLE t(`a` /* keep */,b);
++ALTER TABLE t RENAME `a` TO [c];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-4-0 {
++CREATE TABLE t([a] /* keep */,b);
++ALTER TABLE t RENAME [a] TO c;
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-4-1 {
++CREATE TABLE t([a] /* keep */,b);
++ALTER TABLE t RENAME [a] TO "c";
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
++
++test stored-rename-text-column-quote-4-2 {
++CREATE TABLE t([a] /* keep */,b);
++ALTER TABLE t RENAME [a] TO [c];
++SELECT 'main',type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL UNION ALL SELECT 'temp',type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY 1,2,3;
++}
++expect {
++    main|table|t|435245415445205441424C45207428226322202F2A206B656570202A2F2C6229
++}
+diff --git a/sqlite/conformance/turso-sqltests/alter_column.sqltest b/sqlite/conformance/turso-sqltests/alter_column.sqltest
+index ecfed160c..9ae745abf 100644
+--- a/sqlite/conformance/turso-sqltests/alter_column.sqltest
++++ b/sqlite/conformance/turso-sqltests/alter_column.sqltest
+@@ -82,7 +82,7 @@ test alter-table-rename-fk-child {
+     SELECT sql FROM sqlite_schema WHERE name = 'child';
+ }
+ expect {
+-    CREATE TABLE child (cid INTEGER PRIMARY KEY, parent_id INTEGER, FOREIGN KEY (parent_id) REFERENCES parent (id))
++    CREATE TABLE child (cid INTEGER PRIMARY KEY, parent_id INTEGER, FOREIGN KEY (parent_id) REFERENCES parent(id))
+ }
+ 
+ # Foreign key parent column rename - critical test
+@@ -97,7 +97,7 @@ test alter-table-rename-fk-parent {
+ }
+ expect {
+     CREATE TABLE orders (ord_id INTEGER PRIMARY KEY, date TEXT)
+-    CREATE TABLE items (item_id INTEGER PRIMARY KEY, oid INTEGER, FOREIGN KEY (oid) REFERENCES orders (ord_id))
++    CREATE TABLE items (item_id INTEGER PRIMARY KEY, oid INTEGER, FOREIGN KEY (oid) REFERENCES orders(ord_id))
+ }
+ 
+ # Composite foreign key parent rename
+@@ -112,7 +112,7 @@ test alter-table-rename-composite-fk-parent {
+ }
+ expect {
+     CREATE TABLE products (cat TEXT, sku TEXT, PRIMARY KEY (cat, sku))
+-    CREATE TABLE inventory (id INTEGER PRIMARY KEY, cat TEXT, code TEXT, FOREIGN KEY (cat, code) REFERENCES products (cat, sku))
++    CREATE TABLE inventory (id INTEGER PRIMARY KEY, cat TEXT, code TEXT, FOREIGN KEY (cat, code) REFERENCES products(cat, sku))
+ }
+ 
+ # Multiple foreign keys to same parent
+@@ -124,10 +124,10 @@ test alter-table-rename-multiple-fks {
+ 
+     ALTER TABLE users RENAME COLUMN uid TO user_id;
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 'messages';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 'messages';
+ }
+ expect {
+-    CREATE TABLE messages (mid INTEGER PRIMARY KEY, sender INTEGER, receiver INTEGER, FOREIGN KEY (sender) REFERENCES users (user_id), FOREIGN KEY (receiver) REFERENCES users (user_id))
++    435245415445205441424C45206D6573736167657320286D696420494E5445474552205052494D415259204B45592C2073656E64657220494E54454745522C20726563656976657220494E54454745522C0A20202020202020202020202020202020202020202020202020202020464F524549474E204B4559202873656E64657229205245464552454E43455320757365727328757365725F6964292C0A20202020202020202020202020202020202020202020202020202020464F524549474E204B45592028726563656976657229205245464552454E43455320757365727328757365725F69642929
+ }
+ 
+ # Self-referencing foreign key
+@@ -137,10 +137,10 @@ test alter-table-rename-self-ref-fk {
+ 
+     ALTER TABLE employees RENAME COLUMN emp_id TO employee_id;
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 'employees';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 'employees';
+ }
+ expect {
+-    CREATE TABLE employees (employee_id INTEGER PRIMARY KEY, manager_id INTEGER, FOREIGN KEY (manager_id) REFERENCES employees (employee_id))
++    435245415445205441424C4520656D706C6F796565732028656D706C6F7965655F696420494E5445474552205052494D415259204B45592C206D616E616765725F696420494E54454745522C0A20202020202020202020202020202020202020202020202020202020464F524549474E204B455920286D616E616765725F696429205245464552454E43455320656D706C6F7965657328656D706C6F7965655F69642929
+ }
+ 
+ # Chain of FK renames - parent is both PK and referenced
+@@ -156,8 +156,8 @@ test alter-table-rename-fk-chain {
+     SELECT sql FROM sqlite_schema WHERE name = 't3';
+ }
+ expect {
+-    CREATE TABLE t2 (b_new INTEGER PRIMARY KEY, a_ref INTEGER, FOREIGN KEY (a_ref) REFERENCES t1 (a_new))
+-    CREATE TABLE t3 (c INTEGER PRIMARY KEY, b_ref INTEGER, FOREIGN KEY (b_ref) REFERENCES t2 (b_new))
++    CREATE TABLE t2 (b_new INTEGER PRIMARY KEY, a_ref INTEGER, FOREIGN KEY (a_ref) REFERENCES t1(a_new))
++    CREATE TABLE t3 (c INTEGER PRIMARY KEY, b_ref INTEGER, FOREIGN KEY (b_ref) REFERENCES t2(b_new))
+ }
+ 
+ # FK with ON DELETE/UPDATE actions
+@@ -168,10 +168,10 @@ test alter-table-rename-fk-actions {
+ 
+     ALTER TABLE parent RENAME COLUMN pid TO parent_id;
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 'child';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 'child';
+ }
+ expect {
+-    CREATE TABLE child (cid INTEGER PRIMARY KEY, pid INTEGER, FOREIGN KEY (pid) REFERENCES parent (parent_id) ON DELETE CASCADE ON UPDATE RESTRICT)
++    435245415445205441424C45206368696C64202863696420494E5445474552205052494D415259204B45592C2070696420494E54454745522C0A202020202020202020202020202020202020202020202020464F524549474E204B4559202870696429205245464552454E43455320706172656E7428706172656E745F696429204F4E2044454C4554452043415343414445204F4E2055504441544520524553545249435429
+ }
+ 
+ # FK with DEFERRABLE
+@@ -182,10 +182,10 @@ test alter-table-rename-fk-deferrable {
+ 
+     ALTER TABLE parent RENAME COLUMN id TO parent_id;
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 'child';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 'child';
+ }
+ expect {
+-    CREATE TABLE child (id INTEGER PRIMARY KEY, pid INTEGER, FOREIGN KEY (pid) REFERENCES parent (parent_id) DEFERRABLE INITIALLY DEFERRED)
++    435245415445205441424C45206368696C642028696420494E5445474552205052494D415259204B45592C2070696420494E54454745522C0A202020202020202020202020202020202020202020202020464F524549474E204B4559202870696429205245464552454E43455320706172656E7428706172656E745F6964292044454645525241424C4520494E495449414C4C5920444546455252454429
+ }
+ 
+ # Rename with quoted identifiers in FK
+@@ -196,10 +196,10 @@ test alter-table-rename-fk-quoted {
+ 
+     ALTER TABLE "parent table" RENAME COLUMN "parent id" TO "new id";
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 'child';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 'child';
+ }
+ expect {
+-    CREATE TABLE child (id INTEGER PRIMARY KEY, pid INTEGER, FOREIGN KEY (pid) REFERENCES "parent table" ("new id"))
++    435245415445205441424C45206368696C642028696420494E5445474552205052494D415259204B45592C2070696420494E54454745522C0A202020202020202020202020202020202020202020202020464F524549474E204B4559202870696429205245464552454E4345532022706172656E74207461626C652228226E6577206964222929
+ }
+ 
+ # Verify FK constraint still works after rename
+@@ -249,10 +249,10 @@ test alter-table-rename-complex-constraints {
+     ALTER TABLE t RENAME COLUMN a TO x;
+     ALTER TABLE t RENAME COLUMN b TO y;
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 't';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 't';
+ }
+ expect {
+-    CREATE TABLE t (x INTEGER, y TEXT, c REAL, PRIMARY KEY (x, y), UNIQUE (y, c), FOREIGN KEY (x) REFERENCES t (x))
++    435245415445205441424C45207420280A20202020202020207820494E54454745522C0A20202020202020207920544558542C0A202020202020202063205245414C2C0A20202020202020205052494D415259204B45592028782C2079292C0A2020202020202020554E495155452028792C2063292C0A2020202020202020464F524549474E204B455920287829205245464552454E43455320742878290A2020202029
+ }
+ 
+ # Rename column that appears in both PK and FK
+@@ -267,10 +267,10 @@ test alter-table-rename-pk-and-fk {
+ 
+     ALTER TABLE parent RENAME COLUMN id TO pid;
+ 
+-    SELECT sql FROM sqlite_schema WHERE name = 'child';
++    SELECT hex(sql) FROM sqlite_schema WHERE name = 'child';
+ }
+ expect {
+-    CREATE TABLE child (id INTEGER PRIMARY KEY, parent_ref INTEGER, FOREIGN KEY (id) REFERENCES parent (pid), FOREIGN KEY (parent_ref) REFERENCES parent (pid))
++    435245415445205441424C45206368696C6420280A2020202020202020696420494E5445474552205052494D415259204B45592C0A2020202020202020706172656E745F72656620494E54454745522C0A2020202020202020464F524549474E204B45592028696429205245464552454E43455320706172656E7428706964292C0A2020202020202020464F524549474E204B45592028706172656E745F72656629205245464552454E43455320706172656E7428706964290A202020202020202029
+ }
+ 
+ test rename-self-1 {
+@@ -280,7 +280,7 @@ test rename-self-1 {
+     INSERT INTO s1 VALUES (1,NULL);
+     INSERT INTO s1 VALUES (2,1);
+     ALTER TABLE s1 RENAME TO s1_new;
+-    SELECT name, tbl_name, sql LIKE '%REFERENCES s1_new%' FROM sqlite_schema WHERE type='table' AND name='s1_new';
++    SELECT name, tbl_name, sql LIKE '%REFERENCES "s1_new"%' FROM sqlite_schema WHERE type='table' AND name='s1_new';
+ }
+ expect {
+     s1_new|s1_new|1
+@@ -296,10 +296,10 @@ test rename-self-2-composite {
+     
+     ALTER TABLE sc RENAME TO sc_new;
+     
+-    SELECT sql FROM sqlite_schema WHERE type='table' AND name='sc_new';
++    SELECT hex(sql) FROM sqlite_schema WHERE type='table' AND name='sc_new';
+ }
+ expect {
+-    CREATE TABLE sc_new (id INTEGER, vr INTEGER, parent_id INTEGER, parent_vr INTEGER, PRIMARY KEY (id, vr), FOREIGN KEY (parent_id, parent_vr) REFERENCES sc_new (id, vr))
++    435245415445205441424C45202273635F6E65772228696420494E54454745522C20767220494E54454745522C20706172656E745F696420494E54454745522C20706172656E745F767220494E54454745522C0A20202020202020205052494D415259204B45592869642C7672292C0A2020202020202020464F524549474E204B455928706172656E745F69642C20706172656E745F767229205245464552454E434553202273635F6E6577222869642C76722929
+ }
+ 
+ test rename-parent-1 {
+@@ -329,7 +329,7 @@ test rename-parent-2-inline {
+     SELECT sql FROM sqlite_schema WHERE type='table' AND name='c2';
+ }
+ expect {
+-    CREATE TABLE c2 (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p2_new (id))
++    CREATE TABLE c2(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES "p2_new"(id))
+ }
+ 
+ test rename-parent-3-composite {
+@@ -341,10 +341,10 @@ test rename-parent-3-composite {
+     INSERT INTO c3 VALUES(1,1,1);
+     
+     ALTER TABLE p3 RENAME TO p3_new;
+-    SELECT sql  FROM sqlite_schema WHERE type='table' AND name='c3';
++    SELECT hex(sql)  FROM sqlite_schema WHERE type='table' AND name='c3';
+ }
+ expect {
+-    CREATE TABLE c3 (x INTEGER PRIMARY KEY, fa INTEGER, fb INTEGER, FOREIGN KEY (fa, fb) REFERENCES p3_new (a, b))
++    435245415445205441424C45206333287820494E5445474552205052494D415259204B45592C20666120494E54454745522C20666220494E54454745522C0A2020202020202020464F524549474E204B45592866612C666229205245464552454E434553202270335F6E65772228612C622929
+ }
+ 
+ # Adding a stored generated column via ALTER TABLE should error
+@@ -1090,7 +1090,7 @@ test alter-column-renames-column-with-unique-also-declared-at-table-level {
+     PRAGMA integrity_check;
+ }
+ expect {
+-    table|t|CREATE TABLE t (a2 text UNIQUE, b text, UNIQUE (a2))
++    table|t|CREATE TABLE t (a2 text unique, b text, unique (a2))
+     index|sqlite_autoindex_t_1|
+     1
+     ok
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index 0018c3541..4e3aaa00c 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -59,6 +59,15 @@ impl Dialect for SqliteDialect {
+         schema_text::format_altered_column_sql(original, input, canonical)
+     }
+ 
++    fn format_renamed_schema_sql(
++        &self,
++        original: &str,
++        stmt: &ast::Stmt,
++        force_quotes: bool,
++    ) -> Result<String> {
++        schema_text::format_renamed_schema_sql(original, stmt, force_quotes)
++    }
++
+     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+         Arc::new(SqliteDialect)
+     }
+diff --git a/sqlite/frontend/schema_text.rs b/sqlite/frontend/schema_text.rs
+index 4777b5469..de44a3199 100644
+--- a/sqlite/frontend/schema_text.rs
++++ b/sqlite/frontend/schema_text.rs
+@@ -4,6 +4,181 @@ use turso_core::{
+ };
+ use turso_parser::{lexer::Lexer, parser::Parser, token::TokenType};
+ 
++/// Apply the identifier replacements selected by semantic name resolution.
++/// The AST must have been parsed from `original`, not from CREATE input whose
++/// prefix has since been normalized for storage.
++pub(crate) fn format_renamed_schema_sql(
++    original: &str,
++    stmt: &ast::Stmt,
++    force_quotes: bool,
++) -> Result<String> {
++    use ast::fmt::WriteSql;
++
++    let edits = RenameEdits::default();
++    // The writer traverses AST names. Its rendered SQL is intentionally
++    // discarded; the catalog keeps the user's whitespace and comments.
++    let _ = stmt.displayer(&edits).to_string();
++    let mut edits = edits.0.into_inner();
++    edits.sort_by_key(|(span, _)| (span.start, span.end));
++    edits.dedup();
++    let mut sql = String::with_capacity(original.len());
++    let mut end = 0;
++    for (span, name) in edits {
++        let Some(token) = original.get(span.clone()) else {
++            return Err(LimboError::InternalError(
++                "renamed identifier range is outside its stored SQL".into(),
++            ));
++        };
++        if span.start < end || token.is_empty() {
++            return Err(LimboError::InternalError(
++                "renamed identifier ranges overlap or are empty".into(),
++            ));
++        }
++        sql.push_str(&original[end..span.start]);
++        if force_quotes || matches!(token.as_bytes()[0], b'\'' | b'"' | b'`' | b'[') {
++            sql.push('"');
++            sql.push_str(&name.replace('"', "\"\""));
++            sql.push('"');
++        } else {
++            sql.push_str(&name);
++        }
++        end = span.end;
++    }
++    sql.push_str(&original[end..]);
++    let mut parser = Parser::new(sql.as_bytes());
++    if !matches!(parser.next_cmd()?, Some(ast::Cmd::Stmt(_))) || parser.next_cmd()?.is_some() {
++        return Err(LimboError::InternalError(
++            "rename did not produce one stored schema statement".into(),
++        ));
++    }
++    Ok(sql)
++}
++
++#[derive(Default)]
++struct RenameEdits(std::cell::RefCell<Vec<(std::ops::Range<usize>, String)>>);
++
++impl ast::fmt::ToSqlContext for RenameEdits {
++    fn observe_name(&self, name: &Name) {
++        if let Some(span) = name.renamed_source_span() {
++            self.0
++                .borrow_mut()
++                .push((span.clone(), name.as_str().to_owned()));
++        }
++    }
++
++    fn preserve_check_source(&self) -> bool {
++        false
++    }
++}
++
++#[cfg(test)]
++mod rename_tests {
++    use super::*;
++
++    fn table(sql: &str) -> ast::Stmt {
++        let Some(ast::Cmd::Stmt(stmt @ ast::Stmt::CreateTable { .. })) =
++            Parser::new(sql.as_bytes()).next_cmd().unwrap()
++        else {
++            panic!("test requires CREATE TABLE");
++        };
++        stmt
++    }
++
++    #[test]
++    fn rename_preserves_unselected_identifiers_comments_and_literals() {
++        let sql = "CREATE TABLE t (a INT /* a */, other TEXT DEFAULT 'a', CHECK(a /*é*/ > 0))";
++        let mut stmt = table(sql);
++        let ast::Stmt::CreateTable {
++            body:
++                ast::CreateTableBody::ColumnsAndConstraints {
++                    columns,
++                    constraints,
++                    ..
++                },
++            ..
++        } = &mut stmt
++        else {
++            unreachable!()
++        };
++        columns[0].col_name = columns[0].col_name.renamed("fresh");
++        let ast::TableConstraint::Check { expr, .. } = &mut constraints[0].constraint else {
++            unreachable!()
++        };
++        let ast::Expr::Binary(lhs, _, _) = expr.as_mut() else {
++            unreachable!()
++        };
++        let ast::Expr::Id(name) = lhs.as_mut() else {
++            unreachable!()
++        };
++        *name = name.renamed("fresh");
++        assert_eq!(
++            format_renamed_schema_sql(sql, &stmt, false).unwrap(),
++            "CREATE TABLE t (fresh INT /* a */, other TEXT DEFAULT 'a', CHECK(fresh /*é*/ > 0))"
++        );
++    }
++
++    #[test]
++    fn rename_uses_sqlite_quote_rules_at_each_selected_token() {
++        for old in ["a", "\"a\"", "'a'", "`a`", "[a]", "é"] {
++            for force in [false, true] {
++                let sql = format!("CREATE TABLE t ({old} INT, keep TEXT)");
++                let mut stmt = table(&sql);
++                let ast::Stmt::CreateTable {
++                    body: ast::CreateTableBody::ColumnsAndConstraints { columns, .. },
++                    ..
++                } = &mut stmt
++                else {
++                    unreachable!()
++                };
++                let quoted = force || columns[0].col_name.is_quoted();
++                columns[0].col_name = columns[0].col_name.renamed("Fresh");
++                let name = if quoted { "\"Fresh\"" } else { "Fresh" };
++                assert_eq!(
++                    format_renamed_schema_sql(&sql, &stmt, force).unwrap(),
++                    format!("CREATE TABLE t ({name} INT, keep TEXT)")
++                );
++            }
++        }
++        let sql = "CREATE TABLE [é] (a)";
++        let mut stmt = table(sql);
++        let ast::Stmt::CreateTable { tbl_name, .. } = &mut stmt else {
++            unreachable!()
++        };
++        tbl_name.name = tbl_name.name.renamed("new\"name");
++        assert_eq!(
++            format_renamed_schema_sql(sql, &stmt, true).unwrap(),
++            "CREATE TABLE \"new\"\"name\" (a)"
++        );
++    }
++
++    #[test]
++    fn rename_refuses_stale_or_conflicting_source_ranges() {
++        let sql = "CREATE TABLE é (a, b)";
++        let mut stmt = table(sql);
++        let ast::Stmt::CreateTable {
++            body: ast::CreateTableBody::ColumnsAndConstraints { columns, .. },
++            ..
++        } = &mut stmt
++        else {
++            unreachable!()
++        };
++        // Two different edits cannot replace the same identifier token.
++        columns[1].col_name = columns[0].col_name.renamed("y");
++        columns[0].col_name = columns[0].col_name.renamed("x");
++        assert!(format_renamed_schema_sql(sql, &stmt, false).is_err());
++
++        let mut stmt = table(sql);
++        let ast::Stmt::CreateTable { tbl_name, .. } = &mut stmt else {
++            unreachable!()
++        };
++        // A range inside a UTF-8 character must not panic or alter its bytes.
++        tbl_name.name = Name::exact("é".into())
++            .with_source_span(14..15)
++            .renamed("new");
++        assert!(format_renamed_schema_sql(sql, &stmt, true).is_err());
++    }
++}
++
+ pub(crate) fn format_create_sql(input: &str, canonical: String) -> Result<String> {
+     // A prepare input can contain more statements. Preserve only the one
+     // whose AST is being compiled, including trigger-body semicolons.
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index 12c5db014..5fc9b6b61 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -870,7 +870,8 @@ impl<'a> Parser<'a> {
+             }
+         }
+         let tok = eat_expect!(self, TK_ID, TK_STRING, TK_INDEXED, TK_JOIN_KW);
+-        Ok(Name::from_bytes(tok.as_bytes()))
++        let end = self.lexer.offset;
++        Ok(Name::from_bytes(tok.as_bytes()).with_source_span(end - tok.value.len()..end))
+     }
+ 
+     /// After `peek()` returned `TK_LBRACKET`, report whether the brackets are
+@@ -894,7 +895,7 @@ impl<'a> Parser<'a> {
+         let name = String::from_utf8_lossy(raw).into_owned();
+         // Advance lexer past the closing `]`
+         self.lexer.offset = start + end_pos + 1;
+-        Ok(Name::bracketed(name))
++        Ok(Name::bracketed(name).with_source_span(start - 1..self.lexer.offset))
+     }
+ 
+     fn parse_transopt(&mut self) -> Result<Option<Name>> {
+@@ -2068,6 +2069,8 @@ impl<'a> Parser<'a> {
+         // can be either Literal::String or Name - so we parse raw value early and decide later
+         let tok = eat_expect!(self, TK_ID, TK_STRING, TK_INDEXED, TK_JOIN_KW);
+         let name = tok.value;
++        let end = self.lexer.offset;
++        let identifier = Name::from_bytes(name).with_source_span(end - name.len()..end);
+ 
+         // Check for ARRAY[...] literal
+         if name.eq_ignore_ascii_case(b"array") {
+@@ -2125,7 +2128,7 @@ impl<'a> Parser<'a> {
+                         // height into this node's height.
+                         self.last_expr_height += 1;
+                         return Ok(Box::new(Expr::FunctionCallStar {
+-                            name: Name::from_bytes(name),
++                            name: identifier,
+                             filter_over,
+                         }));
+                     }
+@@ -2145,7 +2148,7 @@ impl<'a> Parser<'a> {
+                         clause_height = clause_height.max(self.last_expr_height);
+                         self.last_expr_height = 1 + clause_height;
+                         return Ok(Box::new(Expr::FunctionCall {
+-                            name: Name::from_bytes(name),
++                            name: identifier,
+                             distinctness: distinct,
+                             args: exprs,
+                             order_by,
+@@ -2176,15 +2179,12 @@ impl<'a> Parser<'a> {
+         if let Some(second_name) = second_name {
+             if let Some(third_name) = third_name {
+                 Ok(Box::new(Expr::DoublyQualified(
+-                    Name::from_bytes(name),
++                    identifier,
+                     second_name,
+                     third_name,
+                 )))
+             } else {
+-                Ok(Box::new(Expr::Qualified(
+-                    Name::from_bytes(name),
+-                    second_name,
+-                )))
++                Ok(Box::new(Expr::Qualified(identifier, second_name)))
+             }
+         } else if can_be_lit_str {
+             Ok(Box::new(Expr::Literal(Literal::String(from_bytes(name)))))
+@@ -2196,7 +2196,7 @@ impl<'a> Parser<'a> {
+                 b"false" => {
+                     Ok(Box::new(Expr::Literal(Literal::False)))
+                 }
+-                _ => Ok(Box::new(Expr::Id(Name::from_bytes(name)))),
++                _ => Ok(Box::new(Expr::Id(identifier))),
+             })
+         }
+     }
+@@ -2665,7 +2665,10 @@ impl<'a> Parser<'a> {
+             return Ok(Some(self.parse_bracket_quoted_name()?));
+         }
+         let tok = eat_expect!(self, TK_ID, TK_STRING);
+-        Ok(Some(Name::from_bytes(tok.as_bytes())))
++        let end = self.lexer.offset;
++        Ok(Some(
++            Name::from_bytes(tok.as_bytes()).with_source_span(end - tok.value.len()..end),
++        ))
+     }
+ 
+     fn parse_sort_order(&mut self) -> Result<Option<SortOrder>> {
+@@ -5653,6 +5656,116 @@ impl<'a> Parser<'a> {
+ mod tests {
+     use super::*;
+ 
++    #[derive(Default)]
++    struct NameTokens(std::cell::RefCell<Vec<Name>>);
++
++    impl turso_ast::fmt::ToSqlContext for NameTokens {
++        fn observe_name(&self, name: &Name) {
++            self.0.borrow_mut().push(name.clone());
++        }
++    }
++
++    #[test]
++    fn identifier_ranges_survive_comments_unicode_and_lookahead() {
++        use turso_ast::fmt::WriteSql;
++
++        for (sql, expected) in [
++            (
++                "SELECT /* λ */ [é '/*x*/], \"é\".a, main.t.a, f(a) AS `é` FROM t AS a",
++                vec![
++                    "[é '/*x*/]",
++                    "\"é\"",
++                    "a",
++                    "main",
++                    "t",
++                    "a",
++                    "f",
++                    "a",
++                    "`é`",
++                    "t",
++                    "a",
++                ],
++            ),
++            (
++                "CREATE TABLE [é '/*x*/] (\"a\" INT, a2 REFERENCES other(a))",
++                vec!["[é '/*x*/]", "\"a\"", "a2", "other", "a"],
++            ),
++            (
++                "SELECT 'not a name', t.a AS a FROM t t WHERE t.a > 0",
++                vec!["t", "a", "a", "t", "t", "t", "a"],
++            ),
++        ] {
++            let cmd = Parser::new(sql.as_bytes()).next().unwrap().unwrap();
++            let observed = NameTokens::default();
++            let _ = cmd.displayer(&observed).to_string();
++            let names = observed.0.into_inner();
++            let mut tokens: Vec<_> = names
++                .iter()
++                .filter_map(|name| name.source_span().map(|span| (span, name)))
++                .collect();
++            tokens.sort_by_key(|(span, _)| span.start);
++            assert_eq!(
++                tokens
++                    .iter()
++                    .map(|(span, _)| &sql[(*span).clone()])
++                    .collect::<Vec<_>>(),
++                expected,
++                "{sql}"
++            );
++            for (span, name) in tokens {
++                assert_eq!(Name::from_string(&sql[span.clone()]), *name);
++                assert!(name.renamed_source_span().is_none());
++            }
++        }
++    }
++
++    #[test]
++    fn identifier_ranges_are_relative_to_the_complete_parser_input() {
++        use turso_ast::fmt::WriteSql;
++
++        let sql = "SELECT a FROM t; /* é */ SELECT a FROM t";
++        let mut parser = Parser::new(sql.as_bytes());
++        parser.next().unwrap().unwrap();
++        let cmd = parser.next().unwrap().unwrap();
++        let observed = NameTokens::default();
++        let _ = cmd.displayer(&observed).to_string();
++        let names = observed.0.into_inner();
++        let spans: Vec<_> = names.iter().filter_map(Name::source_span).collect();
++        assert_eq!(spans.len(), 2);
++        assert_eq!(spans[0].start, sql.rfind("a FROM").unwrap());
++        assert_eq!(&sql[spans[0].clone()], "a");
++        assert_eq!(&sql[spans[1].clone()], "t");
++    }
++
++    #[test]
++    fn speculative_renames_do_not_change_source_identity_or_other_clones() {
++        use std::hash::{Hash, Hasher};
++
++        let original = Name::from_string("[a]").with_source_span(12..15);
++        let clone = original.clone();
++        let same = original.renamed("a");
++        assert_eq!(same, original);
++        assert_eq!(same.renamed_source_span(), Some(&(12..15)));
++        assert!(original.renamed_source_span().is_none());
++        assert!(clone.renamed_source_span().is_none());
++        let replacement = Name::from_string("\"é\"").with_source_span(100..104);
++        let renamed = same.renamed_as(&replacement);
++        assert_eq!(renamed.as_ident(), "\"é\"");
++        assert_eq!(renamed.source_span(), Some(&(12..15)));
++        assert_eq!(renamed, replacement);
++        let hash = |name: &Name| {
++            let mut state = std::collections::hash_map::DefaultHasher::new();
++            name.hash(&mut state);
++            state.finish()
++        };
++        assert_eq!(hash(&same), hash(&original));
++        assert_eq!(hash(&renamed), hash(&replacement));
++        assert!(Name::exact("generated".into())
++            .renamed("other")
++            .source_span()
++            .is_none());
++    }
++
+     #[test]
+     fn test_offset() {
+         let s = "SELECT 1; SELECT 1";
+diff --git a/tests/integration/alter_table.rs b/tests/integration/alter_table.rs
+index 82cdf1334..210ed04a5 100644
+--- a/tests/integration/alter_table.rs
++++ b/tests/integration/alter_table.rs
+@@ -80,6 +80,7 @@ fn rename_column_rewrites_a_view_against_the_table_of_its_namespace() {
+         "main",
+         "b",
+         "x",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -104,6 +105,7 @@ fn test_rewrite_view_sql_select_table_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -125,6 +127,7 @@ fn test_rewrite_view_sql_sub_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -146,6 +149,7 @@ fn test_rewrite_view_sql_table_call_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -167,6 +171,7 @@ fn test_rewrite_view_sql_compound_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -190,6 +195,7 @@ fn test_rewrite_view_sql_cte_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -220,6 +226,7 @@ fn test_rewrite_view_sql_cte_branch_with_explicit_columns() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -333,6 +340,7 @@ fn test_rewrite_view_sql_join_on_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -359,6 +367,7 @@ fn test_rewrite_view_sql_join_using_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap_err();
+     assert!(
+@@ -381,6 +390,7 @@ fn test_rewrite_view_sql_group_by_having_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -408,6 +418,7 @@ fn test_rewrite_view_sql_window_clause_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -440,6 +451,7 @@ fn test_rewrite_view_sql_limit_offset_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+@@ -464,6 +476,7 @@ fn test_rewrite_view_sql_values_branch() {
+         "main",
+         "b",
+         "c",
++        false,
+     )
+     .unwrap()
+     .expect("view should be rewritten");
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 825a348f1..423854d6a 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7679,3 +7679,125 @@ fn logical_page_size_prepared_getter_checks_failed_completion() {
+         );
+     }
+ }
++#[test]
++fn logical_rename_source_rows_indexes_and_triggers_survive_undo_and_reopen() {
++    for without_rowid in [false, true] {
++        for scope in ["main", "temp"] {
++            let model = Model::new();
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let suffix = if without_rowid { " WITHOUT ROWID" } else { "" };
++            let setup = format!("CREATE TABLE {scope}.t(k INTEGER PRIMARY KEY, a TEXT /* keep */, b INT UNIQUE){suffix}; CREATE TABLE {scope}.log(v); CREATE INDEX {scope}.ix ON t(a) WHERE b>0; CREATE VIEW {scope}.v AS SELECT k,a,b FROM t; CREATE TRIGGER {scope}.tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES(new.a); END; INSERT INTO {scope}.t VALUES(1,'x',1); CREATE TABLE main.prior_work(k)");
++            conn.execute(&setup).unwrap();
++            sqlite.execute_batch(&setup).unwrap();
++            let queries = [
++                format!("SELECT type,name,sql FROM {scope}.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"),
++                format!("SELECT * FROM {scope}.v ORDER BY k"),
++                format!("SELECT * FROM {scope}.log ORDER BY v"),
++                "SELECT * FROM main.prior_work ORDER BY k".into(),
++            ];
++            let compare = |connection: &Arc<turso_core::Connection>| {
++                for query in &queries {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(connection, query),
++                        super::common::sqlite_exec_rows(&sqlite, query),
++                        "{scope} {suffix}: {query}"
++                    );
++                }
++            };
++            for step in [
++                "BEGIN; INSERT INTO main.prior_work VALUES(7); SAVEPOINT s".into(),
++                format!("ALTER TABLE {scope}.t RENAME TO [long table]"),
++                format!("ALTER TABLE {scope}.[long table] RENAME a TO [renamed col]"),
++                "ROLLBACK TO s; RELEASE s; COMMIT".into(),
++                format!("ALTER TABLE {scope}.t RENAME TO [long table]; ALTER TABLE {scope}.[long table] RENAME a TO [renamed col]; INSERT INTO {scope}.[long table] VALUES(2,'y',2)"),
++            ] {
++                let actual = conn.execute(&step);
++                let reference = sqlite.execute_batch(&step);
++                if scope == "temp" && step.contains(" RENAME a TO ") {
++                    assert!(actual.is_err(), "{step}");
++                    assert!(reference.is_err(), "{step}");
++                } else {
++                    actual.unwrap();
++                    reference.unwrap();
++                }
++                assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit());
++                compare(&conn);
++            }
++            let predicate = if scope == "main" {
++                "[renamed col]='y'"
++            } else {
++                "a='x'"
++            };
++            let indexed = format!(
++                "SELECT k FROM {scope}.[long table] INDEXED BY ix WHERE {predicate} AND b>0"
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, &indexed),
++                super::common::sqlite_exec_rows(&sqlite, &indexed)
++            );
++            if scope == "main" {
++                drop(conn);
++                let reopened = model.open();
++                compare(&reopened);
++                let insert = "INSERT INTO [long table] VALUES(3,'z',3)";
++                reopened.execute(insert).unwrap();
++                sqlite.execute_batch(insert).unwrap();
++                compare(&reopened);
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_rename_temp_trigger_owner_survives_shadowing_and_savepoint_undo() {
++    let model = Model::new();
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    let setup = "CREATE TABLE main.t(a); CREATE TEMP TABLE t(a); CREATE TEMP TABLE log(src,v); CREATE TEMP TRIGGER tr_main AFTER INSERT ON main.t BEGIN INSERT INTO log VALUES('main',new.a); END; CREATE TEMP TRIGGER tr_temp AFTER INSERT ON temp.t BEGIN INSERT INTO log VALUES('temp',new.a); END";
++    conn.execute(setup).unwrap();
++    sqlite.execute_batch(setup).unwrap();
++    for sql in [
++        "SAVEPOINT s",
++        "ALTER TABLE main.t RENAME a TO c",
++        "INSERT INTO main.t VALUES(1); INSERT INTO temp.t VALUES(2)",
++        "ALTER TABLE temp.t RENAME a TO d",
++        "INSERT INTO main.t VALUES(3); INSERT INTO temp.t VALUES(4)",
++        "ROLLBACK TO s; RELEASE s",
++        "INSERT INTO main.t VALUES(5); INSERT INTO temp.t VALUES(6)",
++    ] {
++        let actual = conn.execute(sql);
++        let reference = sqlite.execute_batch(sql);
++        if sql == "ALTER TABLE temp.t RENAME a TO d" {
++            assert!(actual.is_err());
++            assert!(reference.is_err());
++        } else {
++            actual.unwrap();
++            reference.unwrap();
++        }
++        assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit());
++        for query in [
++            "SELECT * FROM main.t ORDER BY 1",
++            "SELECT * FROM temp.t ORDER BY 1",
++            "SELECT * FROM temp.log ORDER BY v",
++            "SELECT type,name,sql FROM main.sqlite_schema ORDER BY type,name",
++            "SELECT type,name,sql FROM temp.sqlite_schema ORDER BY type,name",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, query),
++                super::common::sqlite_exec_rows(&sqlite, query),
++                "{sql}; {query}"
++            );
++        }
++    }
++    drop(conn);
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT * FROM main.t"),
++        vec![vec![rusqlite::types::Value::Integer(5)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT count(*) FROM temp.sqlite_schema"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}

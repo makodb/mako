@@ -167,7 +167,7 @@ impl Session {
         if actual == target {
             // A rolled-back transition can leave the cache different from the
             // header. Correcting it owns a read transaction until normal Halt.
-            self.adopt_candidate(&mut state, writer.session, Access::Read, true)?;
+            self.adopt_candidate(&mut state, writer.session, Access::Read, true, false)?;
             if let Some(mode) = rollback {
                 state.rollback_mode = mode;
             }
@@ -187,6 +187,7 @@ impl Session {
         if let Err(error) = state.advance() {
             return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Sql(error))));
         }
+        let mut format = state.format;
         let result = (|| -> mako_sql_storage::Result<(), Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
             writer
@@ -207,6 +208,7 @@ impl Session {
                     "SQL WAL connections still active",
                 )));
             }
+            self.materialize_format(&mut writer, &mut format)?;
             self.database
                 .catalog
                 .set_journal_policy(&mut writer, target)
@@ -224,6 +226,7 @@ impl Session {
             state.rollback_mode = mode;
         }
         state.source = Source::Active(writer);
+        state.format = format;
         state.begun = true;
         state.sql_write = true;
         state.exclusion_requested = true;

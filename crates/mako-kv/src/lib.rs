@@ -70,10 +70,20 @@ pub trait ConnectionLease: Send + Sync {
     /// bound to its completed membership. This does not reuse the old snapshot
     /// or admit a writer. A failed candidate leaves a valid source usable.
     fn begin_session(&self) -> Result<Box<dyn Session>> {
-        Err(Error::unsupported("connection-bound sessions are unsupported"))
+        Err(Error::unsupported(
+            "connection-bound sessions are unsupported",
+        ))
     }
     fn check(&self) -> Result<()>;
     fn outcome(&self) -> Result<Outcome>;
+}
+
+/// One point value published only after its ordinary transaction commits.
+/// It carries no reusable SQL view, connection membership or admission claim.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MetadataRead {
+    pub transaction: TransactionId,
+    pub value: Option<Vec<u8>>,
 }
 
 /// Shared coordinator resources. Connecting a client must not bypass the
@@ -95,6 +105,18 @@ pub trait Backend: Send + Sync {
     /// must report the same immutable sql_scope for private staging checks.
     fn begin_sql_scoped(&self, _scope: SqlScope) -> Result<Box<dyn Session>> {
         Err(Error::unsupported("scoped SQL storage is unsupported"))
+    }
+    /// Read one SQL format-metadata key for connection initialization. The
+    /// caller owns the format and must not use this for SQL row evaluation.
+    /// Check SQL table ownership and the exact prefix, then certify the point
+    /// through an ordinary transaction before returning its value. SQL reader
+    /// exclusion does not apply to this short metadata observation. It cannot
+    /// export a snapshot, acquire membership, stage writes or admit a writer.
+    /// Authority, routing, migration and outcome uncertainty still apply.
+    fn read_sql_metadata(&self, _scope: SqlScope, _key: &[u8]) -> Result<MetadataRead> {
+        Err(Error::unsupported(
+            "certified SQL metadata reads are unsupported",
+        ))
     }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
@@ -173,7 +195,9 @@ pub trait Session: Send {
     /// Export from this certified SQL capture before native writes. Duplicate
     /// calls share one owner. Only confirmed completion activates that owner.
     fn export_connection(&mut self) -> Result<std::sync::Arc<dyn ConnectionLease>> {
-        Err(Error::unsupported("SQL connection membership is unsupported"))
+        Err(Error::unsupported(
+            "SQL connection membership is unsupported",
+        ))
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()>;

@@ -740,8 +740,8 @@ fn rollback_policy_header_preserves_catalog_and_cookie_access() {
     insert(&mut s, tree, 7);
     let mut header = db.scope_prefix();
     header.extend([0, 0]);
-    assert_eq!(s.rows[&header], vec![1]);
-    s.rows.insert(header, vec![2, 0]);
+    assert_eq!(s.rows[&header], vec![3, 1, 0, 0, 0, 0]);
+    s.rows.insert(header, vec![3, 0, 0, 0, 0, 0]);
     assert_eq!(db.read_cookie(&mut s, 1).unwrap(), 42);
     assert_eq!(tree.count(&mut s).unwrap(), 1);
     db.initialize(&mut s).unwrap();
@@ -765,11 +765,11 @@ fn journal_policy_is_persistent_and_default_open_preserves_both_classes() {
         header.extend([0, 0]);
         assert_eq!(
             s.rows[&header],
-            if policy == Wal { vec![1] } else { vec![2, 0] }
+            vec![3, u8::from(policy == Wal), 0, 0, 0, 0]
         );
-        // Independent previous-format decoder: new rollback databases cannot
-        // silently open under a frontend that assumes WAL concurrency.
-        assert_eq!(s.rows[&header].as_slice() == [1], policy == Wal);
+        // Earlier decoders must not open a format whose materialization state
+        // they cannot preserve.
+        assert!(!matches!(s.rows[&header].as_slice(), [1] | [2, 0 | 1]));
     }
     let mut s = Memory::default();
     let db = Database::new([2; 16]);
@@ -834,11 +834,19 @@ fn journal_policy_decoder_rejects_unknown_and_malformed_headers_without_effects(
     for bytes in [
         vec![],
         vec![0],
+        vec![1],
         vec![1, 0],
         vec![2],
+        vec![2, 0],
+        vec![2, 1],
         vec![2, 2],
         vec![2, 0, 0],
         vec![3, 0],
+        vec![3, 2, 0, 0, 0, 0],
+        vec![3, 0, 0, 0, 1, 0],
+        vec![3, 1, 0, 0, 3, 0],
+        vec![3, 1, 0, 2, 0, 0],
+        vec![3, 1, 0, 0, 0, 0, 0],
     ] {
         let mut s = base.clone();
         s.rows.insert(header.clone(), bytes);
@@ -854,7 +862,7 @@ fn journal_policy_decoder_rejects_unknown_and_malformed_headers_without_effects(
         assert_eq!(s.rows, before);
     }
     let mut s = base;
-    s.rows.insert(header, vec![2, 1]);
+    s.rows.insert(header, vec![3, 1, 0, 0, 16, 0]);
     assert_eq!(db.journal_policy(&mut s).unwrap(), Wal);
 }
 
@@ -926,7 +934,7 @@ fn journal_policy_transition_shares_outer_undo_with_rows_and_cookies() {
         db.set_journal_policy(&mut s, after).unwrap();
         let mut header = db.scope_prefix();
         header.extend([0, 0]);
-        assert_eq!(s.rows[&header], vec![2, if after == Wal { 1 } else { 0 }]);
+        assert_eq!(s.rows[&header], vec![3, u8::from(after == Wal), 0, 0, 0, 0]);
         let other = Database::new([9; 16]);
         other.initialize_with_policy(&mut s, before).unwrap();
         assert_eq!(other.journal_policy(&mut s).unwrap(), before);
@@ -969,7 +977,10 @@ fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encod
     for value in [
         None,
         Some(vec![]),
+        Some(vec![1]),
         Some(vec![2]),
+        Some(vec![2, 0]),
+        Some(vec![2, 1]),
         Some(vec![2, 2]),
         Some(vec![3, 0]),
         Some(vec![1, 0]),
@@ -991,7 +1002,11 @@ fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encod
         }
     }
     let mut s = base;
-    for (bytes, policy) in [(vec![1], Wal), (vec![2, 1], Wal), (vec![2, 0], Rollback)] {
+    for (bytes, policy) in [
+        (vec![3, 1, 0, 0, 0, 0], Wal),
+        (vec![3, 1, 0, 0, 32, 0], Wal),
+        (vec![3, 0, 0, 0, 2, 0], Rollback),
+    ] {
         s.rows.insert(header.clone(), bytes);
         let original = s.rows.clone();
         s.clear_trace();
@@ -1003,3 +1018,132 @@ fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encod
 
 #[path = "support/integrity.rs"]
 mod integrity;
+
+#[test]
+fn sqlite_format_v3_reads_page_metadata_without_changing_catalog() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 7);
+    db.write_cookie(&mut s, 1, 42).unwrap();
+    let mut header = db.scope_prefix();
+    header.extend([0, 0]);
+    s.rows.insert(header, vec![3, 0, 0, 0, 32, 0]);
+    let before = s.rows.clone();
+    assert_eq!(
+        db.journal_policy(&mut s).unwrap(),
+        mako_sql_storage::JournalPolicy::Rollback
+    );
+    assert_eq!(db.read_cookie(&mut s, 1).unwrap(), 42);
+    assert_eq!(tree.count(&mut s).unwrap(), 1);
+    db.initialize(&mut s).unwrap();
+    assert_eq!(s.rows, before);
+}
+
+#[test]
+fn sqlite_format_v3_rejects_ambiguous_legacy_headers_without_recreating_rows() {
+    let (base, db, _) = setup();
+    let mut header = db.scope_prefix();
+    header.extend([0, 0]);
+    for bytes in [vec![1], vec![2, 0], vec![2, 1]] {
+        let mut s = base.clone();
+        s.rows.insert(header.clone(), bytes);
+        let before = s.rows.clone();
+        assert!(matches!(db.journal_policy(&mut s), Err(Error::Corrupt(_))));
+        assert!(matches!(db.initialize(&mut s), Err(Error::Corrupt(_))));
+        assert_eq!(s.rows, before);
+    }
+}
+
+#[test]
+fn page_size_materialization_preserves_policy_namespace_and_outer_undo() {
+    use mako_sql_storage::JournalPolicy::{Rollback, Wal};
+    for size in [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536] {
+        for policy in [Wal, Rollback] {
+            let (mut s, db, tree) = setup();
+            db.set_journal_policy(&mut s, policy).unwrap();
+            let other = Database::new([3; 16]);
+            other.initialize(&mut s).unwrap();
+            assert_eq!(db.page_size(&mut s).unwrap(), None);
+            let before = s.rows.clone();
+            let outer = s.savepoint().unwrap();
+            assert_eq!(db.materialize_page_size(&mut s, size).unwrap(), size);
+            insert(&mut s, tree, 7);
+            db.write_cookie(&mut s, 1, 42).unwrap();
+            assert_eq!(db.page_size(&mut s).unwrap(), Some(size));
+            assert_eq!(other.page_size(&mut s).unwrap(), None);
+            let changed_policy = if policy == Wal { Rollback } else { Wal };
+            db.set_journal_policy(&mut s, changed_policy).unwrap();
+            assert_eq!(db.page_size(&mut s).unwrap(), Some(size));
+            let changed = s.rows.clone();
+            s.clear_trace();
+            assert_eq!(db.materialize_page_size(&mut s, 4096).unwrap(), size);
+            assert_eq!(s.rows, changed);
+            assert!(s.writes.is_empty());
+            // The storage contract shares the caller's ordinary undo. The
+            // SQL adapter restages materialization on SQL ROLLBACK TO only.
+            s.rollback_to(outer).unwrap();
+            s.release(outer).unwrap();
+            assert_eq!(s.rows, before);
+            assert_eq!(db.page_size(&mut s).unwrap(), None);
+            assert_eq!(db.journal_policy(&mut s).unwrap(), policy);
+        }
+    }
+}
+
+#[test]
+fn page_size_materialization_failure_preserves_rows_and_existing_savepoint() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 7);
+    let outer = s.savepoint().unwrap();
+    let before = s.rows.clone();
+    s.failure = Some(1);
+    assert_eq!(
+        db.materialize_page_size(&mut s, 8192),
+        Err(Error::Backend("injected write failure"))
+    );
+    assert_eq!(s.rows, before);
+    assert_eq!(s.marks.len(), 1);
+    assert_eq!(db.page_size(&mut s).unwrap(), None);
+    assert_eq!(db.materialize_page_size(&mut s, 8192).unwrap(), 8192);
+    s.rollback_to(outer).unwrap();
+    s.release(outer).unwrap();
+    assert_eq!(s.rows, before);
+}
+
+#[test]
+fn page_size_invalid_requests_and_damaged_formats_do_not_change_rows() {
+    let (base, db, _) = setup();
+    for persisted in [false, true] {
+        let mut s = base.clone();
+        if persisted {
+            db.materialize_page_size(&mut s, 8192).unwrap();
+        }
+        let before = s.rows.clone();
+        for requested in [0, 1, 256, 1000, 65537, 131072, u32::MAX] {
+            assert!(matches!(
+                db.materialize_page_size(&mut s, requested),
+                Err(Error::Invalid(_))
+            ));
+            assert_eq!(s.rows, before);
+            assert!(s.marks.is_empty());
+        }
+    }
+    let mut header = db.scope_prefix();
+    header.extend([0, 0]);
+    for bytes in [
+        vec![1],
+        vec![2, 1],
+        vec![3, 1, 0, 0, 3, 0],
+        vec![3, 1, 0, 2, 0, 0],
+    ] {
+        let mut s = base.clone();
+        s.rows.insert(header.clone(), bytes);
+        let before = s.rows.clone();
+        assert!(matches!(db.page_size(&mut s), Err(Error::Corrupt(_))));
+        assert!(matches!(
+            db.materialize_page_size(&mut s, 8192),
+            Err(Error::Corrupt(_))
+        ));
+        assert_eq!(s.rows, before);
+        assert!(s.marks.is_empty());
+    }
+}

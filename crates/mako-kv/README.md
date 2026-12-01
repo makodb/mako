@@ -16,9 +16,11 @@ until they finish, including when all API handles have been dropped.
 
 Ordinary sessions retain the Rocks adapter's OCC semantics. Explicit
 `capture_read_view` fixes a distributed snapshot before returning data. The
-Rocks path is qualified under concurrent writers, partial installation,
-participant restart, Raft leader loss and migration. Masstree currently refuses
-this optional capability.
+RocksDB and Masstree paths support this capability. Their SQL integration
+histories cover concurrent writers, retained cursors, partial installation,
+participant restart, Raft leader loss and migration. See the
+[SQL qualification plan](../../docs/plans/turso-sql.md) for the completed
+checkpoints and remaining recovery work.
 
 `staged::StagedSession` captures that view and adds bounded private mutations
 and nested savepoints. Begin it at the first storage access. `rollback_to`
@@ -80,3 +82,12 @@ experimental SQL adapter and its remaining compatibility gaps are described in
 [sql/README.md](../../sql/README.md).
 
 See the [SQL implementation plan](../../docs/plans/turso-sql.md).
+
+`Backend::read_sql_metadata` is a connection-bootstrap operation for one
+format-metadata key inside an explicit SQL scope. It checks SQL table ownership
+and prefix bounds, reads through the ordinary distributed transaction path, and
+returns the value and completed transaction ID only after commit. It creates no
+SQL reader claim, connection lease or reusable view, so SQL reader exclusion does
+not block this observation. Routing, migration, authority and uncertain completion
+still apply. A failed completion exposes no value and keeps the original ID for
+resolution. SQL row evaluation must continue through a certified SQL session.

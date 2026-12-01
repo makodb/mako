@@ -78,8 +78,9 @@ case "${1:-core}" in
             --package mako-sql --features "$test_features" --test replication
         run adapter-distributed python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test distributed
+        # Trigger policy matrices execute hundreds of statements in debug builds.
         run adapter-differential python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
-            --package mako-sql --features "$test_features" --test differential
+            --package mako-sql --features "$test_features" --test differential --timeout 600
         run adapter-kv python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
             --package mako-sql --features "$test_features" --test kv_contract
         run adapter-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \

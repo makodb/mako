@@ -227,6 +227,7 @@ pub(crate) async fn exercise(backend: &Mako) {
             template::Template::capture(backend.runtime.as_ref(), namespace(cached.id)).unwrap();
         assert!(cached.template.same_objects(&current));
     }
+    page_size_imports(backend).await;
     source.execute("UPDATE t SET n=9 WHERE id=7", []).unwrap();
     let changed = backend.create_database(&config(&path, false)).await;
     assert!(
@@ -325,5 +326,75 @@ pub(crate) async fn exercise(backend: &Mako) {
             Err(BackendError::NotAvailable(message)) if message.contains(reason)),
             "fixture {name} must fail explicitly"
         );
+    }
+}
+
+async fn page_size_imports(backend: &Mako) {
+    for (name, size, setup, materialized, populated) in [
+        ("empty", 4096, "", false, false),
+        ("header", 8192, "PRAGMA user_version=0", true, false),
+        (
+            "rows",
+            512,
+            "CREATE TABLE t(a); INSERT INTO t VALUES(7)",
+            true,
+            true,
+        ),
+        (
+            "wal",
+            65536,
+            "PRAGMA journal_mode=WAL; CREATE TABLE t(a); INSERT INTO t VALUES(7)",
+            true,
+            true,
+        ),
+    ] {
+        let path = backend.directory.join(format!("page-size-{name}.sqlite"));
+        let source = Sqlite::open(&path).unwrap();
+        source
+            .execute_batch(&format!("PRAGMA page_size={size}"))
+            .unwrap();
+        source.execute_batch(setup).unwrap();
+        let original = Fingerprint::read(&path).unwrap();
+        let mut first = backend
+            .create_database(&config(&path, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            rows(first.as_mut(), "PRAGMA page_size").await,
+            vec![vec![size.to_string()]],
+            "{name}"
+        );
+        first.execute_setup("PRAGMA page_size=16384").await.unwrap();
+        let current = if materialized { size } else { 16384 };
+        assert_eq!(
+            rows(first.as_mut(), "PRAGMA page_size").await,
+            vec![vec![current.to_string()]],
+            "{name}"
+        );
+        first
+            .execute_setup("CREATE TEMP TABLE scratch(a)")
+            .await
+            .unwrap();
+        assert_eq!(
+            rows(first.as_mut(), "PRAGMA temp.page_size").await,
+            vec![vec!["16384".to_owned()]],
+            "{name}"
+        );
+        if populated {
+            assert_eq!(
+                rows(first.as_mut(), "SELECT * FROM t").await,
+                vec![vec!["7"]]
+            );
+        }
+        first.close().await.unwrap();
+        let mut second = backend.create_database(&config(&path, true)).await.unwrap();
+        assert_eq!(
+            rows(second.as_mut(), "PRAGMA page_size").await,
+            vec![vec![size.to_string()]],
+            "readonly {name}"
+        );
+        second.close().await.unwrap();
+        assert_eq!(Fingerprint::read(&path).unwrap(), original);
+        drop(source);
     }
 }

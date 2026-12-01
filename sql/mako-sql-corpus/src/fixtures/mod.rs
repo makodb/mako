@@ -184,6 +184,7 @@ impl Cache {
                     "wal_sha256":fingerprint.wal,"template_id":template_id,
                     "tables":imported.tables,"rows":imported.rows,"user_version":imported.user_version,
                     "application_id":imported.application_id,"schema_version":imported.schema_version,
+                    "page_size":imported.page_size,"materialized":imported.materialized,
                     "objects":template.objects(),"bytes":template.bytes,
                     "import_elapsed_ms":started.elapsed().as_millis()});
                 std::fs::write(

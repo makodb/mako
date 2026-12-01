@@ -547,6 +547,19 @@ impl Backend for Controlled {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.cluster.lock().unwrap().backend.begin_sql_scoped(scope)
     }
+    fn read_sql_metadata(
+        &self,
+        scope: mako_kv::SqlScope,
+        key: &[u8],
+    ) -> mako_kv::Result<mako_kv::MetadataRead> {
+        self.captures
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.cluster
+            .lock()
+            .unwrap()
+            .backend
+            .read_sql_metadata(scope, key)
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.cluster.lock().unwrap().backend.resolve(id)
     }

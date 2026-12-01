@@ -28,6 +28,11 @@ pub(crate) struct Root {
     pub generation: Id,
 }
 
+struct Header {
+    policy: JournalPolicy,
+    page_size: Option<u32>,
+}
+
 impl Database {
     pub fn new(namespace: [u8; 16]) -> Self {
         Self { namespace }
@@ -68,15 +73,76 @@ impl Database {
     fn check<S: Read>(&self, s: &mut S) -> Result<(), S::Error> {
         self.journal_policy(s).map(|_| ())
     }
-    /// Legacy format 1 databases use the original WAL-compatible policy.
-    /// Format 2 records a policy explicitly and is rejected by older readers.
+    /// Read the SQL concurrency policy from the current format header.
     pub fn journal_policy<S: Read>(&self, s: &mut S) -> Result<JournalPolicy, S::Error> {
-        match s.get(&self.control(0)).map_err(Error::Backend)? {
-            Some(v) if v == [1] || v == [2, 1] => Ok(JournalPolicy::Wal),
-            Some(v) if v == [2, 0] => Ok(JournalPolicy::Rollback),
-            Some(_) => Err(Error::Corrupt("database format")),
-            None => Err(Error::Corrupt("uninitialized SQL database")),
+        Ok(self.header(s)?.policy)
+    }
+    /// SQLite format geometry, not the size of logical tree nodes. None means
+    /// that SQL has not materialized its first database header yet. Keeping an
+    /// explicit state distinguishes a new database from a dropped last table.
+    pub fn page_size<S: Read>(&self, s: &mut S) -> Result<Option<u32>, S::Error> {
+        Ok(self.header(s)?.page_size)
+    }
+    /// Choose the initial format in the caller's admitted SQL transaction.
+    /// An existing choice wins. SQL owns the rule that first materialization
+    /// survives rollback-to while a full rollback discards it.
+    pub fn materialize_page_size<S: Write>(
+        &self,
+        s: &mut S,
+        requested: u32,
+    ) -> Result<u32, S::Error> {
+        if !valid_page_size(requested) {
+            return Err(Error::Invalid("SQLite format page size"));
         }
+        atomic(s, |s| {
+            let mut header = self.header(s)?;
+            if let Some(size) = header.page_size {
+                return Ok(size);
+            }
+            header.page_size = Some(requested);
+            self.put_header(s, &header)?;
+            Ok(requested)
+        })
+    }
+    /// Key of the format metadata needed before a connection admits SQL reads.
+    pub fn header_key(&self) -> Vec<u8> {
+        self.control(0)
+    }
+    /// Decode a separately certified opening metadata observation.
+    pub fn page_size_from_header<E>(bytes: Option<&[u8]>) -> Result<Option<u32>, E> {
+        Ok(Self::decode_header(bytes)?.page_size)
+    }
+    fn header<S: Read>(&self, s: &mut S) -> Result<Header, S::Error> {
+        let bytes = s.get(&self.header_key()).map_err(Error::Backend)?;
+        Self::decode_header(bytes.as_deref())
+    }
+    fn decode_header<E>(bytes: Option<&[u8]>) -> Result<Header, E> {
+        let bytes = bytes.ok_or(Error::Corrupt("uninitialized SQL database"))?;
+        // Earlier headers cannot distinguish an unmaterialized database from
+        // an existing database with no page-size metadata. Reject them rather
+        // than infer a format from catalog contents or local execution pages.
+        let [3, policy @ (0 | 1), a, b, c, d] = bytes else {
+            return Err(Error::Corrupt("database format"));
+        };
+        let size = u32::from_be_bytes([*a, *b, *c, *d]);
+        if size != 0 && !valid_page_size(size) {
+            return Err(Error::Corrupt("SQLite format page size"));
+        }
+        Ok(Header {
+            policy: if *policy == 1 {
+                JournalPolicy::Wal
+            } else {
+                JournalPolicy::Rollback
+            },
+            page_size: (size != 0).then_some(size),
+        })
+    }
+    fn put_header<S: Write>(&self, s: &mut S, header: &Header) -> Result<(), S::Error> {
+        let mut bytes = [0; 6];
+        bytes[0] = 3;
+        bytes[1] = u8::from(header.policy == JournalPolicy::Wal);
+        bytes[2..].copy_from_slice(&header.page_size.unwrap_or(0).to_be_bytes());
+        s.put(&self.control(0), &bytes).map_err(Error::Backend)
     }
     /// Stage the header in the same transaction as catalog and row effects.
     /// The caller must own SQL writer and reader/connection exclusion before
@@ -87,9 +153,10 @@ impl Database {
         policy: JournalPolicy,
     ) -> Result<(), S::Error> {
         atomic(s, |s| {
-            if self.journal_policy(s)? != policy {
-                let header = [2, u8::from(policy == JournalPolicy::Wal)];
-                s.put(&self.control(0), &header).map_err(Error::Backend)?;
+            let mut header = self.header(s)?;
+            if header.policy != policy {
+                header.policy = policy;
+                self.put_header(s, &header)?;
             }
             Ok(())
         })
@@ -134,11 +201,13 @@ impl Database {
             self.catalog().create(s, Kind::Table)?;
             s.put(&self.control(1), &2i64.to_be_bytes())
                 .map_err(Error::Backend)?;
-            let header: &[u8] = match policy.unwrap_or(JournalPolicy::Wal) {
-                JournalPolicy::Wal => &[1],
-                JournalPolicy::Rollback => &[2, 0],
-            };
-            s.put(&self.control(0), header).map_err(Error::Backend)
+            self.put_header(
+                s,
+                &Header {
+                    policy: policy.unwrap_or(JournalPolicy::Wal),
+                    page_size: None,
+                },
+            )
         })
     }
     pub(crate) fn next_id<S: Read>(&self, s: &mut S) -> Result<i64, S::Error> {
@@ -233,6 +302,10 @@ impl Database {
             Ok(scan(s, &prefix, 1)?.is_empty())
         })
     }
+}
+
+fn valid_page_size(size: u32) -> bool {
+    size.is_power_of_two() && (512..=65536).contains(&size)
 }
 
 impl Tree {

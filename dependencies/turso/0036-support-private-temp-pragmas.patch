@@ -1,0 +1,491 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index a1da2efe6..a0d2d472e 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -591,6 +591,9 @@ pub struct Connection {
+     /// `Transaction` instruction, that is, read or write a database file.
+     /// SQLite's `db->nVdbeRead`.
+     pub(crate) n_active_read_statements: AtomicI32,
++    /// Unfinished root statements that have opened TEMP. Logical main commits
++    /// can finish the private pager while these cursors still own SQL reads.
++    pub(crate) n_active_temp_read_statements: AtomicI32,
+     /// How many of `n_active_read_statements` free a b-tree
+     /// (`PreparedProgram::destroys_btree`), as DROP TABLE and DROP INDEX do.
+     pub(crate) n_active_destroy_statements: AtomicI32,
+diff --git a/core/database.rs b/core/database.rs
+index 0bc1437bc..e65b004e3 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3151,6 +3151,7 @@ impl Database {
+             n_active_root_statements: AtomicI32::new(0),
+             n_active_blob_statements: AtomicI32::new(0),
+             n_active_read_statements: AtomicI32::new(0),
++            n_active_temp_read_statements: AtomicI32::new(0),
+             n_active_destroy_statements: AtomicI32::new(0),
+             statement_activity: Arc::new(Mutex::new(
+                 crate::connection::StatementActivity::default(),
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 4a81de365..bfd84063c 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -269,7 +269,8 @@ pub fn translate_pragma(
+     if matches!(
+         pragma,
+         PragmaName::LockingMode | PragmaName::WalAutocheckpoint | PragmaName::Synchronous
+-    ) {
++    ) && (database_id != crate::TEMP_DB_ID || matches!(pragma, PragmaName::WalAutocheckpoint))
++    {
+         connection.require_native_storage("native journal controls")?;
+     }
+     let query_only = connection.get_query_only();
+@@ -333,7 +334,9 @@ pub fn translate_pragma(
+             }
+             let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+             program.begin_write_on_database(database_id, schema_cookie)?;
+-            program.begin_write_operation()?;
++            // TEMP header assignments write only their private pager. The
++            // main catalog needs a read for prepare/reparse, not a writer.
++            program.begin_read_operation()?;
+         }
+         TransactionMode::Concurrent => {
+             program.begin_concurrent_operation();
+@@ -463,6 +466,18 @@ fn update_pragma(
+             Ok(TransactionMode::None)
+         }
+         PragmaName::LockingMode => {
++            if database_id == crate::TEMP_DB_ID {
++                return query_pragma(
++                    pragma,
++                    resolver,
++                    None,
++                    pager,
++                    connection,
++                    namespace,
++                    schema_was_explicit,
++                    program,
++                );
++            }
+             let mode = match &value {
+                 Expr::Name(name) => name.as_str().to_string(),
+                 Expr::Literal(Literal::Keyword(kw)) => kw.clone(),
+@@ -717,6 +732,9 @@ fn update_pragma(
+             ))
+         }
+         PragmaName::Synchronous => {
++            if database_id == crate::TEMP_DB_ID && !connection.get_auto_commit() {
++                bail_parse_error!("Safety level may not be changed inside a transaction");
++            }
+             use crate::SyncMode;
+             let mode = if let Expr::Literal(Literal::Numeric(n)) = &value {
+                 match n.as_str() {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 3132dcbb7..a1cd453b7 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -545,7 +545,6 @@ pub fn op_checkpoint(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.require_native_storage("WAL checkpoint")?;
+     fn set_not_in_wal_result(state: &mut ProgramState, dest: usize) {
+         // Match SQLite for databases that are not in WAL mode.
+         state.registers[dest].set_int(0);
+@@ -561,6 +560,9 @@ pub fn op_checkpoint(
+         },
+         insn
+     );
++    if *database != crate::TEMP_DB_ID {
++        connection.require_native_storage("WAL checkpoint")?;
++    }
+     if *database == crate::TEMP_DB_ID && connection.temp.database.read().is_none() {
+         set_not_in_wal_result(state, *dest);
+         state.pc += 1;
+@@ -568,6 +570,22 @@ pub fn op_checkpoint(
+     }
+
+     let pager = connection.get_pager_from_database_index(database)?;
++    if *database == crate::TEMP_DB_ID {
++        // SQLite checks the TEMP B-tree transaction before answering that it
++        // has no WAL. The execution store's private WAL is not a public file.
++        if pager.holds_read_lock()
++            || pager.holds_write_lock()
++            || connection
++                .n_active_temp_read_statements
++                .load(Ordering::SeqCst)
++                > 0
++        {
++            return Err(LimboError::TableLocked.into());
++        }
++        set_not_in_wal_result(state, *dest);
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
++    }
+     // Like SQLite, refuse only when this connection's open transaction has already
+     // read or written the database. After a plain BEGIN nothing is held yet, so the
+     // checkpoint runs. The error does not end the transaction.
+@@ -4943,6 +4961,13 @@ pub fn op_transaction_inner(
+                     }
+                 }
+
++                if *db == crate::TEMP_DB_ID && !conn.is_nested_stmt() && !state.is_active_temp_read
++                {
++                    conn.n_active_temp_read_statements
++                        .fetch_add(1, Ordering::SeqCst);
++                    state.is_active_temp_read = true;
++                }
++
+                 // Fast path: if checkpoint root publication already replaced the
+                 // shared schema, force reprepare before opening any transaction state.
+                 if is_main_db
+@@ -15602,8 +15627,10 @@ pub fn op_page_count(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.require_native_storage("physical page counts")?;
+     load_insn!(PageCount { db, dest }, insn);
++    if *db != crate::TEMP_DB_ID {
++        connection.require_native_storage("physical page counts")?;
++    }
+     let pager = connection.get_pager_from_database_index(db)?;
+     let mv_store = connection.mv_store_for_db(*db);
+     let count = match with_header(&pager, mv_store.as_ref(), connection, *db, |header| {
+@@ -17332,7 +17359,9 @@ pub fn op_integrity_check(
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
+-    connection.require_native_storage("physical integrity check")?;
++    if *db != crate::TEMP_DB_ID {
++        connection.require_native_storage("physical integrity check")?;
++    }
+
+     let mv_store = connection.mv_store_for_db(*db);
+     // Use the correct pager for the target database (main or attached)
+@@ -19719,8 +19748,10 @@ pub fn op_max_pgcnt(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.require_native_storage("physical page limits")?;
+     load_insn!(MaxPgcnt { db, dest, new_max }, insn);
++    if *db != crate::TEMP_DB_ID {
++        connection.require_native_storage("physical page limits")?;
++    }
+
+     let pager = connection.get_pager_from_database_index(db)?;
+     let result_value = if *new_max == 0 {
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 3f1b0a9ef..33e3ef959 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1279,6 +1279,8 @@ pub struct ProgramState {
+     /// Whether this statement has passed a `Transaction` instruction and is
+     /// counted in `Connection::n_active_read_statements`.
+     pub(crate) is_active_read: bool,
++    /// This root statement has executed a TEMP Transaction instruction.
++    pub(crate) is_active_temp_read: bool,
+     /// Whether this statement is a DROP that has passed a `Transaction`
+     /// instruction and is counted in `Connection::n_active_destroy_statements`.
+     pub(crate) is_active_destroy: bool,
+@@ -1409,6 +1411,7 @@ impl ProgramState {
+             is_active_write: false,
+             is_active_logical_journal: false,
+             is_active_read: false,
++            is_active_temp_read: false,
+             is_active_destroy: false,
+             tx_read_only_at_start: false,
+             write_baseline: WriteBaseline::None,
+@@ -1659,6 +1662,13 @@ impl ProgramState {
+
+     /// Release database activity counts when the statement finishes or resets.
+     pub(crate) fn stop_counting_as_reader(&mut self, connection: &Connection) {
++        if self.is_active_temp_read {
++            let previous = connection
++                .n_active_temp_read_statements
++                .fetch_sub(1, Ordering::SeqCst);
++            turso_assert!(previous > 0, "TEMP reader count underflow");
++            self.is_active_temp_read = false;
++        }
+         if self.is_active_logical_journal {
+             let previous = connection
+                 .n_active_logical_journals
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 6c3209dc7..cef16cb96 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -16,6 +16,24 @@ PRAGMA pragma-name = value;
+ PRAGMA pragma-name(value);
+ ```
+
++## TEMP storage
++
++A logical-storage connection routes `temp.page_count`, `temp.max_page_count`,
++`temp.freelist_count`, `temp.integrity_check` and `temp.quick_check` to its
++private TEMP pager. TEMP header assignments such as `temp.user_version` and
++`temp.application_id` also use that pager. They work when main is read-only,
++roll back with the transaction, and are rejected by `query_only`.
++
++TEMP always reports `synchronous=OFF` and `locking_mode=exclusive`.
++Assignments to its locking mode keep `exclusive`. A synchronous assignment
++inside a transaction fails, including when its requested value is `OFF`.
++`temp.wal_checkpoint` reports `0|-1|-1` when TEMP has no active transaction.
++It returns `SQLITE_LOCKED` when a statement or explicit transaction has read
++or written TEMP. The private execution store's internal WAL is not exposed
++by this pragma. These TEMP operations do not checkpoint durable main data.
++
++TEMP journal-mode compatibility remains separate work for logical storage.
++
+ ## Database Metadata
+
+ ### database_list
+diff --git a/sqlite/conformance/sqlite-sqltests/temp-pragma-scopes.sqltest b/sqlite/conformance/sqlite-sqltests/temp-pragma-scopes.sqltest
+new file mode 100644
+index 000000000..48803e836
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/temp-pragma-scopes.sqltest
+@@ -0,0 +1,57 @@
++@database :memory:
++
++test temp-locking-mode-is-always-exclusive {
++    PRAGMA temp.locking_mode;
++    PRAGMA temp.locking_mode=NORMAL;
++    PRAGMA temp.locking_mode=bogus;
++}
++expect {
++    exclusive
++    exclusive
++    exclusive
++}
++
++test temp-sync-mode-remains-off {
++    PRAGMA temp.synchronous=FULL;
++    PRAGMA temp.synchronous;
++    CREATE TEMP TABLE s(k);
++    PRAGMA temp.synchronous=NORMAL;
++    PRAGMA temp.synchronous;
++}
++expect {
++    0
++    0
++}
++
++test temp-sync-setter-refuses-an-open-transaction {
++    BEGIN;
++    PRAGMA temp.synchronous=FULL;
++}
++expect error {
++    Safety level may not be changed inside a transaction
++}
++
++test temp-checkpoint-reports-no-public-wal {
++    PRAGMA temp.wal_checkpoint;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    PRAGMA temp.wal_checkpoint;
++    BEGIN;
++    PRAGMA temp.wal_checkpoint;
++    COMMIT;
++}
++expect {
++    0|-1|-1
++    0|-1|-1
++    0|-1|-1
++}
++
++test temp-checkpoint-refuses-a-transaction-that-read-temp {
++    CREATE TEMP TABLE s(k);
++    BEGIN;
++    SELECT * FROM s;
++    PRAGMA temp.wal_checkpoint;
++}
++expect error {
++    database table is locked
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 689d93feb..8fdd8af80 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -6646,3 +6646,185 @@ fn logical_temp_invalidated_writer_releases_statement_journal_ownership() {
+         }
+     }
+ }
++
++#[test]
++fn logical_temp_physical_pragmas_use_only_the_private_pager() {
++    for mode in ["MEMORY", "FILE"] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup=format!("PRAGMA temp_store={mode}; PRAGMA temp.page_size=1024; CREATE TABLE t(k); CREATE TEMP TABLE s(k); INSERT INTO s VALUES(1)");
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        for sql in [
++            "PRAGMA temp.page_size",
++            "PRAGMA temp.page_count",
++            "PRAGMA temp.freelist_count",
++            "PRAGMA temp.max_page_count=50",
++            "PRAGMA temp.max_page_count",
++            "PRAGMA temp.integrity_check",
++            "PRAGMA temp.quick_check",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, sql),
++                super::common::sqlite_exec_rows(&sqlite, sql),
++                "{mode}: {sql}"
++            );
++        }
++        assert!(conn.execute("PRAGMA main.page_count").is_err());
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM s"),
++            super::common::sqlite_exec_rows(&sqlite, "SELECT * FROM s")
++        );
++    }
++}
++
++#[test]
++fn logical_temp_metadata_writes_do_not_require_a_main_writer() {
++    for mode in ["MEMORY", "FILE"] {
++        let mut model = Model::new();
++        model.open().execute("CREATE TABLE t(k)").unwrap();
++        model.readonly = true;
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup=format!("PRAGMA temp_store={mode}; CREATE TEMP TABLE s(k); BEGIN; PRAGMA temp.user_version=41; PRAGMA temp.application_id=42; COMMIT");
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        for sql in [
++            "PRAGMA temp.user_version",
++            "PRAGMA temp.application_id",
++            "PRAGMA main.user_version",
++            "PRAGMA main.application_id",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, sql),
++                super::common::sqlite_exec_rows(&sqlite, sql),
++                "{mode}: {sql}"
++            );
++        }
++        conn.execute("BEGIN; PRAGMA temp.user_version=99; ROLLBACK")
++            .unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "PRAGMA temp.user_version"),
++            vec![vec![rusqlite::types::Value::Integer(41)]]
++        );
++        conn.execute("PRAGMA query_only=ON").unwrap();
++        assert_eq!(
++            conn.execute("PRAGMA temp.user_version=99")
++                .unwrap_err()
++                .sqlite_result_code(),
++            8
++        );
++        conn.execute("PRAGMA query_only=OFF").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "PRAGMA temp.user_version"),
++            vec![vec![rusqlite::types::Value::Integer(41)]]
++        );
++    }
++}
++
++#[test]
++fn logical_temp_sync_locking_and_checkpoint_match_sqlite() {
++    for mode in ["MEMORY", "FILE"] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup = format!("PRAGMA temp_store={mode}");
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        for sql in [
++            "PRAGMA temp.synchronous",
++            "PRAGMA temp.locking_mode=NORMAL",
++            "PRAGMA temp.locking_mode=bogus",
++            "PRAGMA temp.wal_checkpoint",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, sql),
++                super::common::sqlite_exec_rows(&sqlite, sql),
++                "{mode}: {sql}"
++            );
++        }
++        let setup = "PRAGMA temp.synchronous=FULL; CREATE TEMP TABLE s(k); INSERT INTO s VALUES(1)";
++        conn.execute(setup).unwrap();
++        sqlite.execute_batch(setup).unwrap();
++        for sql in [
++            "PRAGMA temp.synchronous",
++            "PRAGMA temp.wal_checkpoint",
++            "BEGIN",
++            "PRAGMA temp.wal_checkpoint",
++            "SELECT * FROM s",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, sql),
++                super::common::sqlite_exec_rows(&sqlite, sql),
++                "{mode}: {sql}"
++            );
++        }
++        for (sql, code) in [
++            ("PRAGMA temp.synchronous=FULL", 1),
++            ("PRAGMA temp.wal_checkpoint", 6),
++        ] {
++            assert_eq!(
++                conn.execute(sql).unwrap_err().sqlite_result_code(),
++                code,
++                "{mode}: {sql}"
++            );
++            assert!(sqlite.execute_batch(sql).is_err());
++            assert!(!conn.get_auto_commit());
++        }
++        conn.execute("COMMIT").unwrap();
++        sqlite.execute_batch("COMMIT").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "PRAGMA temp.wal_checkpoint"),
++            super::common::sqlite_exec_rows(&sqlite, "PRAGMA temp.wal_checkpoint")
++        );
++    }
++}
++
++#[test]
++fn logical_temp_checkpoint_tracks_suspended_readers_across_sibling_statements() {
++    for mode in ["MEMORY", "FILE"] {
++        for sibling in [
++            "SELECT 1",
++            "INSERT INTO main.t VALUES(9)",
++            "INSERT INTO temp.s VALUES(3)",
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k); CREATE TEMP TABLE s(k); INSERT INTO s VALUES(1),(2)")).unwrap();
++            let mut reader = conn.prepare("SELECT * FROM temp.s").unwrap();
++            assert!(matches!(
++                reader.step().unwrap(),
++                turso_core::StepResult::Row
++            ));
++            conn.execute(sibling).unwrap();
++            let error = conn
++                .execute("PRAGMA temp.wal_checkpoint")
++                .expect_err("TEMP reader still owns its transaction");
++            assert_eq!(error.sqlite_result_code(), 6, "{mode}: {sibling}: {error}");
++            assert!(matches!(
++                reader.step().unwrap(),
++                turso_core::StepResult::Row
++            ));
++            reader.reset().unwrap();
++            drop(reader);
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "PRAGMA temp.wal_checkpoint"),
++                vec![vec![
++                    rusqlite::types::Value::Integer(0),
++                    rusqlite::types::Value::Integer(-1),
++                    rusqlite::types::Value::Integer(-1)
++                ]]
++            );
++            let mut main_reader = conn
++                .prepare("SELECT * FROM main.t UNION ALL SELECT 10")
++                .unwrap();
++            assert!(matches!(
++                main_reader.step().unwrap(),
++                turso_core::StepResult::Row
++            ));
++            assert!(conn.execute("PRAGMA temp.wal_checkpoint").is_ok());
++            main_reader.reset().unwrap();
++        }
++    }
++}

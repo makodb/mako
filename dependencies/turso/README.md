@@ -108,6 +108,44 @@ pass. Mako's RocksDB qualification passes native/replica/distributed histories,
 then finds a required stored-schema-text mismatch in its SQLite differential
 gate. Remaining Mako checks are incomplete; see the
 [trigger/view evidence](../../docs/testing/turso-sql/triggers-and-views.md).
+The thirty-fifth adds connection-private TEMP transactions and completion after
+an admitted main commit. The thirty-sixth adds TEMP metadata and checkpoint
+cursor ownership. The thirty-seventh matches SQLite's `temp_store` parsing and
+replacement rules. Their frontend suites pass; combined Mako qualification
+is in progress. The thirty-eighth preserves SQLite CREATE source text and
+reloads TEMP trigger ownership from the catalog database. It passes the full
+native SQL corpus, logical models, core tests and shared PostgreSQL SQL tests.
+See the
+[TEMP and schema-text checkpoint](../../docs/testing/turso-sql/temp-and-schema-text.md).
+The thirty-ninth adds private TEMP journal policy, keeps transaction modification
+state through savepoint undo, and refreshes prepared global setters after TEMP
+header writes. The fortieth orders cross-schema TEMP triggers before RETURNING
+and table-own AFTER triggers afterward, with DELETE cascades before result
+expressions. Both pass their frontend suites and are integrated for Mako checks.
+The earlier selected Mako corpus found one remaining main-page-size read failure;
+the combined checkpoint is still incomplete.
+The forty-first preserves original ADD/DROP COLUMN source spans through a
+dialect formatter. Its Mako wrapper explicitly delegates to SQLite. The
+unchanged schema differential and all 39 new SQL cases pass on RocksDB.
+The forty-second adds cached logical page-size metadata and TEMP inheritance.
+Its frontend passes 161 logical models and both SQL suites. Mako now uses a
+transactional format header and initializes connection metadata before lazy
+schema loading. Eight native histories, leader-loss recovery and fixture import
+checks pass; the existing page-size SQL regression and combined gates follow.
+The forty-third adds semantic renames and is qualified at `cbade4cff`: 163 logical
+models, 1,874 core tests, 24,110 native SQL cases, 644 PostgreSQL cases and four
+instruction comparisons pass. Mako explicitly delegates its formatter. Focused
+native, recovery, differential and 75 SQL controls pass. The combined full
+two-engine qualification continues against the expanded selection.
+The forty-fourth prepares cached page-size pragmas without a catalog read while
+preserving the provider failure fence. The forty-fifth preserves declared object
+names in catalog rows and metadata pragmas, including automatic indexes after
+table renames. The forty-sixth initializes TEMP from the last requested page-size
+hint. These patches are applied at tree `a62d6fb15d63024a1fa59ea57d8db4edaf47fcf9`.
+The final frontend passes 168 logical models, 1,874 core tests, 24,150 native SQL
+cases with 873 declared skips and 644 PostgreSQL cases. Both Mako engines pass
+12 affected native histories, two opening-recovery histories and 40 new SQL
+controls. The combined 2,771-case selection and complete adapter gates are running.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

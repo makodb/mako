@@ -1,0 +1,2506 @@
+diff --git a/core/translate/emitter/delete.rs b/core/translate/emitter/delete.rs
+index a63cc1324..fd851c5b4 100644
+--- a/core/translate/emitter/delete.rs
++++ b/core/translate/emitter/delete.rs
+@@ -28,7 +28,7 @@ use crate::{
+             QueryDestination, ResultSetColumn, Search, TableReferences,
+         },
+         subquery::{emit_non_from_clause_subqueries_for_eval_at, emit_non_from_clause_subquery},
+-        trigger_exec::{fire_trigger, TriggerContext},
++        trigger_exec::{fire_after_triggers_with_returning, fire_trigger, TriggerContext},
+     },
+     vdbe::{
+         builder::{CursorKey, DmlRowForm, ProgramBuilder},
+@@ -934,56 +934,6 @@ fn emit_delete_row_common(
+         });
+     }
+ 
+-    // Emit RETURNING after the row is deleted, but against the cached OLD row image.
+-    // This matches SQLite: target-table scans inside RETURNING see the post-delete table
+-    // state, while direct column references still resolve to the deleted row.
+-    if !result_columns.is_empty() {
+-        let columns_start_reg = columns_start_reg
+-            .expect("columns_start_reg must be provided when there are triggers or RETURNING");
+-        let delete_table = unsafe { &*table_reference };
+-        let delete_layout = ColumnLayout::Identity {
+-            column_count: delete_table.columns().len(),
+-        };
+-        let cache_state = seed_returning_row_image_in_cache(
+-            program,
+-            table_references,
+-            columns_start_reg,
+-            rowid_reg,
+-            &mut t_ctx.resolver,
+-            &delete_layout,
+-        )?;
+-        let result: Result<()> = (|| {
+-            for subquery in non_from_clause_subqueries
+-                .iter_mut()
+-                .filter(|s| !s.has_been_evaluated() && s.is_post_write_returning())
+-            {
+-                let rerun_for_target_scan =
+-                    subquery.reads_table(delete_table.namespace, delete_table.table.get_name());
+-                let subquery_plan = subquery.consume_plan(EvalAt::Loop(0));
+-                emit_non_from_clause_subquery(
+-                    program,
+-                    &t_ctx.resolver,
+-                    *subquery_plan,
+-                    &subquery.query_type,
+-                    subquery.correlated || rerun_for_target_scan,
+-                )?;
+-            }
+-            Ok(())
+-        })();
+-        restore_returning_row_image_in_cache(&mut t_ctx.resolver, cache_state);
+-        result?;
+-        emit_returning_results(
+-            program,
+-            table_references,
+-            result_columns,
+-            columns_start_reg,
+-            rowid_reg,
+-            &mut t_ctx.resolver,
+-            returning_buffer,
+-            &delete_layout,
+-        )?;
+-    }
+-
+     // Phase 2: After Delete - fire CASCADE/SetNull/SetDefault FK actions.
+     // Per SQLite docs, the parent row must be deleted before FK cascade actions fire,
+     // so triggers during cascade see the parent row as already deleted.
+@@ -997,6 +947,101 @@ fn emit_delete_row_common(
+         )?;
+     }
+ 
++    let delete_table = unsafe { &*table_reference };
++    let namespace = delete_table.namespace;
++    let (relevant_triggers, trigger_ctx_after) = if let Some(btree_table) = delete_table.btree() {
++        let triggers = get_triggers_including_temp(
++            &t_ctx.resolver,
++            namespace,
++            TriggerEvent::Delete,
++            TriggerTime::After,
++            None,
++            &btree_table,
++            connection,
++        );
++        let ctx = if triggers.is_empty() {
++            None
++        } else {
++            let start = columns_start_reg.expect("DELETE triggers require OLD columns");
++            let old_registers = (start..start + delete_table.columns().len())
++                .chain(std::iter::once(rowid_reg))
++                .collect();
++            // DELETE triggers use default conflict resolution, including when
++            // an enclosing INSERT/UPDATE supplied an OR clause.
++            Some(TriggerContext::new(
++                btree_table,
++                None,
++                DmlRowForm::Stored,
++                Some(old_registers),
++            ))
++        };
++        (triggers, ctx)
++    } else {
++        (Vec::new(), None)
++    };
++    fire_after_triggers_with_returning(
++        program,
++        &mut t_ctx.resolver,
++        &relevant_triggers,
++        trigger_ctx_after.as_ref(),
++        connection,
++        namespace,
++        |program, resolver| {
++            // Emit RETURNING after the row is deleted, but against the cached OLD row image.
++            // This matches SQLite: target-table scans inside RETURNING see the post-delete table
++            // state, while direct column references still resolve to the deleted row.
++            if !result_columns.is_empty() {
++                let columns_start_reg = columns_start_reg.expect(
++                    "columns_start_reg must be provided when there are triggers or RETURNING",
++                );
++                let delete_table = unsafe { &*table_reference };
++                let delete_layout = ColumnLayout::Identity {
++                    column_count: delete_table.columns().len(),
++                };
++                let cache_state = seed_returning_row_image_in_cache(
++                    program,
++                    table_references,
++                    columns_start_reg,
++                    rowid_reg,
++                    resolver,
++                    &delete_layout,
++                )?;
++                let result: Result<()> = (|| {
++                    for subquery in non_from_clause_subqueries
++                        .iter_mut()
++                        .filter(|s| !s.has_been_evaluated() && s.is_post_write_returning())
++                    {
++                        let rerun_for_target_scan = subquery
++                            .reads_table(delete_table.namespace, delete_table.table.get_name());
++                        let subquery_plan = subquery.consume_plan(EvalAt::Loop(0));
++                        emit_non_from_clause_subquery(
++                            program,
++                            resolver,
++                            *subquery_plan,
++                            &subquery.query_type,
++                            subquery.correlated || rerun_for_target_scan,
++                        )?;
++                    }
++                    Ok(())
++                })();
++                restore_returning_row_image_in_cache(resolver, cache_state);
++                result?;
++                emit_returning_results(
++                    program,
++                    table_references,
++                    result_columns,
++                    columns_start_reg,
++                    rowid_reg,
++                    resolver,
++                    returning_buffer,
++                    &delete_layout,
++                )?;
++            }
++
++            Ok(())
++        },
++    )?;
++
+     Ok(())
+ }
+ 
+@@ -1123,48 +1168,6 @@ fn emit_delete_for_key(
+         returning_buffer,
+     )?;
+ 
+-    // Fire AFTER DELETE triggers
+-    if let Some(btree_table) = unsafe { &*table_reference }.btree() {
+-        let relevant_triggers = get_triggers_including_temp(
+-            &t_ctx.resolver,
+-            namespace,
+-            TriggerEvent::Delete,
+-            TriggerTime::After,
+-            None,
+-            &btree_table,
+-            connection,
+-        );
+-        if !relevant_triggers.is_empty() {
+-            let columns_start_reg = columns_start_reg
+-                .expect("columns_start_reg must be provided when there are triggers or RETURNING");
+-            let old_registers = (0..cols_len)
+-                .map(|i| columns_start_reg + i)
+-                .chain(std::iter::once(rowid_reg))
+-                .collect::<Vec<_>>();
+-            // A DELETE always fires its triggers with the default conflict
+-            // resolution, never the enclosing statement's OR clause (see the
+-            // BEFORE-trigger case above and SQLite's delete.c).
+-            let trigger_ctx_after = TriggerContext::new(
+-                btree_table,
+-                None, // No NEW for DELETE
+-                DmlRowForm::Stored,
+-                Some(old_registers),
+-            );
+-
+-            for trigger in relevant_triggers {
+-                fire_trigger(
+-                    program,
+-                    &mut t_ctx.resolver,
+-                    trigger,
+-                    &trigger_ctx_after,
+-                    connection,
+-                    namespace,
+-                    skip_not_found_label,
+-                )?;
+-            }
+-        }
+-    }
+-
+     program.preassign_label_to_next_insn(skip_not_found_label);
+ 
+     Ok(())
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index 24adf1a7f..fe3bced1e 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -48,8 +48,9 @@ use crate::{
+         planner::ROWID_STRS,
+         subquery::{emit_non_from_clause_subqueries_for_eval_at, emit_non_from_clause_subquery},
+         trigger_exec::{
+-            fire_trigger, get_triggers_including_temp, has_replace_delete_triggers,
+-            has_triggers_including_temp, ReplaceDeleteTriggers, TriggerContext,
++            fire_after_triggers_with_returning, fire_trigger, get_triggers_including_temp,
++            has_replace_delete_triggers, has_triggers_including_temp, ReplaceDeleteTriggers,
++            TriggerContext,
+         },
+         ProgramBuilder,
+     },
+@@ -3070,125 +3071,120 @@ fn emit_update_insns<'a>(
+                 )?;
+             }
+ 
+-            // RETURNING must capture the row as written by this UPDATE, before any AFTER
+-            // trigger runs. SQLite fires its RETURNING pseudo-trigger ahead of user AFTER
+-            // triggers, so an AFTER trigger that rewrites or deletes the row does not change
+-            // what RETURNING reports. The AFTER trigger is therefore fired at the end of this
+-            // block. CDC already captured the row right after the write, above.
+-            // The write loop may scan a scratch table. RETURNING must cache the
+-            // target's NEW columns, including when an insert moved its cursor.
+-            let mut returning_target = target_table.as_ref().clone();
+-            // NEW expressions use the row image. The original scan's expression
+-            // index cursor can contain an old entry or have moved after the write.
+-            returning_target.op = Operation::Scan(Scan::BTreeTable {
+-                iter_dir: IterationDirection::Forwards,
+-                index: None,
+-            });
+-            let returning_tables =
+-                TableReferences::for_update_target(returning_target, table_references);
+-            let has_post_write_returning_subqueries = non_from_clause_subqueries
+-                .iter()
+-                .any(|s| !s.has_been_evaluated() && s.is_post_write_returning());
+-            if has_post_write_returning_subqueries {
+-                let cache_state = seed_returning_row_image_in_cache(
+-                    program,
+-                    &returning_tables,
+-                    start,
+-                    effective_rowid_reg,
+-                    &mut t_ctx.resolver,
+-                    &layout,
+-                )?;
+-                let result: Result<()> = (|| {
+-                    // Emit RETURNING subqueries after Insert so correlated references
+-                    // resolve against the post-write row image, not the old cursor state.
+-                    for subquery in non_from_clause_subqueries
+-                        .iter_mut()
+-                        .filter(|s| !s.has_been_evaluated() && s.is_post_write_returning())
+-                    {
+-                        let rerun_for_target_scan = subquery
+-                            .reads_table(target_table.namespace, target_table.table.get_name());
+-                        let subquery_plan = subquery.consume_plan(EvalAt::Loop(0));
+-                        emit_non_from_clause_subquery(
+-                            program,
+-                            &t_ctx.resolver,
+-                            *subquery_plan,
+-                            &subquery.query_type,
+-                            subquery.correlated || rerun_for_target_scan,
+-                        )?;
+-                    }
+-                    Ok(())
+-                })();
+-                restore_returning_row_image_in_cache(&mut t_ctx.resolver, cache_state);
+-                result?;
+-            }
++            let btree_table = target_table
++                .table
++                .btree()
++                .expect("UPDATE target is a B-tree");
++            let relevant_triggers = get_triggers_including_temp(
++                &t_ctx.resolver,
++                update_namespace,
++                TriggerEvent::Update,
++                TriggerTime::After,
++                Some(&updated_column_names),
++                &btree_table,
++                connection,
++            );
++            let trigger_ctx_after = if !relevant_triggers.is_empty() {
++                // Build raw NEW registers. Values are encoded at this point;
++                // fire_trigger will decode them via decode_trigger_registers.
++                let new_registers_after: Vec<usize> = (0..col_len)
++                    .map(|i| layout.to_register(start, i))
++                    .chain(std::iter::once(effective_rowid_reg))
++                    .collect();
+ 
+-            // Emit RETURNING results if specified
+-            if let Some(returning_columns) = &returning {
+-                if !returning_columns.is_empty() {
+-                    emit_returning_results(
+-                        program,
+-                        &returning_tables,
+-                        returning_columns,
+-                        start,
+-                        effective_rowid_reg,
+-                        &mut t_ctx.resolver,
+-                        returning_buffer,
+-                        &layout,
+-                    )?;
+-                }
+-            }
++                // Use preserved OLD registers from BEFORE trigger
++                let old_registers_after = preserved_old_registers;
+ 
+-            // Fire AFTER UPDATE triggers last, after RETURNING has captured the row this
+-            // UPDATE wrote. An AFTER trigger that rewrites or deletes the row then cannot
+-            // change what RETURNING reports, matching SQLite.
+-            if let Some(btree_table) = target_table.table.btree() {
+-                let relevant_triggers = get_triggers_including_temp(
+-                    &t_ctx.resolver,
+-                    update_namespace,
+-                    TriggerEvent::Update,
+-                    TriggerTime::After,
+-                    Some(&updated_column_names),
++                // Propagate conflict resolution to AFTER trigger context (same logic as BEFORE)
++                let trigger_ctx_after = update_trigger_context(
++                    program,
+                     &btree_table,
+-                    connection,
++                    Some(new_registers_after),
++                    DmlRowForm::Stored,
++                    old_registers_after,
++                    or_conflict,
+                 );
+-                if !relevant_triggers.is_empty() {
+-                    // Build raw NEW registers. Values are encoded at this point;
+-                    // fire_trigger will decode them via decode_trigger_registers.
+-                    let new_registers_after: Vec<usize> = (0..col_len)
+-                        .map(|i| layout.to_register(start, i))
+-                        .chain(std::iter::once(effective_rowid_reg))
+-                        .collect();
+-
+-                    // Use preserved OLD registers from BEFORE trigger
+-                    let old_registers_after = preserved_old_registers;
+ 
+-                    // Propagate conflict resolution to AFTER trigger context (same logic as BEFORE)
+-                    let trigger_ctx_after = update_trigger_context(
+-                        program,
+-                        &btree_table,
+-                        Some(new_registers_after),
+-                        DmlRowForm::Stored,
+-                        old_registers_after,
+-                        or_conflict,
+-                    );
+-
+-                    // RAISE(IGNORE) in an AFTER trigger should only abort the trigger body,
+-                    // not skip post-row work (RETURNING, CDC).
+-                    let after_trigger_done = program.allocate_label();
+-                    for trigger in relevant_triggers {
+-                        fire_trigger(
++                Some(trigger_ctx_after)
++            } else {
++                None
++            };
++            fire_after_triggers_with_returning(
++                program,
++                &mut t_ctx.resolver,
++                &relevant_triggers,
++                trigger_ctx_after.as_ref(),
++                connection,
++                update_namespace,
++                |program, resolver| {
++                    // The write loop may scan a scratch table. RETURNING must cache the
++                    // target's NEW columns, including when an insert moved its cursor.
++                    let mut returning_target = target_table.as_ref().clone();
++                    // NEW expressions use the row image. The original scan's expression
++                    // index cursor can contain an old entry or have moved after the write.
++                    returning_target.op = Operation::Scan(Scan::BTreeTable {
++                        iter_dir: IterationDirection::Forwards,
++                        index: None,
++                    });
++                    let returning_tables =
++                        TableReferences::for_update_target(returning_target, table_references);
++                    let has_post_write_returning_subqueries = non_from_clause_subqueries
++                        .iter()
++                        .any(|s| !s.has_been_evaluated() && s.is_post_write_returning());
++                    if has_post_write_returning_subqueries {
++                        let cache_state = seed_returning_row_image_in_cache(
+                             program,
+-                            &mut t_ctx.resolver,
+-                            trigger,
+-                            &trigger_ctx_after,
+-                            connection,
+-                            update_namespace,
+-                            after_trigger_done,
++                            &returning_tables,
++                            start,
++                            effective_rowid_reg,
++                            resolver,
++                            &layout,
+                         )?;
++                        let result: Result<()> = (|| {
++                            // Emit RETURNING subqueries after Insert so correlated references
++                            // resolve against the post-write row image, not the old cursor state.
++                            for subquery in non_from_clause_subqueries
++                                .iter_mut()
++                                .filter(|s| !s.has_been_evaluated() && s.is_post_write_returning())
++                            {
++                                let rerun_for_target_scan = subquery.reads_table(
++                                    target_table.namespace,
++                                    target_table.table.get_name(),
++                                );
++                                let subquery_plan = subquery.consume_plan(EvalAt::Loop(0));
++                                emit_non_from_clause_subquery(
++                                    program,
++                                    resolver,
++                                    *subquery_plan,
++                                    &subquery.query_type,
++                                    subquery.correlated || rerun_for_target_scan,
++                                )?;
++                            }
++                            Ok(())
++                        })();
++                        restore_returning_row_image_in_cache(resolver, cache_state);
++                        result?;
+                     }
+-                    program.preassign_label_to_next_insn(after_trigger_done);
+-                }
+-            }
++
++                    // Emit RETURNING results if specified
++                    if let Some(returning_columns) = &returning {
++                        if !returning_columns.is_empty() {
++                            emit_returning_results(
++                                program,
++                                &returning_tables,
++                                returning_columns,
++                                start,
++                                effective_rowid_reg,
++                                resolver,
++                                returning_buffer,
++                                &layout,
++                            )?;
++                        }
++                    }
++
++                    Ok(())
++                },
++            )?;
+         }
+         Table::Virtual(_) => {
+             let arg_count = col_len + 2;
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 8976461cd..3f8e1b0ea 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -53,8 +53,9 @@ use crate::{
+             plan_subqueries_from_returning,
+         },
+         trigger_exec::{
+-            fire_trigger, get_triggers_including_temp, has_replace_delete_triggers,
+-            has_triggers_including_temp, ReplaceDeleteTriggers, TriggerContext,
++            fire_after_triggers_with_returning, fire_trigger, get_triggers_including_temp,
++            has_replace_delete_triggers, has_triggers_including_temp, ReplaceDeleteTriggers,
++            TriggerContext,
+         },
+         upsert::{emit_upsert, resolve_upsert_target, ResolvedUpsertTarget},
+     },
+@@ -1108,21 +1109,6 @@ pub fn translate_insert(
+         )?;
+     }
+ 
+-    // RETURNING reads the row before the AFTER triggers run, as in SQLite, so
+-    // a subquery in it does not see what a trigger writes.
+-    emit_insert_returning_row(
+-        program,
+-        resolver,
+-        &table_references,
+-        &result_columns,
+-        &mut returning_subqueries,
+-        insertion.first_col_register(),
+-        insertion.key_register(),
+-        ctx.returning_buffer.as_ref(),
+-        &btree_table.column_layout()?,
+-    )?;
+-
+-    // Fire AFTER INSERT triggers
+     let relevant_after_triggers = get_triggers_including_temp(
+         resolver,
+         namespace,
+@@ -1133,7 +1119,7 @@ pub fn translate_insert(
+         connection,
+     );
+     let has_after_triggers = !relevant_after_triggers.is_empty();
+-    if has_after_triggers {
++    let trigger_ctx_after = if has_after_triggers {
+         // Build raw NEW registers for AFTER triggers. Values are encoded at this point;
+         // fire_trigger will decode them via decode_trigger_registers.
+         let key_reg = insertion.key_register();
+@@ -1163,23 +1149,32 @@ pub fn translate_insert(
+             Some(override_conflict) => trigger_ctx_after.with_override_conflict(override_conflict),
+             None => trigger_ctx_after,
+         };
+-        // RAISE(IGNORE) in an AFTER trigger should only abort the trigger body,
+-        // not skip post-row work (FK counters, autoincrement, CDC).
+-        // Use a label that falls through to the next instruction after the trigger loop.
+-        let after_trigger_done = program.allocate_label();
+-        for trigger in relevant_after_triggers {
+-            fire_trigger(
++        Some(trigger_ctx_after)
++    } else {
++        None
++    };
++    fire_after_triggers_with_returning(
++        program,
++        resolver,
++        &relevant_after_triggers,
++        trigger_ctx_after.as_ref(),
++        connection,
++        namespace,
++        |program, resolver| {
++            emit_insert_returning_row(
+                 program,
+                 resolver,
+-                trigger,
+-                &trigger_ctx_after,
+-                connection,
+-                namespace,
+-                after_trigger_done,
++                &table_references,
++                &result_columns,
++                &mut returning_subqueries,
++                insertion.first_col_register(),
++                insertion.key_register(),
++                ctx.returning_buffer.as_ref(),
++                &btree_table.column_layout()?,
+             )?;
+-        }
+-        program.preassign_label_to_next_insn(after_trigger_done);
+-    }
++            Ok(())
++        },
++    )?;
+ 
+     if has_fks {
+         // After the row is actually present, repair deferred counters for children referencing this NEW parent key.
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 577eddcee..65867c5f5 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -1004,14 +1004,11 @@ pub fn get_triggers_including_temp(
+             })
+             .collect()
+         });
+-        // TEMP triggers fire before the table's own triggers, and among
+-        // themselves in creation order. SQLite builds its trigger list by
+-        // walking the temp schema's trigger hash — which iterates newest
+-        // first — and prepending each hit onto the table's own list
+-        // (sqlite3TriggerList in trigger.c), so the temp group nets out
+-        // oldest-first at the front. Mirror that exactly: push each temp
+-        // trigger onto the front in the same newest-first walk. The order is
+-        // observable whenever one trigger's changes feed another.
++        // TEMP triggers precede the table's own triggers. Preserve creation
++        // order within that group. This agrees with SQLite's small TEMP hash
++        // list; larger SQLite hashes can reorder triggers and RETURNING, whose
++        // internal name includes a pointer. Do not promise a portable order
++        // among multiple triggers.
+         let mut list: std::collections::VecDeque<Arc<Trigger>> = triggers.into();
+         for trigger in temp_triggers {
+             list.push_front(trigger);
+@@ -1071,6 +1068,61 @@ pub fn has_triggers_including_temp(
+     false
+ }
+ 
++/// Keep RETURNING between cross-schema TEMP triggers and the target table's
++/// own AFTER triggers. IGNORE skips the rest of that sequence, including
++/// RETURNING when a preceding TEMP trigger raises it.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn fire_after_triggers_with_returning(
++    program: &mut ProgramBuilder,
++    resolver: &mut Resolver,
++    triggers: &[Arc<Trigger>],
++    ctx: Option<&TriggerContext>,
++    connection: &Arc<crate::Connection>,
++    namespace: NamespaceRef,
++    returning: impl FnOnce(&mut ProgramBuilder, &mut Resolver) -> Result<()>,
++) -> Result<()> {
++    if triggers.is_empty() {
++        return returning(program, resolver);
++    }
++    let ctx = ctx.expect("AFTER triggers require row images");
++    let split = if namespace.database_id == crate::TEMP_DB_ID {
++        0
++    } else {
++        triggers
++            .iter()
++            .take_while(|trigger| trigger.temporary)
++            .count()
++    };
++    let (before_returning, after_returning) = triggers.split_at(split);
++    let after_trigger_done = program.allocate_label();
++    for trigger in before_returning {
++        fire_trigger(
++            program,
++            resolver,
++            trigger.clone(),
++            ctx,
++            connection,
++            namespace,
++            after_trigger_done,
++        )?;
++    }
++    returning(program, resolver)?;
++    for trigger in after_returning {
++        fire_trigger(
++            program,
++            resolver,
++            trigger.clone(),
++            ctx,
++            connection,
++            namespace,
++            after_trigger_done,
++        )?;
++    }
++    // Keep post-row bookkeeping outside IGNORE's skipped region.
++    program.preassign_label_to_next_insn(after_trigger_done);
++    Ok(())
++}
++
+ #[turso_macros::trace_stack(detail = trigger_event_kind(&trigger.event))]
+ pub fn fire_trigger(
+     program: &mut ProgramBuilder,
+diff --git a/core/translate/upsert.rs b/core/translate/upsert.rs
+index adf32d50a..f3c814621 100644
+--- a/core/translate/upsert.rs
++++ b/core/translate/upsert.rs
+@@ -32,7 +32,8 @@ use crate::translate::plan::ColumnMask;
+ use crate::translate::planner::ROWID_STRS;
+ use crate::translate::row_security::{emit_row_checks, UpsertRowChecks};
+ use crate::translate::trigger_exec::{
+-    fire_trigger, get_triggers_including_temp, has_triggers_including_temp, TriggerContext,
++    fire_after_triggers_with_returning, fire_trigger, get_triggers_including_temp,
++    has_triggers_including_temp, TriggerContext,
+ };
+ use crate::translate::update::{rowid_name_column_index, split_update_set_values};
+ use crate::vdbe::insn::{to_u32, CmpInsFlags, ConstraintInfo};
+@@ -1854,96 +1855,99 @@ pub fn emit_upsert(
+         }
+     }
+ 
+-    // RETURNING from NEW image + final rowid. It reads the row before the
+-    // AFTER triggers run, as in SQLite, so a subquery in it does not see what
+-    // a trigger writes.
+-    if !returning.is_empty() {
+-        let final_rowid_reg = new_rowid_reg.unwrap_or(ctx.conflict_rowid_reg);
+-        let upsert_returning_columns;
+-        let returning: &[ResultSetColumn] = match returning_with_subqueries {
+-            Some(returning_with_subqueries) => {
+-                let mut returning_ast = returning_with_subqueries.to_vec();
+-                let mut returning_subqueries = vec![];
+-                plan_subqueries_from_returning(
+-                    program,
+-                    &mut returning_subqueries,
+-                    table_references,
+-                    &mut returning_ast,
+-                    resolver,
+-                    connection,
+-                )?;
+-                upsert_returning_columns =
+-                    process_returning_clause(&mut returning_ast, table_references, resolver)?;
+-                emit_returning_subqueries(
++    let (relevant_triggers, trigger_ctx_after) =
++        if let (Some(btree_table), Some(old_regs)) = (table.btree(), preserved_old_registers) {
++            let relevant_triggers = get_triggers_including_temp(
++                resolver,
++                upsert_namespace,
++                TriggerEvent::Update,
++                TriggerTime::After,
++                Some(set_column_names),
++                &btree_table,
++                connection,
++            );
++            let trigger_ctx_after = if !relevant_triggers.is_empty() {
++                let new_rowid_for_trigger = new_rowid_reg.unwrap_or(ctx.conflict_rowid_reg);
++                let new_registers_after: Vec<usize> = (0..num_cols)
++                    .map(|i| layout.to_register(new_start, i))
++                    .chain(std::iter::once(new_rowid_for_trigger))
++                    .collect();
++
++                // In UPSERT DO UPDATE context, trigger's INSERT/UPDATE OR IGNORE/REPLACE
++                // clauses should not suppress errors. Override conflict resolution to Abort.
++                // NEW values are encoded at this point; fire_trigger will decode them.
++                let trigger_ctx_after = TriggerContext::new(
++                    btree_table,
++                    Some(new_registers_after),
++                    DmlRowForm::Stored,
++                    Some(old_regs),
++                )
++                .with_override_conflict(ast::ResolveType::Abort);
++
++                Some(trigger_ctx_after)
++            } else {
++                None
++            };
++            (relevant_triggers, trigger_ctx_after)
++        } else {
++            (Vec::new(), None)
++        };
++    fire_after_triggers_with_returning(
++        program,
++        resolver,
++        &relevant_triggers,
++        trigger_ctx_after.as_ref(),
++        connection,
++        upsert_namespace,
++        |program, resolver| {
++            if !returning.is_empty() {
++                let final_rowid_reg = new_rowid_reg.unwrap_or(ctx.conflict_rowid_reg);
++                let upsert_returning_columns;
++                let returning: &[ResultSetColumn] = match returning_with_subqueries {
++                    Some(returning_with_subqueries) => {
++                        let mut returning_ast = returning_with_subqueries.to_vec();
++                        let mut returning_subqueries = vec![];
++                        plan_subqueries_from_returning(
++                            program,
++                            &mut returning_subqueries,
++                            table_references,
++                            &mut returning_ast,
++                            resolver,
++                            connection,
++                        )?;
++                        upsert_returning_columns = process_returning_clause(
++                            &mut returning_ast,
++                            table_references,
++                            resolver,
++                        )?;
++                        emit_returning_subqueries(
++                            program,
++                            resolver,
++                            table_references,
++                            &mut returning_subqueries,
++                            new_start,
++                            final_rowid_reg,
++                            &layout,
++                        )?;
++                        &upsert_returning_columns
++                    }
++                    None => &*returning,
++                };
++                emit_returning_results(
+                     program,
+-                    resolver,
+                     table_references,
+-                    &mut returning_subqueries,
++                    returning,
+                     new_start,
+                     final_rowid_reg,
++                    resolver,
++                    ctx.returning_buffer.as_ref(),
+                     &layout,
+                 )?;
+-                &upsert_returning_columns
+             }
+-            None => &*returning,
+-        };
+-        emit_returning_results(
+-            program,
+-            table_references,
+-            returning,
+-            new_start,
+-            final_rowid_reg,
+-            resolver,
+-            ctx.returning_buffer.as_ref(),
+-            &layout,
+-        )?;
+-    }
+ 
+-    // Fire AFTER UPDATE triggers
+-    if let (Some(btree_table), Some(old_regs)) = (table.btree(), preserved_old_registers) {
+-        let relevant_triggers = get_triggers_including_temp(
+-            resolver,
+-            upsert_namespace,
+-            TriggerEvent::Update,
+-            TriggerTime::After,
+-            Some(set_column_names),
+-            &btree_table,
+-            connection,
+-        );
+-        if !relevant_triggers.is_empty() {
+-            let new_rowid_for_trigger = new_rowid_reg.unwrap_or(ctx.conflict_rowid_reg);
+-            let new_registers_after: Vec<usize> = (0..num_cols)
+-                .map(|i| layout.to_register(new_start, i))
+-                .chain(std::iter::once(new_rowid_for_trigger))
+-                .collect();
+-
+-            // In UPSERT DO UPDATE context, trigger's INSERT/UPDATE OR IGNORE/REPLACE
+-            // clauses should not suppress errors. Override conflict resolution to Abort.
+-            // NEW values are encoded at this point; fire_trigger will decode them.
+-            let trigger_ctx_after = TriggerContext::new(
+-                btree_table,
+-                Some(new_registers_after),
+-                DmlRowForm::Stored,
+-                Some(old_regs),
+-            )
+-            .with_override_conflict(ast::ResolveType::Abort);
+-
+-            // RAISE(IGNORE) in an AFTER trigger should only abort the trigger body.
+-            let after_trigger_done = program.allocate_label();
+-            for trigger in relevant_triggers {
+-                fire_trigger(
+-                    program,
+-                    resolver,
+-                    trigger,
+-                    &trigger_ctx_after,
+-                    connection,
+-                    upsert_namespace,
+-                    after_trigger_done,
+-                )?;
+-            }
+-            program.preassign_label_to_next_insn(after_trigger_done);
+-        }
+-    }
++            Ok(())
++        },
++    )?;
+ 
+     program.emit_insn(Insn::Goto {
+         target_pc: ctx.loop_labels.row_done,
+diff --git a/docs/sql-reference/statements/create-trigger.mdx b/docs/sql-reference/statements/create-trigger.mdx
+index b6008142d..372d1eddb 100644
+--- a/docs/sql-reference/statements/create-trigger.mdx
++++ b/docs/sql-reference/statements/create-trigger.mdx
+@@ -8,6 +8,24 @@ sidebarTitle: CREATE TRIGGER
+ 
+ Create a trigger that automatically executes one or more SQL statements when a row is inserted into, updated in, or deleted from a table.
+ 
++## AFTER triggers and RETURNING
++
++For a table outside TEMP, TEMP AFTER triggers run before the statement captures
++its RETURNING result. AFTER triggers in the table's own schema run afterward.
++Triggers on TEMP tables belong to the table's own schema and also run after
++RETURNING. This ordering applies to INSERT, UPDATE, DELETE and UPSERT.
++
++An earlier TEMP trigger can therefore suppress the current RETURNING row with
++`RAISE(IGNORE)`. It does not undo the row change or trigger writes already
++performed. Subqueries in RETURNING see writes from those earlier TEMP triggers;
++direct column references still use the outer statement's NEW or OLD row image.
++DELETE cascades finish before RETURNING evaluates its expressions.
++
++Applications must not depend on a portable order among multiple triggers.
++SQLite can reorder its TEMP trigger list as it grows, including the position
++where RETURNING evaluates a subquery. Turso keeps TEMP triggers in creation
++order before the table's own AFTER triggers.
++
+ ## Syntax
+ 
+ ```sql
+diff --git a/sqlite/conformance/sqlite-sqltests/temp-trigger-returning.sqltest b/sqlite/conformance/sqlite-sqltests/temp-trigger-returning.sqltest
+new file mode 100644
+index 000000000..e41ac042b
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/temp-trigger-returning.sqltest
+@@ -0,0 +1,1525 @@
++@database :memory:
++
++test temp-returning-main-insert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|main
++    2|main
++    3|main
++    3|6
++}
++
++test temp-returning-main-insert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|main
++    2|main
++    3|main
++    3|6
++}
++
++test temp-returning-main-insert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|main
++    2|main
++    3|main
++    3|6
++}
++
++test temp-returning-main-insert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|main
++    2|main
++    3|main
++    3|6
++}
++
++test temp-returning-main-update-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-update-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-update-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-update-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-delete-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-delete-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-delete-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-delete-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-upsert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-upsert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-upsert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-main-upsert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|main
++    2|main
++    3|main
++    3|9
++}
++
++test temp-returning-temp-main-insert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-main-insert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-main-insert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-main-insert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-main-update-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-update-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-update-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-update-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-delete-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-delete-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-delete-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-delete-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-upsert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-upsert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-upsert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-main-upsert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-insert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-own-insert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-own-insert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-own-insert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|10
++    2|20
++    3|30
++    1|temp
++    2|temp
++    3|temp
++    3|6
++}
++
++test temp-returning-temp-own-update-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++UPDATE temp.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-update-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE temp.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-update-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++UPDATE temp.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-update-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE temp.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|20
++    2|30
++    3|40
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-delete-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON temp.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); END;
++DELETE FROM temp.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-delete-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON temp.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM temp.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-delete-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON temp.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); END;
++DELETE FROM temp.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-delete-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON temp.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM temp.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-upsert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO temp.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-upsert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO temp.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-upsert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO temp.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-temp-own-upsert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO temp.t VALUES(1,10),(2,20),(3,30);
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON temp.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO temp.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM temp.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    2|0
++    3|0
++    1|11
++    2|21
++    3|31
++    1|temp
++    2|temp
++    3|temp
++    3|9
++}
++
++test temp-returning-mixed-insert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|9
++}
++
++test temp-returning-mixed-insert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|8
++}
++
++test temp-returning-mixed-insert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|9
++}
++
++test temp-returning-mixed-insert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++CREATE TRIGGER main_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER INSERT ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30) RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|10
++    2|20
++    3|30
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|8
++}
++
++test temp-returning-mixed-update-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|12
++}
++
++test temp-returning-mixed-update-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|11
++}
++
++test temp-returning-mixed-update-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|12
++}
++
++test temp-returning-mixed-update-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++UPDATE main.t SET v=v+10 RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|20
++    2|30
++    3|40
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|11
++}
++
++test temp-returning-mixed-delete-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|12
++}
++
++test temp-returning-mixed-delete-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|11
++}
++
++test temp-returning-mixed-delete-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|12
++}
++
++test temp-returning-mixed-delete-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER DELETE ON main.t BEGIN INSERT INTO audit VALUES(OLD.k,'temp'); SELECT RAISE(IGNORE) WHERE OLD.k=2; END;
++DELETE FROM main.t RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|11
++}
++
++test temp-returning-mixed-upsert-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|12
++}
++
++test temp-returning-mixed-upsert-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v);
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|11
++}
++
++test temp-returning-mixed-upsert-without-rowid-observe {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    2|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    1|main
++    2|temp
++    2|main
++    3|temp
++    3|main
++    3|12
++}
++
++test temp-returning-mixed-upsert-without-rowid-ignore {
++CREATE TABLE audit(k,kind);
++CREATE TABLE t(k INTEGER PRIMARY KEY,v) WITHOUT ROWID;
++INSERT INTO main.t VALUES(1,10),(2,20),(3,30);
++CREATE TRIGGER main_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'main'); END;
++CREATE TEMP TRIGGER temp_after AFTER UPDATE ON main.t BEGIN INSERT INTO audit VALUES(NEW.k,'temp'); SELECT RAISE(IGNORE) WHERE NEW.k=2; END;
++INSERT INTO main.t VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k);
++SELECT k,v FROM main.t ORDER BY k;
++SELECT k,kind FROM audit ORDER BY rowid;
++SELECT changes(),total_changes();
++}
++expect {
++    1|1
++    3|1
++    1|11
++    2|21
++    3|31
++    1|temp
++    1|main
++    2|temp
++    3|temp
++    3|main
++    3|11
++}
++
++test temp-returning-cascade-delete-main-rowid {
++PRAGMA foreign_keys=ON;
++CREATE TABLE audit(k,n);
++CREATE TABLE p(k INTEGER PRIMARY KEY);
++CREATE TABLE child(k REFERENCES p ON DELETE CASCADE);
++INSERT INTO p VALUES(1),(2);
++INSERT INTO child VALUES(1),(2);
++CREATE TRIGGER after_delete AFTER DELETE ON main.p BEGIN INSERT INTO audit SELECT OLD.k,count(*) FROM child WHERE k=OLD.k; END;
++DELETE FROM p RETURNING k,(SELECT count(*) FROM child WHERE child.k=p.k),(SELECT count(*) FROM audit WHERE audit.k=p.k);
++SELECT * FROM child ORDER BY k;
++SELECT * FROM audit ORDER BY k;
++}
++expect {
++    1|0|0
++    2|0|0
++    1|0
++    2|0
++}
++
++test temp-returning-cascade-delete-main-without-rowid {
++PRAGMA foreign_keys=ON;
++CREATE TABLE audit(k,n);
++CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++CREATE TABLE child(k REFERENCES p ON DELETE CASCADE);
++INSERT INTO p VALUES(1),(2);
++INSERT INTO child VALUES(1),(2);
++CREATE TRIGGER after_delete AFTER DELETE ON main.p BEGIN INSERT INTO audit SELECT OLD.k,count(*) FROM child WHERE k=OLD.k; END;
++DELETE FROM p RETURNING k,(SELECT count(*) FROM child WHERE child.k=p.k),(SELECT count(*) FROM audit WHERE audit.k=p.k);
++SELECT * FROM child ORDER BY k;
++SELECT * FROM audit ORDER BY k;
++}
++expect {
++    1|0|0
++    2|0|0
++    1|0
++    2|0
++}
++
++test temp-returning-cascade-delete-temp-rowid {
++PRAGMA foreign_keys=ON;
++CREATE TABLE audit(k,n);
++CREATE TABLE p(k INTEGER PRIMARY KEY);
++CREATE TABLE child(k REFERENCES p ON DELETE CASCADE);
++INSERT INTO p VALUES(1),(2);
++INSERT INTO child VALUES(1),(2);
++CREATE TEMP TRIGGER after_delete AFTER DELETE ON main.p BEGIN INSERT INTO audit SELECT OLD.k,count(*) FROM child WHERE k=OLD.k; END;
++DELETE FROM p RETURNING k,(SELECT count(*) FROM child WHERE child.k=p.k),(SELECT count(*) FROM audit WHERE audit.k=p.k);
++SELECT * FROM child ORDER BY k;
++SELECT * FROM audit ORDER BY k;
++}
++expect {
++    1|0|1
++    2|0|1
++    1|0
++    2|0
++}
++
++test temp-returning-cascade-delete-temp-without-rowid {
++PRAGMA foreign_keys=ON;
++CREATE TABLE audit(k,n);
++CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++CREATE TABLE child(k REFERENCES p ON DELETE CASCADE);
++INSERT INTO p VALUES(1),(2);
++INSERT INTO child VALUES(1),(2);
++CREATE TEMP TRIGGER after_delete AFTER DELETE ON main.p BEGIN INSERT INTO audit SELECT OLD.k,count(*) FROM child WHERE k=OLD.k; END;
++DELETE FROM p RETURNING k,(SELECT count(*) FROM child WHERE child.k=p.k),(SELECT count(*) FROM audit WHERE audit.k=p.k);
++SELECT * FROM child ORDER BY k;
++SELECT * FROM audit ORDER BY k;
++}
++expect {
++    1|0|1
++    2|0|1
++    1|0
++    2|0
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 918040eb1..0331a757b 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -6147,13 +6147,21 @@ fn logical_temp_trigger_error_policies_match_sqlite() {
+                 conn.execute(&setup).unwrap();
+                 sqlite.execute_batch(&setup).unwrap();
+                 let statement = format!("INSERT INTO {target} VALUES(1),(2),(3) RETURNING k");
+-                let actual = conn.execute(&statement);
+-                let expected = sqlite.execute_batch(&statement);
+-                assert_eq!(
+-                    actual.is_ok(),
+-                    expected.is_ok(),
+-                    "{mode} {target} {policy}: {actual:?} {expected:?}"
+-                );
++                if policy == "IGNORE" {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, &statement),
++                        super::common::sqlite_exec_rows(&sqlite, &statement),
++                        "{mode} {target} {policy}: RETURNING"
++                    );
++                } else {
++                    let actual = conn.execute(&statement);
++                    let expected = sqlite.execute_batch(&statement);
++                    assert_eq!(
++                        actual.is_ok(),
++                        expected.is_ok(),
++                        "{mode} {target} {policy}: {actual:?} {expected:?}"
++                    );
++                }
+                 assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit());
+                 for sql in [
+                     "SELECT * FROM main.t ORDER BY k",
+@@ -7185,3 +7193,67 @@ fn logical_temp_journal_policy_prepared_global_setter_matches_sqlite_database_li
+         }
+     }
+ }
++
++#[test]
++fn logical_temp_trigger_returning_rows_and_subqueries_match_sqlite() {
++    for store in ["MEMORY", "FILE"] {
++        for target in ["main.t", "temp.t"] {
++            for operation in ["insert", "update", "delete", "upsert"] {
++                let model = Model::new();
++                let conn = model.open();
++                let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++                let mut setup = format!("PRAGMA temp_store={store}; CREATE TABLE audit(k,kind); CREATE TABLE kept(k); CREATE {}TABLE t(k INTEGER PRIMARY KEY,v);", if target == "temp.t" { "TEMP " } else { "" });
++                if operation != "insert" {
++                    setup.push_str(&format!("INSERT INTO {target} VALUES(1,10),(2,20),(3,30);"));
++                }
++                let event = if operation == "upsert" {
++                    "UPDATE".into()
++                } else {
++                    operation.to_uppercase()
++                };
++                let image = if operation == "delete" { "OLD" } else { "NEW" };
++                if target == "main.t" {
++                    setup.push_str(&format!("CREATE TRIGGER own_after AFTER {event} ON {target} BEGIN INSERT INTO audit VALUES({image}.k,'own'); END;"));
++                }
++                setup.push_str(&format!("CREATE TEMP TRIGGER temp_after AFTER {event} ON {target} BEGIN INSERT INTO audit VALUES({image}.k,'temp'); SELECT RAISE(IGNORE) WHERE {image}.k=2; END; BEGIN; INSERT INTO kept VALUES(7); SAVEPOINT before_rows;"));
++                conn.execute(&setup).unwrap();
++                sqlite.execute_batch(&setup).unwrap();
++                let statement = match operation {
++                    "insert" => format!("INSERT INTO {target} VALUES(1,10),(2,20),(3,30)"),
++                    "update" => format!("UPDATE {target} SET v=v+10"),
++                    "delete" => format!("DELETE FROM {target}"),
++                    "upsert" => format!("INSERT INTO {target} VALUES(1,11),(2,21),(3,31) ON CONFLICT(k) DO UPDATE SET v=excluded.v"),
++                    _ => unreachable!(),
++                } + " RETURNING k,(SELECT count(*) FROM audit WHERE audit.k=t.k)";
++                for sql in [
++                    statement,
++                    format!("SELECT * FROM {target} ORDER BY k"),
++                    "SELECT * FROM audit ORDER BY rowid".into(),
++                    "SELECT changes(),total_changes()".into(),
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, &sql),
++                        super::common::sqlite_exec_rows(&sqlite, &sql),
++                        "{store} {target} {operation}: {sql}"
++                    );
++                }
++                conn.execute("ROLLBACK TO before_rows; RELEASE before_rows; COMMIT")
++                    .unwrap();
++                sqlite
++                    .execute_batch("ROLLBACK TO before_rows; RELEASE before_rows; COMMIT")
++                    .unwrap();
++                for sql in [
++                    format!("SELECT * FROM {target} ORDER BY k"),
++                    "SELECT * FROM audit ORDER BY rowid".into(),
++                    "SELECT * FROM kept".into(),
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, &sql),
++                        super::common::sqlite_exec_rows(&sqlite, &sql),
++                        "{store} {target} {operation}: after undo: {sql}"
++                    );
++                }
++            }
++        }
++    }
++}

@@ -27,6 +27,25 @@ impl Dialect for Sqlite {
     fn parameter_marker_ranges(&self, sql: &str) -> Result<Vec<Range<usize>>> {
         SqliteDialect.parameter_marker_ranges(sql)
     }
+    fn format_schema_sql(&self, input: &str, canonical: String) -> Result<String> {
+        SqliteDialect.format_schema_sql(input, canonical)
+    }
+    fn format_altered_column_sql(
+        &self,
+        original: &str,
+        input: &str,
+        canonical: String,
+    ) -> Result<String> {
+        SqliteDialect.format_altered_column_sql(original, input, canonical)
+    }
+    fn format_renamed_schema_sql(
+        &self,
+        original: &str,
+        statement: &ast::Stmt,
+        force_quotes: bool,
+    ) -> Result<String> {
+        SqliteDialect.format_renamed_schema_sql(original, statement, force_quotes)
+    }
     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
         Arc::new(Self)
     }

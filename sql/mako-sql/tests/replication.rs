@@ -48,6 +48,15 @@ impl Backend for Observed {
     ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.capture(self.runtime.begin_sql_scoped(scope))
     }
+    fn read_sql_metadata(
+        &self,
+        scope: mako_kv::SqlScope,
+        key: &[u8],
+    ) -> mako_kv::Result<mako_kv::MetadataRead> {
+        self.runtime
+            .read_sql_metadata(scope, key)
+            .inspect(|read| self.captures.lock().unwrap().push(read.transaction))
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<mako_kv::Outcome> {
         self.runtime.resolve(id)
     }
@@ -128,6 +137,7 @@ fn replicated_sql_child() {
     });
     let db = Database::new(observed.clone(), 1, [9; 16]);
     let mut connection: Option<Connection> = None;
+    let mut opening_ids: Vec<TransactionId> = Vec::new();
     let mut held: Option<turso_core::Statement> = None;
     println!("REPLY {}", json!({"opened":true}));
     std::io::stdout().flush().unwrap();
@@ -138,7 +148,9 @@ fn replicated_sql_child() {
             break;
         }
         let reply = match command {
-            "captures" => json!({"ok":true,"ids":observed.captures.lock().unwrap().clone()}),
+            "captures" => {
+                json!({"ok":true,"ids":observed.captures.lock().unwrap().clone(),"opening_ids":opening_ids})
+            }
             #[cfg(feature = "test-hooks")]
             "isolate" => {
                 match backend.test_set_replica_isolated(request["active"].as_bool().unwrap()) {
@@ -174,8 +186,10 @@ fn replicated_sql_child() {
                 held.take();
                 connection.take();
                 observed.captures.lock().unwrap().clear();
+                opening_ids.clear();
                 match db.connect() {
                     Ok(conn) => {
+                        opening_ids = observed.captures.lock().unwrap().clone();
                         connection = Some(conn);
                         json!({"ok":true})
                     }
@@ -588,13 +602,19 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
 fn sql_idle_wal_connection_keeps_original_fence_after_partition_and_catchup() {
     let mut f = Replicas::new();
     let first = f.seed();
-    let before = ok(
+    let captured = ok(
         f.apps[first].as_mut().unwrap(),
         json!({"command":"captures"}),
-    )["ids"]
-        .clone();
-    // Connect is lazy; the first successful schema probe exports membership.
-    let original = before.as_array().unwrap()[0].clone();
+    );
+    let before = captured["ids"].clone();
+    let opening = captured["opening_ids"].as_array().unwrap();
+    assert_eq!(opening.len(), 1, "connect certifies one format read");
+    let ids = before.as_array().unwrap();
+    assert_eq!(&ids[..opening.len()], opening.as_slice());
+    // The opening metadata read completes before the lazy schema probe.
+    // Only that later probe exports the connection membership being fenced.
+    let original = ids[opening.len()].clone();
+    assert_ne!(&original, &opening[0]);
     ok(
         f.apps[first].as_mut().unwrap(),
         json!({"command":"isolate","active":true}),
@@ -657,4 +677,206 @@ fn sql_idle_wal_connection_keeps_original_fence_after_partition_and_catchup() {
         json!([[1, "seed"], [2, "new leader"]]),
     );
     rows(app, "PRAGMA journal_mode=DELETE", json!([["delete"]]));
+}
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_temp_trigger_main_effects_resolve_once_after_lost_commit_and_failover() {
+    for mode in ["MEMORY", "FILE"] {
+        let mut f = Replicas::new();
+        let first = f.seed();
+        let app = f.apps[first].as_mut().unwrap();
+        execute(app, &format!("PRAGMA temp_store={mode}; CREATE TEMP TABLE scratch(id INTEGER PRIMARY KEY,v TEXT); CREATE TEMP TRIGGER copy AFTER INSERT ON scratch BEGIN INSERT INTO t VALUES(NEW.id,NEW.v); END"));
+        ok(
+            app,
+            json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
+        );
+        execute(app,"INSERT INTO scratch VALUES(2,'once'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7)");
+        rows(app, "SELECT id,v FROM scratch", json!([[2, "once"]]));
+        let unknown = app.request(json!({"command":"finish_fault"}));
+        assert_eq!(unknown["ok"], false, "{mode}: {unknown}");
+        assert_eq!(unknown["storage"], "UnknownCommit", "{mode}: {unknown}");
+        let original = unknown["id"].clone();
+        assert!(!original.is_null());
+        let refused = app
+            .request(json!({"command":"execute","sql":"INSERT INTO scratch VALUES(3,'replayed')"}));
+        assert_eq!(refused["ok"], false, "{mode}: {refused}");
+        assert_eq!(refused["id"], original, "{mode}: {refused}");
+        let next = f.replace(first);
+        let app = f.apps[next].as_mut().unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                ok(app, json!({"command":"resolve","id":original}))["outcome"],
+                "Commit"
+            );
+        }
+        ok(app, json!({"command":"connect"}));
+        rows(
+            app,
+            "SELECT id,v FROM t ORDER BY id",
+            json!([[1, "seed"], [2, "once"]]),
+        );
+        rows(
+            app,
+            "SELECT id FROM t INDEXED BY unique_v WHERE v='once'",
+            json!([[2]]),
+        );
+        rows(app, "SELECT v FROM marker", json!([[7]]));
+        let missing = app.request(json!({"command":"query","sql":"SELECT * FROM scratch"}));
+        assert_eq!(missing["ok"], false, "{mode}: {missing}");
+        rows(
+            app,
+            "SELECT count(*) FROM temp.sqlite_schema WHERE type='trigger'",
+            json!([[0]]),
+        );
+        execute(
+            app,
+            "BEGIN EXCLUSIVE; INSERT INTO t VALUES(3,'fresh'); COMMIT",
+        );
+        rows(app, "PRAGMA integrity_check", json!([["ok"]]));
+        assert_eq!(
+            ok(app, json!({"command":"resolve","id":original}))["outcome"],
+            "Commit"
+        );
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_first_page_size_materialization_shares_the_original_decision_after_leader_loss() {
+    for commit in [false, true] {
+        let mut f = Replicas::new();
+        let first = leader(&mut f.apps);
+        let app = f.apps[first].as_mut().unwrap();
+        ok(app, json!({"command":"initialize"}));
+        ok(app, json!({"command":"connect"}));
+        execute(app, "PRAGMA page_size=8192");
+        ok(
+            app,
+            json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
+        );
+        execute(
+            app,
+            "CREATE TABLE t(k PRIMARY KEY,v UNIQUE); INSERT INTO t VALUES(7,'once')",
+        );
+        let original = if commit {
+            let unknown = app.request(json!({"command":"finish_fault"}));
+            assert_eq!(unknown["ok"], false, "{unknown}");
+            assert_eq!(unknown["storage"], "UnknownCommit", "{unknown}");
+            let original = unknown["id"].clone();
+            assert!(!original.is_null());
+            let refused = app.request(json!({"command":"query","sql":"PRAGMA page_size"}));
+            assert_eq!(refused["ok"], false, "{refused}");
+            assert_eq!(refused["id"], original, "{refused}");
+            Some(original)
+        } else {
+            None
+        };
+        let next = f.replace(first);
+        let app = f.apps[next].as_mut().unwrap();
+        if let Some(original) = &original {
+            assert_eq!(
+                ok(app, json!({"command":"resolve","id":original}))["outcome"],
+                "Commit"
+            );
+        }
+        ok(app, json!({"command":"connect"}));
+        rows(
+            app,
+            "PRAGMA page_size",
+            json!([[if commit { 8192 } else { 4096 }]]),
+        );
+        rows(
+            app,
+            "PRAGMA journal_mode",
+            json!([[if commit { "delete" } else { "wal" }]]),
+        );
+        if commit {
+            rows(app, "SELECT k FROM t WHERE v='once'", json!([[7]]));
+        } else {
+            rows(app, "SELECT count(*) FROM sqlite_schema", json!([[0]]));
+            execute(app, "PRAGMA page_size=16384; CREATE TABLE t(a)");
+            rows(app, "PRAGMA page_size", json!([[16384]]));
+        }
+        if let Some(original) = &original {
+            assert_eq!(
+                ok(app, json!({"command":"resolve","id":original}))["outcome"],
+                "Commit"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_source_renames_recover_catalog_and_index_names_with_the_original_decision() {
+    for commit in [false, true] {
+        let mut f = Replicas::new();
+        let first = leader(&mut f.apps);
+        let app = f.apps[first].as_mut().unwrap();
+        ok(app, json!({"command":"initialize"}));
+        ok(app, json!({"command":"connect"}));
+        execute(app, "CREATE TABLE Camel(k INTEGER PRIMARY KEY, a TEXT /* keep */ UNIQUE,b); INSERT INTO Camel VALUES(1,'seed',10)");
+        ok(
+            app,
+            json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
+        );
+        execute(app,"ALTER TABLE Camel RENAME TO MiXeD; ALTER TABLE MiXeD RENAME a TO Renamed; INSERT INTO MiXeD VALUES(2,'once',20)");
+        let original = if commit {
+            let unknown = app.request(json!({"command":"finish_fault"}));
+            assert_eq!(unknown["ok"], false, "{unknown}");
+            assert_eq!(unknown["storage"], "UnknownCommit", "{unknown}");
+            let original = unknown["id"].clone();
+            assert!(!original.is_null());
+            let refused = app
+                .request(json!({"command":"execute","sql":"ALTER TABLE MiXeD RENAME TO replayed"}));
+            assert_eq!(refused["ok"], false, "{refused}");
+            assert_eq!(refused["id"], original, "{refused}");
+            Some(original)
+        } else {
+            None
+        };
+        let next = f.replace(first);
+        let app = f.apps[next].as_mut().unwrap();
+        if let Some(original) = &original {
+            assert_eq!(
+                ok(app, json!({"command":"resolve","id":original}))["outcome"],
+                "Commit"
+            );
+        }
+        ok(app, json!({"command":"connect"}));
+        if commit {
+            rows(
+                app,
+                "SELECT name,tbl_name FROM sqlite_schema WHERE type='index'",
+                json!([["sqlite_autoindex_MiXeD_1", "MiXeD"]]),
+            );
+            rows(app,"SELECT sql FROM sqlite_schema WHERE type='table'",json!([["CREATE TABLE \"MiXeD\"(k INTEGER PRIMARY KEY, Renamed TEXT /* keep */ UNIQUE,b)"]]));
+            rows(
+                app,
+                "SELECT k FROM MiXeD WHERE Renamed='once'",
+                json!([[2]]),
+            );
+            rows(app, "SELECT count(*) FROM MiXeD", json!([[2]]));
+        } else {
+            rows(
+                app,
+                "SELECT name,tbl_name FROM sqlite_schema WHERE type='index'",
+                json!([["sqlite_autoindex_Camel_1", "Camel"]]),
+            );
+            rows(
+                app,
+                "SELECT sql FROM sqlite_schema WHERE type='table'",
+                json!([["CREATE TABLE Camel(k INTEGER PRIMARY KEY, a TEXT /* keep */ UNIQUE,b)"]]),
+            );
+            rows(app, "SELECT k FROM Camel WHERE a='seed'", json!([[1]]));
+            rows(app, "SELECT count(*) FROM Camel", json!([[1]]));
+        }
+        rows(app, "PRAGMA integrity_check", json!([["ok"]]));
+        if let Some(original) = &original {
+            assert_eq!(
+                ok(app, json!({"command":"resolve","id":original}))["outcome"],
+                "Commit"
+            );
+        }
+    }
 }

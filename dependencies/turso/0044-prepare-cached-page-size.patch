@@ -1,0 +1,186 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 22eaf8b0e..2e2ec07bc 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1107,7 +1107,7 @@ impl Connection {
+         input: &str,
+         origin: StatementOrigin,
+     ) -> Result<(Program, Arc<Pager>, QueryMode)> {
+-        if self.logical_session.is_some() {
++        if self.logical_session.is_some() && !self.prepare_cached_logical_format(&cmd)? {
+             self.maybe_reparse_schema()?;
+         }
+         self.maybe_update_schema();
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 10a12b819..c24f25a60 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -13,6 +13,25 @@ impl Drop for SchemaProbe<'_> {
+ }
+ 
+ impl Connection {
++    /// Page-size pragmas need only the provider's cached format. A catalog
++    /// probe would acquire a SQL reader just to inspect connection metadata.
++    /// Check the provider even for EXPLAIN so a fenced connection stays failed.
++    pub(crate) fn prepare_cached_logical_format(&self, cmd: &crate::ast::Cmd) -> Result<bool> {
++        let Some(session) = &self.logical_session else {
++            return Ok(false);
++        };
++        let (crate::ast::Cmd::Stmt(stmt)
++        | crate::ast::Cmd::Explain(stmt)
++        | crate::ast::Cmd::ExplainQueryPlan { stmt, .. }) = cmd;
++        if matches!(stmt, crate::ast::Stmt::Pragma { name, .. }
++            if name.name.as_str().eq_ignore_ascii_case("page_size"))
++        {
++            session.page_size(None)?;
++            return Ok(true);
++        }
++        Ok(false)
++    }
++
+     pub(crate) fn check_logical_temp_completion(&self) -> Result<()> {
+         if !self.logical_temp_failed.load(Ordering::Acquire) {
+             return Ok(());
+diff --git a/core/statement.rs b/core/statement.rs
+index 507cccb1b..0a7e6bd75 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1216,23 +1216,22 @@ impl Statement {
+     fn reprepare(&mut self) -> Result<()> {
+         tracing::trace!("repreparing statement");
+         let conn = self.connection.clone();
+-        if conn.get_auto_commit() && !conn.schema_reparse_in_progress() {
+-            conn.maybe_reparse_schema()?;
+-        }
++        let cmd = match &self.reprepare_cmd {
++            Some(cmd) => Cmd::clone(cmd),
++            None => {
++                let (cmd, _) = conn.parse_sql(&self.program.sql)?;
++                cmd.expect("Same SQL string should be able to be parsed")
++            }
++        };
++        if !conn.prepare_cached_logical_format(&cmd)? {
++            if conn.get_auto_commit() && !conn.schema_reparse_in_progress() {
++                conn.maybe_reparse_schema()?;
++            }
+ 
+-        // While the connection holds a read snapshot, compile against the schema in it. Otherwise
+-        // copy the shared schema cache when it is newer, or when an MVCC checkpoint changed btree
+-        // roots without changing the schema version.
+-        conn.refresh_schema_for_reprepare()?;
++            // Keep a held snapshot's schema; otherwise refresh the shared cache.
++            conn.refresh_schema_for_reprepare()?;
++        }
+         let new_program = {
+-            let cmd = match &self.reprepare_cmd {
+-                Some(cmd) => Cmd::clone(cmd),
+-                None => {
+-                    let (cmd, _) = conn.parse_sql(&self.program.sql)?;
+-                    cmd.expect("Same SQL string should be able to be parsed")
+-                }
+-            };
+-
+             let syms = conn.syms.read();
+             let mode = self.query_mode;
+             #[cfg(debug_assertions)]
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index bc4002a99..89d2feb6f 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -79,8 +79,10 @@ Encrypted databases reject page-size assignments, including before their first w
+ For a logical storage provider, this value describes the database's SQLite
+ format metadata. It does not describe the provider's KV nodes. Reading it uses
+ the connection's cached value without opening a data transaction. A connection
+-refreshes that value when it accesses a materialized database. Frontend schema
+-checks performed during statement preparation do not refresh it.
++refreshes that value when it accesses a materialized database. Preparing or recompiling a page-size pragma also uses only that cache. It does
++not load the catalog or acquire SQL reader admission, including while another
++connection holds reader exclusion. Provider fencing still rejects preparation,
++EXPLAIN and execution after a lost transaction outcome.
+ 
+ Before its first write or access to a materialized database, a connection can
+ select a power of two from 512 through 65536. Other values leave it unchanged.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 423854d6a..ffa5b09ed 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7661,6 +7661,14 @@ fn logical_page_size_prepared_getter_checks_failed_completion() {
+             matches!(result, Err(_) | Ok(turso_core::StepResult::Busy)),
+             "cached getter must honor failed completion, unknown={unknown}: {result:?}"
+         );
++        for sql in [
++            "PRAGMA page_size",
++            "PRAGMA temp.page_size",
++            "PRAGMA page_size=16384",
++            "EXPLAIN PRAGMA page_size",
++        ] {
++            assert!(conn.prepare(sql).is_err(), "fenced preparation: {sql}");
++        }
+         model.fail_rollback.store(false, AtomicOrdering::SeqCst);
+         drop(getter);
+         drop(conn);
+@@ -7801,3 +7809,64 @@ fn logical_rename_temp_trigger_owner_survives_shadowing_and_savepoint_undo() {
+         vec![vec![rusqlite::types::Value::Integer(0)]]
+     );
+ }
++#[test]
++fn logical_page_size_prepare_needs_no_catalog_read_or_sql_view() {
++    let model = Model::new();
++    model
++        .open()
++        .execute("PRAGMA page_size=8192; CREATE TABLE t(v)")
++        .unwrap();
++    let conn = model.open();
++    model.fail_cookie.store(true, AtomicOrdering::SeqCst);
++    model.store.lock().unwrap().events.clear();
++    for sql in [
++        "PRAGMA page_size",
++        "PRAGMA main.PAGE_SIZE",
++        "PRAGMA temp.page_size",
++    ] {
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, sql),
++            vec![vec![rusqlite::types::Value::Integer(8192)]],
++            "{sql}"
++        );
++        assert!(conn.get_auto_commit());
++        assert_eq!(
++            conn.get_tx_state(),
++            turso_core::connection::TransactionState::None
++        );
++    }
++    conn.execute("PRAGMA main.page_size=16384").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA page_size"),
++        vec![vec![rusqlite::types::Value::Integer(8192)]]
++    );
++    assert!(model.store.lock().unwrap().events.is_empty());
++    assert!(conn.prepare("SELECT * FROM t").is_err());
++    assert!(conn.prepare("PRAGMA schema_version").is_err());
++}
++
++#[test]
++fn logical_page_size_reprepare_keeps_cached_metadata_without_catalog_admission() {
++    let model = Model::new();
++    model
++        .open()
++        .execute("PRAGMA page_size=8192; CREATE TABLE t(v)")
++        .unwrap();
++    let conn = model.open();
++    let mut stmt = conn.prepare("PRAGMA page_size").unwrap();
++    assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Done));
++    stmt.reset().unwrap();
++    model.fail_cookie.store(true, AtomicOrdering::SeqCst);
++    model.store.lock().unwrap().events.clear();
++    conn.set_triggers_enabled(false);
++    assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(stmt.row().unwrap().get::<i64>(0).unwrap(), 8192);
++    assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Done));
++    assert!(conn.get_auto_commit());
++    assert_eq!(
++        conn.get_tx_state(),
++        turso_core::connection::TransactionState::None
++    );
++    assert!(model.store.lock().unwrap().events.is_empty());
++}

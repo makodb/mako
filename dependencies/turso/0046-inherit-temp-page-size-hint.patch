@@ -1,0 +1,271 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 2e2ec07bc..4955ef544 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -769,7 +769,7 @@ impl Connection {
+     fn create_temp_database(&self) -> Result<TempDatabase> {
+         let temp_store = self.effective_temp_store();
+         let db_opts = self.make_temp_database_opts();
+-        let page_size = self.get_sql_page_size()?;
++        let page_size = self.initial_temp_page_size()?;
+ 
+         if matches!(temp_store, crate::TempStore::Memory) {
+             let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
+@@ -864,7 +864,7 @@ impl Connection {
+             self.db.dialect(),
+         )?;
+         let pager = Arc::new(db._init(None, None)?);
+-        pager.set_initial_page_size(self.get_sql_page_size()?)?;
++        pager.set_initial_page_size(self.initial_temp_page_size()?)?;
+         Ok(TempDatabase {
+             journal_mode: RwLock::new(if db.is_in_memory_db() {
+                 "memory"
+@@ -878,6 +878,16 @@ impl Connection {
+         })
+     }
+ 
++    fn initial_temp_page_size(&self) -> Result<PageSize> {
++        if self.logical_session.is_some() {
++            // TEMP creation must retain the logical provider's failure fence.
++            self.get_sql_page_size()?;
++        }
++        // SQLite uses the last requested size, including a request that cannot
++        // change an existing main database. An invalid request uses the default.
++        Ok(PageSize::new(self.next_page_size.load(Ordering::SeqCst)).unwrap_or_default())
++    }
++
+     /// Returns true once the per-connection temp database has been created.
+     pub fn has_temp_database(&self) -> bool {
+         self.temp.database.read().is_some()
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 89d2feb6f..9b93dd997 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -1047,3 +1047,10 @@ See [CREATE TYPE](/docs/sql-reference/statements/create-type) for creating custo
+ - [Transactions](/docs/sql-reference/statements/transactions) for transaction control
+ - [CREATE TYPE](/docs/sql-reference/statements/create-type) for custom type definitions
+ - [Compatibility](/docs/sql-reference/compatibility) for the full list of supported PRAGMAs
++
++A new TEMP database uses the connection's last requested `page_size`, or 4096
++when that request is absent or invalid. Opening a main database with another
++page size does not change this hint. A valid request can affect a later TEMP
++database even when the existing main database keeps its original page size.
++An already created TEMP database keeps its own size until it is discarded by
++`temp_store`; its replacement uses the current hint.
+diff --git a/sqlite/conformance/sqlite-sqltests/temp-page-hint.sqltest b/sqlite/conformance/sqlite-sqltests/temp-page-hint.sqltest
+new file mode 100644
+index 000000000..3b26d94b4
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/temp-page-hint.sqltest
+@@ -0,0 +1,111 @@
++@database :memory:
++
++test temp-page-hint-store-1-fixed-main {
++PRAGMA temp_store=1;
++CREATE TABLE t(v);
++PRAGMA main.page_size=8192;
++PRAGMA main.page_size;
++PRAGMA temp.page_size;
++CREATE TEMP TABLE s(v);
++PRAGMA temp.page_size;
++}
++expect {
++    4096
++    8192
++    8192
++}
++
++test temp-page-hint-store-1-invalid-hint {
++PRAGMA temp_store=1;
++PRAGMA main.page_size=8192;
++PRAGMA main.page_size=1000;
++PRAGMA main.page_size;
++PRAGMA temp.page_size;
++}
++expect {
++    8192
++    4096
++}
++
++test temp-page-hint-store-1-reset-temp {
++PRAGMA temp_store=1;
++PRAGMA temp.page_size=1024;
++CREATE TEMP TABLE s(v);
++PRAGMA main.page_size=8192;
++PRAGMA temp.page_size;
++PRAGMA temp_store=0;
++PRAGMA temp.page_size;
++}
++expect {
++    1024
++    8192
++}
++
++test temp-page-hint-store-1-reset-after-invalid {
++PRAGMA temp_store=1;
++PRAGMA main.page_size=8192;
++CREATE TEMP TABLE s(v);
++PRAGMA main.page_size=1000;
++PRAGMA temp_store=0;
++PRAGMA main.page_size;
++PRAGMA temp.page_size;
++}
++expect {
++    8192
++    4096
++}
++
++test temp-page-hint-store-2-fixed-main {
++PRAGMA temp_store=2;
++CREATE TABLE t(v);
++PRAGMA main.page_size=8192;
++PRAGMA main.page_size;
++PRAGMA temp.page_size;
++CREATE TEMP TABLE s(v);
++PRAGMA temp.page_size;
++}
++expect {
++    4096
++    8192
++    8192
++}
++
++test temp-page-hint-store-2-invalid-hint {
++PRAGMA temp_store=2;
++PRAGMA main.page_size=8192;
++PRAGMA main.page_size=1000;
++PRAGMA main.page_size;
++PRAGMA temp.page_size;
++}
++expect {
++    8192
++    4096
++}
++
++test temp-page-hint-store-2-reset-temp {
++PRAGMA temp_store=2;
++PRAGMA temp.page_size=1024;
++CREATE TEMP TABLE s(v);
++PRAGMA main.page_size=8192;
++PRAGMA temp.page_size;
++PRAGMA temp_store=0;
++PRAGMA temp.page_size;
++}
++expect {
++    1024
++    8192
++}
++
++test temp-page-hint-store-2-reset-after-invalid {
++PRAGMA temp_store=2;
++PRAGMA main.page_size=8192;
++CREATE TEMP TABLE s(v);
++PRAGMA main.page_size=1000;
++PRAGMA temp_store=0;
++PRAGMA main.page_size;
++PRAGMA temp.page_size;
++}
++expect {
++    8192
++    4096
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 37a7e5b89..c64b442aa 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7819,14 +7819,14 @@ fn logical_page_size_prepare_needs_no_catalog_read_or_sql_view() {
+     let conn = model.open();
+     model.fail_cookie.store(true, AtomicOrdering::SeqCst);
+     model.store.lock().unwrap().events.clear();
+-    for sql in [
+-        "PRAGMA page_size",
+-        "PRAGMA main.PAGE_SIZE",
+-        "PRAGMA temp.page_size",
++    for (sql, size) in [
++        ("PRAGMA page_size", 8192),
++        ("PRAGMA main.PAGE_SIZE", 8192),
++        ("PRAGMA temp.page_size", 4096),
+     ] {
+         assert_eq!(
+             super::common::limbo_exec_rows(&conn, sql),
+-            vec![vec![rusqlite::types::Value::Integer(8192)]],
++            vec![vec![rusqlite::types::Value::Integer(size)]],
+             "{sql}"
+         );
+         assert!(conn.get_auto_commit());
+@@ -7931,3 +7931,75 @@ fn logical_catalog_spelling_survives_rename_undo_and_reopen() {
+         }
+     }
+ }
++
++#[test]
++fn logical_temp_page_size_after_reopen_uses_the_connection_hint() {
++    for mode in [1, 2] {
++        let directory = tempfile::tempdir().unwrap();
++        let path = directory.path().join("page-hint.db");
++        let sqlite = rusqlite::Connection::open(&path).unwrap();
++        let model = Model::new();
++        let connection = model.open();
++        let setup = "PRAGMA page_size=8192; CREATE TABLE t(v)";
++        sqlite.execute_batch(setup).unwrap();
++        connection.execute(setup).unwrap();
++        drop(connection);
++        drop(sqlite);
++        let connection = model.open();
++        let sqlite = rusqlite::Connection::open(&path).unwrap();
++        for sql in [
++            format!("PRAGMA temp_store={mode}"),
++            "PRAGMA main.page_size".into(),
++            "PRAGMA temp.page_size".into(),
++            "CREATE TEMP TABLE s(v)".into(),
++            "PRAGMA temp.page_size".into(),
++            "PRAGMA main.page_size=16384".into(),
++            "PRAGMA temp.page_size".into(),
++            "PRAGMA temp_store=0".into(),
++            "PRAGMA temp.page_size".into(),
++            "PRAGMA main.page_size".into(),
++            "PRAGMA main.page_size=1000".into(),
++            format!("PRAGMA temp_store={mode}"),
++            "PRAGMA temp.page_size".into(),
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&connection, &sql),
++                super::common::sqlite_exec_rows(&sqlite, &sql),
++                "mode={mode}: {sql}"
++            );
++            assert_eq!(connection.get_auto_commit(), sqlite.is_autocommit());
++        }
++    }
++}
++
++#[test]
++fn logical_temp_page_size_hint_can_differ_from_fixed_main_geometry() {
++    for mode in [1, 2] {
++        let model = Model::new();
++        let connection = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        for sql in [
++            format!("PRAGMA temp_store={mode}"),
++            "CREATE TABLE t(v)".into(),
++            "PRAGMA main.page_size=8192".into(),
++            "PRAGMA main.page_size".into(),
++            "PRAGMA temp.page_size".into(),
++            "CREATE TEMP TABLE s(v)".into(),
++            "PRAGMA temp.page_size=1024".into(),
++            "PRAGMA temp.page_size".into(),
++            "PRAGMA temp_store=0".into(),
++            "PRAGMA temp.page_size".into(),
++            "PRAGMA main.page_size".into(),
++            "PRAGMA main.page_size=1000".into(),
++            format!("PRAGMA temp_store={mode}"),
++            "PRAGMA temp.page_size".into(),
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&connection, &sql),
++                super::common::sqlite_exec_rows(&sqlite, &sql),
++                "mode={mode}: {sql}"
++            );
++            assert_eq!(connection.get_auto_commit(), sqlite.is_autocommit());
++        }
++    }
++}

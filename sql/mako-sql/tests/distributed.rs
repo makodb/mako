@@ -352,7 +352,15 @@ fn sql_restarted_processor_uses_recovered_routes_for_index_reads() {
     cluster.peer.crash();
     cluster.restart_peer();
     assert_recovered_routes(&mut cluster, table, index);
-    cluster.peer.ok(json!({"command":"connect"}));
+    let opening = cluster.peer.call(json!({"command":"connect"}));
+    let uncertain_open = if opening["ok"] == true {
+        None
+    } else {
+        // Opening now certifies page-size metadata before returning a SQL
+        // connection. A stale peer transport can lose that read's completion
+        // just as it can lose the later schema probe's completion below.
+        Some(resolve_failed_open(&mut cluster, &opening))
+    };
     let sql = "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k";
     let first = cluster
         .peer
@@ -391,4 +399,75 @@ fn sql_restarted_processor_uses_recovered_routes_for_index_reads() {
         vec![vec![json!(11)]]
     );
     compare_scans(&fresh);
+    if let Some(id) = uncertain_open {
+        cluster.peer.resolve(id, mako_kv::Outcome::Commit);
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+fn resolve_failed_open(
+    cluster: &mut Cluster,
+    opening: &serde_json::Value,
+) -> mako_kv::TransactionId {
+    assert_eq!(opening["ok"], false, "{opening}");
+    assert_eq!(opening["storage"], "UnknownCommit", "{opening}");
+    assert_eq!(opening["connected"], false, "{opening}");
+    assert_eq!(opening["rows_before_error"], json!([]), "{opening}");
+    let id: mako_kv::TransactionId = serde_json::from_value(opening["id"].clone()).unwrap();
+    assert_eq!(
+        opening["captured_ids"].as_array().unwrap().last(),
+        Some(&opening["id"])
+    );
+    for _ in 0..2 {
+        cluster.peer.resolve(id, mako_kv::Outcome::Commit);
+    }
+    let state = cluster.peer.ok(json!({"command":"connection_state"}));
+    assert_eq!(state["connected"], false, "{state}");
+    assert_eq!(state["captured_ids"], opening["captured_ids"], "{state}");
+    assert_eq!(state["captures"], opening["captures"], "{state}");
+    let reopened = cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(reopened["connected"], true, "{reopened}");
+    assert_eq!(
+        reopened["captures"].as_u64().unwrap(),
+        opening["captures"].as_u64().unwrap() + 1
+    );
+    assert_ne!(
+        reopened["captured_ids"].as_array().unwrap().last(),
+        Some(&opening["id"])
+    );
+    id
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_uncertain_connection_open_resolves_original_metadata_before_reopening() {
+    let mut cluster = Cluster::new();
+    let db = cluster.database();
+    db.initialize().unwrap();
+    let conn = db.connect().unwrap();
+    conn.execute("PRAGMA page_size=8192; CREATE TABLE t(k PRIMARY KEY,v UNIQUE); INSERT INTO t VALUES(1,'once')").unwrap();
+    let opening = cluster
+        .peer
+        .call(json!({"command":"connect","lose_commit_reply":true}));
+    let id = resolve_failed_open(&mut cluster, &opening);
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"PRAGMA page_size"}))["rows"],
+        json!([[8192]])
+    );
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT k FROM t WHERE v='once'"}))["rows"],
+        json!([[1]])
+    );
+    cluster
+        .peer
+        .ok(json!({"command":"execute","sql":"UPDATE t SET k=2 WHERE v='once'"}));
+    assert_eq!(
+        query(&conn, "SELECT k,v FROM t"),
+        vec![vec![json!(2), json!("once")]]
+    );
+    cluster.peer.resolve(id, mako_kv::Outcome::Commit);
 }

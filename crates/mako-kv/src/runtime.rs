@@ -397,6 +397,47 @@ impl Backend for RuntimeBackend {
         }
         self.begin_access(TableScope::Sql(scope))
     }
+    fn read_sql_metadata(&self, scope: SqlScope, key: &[u8]) -> Result<crate::MetadataRead> {
+        scope.check_point(scope.table(), key)?;
+        let spec = self
+            .shared
+            .node
+            .schema
+            .spec(scope.table())
+            .map_err(convert)?;
+        if spec.access != TableAccess::Sql {
+            return Err(Error::invalid("SQL requires a configured SQL-owned table"));
+        }
+        let session = begin_access(
+            &self.shared,
+            &self._cleanup,
+            &self.readers,
+            TableScope::Sql(scope.clone()),
+        )?;
+        let transaction = session.id();
+        // This private one-point operation does not capture a SQL reader or
+        // expose the live session. OCC certifies the value at completion.
+        let value = match session.call(Command::Get(scope.table(), key.to_vec())) {
+            Ok(Response::Value(value)) => value,
+            Ok(_) => unreachable!(),
+            Err(operation) => {
+                return Err(match session.rollback() {
+                    Ok(()) => operation,
+                    Err(cleanup) => Error::new(
+                        if operation.kind() == ErrorKind::UnknownCommit {
+                            ErrorKind::UnknownCommit
+                        } else {
+                            cleanup.kind()
+                        },
+                        format!("{operation}; metadata read cleanup failed: {cleanup}"),
+                    )
+                    .with_transaction(transaction),
+                });
+            }
+        };
+        session.commit()?;
+        Ok(crate::MetadataRead { transaction, value })
+    }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         if id.coordinator != self.shared.config.owner
             || id.worker >= self.shared.config.workers

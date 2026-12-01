@@ -82,6 +82,20 @@ impl Backend for Observed {
     fn begin_sql_scoped(&self, scope: SqlScope) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.capture(self.runtime.begin_sql_scoped(scope))
     }
+    fn read_sql_metadata(
+        &self,
+        scope: mako_kv::SqlScope,
+        key: &[u8],
+    ) -> mako_kv::Result<mako_kv::MetadataRead> {
+        self.runtime
+            .read_sql_metadata(scope, key)
+            .inspect(|read| self.ids.lock().unwrap().push(read.transaction))
+            .inspect_err(|error| {
+                if let Some(id) = error.transaction_id() {
+                    self.ids.lock().unwrap().push(id);
+                }
+            })
+    }
     fn resolve(&self, id: mako_kv::TransactionId) -> mako_kv::Result<mako_kv::Outcome> {
         self.runtime.resolve(id)
     }
@@ -128,8 +142,35 @@ pub fn child() {
         let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let reply = match request["command"].as_str().unwrap() {
             "connect" => {
-                conn = Some(db.connect().unwrap());
-                json!({"ok":true})
+                #[cfg(feature = "test-hooks")]
+                if request["lose_commit_reply"] == true {
+                    mako_kv::runtime::drop_next_commit_reply();
+                }
+                let reply = match db.connect() {
+                    Ok(connection) => {
+                        conn = Some(connection);
+                        json!({"ok":true,"connected":true})
+                    }
+                    Err(error) => json!({"ok":false,"error":error.sql.to_string(),
+                        "storage":error.storage.as_ref().map(|e|format!("{:?}",e.kind())),
+                        "id":error.storage.and_then(|e|e.transaction_id()),
+                        "connected":conn.is_some(),"rows_before_error":[]}),
+                };
+                #[cfg(feature = "test-hooks")]
+                let reply = {
+                    let mut reply = reply;
+                    let ids = observed.ids.lock().unwrap();
+                    reply["captures"] = json!(ids.len());
+                    reply["captured_ids"] = json!(*ids);
+                    reply
+                };
+                reply
+            }
+            #[cfg(feature = "test-hooks")]
+            "connection_state" => {
+                let ids = observed.ids.lock().unwrap();
+                json!({"ok":true,"connected":conn.is_some(),
+                    "captures":ids.len(),"captured_ids":*ids})
             }
             "close" => {
                 conn.take();

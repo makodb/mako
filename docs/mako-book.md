@@ -250,24 +250,24 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 38 accounting units across 1,224 owned source files:
-**352,799 nonblank lines**
-and 375,464 physical lines including blanks. Excluded
+Counted 38 accounting units across 1,231 owned source files:
+**354,882 nonblank lines**
+and 377,605 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-kv` | 8,798 | 3,826 | 4,972 | 0 | 0 | 0 | 3 / 4 | 133 |
+| `mako-kv` | 9,005 | 3,890 | 5,115 | 0 | 0 | 0 | 3 / 4 | 134 |
 | `mako-rocksdb` | 4,178 | 1,562 | 2,587 | 0 | 29 | 0 | 3 / 0 | 147 |
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
 | `mako-runtime` | 35,085 | 18,785 | 15,859 | 0 | 441 | 0 | 9 / 5 | 342 |
 | `mako-sharding` | 32,638 | 17,457 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,086 |
-| `mako-sql` | 10,238 | 1,586 | 8,652 | 0 | 0 | 0 | 3 / 2 | 21 |
+| `mako-sql` | 11,814 | 1,728 | 10,086 | 0 | 0 | 0 | 3 / 2 | 21 |
 | `mako-sql-cli` | 1,065 | 460 | 605 | 0 | 0 | 0 | 4 / 0 | 3 |
-| `mako-sql-corpus` | 1,695 | 1,056 | 639 | 0 | 0 | 0 | 4 / 0 | 8 |
-| `mako-sql-storage` | 2,600 | 1,321 | 1,279 | 0 | 0 | 0 | 0 / 2 | 55 |
+| `mako-sql-corpus` | 1,784 | 1,075 | 709 | 0 | 0 | 0 | 4 / 0 | 8 |
+| `mako-sql-storage` | 2,810 | 1,392 | 1,418 | 0 | 0 | 0 | 0 / 2 | 59 |
 | `mako-storage-api` | 1,564 | 472 | 1,092 | 0 | 0 | 0 | 1 / 5 | 53 |
 | `mako-storage-masstree` | 631 | 324 | 307 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,325 | 1,325 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
@@ -282,7 +282,7 @@ and 375,464 physical lines including blanks. Excluded
 | `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 24,634 | 0 | 1,474 | 0 | 23,160 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 24,635 | 0 | 1,474 | 0 | 23,161 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 6 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -295,7 +295,7 @@ and 375,464 physical lines including blanks. Excluded
 | `sto-rocksdb` | 6,351 | 4,057 | 2,294 | 0 | 0 | 0 | 2 / 2 | 132 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **352,799** | **170,237** | **105,326** | **46,778** | **30,342** | **116** | | |
+| **Total** | **354,882** | **170,533** | **107,112** | **46,778** | **30,343** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -346,7 +346,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-kv/src/lib.rs`](../crates/mako-kv/src/lib.rs) | `Backend` | 5 |
+| [`crates/mako-kv/src/lib.rs`](../crates/mako-kv/src/lib.rs) | `Backend` | 6 |
 | [`crates/mako-kv/src/lib.rs`](../crates/mako-kv/src/lib.rs) | `Session` | 19 |
 | [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 10 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
@@ -412,19 +412,19 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 24,974 | 42,695 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 24,732 | 47,403 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 24,796 | 47,610 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,057 | 6,351 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,954 | 11,167 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,562 | 4,178 |
-| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,367 | 13,903 |
+| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,580 | 15,689 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,351 | 33,532 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,061 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,058 | 75,524 |
-| **Total** | | 170,237 | 352,799 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,077 | 75,614 |
+| **Total** | | 170,533 | 354,882 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns

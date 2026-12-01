@@ -677,17 +677,139 @@ failover retain acknowledged commits under the configured durability contract.
 
 ### Phase 6 SQLite compatibility closure
 
-The [trigger and writable-view checkpoint](../testing/turso-sql/triggers-and-views.md)
-combines qualified recursive execution, rowid mutation ordering and INSTEAD OF
-view writes. Its final frontend passes 128 logical models, 1,874 core cases and
-23,823 native SQL cases, with 75 affected PostgreSQL cases unchanged. The complete
-two-engine Mako qualification is incomplete. RocksDB passes 156 native, five
-replica and seven distributed histories, then its SQLite differential gate
-finds that stored CREATE text is reformatted. Preserve that failing expectation
-and implement SQLite's schema-text behavior before completing the remaining
-Mako gates. TEMP lifecycle and pragma work is progressing in separate frontend
-checkouts. Full corpus, ATTACH, WAL-checkpoint and application API work remain
-required.
+The combined [TEMP and stored-schema checkpoint](../testing/turso-sql/temp-and-schema-text.md)
+now includes frontend patches 35 through 46, Mako format-3 page-size metadata,
+and SQLite-compatible ALTER text. The applied frontend passes 168 logical
+models, 1,874 core tests, 24,150 native SQL cases and 644 PostgreSQL cases.
+The native SQL run retains 873 declared skips. These frontend results do not
+qualify Mako storage.
+
+Both engines passed the complete root41 adapter gate. The first combined run
+after page-size integration exposed an existing connection-opening regression.
+Its unchanged assertion now passes with a shared-KV certified metadata read.
+That read completes ordinary OCC/2PC before publishing the opening header,
+without acquiring SQL reader admission. The replacement root43 gate passed
+177 native and eight replication histories on RocksDB, then exposed a test
+helper that unwrapped an uncertain connection-open result. The helper now
+reports that result and resolves its original metadata transaction before
+opening a fresh connection. Both recovery histories pass on both engines.
+
+Frontend44 fixes cached page-size preparation and reprepare during reader
+exclusion. It is qualified in an isolated checkout with 165 logical models,
+1,874 core tests, 24,110 native SQL cases and 644 PostgreSQL cases.
+Frontend45 is qualified at `ecdd1c770` and preserves declared
+catalog-object spelling in schema rows and metadata pragmas. It passes 166
+logical models, 1,874 core tests, 24,142 native SQL cases with 873 skips, 644
+PostgreSQL cases and four index mutation instruction comparisons. Its 32 new
+SQLite controls cover stored names, metadata and rename undo. Frontend46 uses
+the last requested page size when creating TEMP, with 4096 as the absent or
+invalid-hint default. Its eight SQL controls and two logical models pass after
+observed failures. All three patches are now applied to Mako.
+
+The completed candidate has 273 frozen inputs and passes 179 native, eight
+replication, eight distributed, 36 differential, 89 KV and 2,771 selected SQL
+passes per engine, plus strict Clippy. The 12 affected native histories, two
+opening-recovery histories and 40 new SQL controls pass on both engines.
+Focused corpus verification found
+one outdated TEMP page-size expectation in the fixture importer; pinned SQLite
+confirms the correction. The combined gate passed 179 native, eight replication,
+eight distributed and 36 differential histories on RocksDB, then found a queued
+KV test that unwrapped a documented transient Busy during original-ID resolution.
+The test now retries only Busy within a fixed deadline and keeps its later-write
+assertions. All 89 RocksDB KV histories pass on inputs09. Strict Clippy then
+identified three needless test borrows. Inputs10 remove those borrows without
+changing SQL or assertions; all three affected histories and strict Clippy pass
+on both engines. `sql-catalog-page-rocksdb-adapter-qualified-01.json` records the
+RocksDB adapter result and its test-only validation inheritance. The selected
+RocksDB corpus passes all 2,771 cases, with one existing custom-types extension
+skip. `sql-catalog-page-rocksdb-qualified-01.json` binds those results. The full
+Masstree adapter passed 179 native, eight replication and eight distributed
+histories, then a 728-statement trigger-policy differential matrix hit the
+runner's 180-second limit after 637 comparisons. The identical binary passed
+all statements in 78.5 seconds on rerun. Inputs11 adds the CI and runner files
+to the 271 earlier frozen inputs and sets the differential deadline to the
+native suite's 600 seconds. Every production file and assertion is unchanged.
+All 36 Masstree differential cases, 89 KV histories and strict Clippy now pass.
+`sql-catalog-page-masstree-adapter-qualified-01.json` binds the completed adapter
+gate. Its 2,771 selected SQL cases also pass, with the same existing custom-types
+extension skip. `sql-temp-schema-qualified-01.json` binds the completed
+two-engine TEMP/schema/page-size checkpoint. This selected gate does not
+complete full SQLite compatibility.
+Mainline `8fbd65013` remains included; fetch and no-op merge16 verified all
+273 frozen root inputs at the alias-view checkpoint.
+
+Persistent ATTACH requires multiple exact catalog scopes under one transaction.
+An isolated shared-KV contract draft passes 139 protocol, six KV unit and 47
+staged-session tests plus strict Clippy. It covers independent prefix bounds,
+shared savepoint undo, uncertain completion identity and immutable scope capture.
+The isolated journal extension passes 193 protocol checks and strict Clippy.
+It saves each catalog's writer mode and exclusion flags with one immutable
+prepare. Runtime recovery now owns the complete claim collection through physical
+completion. All 137 runtime library tests pass on RocksDB. The four new restart
+histories pass on both engines, with strict Clippy. Isolated commit `90f3fddd3`
+records the scope, journal and recovery work. These changes are not yet integrated
+into the feature worktree. The next isolated reader draft passes 188 protocol
+checks and seven native histories on each engine, with strict Clippy. It captures
+one certified view for a bounded catalog set, preserves exact authorization in
+retained readers and connection memberships, and cleans partial capture under
+the original transaction ID. All 144 RocksDB runtime regressions pass. Isolated
+commit `93ff7924c` records the reader changes, with qualification bound to 38
+inputs in `sql-catalog-readers-qualified-01.json`.
+The next isolated writer draft adds canonical catalog modes and one acquisition
+and promotion operation across all original owners. It defers confirmation until
+every catalog grants admission, and preserves prior modes on refusal. Its 209
+protocol checks and strict Clippy pass. Twelve native histories pass on each
+engine, along with all 156 RocksDB runtime regressions. Isolated commit
+`6731b2a00` records the writer checkpoint, qualified in
+`sql-catalog-writers-qualified-01.json`. The shared-KV bridge now passes six
+unit and 52 staged-model cases plus strict Clippy. Six new native histories
+pass on each engine, and all 92 isolated RocksDB KV histories pass. Isolated commit
+`9b5efafa9` records the bridge. Qualification is bound to 53 inputs in
+`sql-catalog-kv-qualified-01.json`. The isolated base
+has 86 previous histories and six new ones; root's three metadata histories
+remain separate until integration.
+The isolated live-authorization extension now passes 181 protocol checks and
+strict Clippy. It prepares additions on every owner before confirming them,
+retains old exported scope generations, and cancels only additions on refusal.
+Eleven native histories now pass on each engine, and all 167 RocksDB runtime
+regressions pass. A Masstree fixture initially used two native workers on one
+thread; inputs02 moves publication to another thread and uses native actors for
+held foreign gates. All 92 KV regressions pass against those frozen
+inputs. Commit `07d0c7ada` records this native checkpoint, with 58 inputs bound
+in `sql-catalog-extension-qualified-01.json`. The shared-KV extension candidate in a separate checkout passes six unit
+and 57 staged-model cases, strict engine-free Clippy, and compilation with both
+engine configurations. It preserves private rows, savepoints and cursor identity,
+checks exact provider ownership after admission or refusal, and invalidates every
+old/new export after uncertain completion. All five new native histories pass on both engines, with strict Clippy;
+all 97 KV regressions pass with separate binaries and ports 21000..22000.
+Commit `389206d88` records this bridge, qualified on 60 inputs in
+`sql-catalog-extension-kv-qualified-01.json`. Its first native Clippy pass required
+`inspect_err` for an error-side effect; the preserved correction changes no
+behavior. SQL catalog routing and per-alias views still need implementation.
+Commit `adefd0bf7` adds independent physical view capture without opening another
+transaction or replacing an active participant. Seven RocksDB view cases, four
+Masstree view cases, five RocksDB adapter cases and three Masstree adapter cases
+pass, with strict Clippy for all five involved packages. The composed storage,
+runtime and KV candidate also compiles with both engine configurations.
+`sql-independent-views-qualified-01.json` binds this component checkpoint.
+Commit `68a7dfbbf` records distributed alias views in the isolated chain, now
+also retained by `feature/turso-catalog-contracts`. Qualification is bound to 75
+inputs in `sql-catalog-views-qualified-01.json`: 183 protocol checks, 15 native
+histories on each engine, 181 runtime regressions plus the added interleaving
+control, 97 KV histories and strict runtime/KV Clippy. Captures retain distinct
+bases under one original transaction ID and validate every owner before
+exposure. Healthy refusal preserves older views; lost replies require cleanup
+under the original ID. The extra control publishes across both owners between
+their captures and requires rejection of the mixed cut. It passes on both
+engines. Component accounting is 172,698 Source and 359,815 Total LOC.
+Alias writes remain refused until catalog-local writer adoption and phantom
+checks exist. Shared-KV alias visibility and SQL ATTACH routing remain pending.
+SQLite's late auxiliary-database reads also require a separate snapshot decision:
+extending authorization on an older global view does not match the pinned
+reference histories. Those cases remain required.
+Next, integrate the qualified catalog contracts and implement catalog-local
+writer adoption, shared-KV alias visibility and SQL ATTACH routing.
+Full corpus, main checkpoint behavior and application API work remain required.
 
 - Turn the compatibility inventory into executable cases with an owner layer
   and exact expected result. Run the applicable upstream Turso corpus and SQLite
@@ -751,11 +873,40 @@ do not need repeated approval; surface changes to the agreed compatibility or
 architecture target rather than making them silently.
 
 The combined WITHOUT ROWID checkpoint resolves the UNIQUE-index REINDEX panic
-and qualifies foreign-key operations on both engines. The next frontend
-checkpoint implements recursive triggers and writable views, but its Mako
-qualification finds a stored-schema-text mismatch. Repair the CREATE text path
-and qualify the remaining Mako gates. Continue TEMP configuration and shared
-multi-catalog ATTACH, then close full corpus, fixture and application API gaps.
+and qualifies foreign-key operations on both engines. Recursive triggers,
+writable views, TEMP lifecycle and CREATE text now have qualified frontend
+changes. Their combined Mako gate found a TEMP-trigger/RETURNING ordering bug.
+Its frontend fix is qualified and the unchanged history now passes through
+Mako on RocksDB. ADD/DROP COLUMN text preservation is independently qualified
+with 156 logical models, 24,035 native SQL cases and four instruction comparisons.
+Its Mako integration includes the explicit dialect delegate, and the unchanged
+schema differential plus all 39 new SQL cases pass on RocksDB.
+Both root41 adapter gates pass 165 native, six replication, seven distributed,
+36 differential and 86 shared-KV histories per engine, plus strict Clippy.
+Frontend42 and its Mako page-size provider are now integrated. Eight native
+histories, first-write leader loss, the existing connection-fence history,
+fixture import and 41 storage tests pass on the relevant focused paths. The
+original 35-case TEMP file passes unchanged, including its page-size regression.
+
+The semantic rename frontend is qualified and committed at `cbade4cff`.
+It passes 163 logical models, 15 rewrite helpers, 45 parser tests, three formatter
+tests, 1,874 core tests, 24,110 native SQL cases, 644 shared PostgreSQL cases and
+four instruction comparisons. Its Mako integration explicitly delegates the
+formatter. Two native histories, one leader-loss history, the original schema
+differential and all 75 added SQL controls pass on Masstree.
+
+The first combined candidate, inputs05, failed the original journal-transition
+connection-opening test because its opening format read acquired SQL reader
+admission. A new shared-KV metadata operation certifies one scoped point through
+ordinary OCC/2PC before returning it, without retaining a SQL view or membership.
+The original case and two new native histories pass, as do three KV ownership,
+exclusion and uncertain-completion histories. The replacement full run uses the
+265 inputs in `sql-temp-schema-inputs-06.json`: 177 native, eight replication,
+seven distributed, 36 differential, 89 KV, strict Clippy and 2,731 selected SQL
+cases per engine. It retains every prior 2,656-case input byte-for-byte. The latest
+mainline fetch and no-op merge are recorded in `sql-temp-schema-mainline-07.json`.
+Cached metadata preparation under exclusion and the isolated catalog-spelling
+candidate still require frontend qualification.
 
 After staged/queued retained completion passes, begin phase 3's catalog and
 cursor implementation while the remaining phase 2d transaction-mode and error
@@ -968,7 +1119,12 @@ pass 147 native histories, 25 SQLite comparisons, replica/distributed recovery,
 86 shared-KV histories and 1,955 selected SQL cases. The selection retains its
 TEMP/ATTACH, WAL-checkpoint, CLI and extension exclusions. The trigger/view
 checkpoint implements recursive-trigger configuration; its remaining Mako
-gates and stored-schema-text failure are still required before full compatibility. Keep physical-file tests,
+gates remain required before full compatibility. The original stored-schema
+comparison now passes with the following checkpoint's CREATE-text fix.
+The [TEMP and schema-text checkpoint](../testing/turso-sql/temp-and-schema-text.md)
+adds qualified private TEMP lifecycle and pragma patches to the feature
+worktree. CREATE-text frontend checks pass, including 23,876 native SQL cases;
+combined Mako qualification remains in progress. Keep physical-file tests,
 frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,

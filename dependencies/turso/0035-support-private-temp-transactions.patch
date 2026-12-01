@@ -1,0 +1,1156 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 4aea6d1e7..a1da2efe6 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -436,6 +436,9 @@ pub struct Connection {
+     /// -1 means unset (will be assigned on first CDC write in the transaction).
+     pub(crate) cdc_transaction_id: AtomicI64,
+     pub(super) closed: AtomicBool,
++    /// A known main commit whose private TEMP completion failed fences all SQL.
++    pub(super) logical_temp_failed: AtomicBool,
++    pub(super) logical_temp_failure: RwLock<Option<LimboError>>,
+     /// Per-connection state for the `TEMP` schema (pager, last-committed
+     /// snapshot, dirty-schema flag). See `TempDbContext`.
+     pub(crate) temp: TempDbContext,
+@@ -858,7 +861,6 @@ impl Connection {
+     }
+
+     pub(crate) fn ensure_temp_database(&self) -> Result<()> {
+-        self.require_native_storage("TEMP tables")?;
+         if self.has_temp_database() {
+             return Ok(());
+         }
+@@ -1148,6 +1150,7 @@ impl Connection {
+         sql: impl AsRef<str>,
+         origin: StatementOrigin,
+     ) -> Result<Statement> {
++        self.check_logical_temp_completion()?;
+         if self.is_closed() {
+             return Err(LimboError::InternalError("Connection closed".to_string()));
+         }
+@@ -1236,6 +1239,7 @@ impl Connection {
+         input: &str,
+         origin: StatementOrigin,
+     ) -> Result<Statement> {
++        self.check_logical_temp_completion()?;
+         if self.is_closed() {
+             return Err(LimboError::InternalError("Connection closed".to_string()));
+         }
+@@ -2334,6 +2338,10 @@ impl Connection {
+         }
+         if self.logical_session.is_some() {
+             self.rollback_logical()?;
++            // Main may already be idle after commit or a TEMP completion
++            // failure. Private pager cleanup must not depend on its state.
++            self.rollback_attached_wal_txns();
++            self.rollback_temp_schema();
+         }
+         self.closed.store(true, Ordering::SeqCst);
+         let pager = self.pager.load();
+@@ -5080,6 +5088,7 @@ impl Connection {
+             self.auto_commit.store(true, Ordering::SeqCst);
+         }
+         self.rollback_attached_wal_txns();
++        self.rollback_temp_schema();
+         self.index_methods_on_transaction_rolled_back();
+         self.set_tx_state(if keep_logical_read {
+             TransactionState::Read
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index b673b0aae..10a12b819 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -13,6 +13,31 @@ impl Drop for SchemaProbe<'_> {
+ }
+
+ impl Connection {
++    pub(crate) fn check_logical_temp_completion(&self) -> Result<()> {
++        if !self.logical_temp_failed.load(Ordering::Acquire) {
++            return Ok(());
++        }
++        Err(self
++            .logical_temp_failure
++            .read()
++            .as_ref()
++            .expect("failed TEMP completion has an error")
++            .clone())
++    }
++
++    pub(crate) fn fail_logical_temp_completion(
++        &self,
++        cause: crate::LimboError,
++    ) -> crate::LimboError {
++        let error = self
++            .logical_temp_failure
++            .write()
++            .get_or_insert_with(|| crate::LimboError::LogicalTempCommitFailure(Box::new(cause)))
++            .clone();
++        self.logical_temp_failed.store(true, Ordering::Release);
++        error
++    }
++
+     pub(crate) fn require_native_storage(&self, operation: &str) -> Result<()> {
+         if self.logical_session.is_some() {
+             return Err(crate::LimboError::InvalidArgument(format!(
+diff --git a/core/database.rs b/core/database.rs
+index c3225d2f7..0bc1437bc 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3090,6 +3090,8 @@ impl Database {
+             capture_data_changes: RwLock::new(None),
+             cdc_transaction_id: AtomicI64::new(-1),
+             closed: AtomicBool::new(false),
++            logical_temp_failed: AtomicBool::new(false),
++            logical_temp_failure: RwLock::new(None),
+             temp: crate::connection::TempDbContext::new(),
+             attached_databases: RwLock::new(DatabaseCatalog::new()),
+             qualifiers: crate::Qualifiers::default(),
+diff --git a/core/error.rs b/core/error.rs
+index da8deda2c..57665f6f8 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -105,6 +105,10 @@ pub enum LimboError {
+         #[source]
+         cleanup: Box<LimboError>,
+     },
++    /// Durable main data committed, but private TEMP completion failed.
++    /// The connection is fenced until close; retrying SQL could duplicate main writes.
++    #[error("main transaction committed, but TEMP completion failed; close this connection: {0}")]
++    LogicalTempCommitFailure(#[source] Box<LimboError>),
+     /// An error raised by emitted bytecode (`Insn::Halt` with SQLITE_ERROR),
+     /// e.g. ALTER TABLE validation or window-function argument checks.
+     /// Displayed bare, like sqlite3_errmsg. Kept distinct from `Constraint`
+@@ -309,7 +313,7 @@ impl LimboError {
+             Self::TableLocked => 6,
+             Self::ReadOnly => 8,
+             Self::Interrupt => 9,
+-            Self::LogicalCleanupFailure { .. } => 10,
++            Self::LogicalCleanupFailure { .. } | Self::LogicalTempCommitFailure(_) => 10,
+             Self::Corrupt(_) => 11,
+             Self::DatabaseFull | Self::SequenceExhausted { .. } => 13,
+             Self::CompletionError(CompletionError::IOError(_, "open")) => 14,
+diff --git a/core/statement.rs b/core/statement.rs
+index 14b933a3d..507cccb1b 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -585,6 +585,7 @@ impl Statement {
+     /// gated behind cheap flag tests and kept out of line. A row in the middle
+     /// of a scan runs only the interpreter call and the result-row bookkeeping.
+     fn _step(&mut self, waker: Option<&Waker>) -> Result<StepResult> {
++        self.connection.check_logical_temp_completion()?;
+         self.stepped = true;
+         // ANALYZE already ran to Done; only its stats refresh is outstanding.
+         // Checked first: the root-statement count was released at Done, so
+@@ -1781,13 +1782,14 @@ impl Statement {
+         let mut statement_failed = false;
+         if self.state.execution_state.is_running() {
+             if self.query_mode == QueryMode::Normal
+-                && (self.program.change_cnt_on || self.state.is_active_logical_journal)
+-                && self.has_returned_row
++                && (((self.program.change_cnt_on || self.state.is_active_logical_journal)
++                    && self.has_returned_row)
++                    || self.state.finishes_logical_temp_commit(&self.connection))
+                 && !self.state.logical_commit_busy
+             {
+-                // Buffered RETURNING has finished its writes before Row.
+-                // A journal query may also own later implicit writes. Both
+-                // finish through Halt when their returned row is abandoned.
++                // Buffered RETURNING and journal queries can own completed
++                // writes. A logical main commit can also finish before its
++                // private TEMP data. All three finish through Halt on reset.
+                 let mut halt_completed = false;
+                 loop {
+                     match vdbe::execute::halt(
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 072b60d82..dc9461305 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -646,7 +646,7 @@ pub fn translate_alter_table(
+     let database_id = namespace.database_id;
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_write_operation()?;
++    program.begin_read_operation()?;
+     let table_name = qualified_name.name.as_str();
+     let mangled_table_name = resolver.mangle_name(namespace, &normalize_ident(table_name));
+     let schema_version = resolver.with_schema(database_id, |s| s.schema_version);
+diff --git a/core/translate/analyze.rs b/core/translate/analyze.rs
+index 7acb13184..14876835e 100644
+--- a/core/translate/analyze.rs
++++ b/core/translate/analyze.rs
+@@ -171,7 +171,7 @@ pub fn translate_analyze(
+     // exclusive transaction required by OpenWrite on sqlite_schema).
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_write_operation()?;
++    program.begin_read_operation()?;
+
+     // This is emitted early because SQLite does, and thus generated VDBE matches a bit closer.
+     let null_reg = program.alloc_register();
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 964ebe1e5..60298ff00 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -308,6 +308,19 @@ fn translate_statement(
+             | ast::Stmt::CreatePolicy(_)
+             | ast::Stmt::DropPolicy { .. }
+     );
++    let scoped_schema_write = matches!(
++        stmt,
++        ast::Stmt::AlterTable { .. }
++            | ast::Stmt::Analyze { .. }
++            | ast::Stmt::CreateIndex { .. }
++            | ast::Stmt::CreateTable { .. }
++            | ast::Stmt::CreateTrigger { .. }
++            | ast::Stmt::CreateView { .. }
++            | ast::Stmt::DropIndex { .. }
++            | ast::Stmt::DropTable { .. }
++            | ast::Stmt::DropTrigger { .. }
++            | ast::Stmt::DropView { .. }
++    );
+     let is_vacuum = matches!(stmt, ast::Stmt::Vacuum { .. });
+
+     if is_vacuum && connection.get_query_only() {
+@@ -692,8 +705,8 @@ fn translate_statement(
+     };
+
+     if is_write {
+-        if is_dml {
+-            // DML translators register their actual write database. Keep a
++        if is_dml || scoped_schema_write {
++            // Translators register their actual write database. Keep a
+             // main read transaction to coordinate connection-level autocommit,
+             // without upgrading an unrelated main snapshot for attached-only
+             // writes.
+diff --git a/core/translate/trigger.rs b/core/translate/trigger.rs
+index b19ec9a75..70c465c0b 100644
+--- a/core/translate/trigger.rs
++++ b/core/translate/trigger.rs
+@@ -168,7 +168,7 @@ pub fn translate_create_trigger(
+
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_write_operation()?;
++    program.begin_read_operation()?;
+
+     // Temp-backed triggers follow SQLite's looser name-resolution rules and may
+     // access objects across schemas. Ordinary triggers stay schema-local.
+@@ -568,7 +568,7 @@ pub fn translate_drop_trigger(
+     let database_id = namespace.database_id;
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_write_operation()?;
++    program.begin_read_operation()?;
+     let normalized_trigger_name = normalize_ident(trigger_name.name.as_str());
+
+     // Check if trigger exists
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 136069891..3132dcbb7 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5483,7 +5483,7 @@ pub fn op_transaction_inner(
+                                 WriteBaseline::capture(mv_store.as_deref(), connection, &pager);
+                         }
+                     }
+-                    if is_main_db
++                    if (is_main_db || connection.logical_session.is_some())
+                         && (in_explicit_txn || state.logical_statement.is_some())
+                         && state.has_stmt_transaction
+                     {
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 94718e57a..3f1b0a9ef 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -392,6 +392,21 @@ impl From<ProgramStep> for Result<StepResult, Box<LimboError>> {
+     }
+ }
+
++#[cfg(any(test, injected_yields))]
++#[derive(Debug, Clone, Copy)]
++pub enum LogicalTempYieldPoint {
++    BeforeCompletion,
++}
++
++#[cfg(any(test, injected_yields))]
++impl crate::mvcc::yield_hooks::YieldPointMarker for LogicalTempYieldPoint {
++    const POINT_COUNT: u8 = 1;
++
++    fn ordinal(self) -> u8 {
++        0
++    }
++}
++
+ #[derive(Debug)]
+ #[allow(clippy::large_enum_variant)]
+ /// The commit state of the program.
+@@ -1445,7 +1460,13 @@ impl ProgramState {
+     /// sqlite3VdbeExec. Does nothing once Halt has started finishing the
+     /// statement (see `halt_in_progress`): a commit that has started finishes.
+     pub fn interrupt(&mut self) {
+-        if self.halt_in_progress {
++        if self.halt_in_progress
++            || matches!(self.commit_state, CommitState::CommittingAttached)
++            || (self.logical_commit_admitted && !matches!(self.commit_state, CommitState::Ready))
++        {
++            // Explicit COMMIT uses AutoCommit rather than Halt. Once its
++            // logical commit starts, interruption must not abandon a possible
++            // main decision or the private TEMP completion that follows it.
+             return;
+         }
+         self.execution_state = ProgramExecutionState::Interrupting;
+@@ -1456,6 +1477,13 @@ impl ProgramState {
+         self.countdown_synced = 1;
+     }
+
++    /// The main commit succeeded, but private TEMP completion still belongs
++    /// to this statement. Reset and drop must finish it before releasing state.
++    pub(crate) fn finishes_logical_temp_commit(&self, connection: &Connection) -> bool {
++        connection.logical_session.is_some()
++            && matches!(self.commit_state, CommitState::CommittingAttached)
++    }
++
+     pub fn is_interrupted(&self) -> bool {
+         matches!(self.execution_state, ProgramExecutionState::Interrupting)
+     }
+@@ -2066,6 +2094,11 @@ impl ProgramState {
+             self.logical_statement = None;
+             self.has_stmt_transaction = false;
+             self.auto_txn_cleanup = TxnCleanup::None;
++            // Rollback removes the pager marks, but this statement still owns
++            // their subjournals. Release them before another TEMP writer starts.
++            for pager in self.attached_savepoint_pagers.drain(..) {
++                pager.stop_use_subjournal();
++            }
+             return Ok(());
+         }
+         // A write statement that keeps its changes must have applied them to
+@@ -2101,11 +2134,18 @@ impl ProgramState {
+         let result = match end_statement {
+             EndStatement::ReleaseSavepoint => {
+                 if let Some((mark, _)) = self.logical_statement.take() {
+-                    connection
++                    let mut result = connection
+                         .logical_session
+                         .as_ref()
+                         .expect("logical statement")
+-                        .release(mark)
++                        .release(mark);
++                    for pager in &attached_pagers {
++                        let released = pager.release_savepoint();
++                        if result.is_ok() {
++                            result = released;
++                        }
++                    }
++                    result
+                 } else if let Some(mv_store) = connection.mv_store().as_ref() {
+                     if let Some(tx_id) = connection.get_mv_tx_id() {
+                         mv_store.release_savepoint(tx_id);
+@@ -2144,7 +2184,13 @@ impl ProgramState {
+                     if result.is_ok() {
+                         *connection.schema.write() = schema;
+                     }
+-                    result.err()
++                    let mut error = result.err();
++                    for pager in &attached_pagers {
++                        if let Err(e) = pager.rollback_to_newest_savepoint() {
++                            error.get_or_insert(e);
++                        }
++                    }
++                    error
+                 } else if let Some(mv_store) = connection.mv_store().as_ref() {
+                     let mut err = None;
+                     if let Some(tx_id) = connection.get_mv_tx_id() {
+@@ -3516,42 +3562,72 @@ impl Program {
+             return Ok(IOResult::Done(()));
+         }
+         let res = if connection.logical_session.is_some() {
+-            if !rollback && connection.get_auto_commit() {
+-                self.prepare_logical_commit(program_state, connection)?;
+-            }
+-            let self_read = program_state.is_active_read;
+-            let other_readers = || {
+-                connection.n_active_read_statements.load(Ordering::SeqCst) > i32::from(self_read)
+-            };
+-            let mut keep_read = *program_state
+-                .logical_commit_keep_read
+-                .get_or_insert_with(other_readers);
+-            let result = loop {
+-                let result = connection.finish_logical(rollback, keep_read)?;
+-                if result.is_io()
+-                    || !keep_read
+-                    || rollback
+-                    || !connection.get_auto_commit()
+-                    || other_readers()
+-                {
+-                    break result;
++            if !matches!(program_state.commit_state, CommitState::CommittingAttached) {
++                if !rollback && connection.get_auto_commit() {
++                    self.prepare_logical_commit(program_state, connection)?;
++                }
++                let self_read = program_state.is_active_read;
++                let other_readers = || {
++                    connection.n_active_read_statements.load(Ordering::SeqCst)
++                        > i32::from(self_read)
++                };
++                let mut keep_read = *program_state
++                    .logical_commit_keep_read
++                    .get_or_insert_with(other_readers);
++                let result = loop {
++                    let result = connection.finish_logical(rollback, keep_read)?;
++                    if result.is_io()
++                        || !keep_read
++                        || rollback
++                        || !connection.get_auto_commit()
++                        || other_readers()
++                    {
++                        break result;
++                    }
++                    // The last sibling may have closed while commit was waiting
++                    // for I/O. Finish that original commit with its original flag,
++                    // then separately release its now-unused read view. Either
++                    // operation may yield, and neither may replay the write.
++                    keep_read = false;
++                    program_state.logical_commit_keep_read = Some(false);
++                };
++                if let IOResult::IO(io) = result {
++                    program_state.commit_state = CommitState::Committing;
++                    return Ok(IOResult::IO(io));
+                 }
+-                // The last sibling may have closed while commit was waiting
+-                // for I/O. Finish that original commit with its original flag,
+-                // then separately release its now-unused read view. Either
+-                // operation may yield, and neither may replay the write.
+-                keep_read = false;
+-                program_state.logical_commit_keep_read = Some(false);
+-            };
+-            // AutoCommit must resume the same backend commit after an I/O
+-            // yield, even though it already switched auto_commit to true.
+-            program_state.commit_state = if result.is_io() {
+-                CommitState::Committing
+-            } else {
+                 program_state.logical_commit_keep_read = None;
+-                CommitState::Ready
+-            };
+-            Ok(result)
++                if connection.get_auto_commit() {
++                    // The main result is known. Re-entry must finish only
++                    // private TEMP work, never submit the main write again.
++                    program_state.commit_state = CommitState::CommittingAttached;
++                } else {
++                    program_state.commit_state = CommitState::Ready;
++                }
++            }
++            if matches!(program_state.commit_state, CommitState::CommittingAttached) {
++                #[cfg(any(test, injected_yields))]
++                if let Some(error) = crate::mvcc::yield_hooks::maybe_inject_transition_failure(
++                    connection.failure_injector().as_ref(),
++                    0,
++                    crate::TEMP_DB_ID as u64,
++                    LogicalTempYieldPoint::BeforeCompletion,
++                ) {
++                    return Err(error.into());
++                }
++                #[cfg(any(test, injected_yields))]
++                if let Some(result) = crate::mvcc::yield_hooks::maybe_inject_io_yield(
++                    connection.yield_injector().as_ref(),
++                    0,
++                    crate::TEMP_DB_ID as u64,
++                    LogicalTempYieldPoint::BeforeCompletion,
++                ) {
++                    return Ok(result);
++                }
++                return_if_io!(self.end_attached_write_txns(connection, rollback));
++                self.end_attached_read_txns(connection);
++                program_state.commit_state = CommitState::Ready;
++            }
++            Ok(IOResult::Done(()))
+         } else if let Some(mv_store) = mv_store {
+             self.commit_txn_mvcc(connection, pager, program_state, mv_store, rollback)
+         } else {
+@@ -3560,7 +3636,8 @@ impl Program {
+         if !res.is_io() {
+             self.publish_change_counts(program_state, connection);
+             let transaction_finished = connection.auto_commit.load(Ordering::SeqCst)
+-                && connection.get_tx_state() == TransactionState::None;
++                && (connection.logical_session.is_some()
++                    || connection.get_tx_state() == TransactionState::None);
+             if transaction_finished {
+                 // Finalize the in-memory TEMP schema only when the outer
+                 // transaction actually finishes. Updating the committed temp
+@@ -4023,6 +4100,20 @@ impl Program {
+             }
+         }
+
++        if let Err(failure) = connection.check_logical_temp_completion() {
++            state.commit_state = CommitState::Ready;
++            state.auto_txn_cleanup = TxnCleanup::None;
++            return Err(failure);
++        }
++        if state.finishes_logical_temp_commit(connection) {
++            if let Some(cause) = err {
++                // The main decision is known. A local I/O failure cannot
++                // turn it into rollback or let a caller replay the statement.
++                state.commit_state = CommitState::Ready;
++                state.auto_txn_cleanup = TxnCleanup::None;
++                return Err(connection.fail_logical_temp_completion(cause.clone()));
++            }
++        }
+         let mut abort_error: Option<LimboError> = None;
+         if let Err(err) = execute::abort_active_subprogram(connection, state, err) {
+             capture_abort_error(&mut abort_error, err, "Failed to abort active subprogram");
+diff --git a/docs/sql-reference/statements/create-table.mdx b/docs/sql-reference/statements/create-table.mdx
+index 04c239207..b7302b500 100644
+--- a/docs/sql-reference/statements/create-table.mdx
++++ b/docs/sql-reference/statements/create-table.mdx
+@@ -11,7 +11,7 @@ Create a new table in the database with column definitions, data types, and cons
+ ## Syntax
+
+ ```sql
+-CREATE TABLE [IF NOT EXISTS] [schema-name.]table-name (
++CREATE [TEMP | TEMPORARY] TABLE [IF NOT EXISTS] [schema-name.]table-name (
+     column-def [, column-def ...] [, table-constraint [, table-constraint ...]]
+ ) [STRICT];
+ ```
+@@ -69,6 +69,19 @@ an earlier UNIQUE index, it keeps the first index's sort directions and inherits
+ an explicit conflict policy if the primary key did not supply one.
+
+
++## Temporary tables
++
++`CREATE TEMP TABLE` and `CREATE TABLE temp.name` create a table private to the
++connection. Its indexes, views and triggers are also private. An unqualified
++name resolves to a TEMP object before a main object of the same name. Use
++`main.name` to select the main object explicitly. Closing the connection removes
++its TEMP objects.
++
++TEMP writes participate in statement undo, transactions and savepoints. A
++read-only main database still permits TEMP writes. `PRAGMA query_only=ON`
++prevents both main and TEMP writes. `PRAGMA temp_store` selects memory or local
++file storage. Changing it outside a transaction removes existing TEMP objects.
++
+ ## Column Definitions
+
+ Each column definition specifies a column name, an optional type, and zero or more column constraints.
+diff --git a/docs/sql-reference/statements/transactions.mdx b/docs/sql-reference/statements/transactions.mdx
+index 0be30a0fc..99791bdf5 100644
+--- a/docs/sql-reference/statements/transactions.mdx
++++ b/docs/sql-reference/statements/transactions.mdx
+@@ -287,3 +287,12 @@ the logical storage provider implements that policy and its distributed locks.
+ - [UPDATE](/docs/sql-reference/statements/update) for updating rows
+ - [DELETE](/docs/sql-reference/statements/delete) for deleting rows
+ - [Compatibility](/docs/sql-reference/compatibility) for differences from SQLite
++
++## Logical storage and TEMP completion
++
++A logical storage provider can confirm its commit before local TEMP storage
++finishes. If TEMP completion then fails, the error states that the main
++transaction committed. The connection rejects further SQL until it is closed.
++Open a new connection to inspect the committed main data. Do not repeat the
++write as though it rolled back. Reset and drop finish pending TEMP work after a
++known successful main commit; they do not undo that main commit.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 73e7d7df0..689d93feb 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1144,7 +1144,6 @@ fn logical_unmapped_sql_storage_operations_are_rejected() {
+     let conn = model.open();
+     let mut accepted = Vec::new();
+     for sql in [
+-        "CREATE TEMP TABLE native_only(id INTEGER)",
+         "ATTACH ':memory:' AS native_only",
+         "PRAGMA wal_checkpoint",
+         "PRAGMA journal_mode=WAL",
+@@ -6056,3 +6055,594 @@ fn logical_view_trigger_volatile_predicates_match_sqlite_evaluation_order() {
+         );
+     }
+ }
++
++#[test]
++fn logical_temp_tables_are_private_and_commit_local_rows() {
++    use rusqlite::types::Value::Integer;
++    for mode in ["MEMORY", "FILE"] {
++        let model = Model::new();
++        let conn = model.open();
++        let peer = model.open();
++        conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k INTEGER PRIMARY KEY); INSERT INTO main.t VALUES(10); CREATE TEMP TABLE t(k INTEGER PRIMARY KEY); CREATE INDEX temp.by_k ON t(k DESC); INSERT INTO temp.t VALUES(20),(21);")).unwrap();
++        peer.execute("INSERT INTO t VALUES(11)").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT k FROM t ORDER BY k"),
++            vec![vec![Integer(20)], vec![Integer(21)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&peer, "SELECT k FROM t ORDER BY k"),
++            vec![vec![Integer(10)], vec![Integer(11)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT k FROM main.t ORDER BY k"),
++            vec![vec![Integer(10)], vec![Integer(11)]]
++        );
++        conn.execute("CREATE TEMP TABLE composite(a TEXT,b INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID; INSERT INTO composite VALUES('x',1),('x',2)").unwrap();
++        assert!(peer.prepare("SELECT * FROM composite").is_err());
++        conn.execute("BEGIN; DELETE FROM temp.t; ROLLBACK").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM temp.t"),
++            vec![vec![Integer(2)]]
++        );
++        conn.execute("DROP TABLE temp.t").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++            vec![vec![Integer(2)]]
++        );
++        drop(conn);
++        assert!(model.open().prepare("SELECT * FROM composite").is_err());
++    }
++}
++
++#[test]
++fn logical_temp_savepoints_restore_data_indexes_and_catalog() {
++    use rusqlite::types::Value::Integer;
++    for mode in ["MEMORY", "FILE"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE kept(k INTEGER); SAVEPOINT outer; CREATE TEMP TABLE discarded(k); INSERT INTO discarded VALUES(1); ROLLBACK TO outer; RELEASE outer;")).unwrap();
++        assert!(conn.prepare("SELECT * FROM discarded").is_err());
++        conn.execute("CREATE TEMP TABLE t(k INTEGER PRIMARY KEY,n INTEGER UNIQUE); INSERT INTO t VALUES(1,10); BEGIN; INSERT INTO kept VALUES(7); INSERT INTO t VALUES(2,20); SAVEPOINT s; CREATE TEMP TABLE discarded(k); DROP TABLE t; ROLLBACK TO s; RELEASE s;").unwrap();
++        assert!(conn.prepare("SELECT * FROM discarded").is_err());
++        let error = logical_temp_execute_structured(&conn, "INSERT INTO t VALUES(3,30),(4,20)")
++            .unwrap_err();
++        assert_eq!(error.sqlite_extended_result_code(), 2067, "{error:?}");
++        assert!(!conn.get_auto_commit());
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT k,n FROM t ORDER BY k"),
++            vec![vec![Integer(1), Integer(10)], vec![Integer(2), Integer(20)]]
++        );
++        conn.execute(
++            "COMMIT; BEGIN; ALTER TABLE t ADD COLUMN x INTEGER DEFAULT 9; DROP TABLE t; ROLLBACK",
++        )
++        .unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM pragma_table_info('t')"),
++            vec![vec![Integer(2)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++            vec![vec![Integer(2)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT * FROM kept"),
++            vec![vec![Integer(7)]]
++        );
++    }
++}
++
++#[test]
++fn logical_temp_trigger_error_policies_match_sqlite() {
++    for mode in ["MEMORY", "FILE"] {
++        for target in ["main.t", "temp.s"] {
++            for policy in ["ABORT,'stop'", "FAIL,'stop'", "ROLLBACK,'stop'", "IGNORE"] {
++                let model = Model::new();
++                let conn = model.open();
++                let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++                let destination = if target == "main.t" { "s" } else { "t" };
++                let setup=format!("PRAGMA temp_store={mode}; CREATE TABLE t(k INTEGER PRIMARY KEY); CREATE TABLE kept(k); CREATE TEMP TABLE s(k INTEGER PRIMARY KEY); CREATE TEMP TRIGGER ai AFTER INSERT ON {target} BEGIN INSERT INTO {destination} VALUES(NEW.k); SELECT RAISE({policy}) WHERE NEW.k=2; END; BEGIN; INSERT INTO kept VALUES(7); SAVEPOINT before_rows;");
++                conn.execute(&setup).unwrap();
++                sqlite.execute_batch(&setup).unwrap();
++                let statement = format!("INSERT INTO {target} VALUES(1),(2),(3) RETURNING k");
++                let actual = conn.execute(&statement);
++                let expected = sqlite.execute_batch(&statement);
++                assert_eq!(
++                    actual.is_ok(),
++                    expected.is_ok(),
++                    "{mode} {target} {policy}: {actual:?} {expected:?}"
++                );
++                assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit());
++                for sql in [
++                    "SELECT * FROM main.t ORDER BY k",
++                    "SELECT * FROM temp.s ORDER BY k",
++                    "SELECT * FROM kept",
++                    "SELECT changes(),total_changes(),last_insert_rowid()",
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, sql),
++                        super::common::sqlite_exec_rows(&sqlite, sql),
++                        "{mode} {target} {policy}: {sql}"
++                    );
++                }
++                if !conn.get_auto_commit() {
++                    conn.execute("ROLLBACK TO before_rows; RELEASE before_rows; COMMIT")
++                        .unwrap();
++                    sqlite
++                        .execute_batch("ROLLBACK TO before_rows; RELEASE before_rows; COMMIT")
++                        .unwrap();
++                }
++                for sql in [
++                    "SELECT * FROM main.t ORDER BY k",
++                    "SELECT * FROM temp.s ORDER BY k",
++                    "SELECT * FROM kept",
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, sql),
++                        super::common::sqlite_exec_rows(&sqlite, sql)
++                    );
++                }
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_temp_writes_on_readonly_main_obey_query_only() {
++    use rusqlite::types::Value::Integer;
++    let mut model = Model::new();
++    model
++        .open()
++        .execute("CREATE TABLE t(k INTEGER); INSERT INTO t VALUES(1)")
++        .unwrap();
++    model.readonly = true;
++    let conn = model.open();
++    conn.execute("CREATE TEMP TABLE scratch(k); INSERT INTO scratch VALUES(2); BEGIN; INSERT INTO scratch VALUES(3); COMMIT").unwrap();
++    assert_eq!(
++        conn.execute("INSERT INTO main.t VALUES(4)")
++            .unwrap_err()
++            .sqlite_result_code(),
++        8
++    );
++    conn.execute("PRAGMA query_only=ON").unwrap();
++    assert_eq!(
++        conn.execute("INSERT INTO scratch VALUES(4)")
++            .unwrap_err()
++            .sqlite_result_code(),
++        8
++    );
++    conn.execute("PRAGMA query_only=OFF; INSERT INTO scratch VALUES(4)")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT sum(k) FROM scratch"),
++        vec![vec![Integer(9)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM main.t"),
++        vec![vec![Integer(1)]]
++    );
++}
++
++#[test]
++fn logical_temp_pending_main_writes_resume_reset_drop_and_interrupt() {
++    use rusqlite::types::Value::Integer;
++    for mode in ["MEMORY", "FILE"] {
++        for finish in ["resume", "reset", "drop", "interrupt"] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k INTEGER PRIMARY KEY); CREATE TABLE kept(k); INSERT INTO t VALUES(-1); CREATE TEMP TABLE scratch(k); INSERT INTO scratch VALUES(-1); CREATE TEMP TRIGGER bi BEFORE INSERT ON main.t BEGIN INSERT INTO scratch VALUES(NEW.k); END; BEGIN; INSERT INTO kept VALUES(7); INSERT INTO scratch VALUES(9); SAVEPOINT s;")).unwrap();
++            let completion = Completion::new_wait();
++            *model.pause_insert.lock().unwrap() = Some(completion.clone());
++            let mut writer = conn.prepare("INSERT INTO t VALUES(1),(2)").unwrap();
++            assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++            if finish == "interrupt" {
++                conn.interrupt();
++                assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++            }
++            completion.complete(0);
++            match finish {
++                "resume" => writer.run_ignore_rows().unwrap(),
++                "reset" => writer.reset().unwrap(),
++                "drop" => {}
++                "interrupt" => assert!(matches!(
++                    writer.step().unwrap(),
++                    turso_core::StepResult::Interrupt
++                )),
++                _ => unreachable!(),
++            }
++            drop(writer);
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++                vec![vec![Integer(if finish == "resume" { 3 } else { 1 })]],
++                "{mode} {finish}"
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM scratch"),
++                vec![vec![Integer(match finish {
++                    "resume" => 4,
++                    "interrupt" => 1,
++                    _ => 2,
++                })]],
++                "{mode} {finish}"
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM kept"),
++                vec![vec![Integer(i64::from(finish != "interrupt"))]]
++            );
++            if !conn.get_auto_commit() {
++                conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++            }
++            conn.execute("INSERT INTO t VALUES(99)").unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT sum(k) FROM t"),
++                vec![vec![Integer(98)]]
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_temp_known_commit_is_not_undone_by_reset_or_drop() {
++    use turso_core::mvcc::yield_hooks::YieldPointMarker;
++    use turso_core::mvcc::yield_points::{YieldInjector, YieldPoint};
++    #[derive(Debug)]
++    struct PauseTemp(AtomicBool);
++    impl YieldInjector for PauseTemp {
++        fn should_yield(&self, _: u64, db: u64, point: YieldPoint) -> bool {
++            db == turso_core::TEMP_DB_ID as u64
++                && point == turso_core::vdbe::LogicalTempYieldPoint::BeforeCompletion.point()
++                && self.0.swap(false, AtomicOrdering::SeqCst)
++        }
++    }
++    for mode in ["MEMORY", "FILE"] {
++        for (finish, explicit) in ["resume", "reset", "drop", "interrupt"]
++            .into_iter()
++            .flat_map(|finish| [false, true].map(move |explicit| (finish, explicit)))
++        {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k); CREATE TEMP TABLE scratch(k); CREATE TEMP TRIGGER copy AFTER INSERT ON main.t BEGIN INSERT INTO scratch VALUES(NEW.k); END;")).unwrap();
++            let baseline = model.store.lock().unwrap().version;
++            let sql = if explicit {
++                conn.execute("BEGIN; INSERT INTO main.t VALUES(7)").unwrap();
++                "COMMIT"
++            } else {
++                "INSERT INTO main.t VALUES(7)"
++            };
++            let mut statement = conn.prepare(sql).unwrap();
++            let injector = Arc::new(PauseTemp(AtomicBool::new(true)));
++            conn.set_yield_injector(Some(injector.clone()));
++            assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::Yield
++            ));
++            assert!(!injector.0.load(AtomicOrdering::SeqCst));
++            assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++            match finish {
++                "resume" => {
++                    assert!(matches!(
++                        statement.step().unwrap(),
++                        turso_core::StepResult::Done
++                    ));
++                    drop(statement);
++                }
++                "interrupt" => {
++                    statement.interrupt();
++                    assert!(matches!(
++                        statement.step().unwrap(),
++                        turso_core::StepResult::Done
++                    ));
++                    drop(statement);
++                }
++                "reset" => {
++                    statement.reset().unwrap();
++                    drop(statement);
++                }
++                "drop" => drop(statement),
++                _ => unreachable!(),
++            }
++            conn.set_yield_injector(None);
++            let expected = vec![vec![rusqlite::types::Value::Integer(7)]];
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT * FROM scratch"),
++                expected,
++                "{mode} {finish} {explicit}"
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT * FROM t"),
++                expected
++            );
++            assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++            conn.execute("INSERT INTO main.t VALUES(8)").unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM scratch"),
++                vec![vec![rusqlite::types::Value::Integer(2)]]
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_temp_constraint_errors_preserve_sqlite_extended_codes() {
++    for namespace in ["main", "temp"] {
++        for without_rowid in ["", " WITHOUT ROWID"] {
++            let conn = Model::new().open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let schema = format!("PRAGMA foreign_keys=ON; CREATE TABLE {namespace}.p(k INTEGER PRIMARY KEY); CREATE TABLE {namespace}.t(k INTEGER PRIMARY KEY,n INTEGER UNIQUE,v TEXT NOT NULL CHECK(length(v)>1),p INTEGER REFERENCES p(k)){without_rowid}; INSERT INTO {namespace}.p VALUES(1); INSERT INTO {namespace}.t VALUES(1,10,'ok',1)");
++            conn.execute(&schema).unwrap();
++            sqlite.execute_batch(&schema).unwrap();
++            for values in [
++                "(1,11,'ok',1)",
++                "(2,10,'ok',1)",
++                "(2,20,NULL,1)",
++                "(2,20,'x',1)",
++                "(2,20,'ok',9)",
++            ] {
++                let sql = format!("INSERT INTO {namespace}.t VALUES{values}");
++                let expected = sqlite.execute_batch(&sql).unwrap_err();
++                let actual = logical_temp_execute_structured(&conn, &sql).unwrap_err();
++                assert_eq!(
++                    actual.sqlite_extended_result_code(),
++                    expected.sqlite_error().unwrap().extended_code,
++                    "{sql}: {actual:?}"
++                );
++                assert_eq!(actual.to_string(), expected.to_string(), "{sql}");
++            }
++        }
++    }
++}
++
++// Mako preserves structured errors in its SQLite dialect. Exercise the same
++// error contract without changing Turso's legacy default Rust error variants.
++fn logical_temp_execute_structured(conn: &Arc<Connection>, sql: &str) -> Result<()> {
++    let mut statement = conn.prepare(sql)?;
++    loop {
++        match statement.step_with_structured_errors()? {
++            turso_core::StepResult::Done => return Ok(()),
++            turso_core::StepResult::Row => {}
++            turso_core::StepResult::IO
++            | turso_core::StepResult::Yield
++            | turso_core::StepResult::Sleep { .. } => conn.db.io.step()?,
++            turso_core::StepResult::Busy => return Err(LimboError::Busy),
++            turso_core::StepResult::Interrupt => return Err(LimboError::Interrupt),
++        }
++    }
++}
++
++#[test]
++fn logical_temp_completion_failure_fences_a_known_main_commit() {
++    use turso_core::mvcc::yield_hooks::YieldPointMarker;
++    use turso_core::mvcc::yield_points::{FailureInjector, YieldPoint};
++    #[derive(Debug)]
++    struct FailTemp(AtomicBool);
++    impl FailureInjector for FailTemp {
++        fn should_fail(&self, _: u64, db: u64, point: YieldPoint) -> Option<LimboError> {
++            if db == turso_core::TEMP_DB_ID as u64
++                && point == turso_core::vdbe::LogicalTempYieldPoint::BeforeCompletion.point()
++                && self.0.swap(false, AtomicOrdering::SeqCst)
++            {
++                Some(LimboError::CompletionError(
++                    turso_core::CompletionError::IOError(
++                        std::io::ErrorKind::Other,
++                        "injected TEMP completion failure",
++                    ),
++                ))
++            } else {
++                None
++            }
++        }
++    }
++    for mode in ["MEMORY", "FILE"] {
++        for explicit in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k); CREATE TEMP TABLE scratch(k); CREATE TEMP TRIGGER copy AFTER INSERT ON main.t BEGIN INSERT INTO scratch VALUES(NEW.k); END;")).unwrap();
++            let mut reader = conn.prepare("SELECT k FROM main.t").unwrap();
++            let baseline = model.store.lock().unwrap().version;
++            let sql = if explicit {
++                conn.execute("BEGIN; INSERT INTO main.t VALUES(7)").unwrap();
++                "COMMIT"
++            } else {
++                "INSERT INTO main.t VALUES(7)"
++            };
++            let mut statement = conn.prepare(sql).unwrap();
++            let injector = Arc::new(FailTemp(AtomicBool::new(true)));
++            conn.set_failure_injector(Some(injector.clone()));
++            let error = statement.step().unwrap_err();
++            assert!(!injector.0.load(AtomicOrdering::SeqCst));
++            assert_eq!(
++                error.sqlite_result_code(),
++                10,
++                "{mode} {explicit}: {error:?}"
++            );
++            assert!(
++                error.to_string().contains("main transaction committed"),
++                "{error}"
++            );
++            assert!(
++                error
++                    .to_string()
++                    .contains("injected TEMP completion failure"),
++                "{error}"
++            );
++            conn.set_failure_injector(None);
++            assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++            assert!(conn.execute("SELECT 1").is_err(), "fence later SQL");
++            assert!(reader.step().is_err(), "fence previously prepared SQL");
++            drop(reader);
++            drop(statement);
++            assert!(conn.execute("INSERT INTO main.t VALUES(8)").is_err());
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT * FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(7)]]
++            );
++            conn.close().unwrap();
++        }
++    }
++}
++
++#[test]
++fn logical_temp_failed_schema_statements_restore_catalog_and_prior_work() {
++    for mode in ["MEMORY", "FILE"] {
++        for explicit in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE kept(k); CREATE TABLE source(k); INSERT INTO source VALUES(1),(2); CREATE TEMP TABLE existing(k); INSERT INTO existing VALUES(5),(5)")).unwrap();
++            if explicit {
++                conn.execute("BEGIN; INSERT INTO kept VALUES(7)").unwrap();
++            }
++            for sql in [
++                "CREATE TEMP TABLE bad AS SELECT CASE WHEN k=2 THEN abs(-9223372036854775808) ELSE k END AS v FROM main.source ORDER BY k",
++                "CREATE UNIQUE INDEX temp.bad_index ON existing(k)",
++            ] {
++                assert!(conn.execute(sql).is_err(), "{sql}");
++                assert!(conn.prepare("SELECT * FROM temp.bad").is_err());
++                assert!(super::common::limbo_exec_rows(&conn, "SELECT name FROM temp.sqlite_schema WHERE name IN ('bad','bad_index')").is_empty());
++                assert_eq!(conn.get_auto_commit(), !explicit);
++                assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM existing"), vec![vec![rusqlite::types::Value::Integer(2)]]);
++            }
++            conn.execute("CREATE TEMP TABLE bad(k); INSERT INTO bad VALUES(9)")
++                .unwrap();
++            if explicit {
++                conn.execute("COMMIT").unwrap();
++            }
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT * FROM bad"),
++                vec![vec![rusqlite::types::Value::Integer(9)]]
++            );
++            let expected = if explicit {
++                vec![vec![rusqlite::types::Value::Integer(7)]]
++            } else {
++                vec![]
++            };
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT * FROM kept"),
++                expected
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_temp_commit_and_schema_leave_retained_main_reader_usable() {
++    use rusqlite::types::Value::Integer;
++    for mode in ["MEMORY", "FILE"] {
++        let model = Model::new();
++        let conn = model.open();
++        let other = model.open();
++        conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k INTEGER PRIMARY KEY); INSERT INTO t VALUES(1),(2)")).unwrap();
++        let mut reader = conn.prepare("SELECT k FROM main.t ORDER BY k").unwrap();
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        other.execute("INSERT INTO main.t VALUES(3)").unwrap();
++        conn.execute("CREATE TEMP TABLE local(k); INSERT INTO local VALUES(5); CREATE INDEX temp.by_k ON local(k); BEGIN; INSERT INTO local VALUES(6); COMMIT").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT sum(k) FROM local"),
++            vec![vec![Integer(11)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT k FROM main.t ORDER BY k"),
++            vec![vec![Integer(1)], vec![Integer(2)]]
++        );
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        assert_eq!(reader.row().unwrap().get_value(0), &Value::from_i64(2));
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        drop(reader);
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT k FROM main.t ORDER BY k"),
++            vec![vec![Integer(1)], vec![Integer(2)], vec![Integer(3)]]
++        );
++        conn.execute("BEGIN; DROP TABLE local; ROLLBACK").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT k FROM local ORDER BY k"),
++            vec![vec![Integer(5)], vec![Integer(6)]]
++        );
++    }
++}
++
++#[test]
++fn logical_temp_explicit_commit_finishes_after_late_interrupt() {
++    for mode in ["MEMORY", "FILE"] {
++        for connection_interrupt in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k); CREATE TEMP TABLE scratch(k); CREATE TEMP TRIGGER copy AFTER INSERT ON main.t BEGIN INSERT INTO scratch VALUES(NEW.k); END; BEGIN; INSERT INTO main.t VALUES(7)")).unwrap();
++            let mut commit = conn.prepare("COMMIT").unwrap();
++            let completion = Completion::new_wait();
++            *model.pause_commit.lock().unwrap() = Some(completion.clone());
++            assert!(matches!(commit.step().unwrap(), turso_core::StepResult::IO));
++            if connection_interrupt {
++                conn.interrupt();
++            } else {
++                commit.interrupt();
++            }
++            assert!(matches!(commit.step().unwrap(), turso_core::StepResult::IO));
++            completion.complete(0);
++            assert!(matches!(
++                commit.step().unwrap(),
++                turso_core::StepResult::Done
++            ));
++            drop(commit);
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT * FROM scratch"),
++                vec![vec![rusqlite::types::Value::Integer(7)]]
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT * FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(7)]]
++            );
++            conn.execute("INSERT INTO main.t VALUES(8)").unwrap();
++        }
++    }
++}
++
++#[test]
++fn logical_temp_invalidated_writer_releases_statement_journal_ownership() {
++    for mode in ["MEMORY", "FILE"] {
++        for action in ["rollback", "rollback_to", "interrupt"] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k INTEGER PRIMARY KEY); CREATE TEMP TABLE scratch(k INTEGER PRIMARY KEY); CREATE TEMP TRIGGER copy BEFORE INSERT ON main.t BEGIN INSERT INTO scratch VALUES(NEW.k); END; BEGIN; SAVEPOINT before_rows")).unwrap();
++            let mut writer = conn.prepare("INSERT INTO main.t VALUES(1),(2)").unwrap();
++            let completion = Completion::new_wait();
++            *model.pause_insert.lock().unwrap() = Some(completion.clone());
++            assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++            match action {
++                "rollback" => conn.execute("ROLLBACK").unwrap(),
++                "rollback_to" => conn.execute("ROLLBACK TO before_rows").unwrap(),
++                "interrupt" => writer.interrupt(),
++                _ => unreachable!(),
++            }
++            completion.complete(0);
++            if action == "interrupt" {
++                assert!(matches!(
++                    writer.step().unwrap(),
++                    turso_core::StepResult::Interrupt
++                ));
++            }
++            writer.reset().unwrap();
++            drop(writer);
++            if conn.get_auto_commit() {
++                conn.execute("BEGIN").unwrap();
++            }
++            conn.execute("INSERT INTO scratch VALUES(9),(10)").unwrap();
++            conn.execute("COMMIT").unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT k FROM scratch ORDER BY k"),
++                vec![
++                    vec![rusqlite::types::Value::Integer(9)],
++                    vec![rusqlite::types::Value::Integer(10)]
++                ],
++                "{mode} {action}"
++            );
++            assert!(super::common::limbo_exec_rows(&model.open(), "SELECT * FROM t").is_empty());
++        }
++    }
++}

@@ -1,0 +1,1009 @@
+diff --git a/core/dialect/cannot_parse.rs b/core/dialect/cannot_parse.rs
+index 43b1ed3cd..aa6c8600a 100644
+--- a/core/dialect/cannot_parse.rs
++++ b/core/dialect/cannot_parse.rs
+@@ -37,6 +37,15 @@ impl Dialect for DialectThatCannotParse {
+         Err(asked_to_parse(input))
+     }
+ 
++    fn format_altered_column_sql(
++        &self,
++        _original: &str,
++        input: &str,
++        _canonical: String,
++    ) -> Result<String> {
++        Err(asked_to_parse(input))
++    }
++
+     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+         Arc::new(DialectThatCannotParse)
+     }
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 7a62b67be..170970753 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -253,6 +253,20 @@ pub trait Dialect: Send + Sync + 'static {
+             .format_schema_sql(input, canonical)
+     }
+ 
++    /// Edit a stored CREATE TABLE for ADD/DROP COLUMN. SQLite retains the
++    /// source text outside the edited column. Other dialects can use the
++    /// canonical definition of the translated table.
++    /// A dialect that returns itself from get_internal_dialect must override.
++    fn format_altered_column_sql(
++        &self,
++        original: &str,
++        input: &str,
++        canonical: String,
++    ) -> Result<String> {
++        self.get_internal_dialect()
++            .format_altered_column_sql(original, input, canonical)
++    }
++
+     /// Produce stored SQL after the engine rewrites a `CREATE TABLE` AST.
+     ///
+     /// Schema rewrites cannot reuse the original frontend text because it no
+diff --git a/core/function.rs b/core/function.rs
+index 01ea70336..a719f5ef4 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -1983,6 +1983,7 @@ impl Display for MathFunc {
+ 
+ #[derive(Debug, Clone)]
+ pub enum AlterTableFunc {
++    FormatColumnSql,
+     RenameTable,
+     AlterColumn,
+     RenameColumn,
+@@ -1991,6 +1992,7 @@ pub enum AlterTableFunc {
+ impl Display for AlterTableFunc {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         match self {
++            AlterTableFunc::FormatColumnSql => write!(f, "limbo_format_column_sql"),
+             AlterTableFunc::RenameTable => write!(f, "limbo_rename_table"),
+             AlterTableFunc::RenameColumn => write!(f, "limbo_rename_column"),
+             AlterTableFunc::AlterColumn => write!(f, "limbo_alter_column"),
+diff --git a/core/translate/schema/sqlite_schema_alter_rows.rs b/core/translate/schema/sqlite_schema_alter_rows.rs
+index 966eb127b..8847c598b 100644
+--- a/core/translate/schema/sqlite_schema_alter_rows.rs
++++ b/core/translate/schema/sqlite_schema_alter_rows.rs
+@@ -83,7 +83,7 @@ pub(super) fn emit_rename_table_rows(
+                 object_type: "trigger",
+                 name_for_errors: &trigger.name,
+                 name: &trigger.name,
+-                sql: &trigger.sql,
++                sql: StoredSqlText::Literal(&trigger.sql),
+                 new_tbl_name: trigger.is_on_the_table.then_some(table.written_new_name),
+                 statement: table.statement,
+             },
+@@ -132,7 +132,7 @@ pub(super) fn emit_rename_column_rows(
+                 object_type: "trigger",
+                 name_for_errors: &trigger.name,
+                 name: &stored_name,
+-                sql: &trigger.sql,
++                sql: StoredSqlText::Literal(&trigger.sql),
+                 new_tbl_name: None,
+                 statement: column.statement,
+             },
+@@ -148,7 +148,7 @@ pub(super) fn emit_rename_column_rows(
+                 object_type: "view",
+                 name_for_errors: &stored_name,
+                 name: &stored_name,
+-                sql: &view.sql,
++                sql: StoredSqlText::Literal(&view.sql),
+                 new_tbl_name: None,
+                 statement: column.statement,
+             },
+@@ -499,6 +499,53 @@ fn emit_update_of_table_sql(
+     };
+     let stored_name = resolver.mangle_name(namespace, name);
+     let sql = table.to_sql_as(&resolver.mangle_name(namespace, &table.declared_name));
++    // Read the catalog's original SQL in this transaction. The schema cache
++    // retains parsed columns, not the source spelling and comments.
++    let cursor = ctx.sqlite_schema_cursor(program);
++    let target = program.emit_string8_new_reg(stored_name.clone());
++    program.mark_last_insn_constant();
++    let table_type = program.emit_string8_new_reg("table".to_string());
++    program.mark_last_insn_constant();
++    let formatted_sql = program.alloc_register();
++    program.cursor_loop(cursor, |program, _| {
++        let skip = program.allocate_label();
++        let column = program.alloc_register();
++        for (index, expected) in [(0, table_type), (1, target)] {
++            program.emit_column_or_rowid(cursor, index, column);
++            program.emit_insn(Insn::Ne {
++                lhs: column,
++                rhs: expected,
++                target_pc: skip,
++                flags: CmpInsFlags::default(),
++                collation: CollationSeq::for_internal_values(),
++            });
++        }
++        let arguments = program.alloc_registers(3);
++        program.emit_column_or_rowid(cursor, 4, arguments);
++        program.emit_insn(Insn::String8 {
++            value: statement.to_string(),
++            dest: arguments + 1,
++        });
++        program.mark_last_insn_constant();
++        program.emit_insn(Insn::String8 {
++            value: sql.clone(),
++            dest: arguments + 2,
++        });
++        program.mark_last_insn_constant();
++        program.emit_insn(Insn::Function {
++            constant_mask: 0,
++            start_reg: arguments,
++            dest: formatted_sql,
++            func: FuncCtx {
++                func: Func::AlterTable(AlterTableFunc::FormatColumnSql),
++                arg_count: 3,
++                collation: CollationSeq::BINARY,
++            },
++        });
++        program.preassign_label_to_next_insn(skip);
++    });
++    ctx.close_sqlite_schema_cursor(program);
++    // Retain the normal schema UPDATE path for statement undo, MVCC and CDC.
+     emit_update_of_stored_sql(
+         program,
+         ctx,
+@@ -507,7 +554,7 @@ fn emit_update_of_table_sql(
+             object_type: "table",
+             name_for_errors: name,
+             name: &stored_name,
+-            sql: &sql,
++            sql: StoredSqlText::Register(formatted_sql),
+             new_tbl_name: None,
+             statement,
+         },
+@@ -527,7 +574,10 @@ fn emit_update_of_stored_sql(
+     } = update;
+     let escaped_name = escape_sql_string_literal(update.name);
+     let schema_table = schema_table_name_for_db(ctx.resolver, update.database_id);
+-    let escaped_sql = escape_sql_string_literal(update.sql);
++    let escaped_sql = match update.sql {
++        StoredSqlText::Literal(sql) => escape_sql_string_literal(sql),
++        StoredSqlText::Register(_) => String::new(),
++    };
+     let tbl_name_update = match update.new_tbl_name {
+         Some(tbl_name) => format!(", tbl_name = '{}'", escape_sql_string_literal(tbl_name)),
+         None => String::new(),
+@@ -546,12 +596,15 @@ fn emit_update_of_stored_sql(
+                 "failed to parse {object_type} update SQL for {name_for_errors}: {e}"
+             ))
+         })?;
+-    let Some(ast::Cmd::Stmt(ast::Stmt::Update(update_ast))) = cmd else {
++    let Some(ast::Cmd::Stmt(ast::Stmt::Update(mut update_ast))) = cmd else {
+         return Err(LimboError::ParseError(format!(
+             "failed to parse {object_type} update SQL for {name_for_errors}",
+         )));
+     };
+ 
++    if let StoredSqlText::Register(register) = update.sql {
++        update_ast.sets[0].expr = Box::new(ast::Expr::register(register));
++    }
+     translate_update_for_schema_change(
+         update_ast,
+         ctx.resolver,
+@@ -571,13 +624,18 @@ struct StoredSqlUpdate<'a> {
+     /// The `name` column of the row.
+     name: &'a str,
+     /// The new `sql` column.
+-    sql: &'a str,
++    sql: StoredSqlText<'a>,
+     /// The new `tbl_name` column, if it changes.
+     new_tbl_name: Option<&'a str>,
+     /// The text of the `ALTER TABLE` statement, for change data capture.
+     statement: &'a str,
+ }
+ 
++enum StoredSqlText<'a> {
++    Literal(&'a str),
++    Register(usize),
++}
++
+ /// The name of `sqlite_schema` in SQL text, qualified with the database
+ /// name for the temp database and for an attached one.
+ fn schema_table_name_for_db(resolver: &Resolver, database_id: usize) -> String {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index bceea89ed..254c48490 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -11385,6 +11385,25 @@ pub fn op_function(
+                 .exec_scalar_function(connection, name, &args)?;
+             state.registers[*dest].set_value(result);
+         }
++        crate::function::Func::AlterTable(AlterTableFunc::FormatColumnSql) => {
++            let [original, input, canonical] = &state.registers[*start_reg..*start_reg + arg_count]
++            else {
++                unreachable!("column SQL formatter takes three arguments")
++            };
++            let (Value::Text(original), Value::Text(input), Value::Text(canonical)) = (
++                original.get_value(),
++                input.get_value(),
++                canonical.get_value(),
++            ) else {
++                unreachable!("column SQL formatter arguments are text")
++            };
++            let text = connection.dialect().format_altered_column_sql(
++                original.as_str(),
++                input.as_str(),
++                canonical.to_string(),
++            )?;
++            state.registers[*dest].set_text(Text::from(text))?;
++        }
+         crate::function::Func::AlterTable(alter_func) => {
+             let r#type = &state.registers[*start_reg].get_value().clone();
+             let Value::Text(entry_type) = r#type else {
+@@ -11410,6 +11429,7 @@ pub fn op_function(
+             let sql = &state.registers[*start_reg + 4].get_value().clone();
+ 
+             let (new_name, new_tbl_name, new_sql) = match alter_func {
++                AlterTableFunc::FormatColumnSql => unreachable!("handled above"),
+                 AlterTableFunc::RenameTable => {
+                     let rename_from = {
+                         match &state.registers[*start_reg + 5].get_value() {
+diff --git a/docs/sql-reference/statements/alter-table.mdx b/docs/sql-reference/statements/alter-table.mdx
+index 80b9ba5dd..f1c44451b 100644
+--- a/docs/sql-reference/statements/alter-table.mdx
++++ b/docs/sql-reference/statements/alter-table.mdx
+@@ -328,3 +328,16 @@ Renaming a column refreshes both declared index terms and auxiliary primary-key
+ fields. Dropping an unindexed, non-key column rewrites the stored rows and adjusts
+ index column positions. These schema and row changes roll back together at a
+ transaction or savepoint boundary.
++
++## Stored table definitions
++
++ADD COLUMN and DROP COLUMN preserve the spelling, quoting and comments outside
++the edited column in `sqlite_schema.sql`. ADD places the new definition before
++any table constraints. DROP removes the named column and its separator. Table
++rows, indexes and stored SQL change in the same transaction and roll back
++at the same statement or savepoint boundary.
++
++As in SQLite, a trailing line comment in an added definition can hide the
++closing parenthesis. A comma inside a comment before the last dropped column
++can also make the edited text invalid. These statements fail and preserve the
++original schema and rows, including earlier work in an explicit transaction.
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index f1d104ab3..8556dda24 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -239,6 +239,17 @@ impl Dialect for PostgresDialect {
+         Ok(canonical)
+     }
+ 
++    fn format_altered_column_sql(
++        &self,
++        _original: &str,
++        _input: &str,
++        canonical: String,
++    ) -> Result<String> {
++        // PostgreSQL's catalog keeps its own source text. The underlying
++        // SQLite catalog must retain the translated table definition.
++        Ok(canonical)
++    }
++
+     fn format_table_sql(
+         &self,
+         input: &str,
+diff --git a/sqlite/conformance/sqlite-sqltests/alter_table.sqltest b/sqlite/conformance/sqlite-sqltests/alter_table.sqltest
+index 27dd05dbe..9b1265c72 100644
+--- a/sqlite/conformance/sqlite-sqltests/alter_table.sqltest
++++ b/sqlite/conformance/sqlite-sqltests/alter_table.sqltest
+@@ -3496,7 +3496,7 @@ test alter-table-add-column-preserve-schema-collate-locale {
+     SELECT sql FROM sqlite_schema WHERE name = 'tbl';
+ }
+ expect {
+-    CREATE TABLE tbl (c TEXT COLLATE "fr-FR", d)
++    CREATE TABLE tbl (c TEXT COLLATE 'fr-FR', d)
+ }
+ 
+ @skip-if mvcc "views not supported in MVCC mode"
+diff --git a/sqlite/conformance/sqlite-sqltests/schema-alter-column-text.sqltest b/sqlite/conformance/sqlite-sqltests/schema-alter-column-text.sqltest
+new file mode 100644
+index 000000000..e6bf2ef0c
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/schema-alter-column-text.sqltest
+@@ -0,0 +1,359 @@
++@database :memory:
++
++test stored-alter-sql-add-basic {
++CREATE TABLE t(a /* keep */, b TEXT);
++ALTER TABLE t ADD COLUMN c INT DEFAULT 3;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742861202F2A206B656570202A2F2C206220544558542C206320494E542044454641554C54203329
++}
++
++test stored-alter-sql-add-spelling {
++create table t( a text /* a */,
++ b INT );
++aLtEr TaBlE t aDd CoLuMn [c q] /* added */ TEXT DEFAULT('été');
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742820612074657874202F2A2061202A2F2C0A206220494E54202C205B6320715D202F2A206164646564202A2F20544558542044454641554C542827C3A974C3A9272929
++}
++
++test stored-alter-sql-add-table-constraint {
++CREATE TABLE t(a,b, /* key */ UNIQUE(a,b));
++ALTER TABLE t ADD COLUMN c TEXT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C622C206320544558542C202F2A206B6579202A2F20554E4951554528612C622929
++}
++
++test stored-alter-sql-add-check {
++CREATE TABLE t(a,b, CHECK(a>0));
++ALTER TABLE t ADD c INT CHECK(c>0);
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C622C206320494E5420434845434B28633E30292C20434845434B28613E302929
++}
++
++test stored-alter-sql-add-generated {
++CREATE TABLE t(a,b);
++ALTER TABLE t ADD COLUMN c INT GENERATED ALWAYS AS (a + b) VIRTUAL;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C622C206320494E542047454E45524154454420414C57415953204153202861202B206229205649525455414C29
++}
++
++test stored-alter-sql-add-without-rowid {
++CREATE TABLE t(a TEXT PRIMARY KEY,b) WITHOUT ROWID;
++ALTER TABLE t ADD c BLOB;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612054455854205052494D415259204B45592C622C206320424C4F422920574954484F555420524F574944
++}
++
++test stored-alter-sql-add-strict {
++CREATE TABLE t(a INT,b TEXT) STRICT;
++ALTER TABLE t ADD c INTEGER DEFAULT 4;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286120494E542C6220544558542C206320494E54454745522044454641554C5420342920535452494354
++}
++
++test stored-alter-sql-add-temp {
++CREATE TEMP TABLE t(a /* old */);
++ALTER TABLE temp.t ADD b TEXT;
++SELECT type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742861202F2A206F6C64202A2F2C2062205445585429
++}
++
++test stored-alter-sql-add-comment-tail {
++CREATE TABLE t(a);
++ALTER TABLE t ADD c TEXT DEFAULT 'x' /* tail */;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C206320544558542044454641554C5420277827202F2A207461696C202A2F29
++}
++
++test stored-alter-sql-drop-first {
++CREATE TABLE t(a /* first */, b TEXT, c INT);
++ALTER TABLE t DROP a;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286220544558542C206320494E5429
++}
++
++test stored-alter-sql-drop-middle {
++CREATE TABLE t(a, /* between */ b TEXT /* b */, c INT);
++ALTER TABLE t DROP COLUMN b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C202F2A206265747765656E202A2F206320494E5429
++}
++
++test stored-alter-sql-drop-last {
++CREATE TABLE t(a, b /* last */);
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286129
++}
++
++test stored-alter-sql-drop-with-constraint {
++CREATE TABLE t(a,b,c, UNIQUE(a,c));
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C632C20554E4951554528612C632929
++}
++
++test stored-alter-sql-drop-generated {
++CREATE TABLE t(a,b,c AS (a+b));
++ALTER TABLE t DROP c;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C6229
++}
++
++test stored-alter-sql-drop-temp {
++CREATE TEMP TABLE t(a,b,c);
++ALTER TABLE temp.t DROP b;
++SELECT type,name,hex(sql) FROM temp.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C6329
++}
++
++
++test stored-alter-edge-add-whitespace {
++CREATE TABLE t( a
++);
++ALTER TABLE t ADD /* omitted */ b TEXT /* kept */  ;;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742820610A2C20622054455854202F2A206B657074202A2F29
++}
++
++test stored-alter-edge-add-constraint-comment {
++CREATE TABLE t(a, /* constraint , ( */ CONSTRAINT uq UNIQUE(a));
++ALTER TABLE t ADD b TEXT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C206220544558542C202F2A20636F6E73747261696E74202C2028202A2F20434F4E53545241494E5420757120554E4951554528612929
++}
++
++test stored-alter-edge-add-column-comment {
++CREATE TABLE t(a /* column , ( */ );
++ALTER TABLE t ADD b TEXT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742861202F2A20636F6C756D6E202C2028202A2F202C2062205445585429
++}
++
++test stored-alter-edge-add-constraint-line-comment {
++CREATE TABLE t(a -- first
++, CHECK(a>0));
++ALTER TABLE t ADD b TEXT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742861202D2D2066697273740A2C206220544558542C20434845434B28613E302929
++}
++
++test stored-alter-edge-add-quoted-comma {
++CREATE TABLE [t]("a,)" TEXT DEFAULT 'x,y');
++ALTER TABLE [t] ADD [b,)] TEXT DEFAULT 'q,r';
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45205B745D2822612C292220544558542044454641554C542027782C79272C205B622C295D20544558542044454641554C542027712C722729
++}
++
++test stored-alter-edge-add-bracket-comment {
++CREATE TABLE [t](a);
++ALTER TABLE [t] ADD [b/*,;] TEXT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45205B745D28612C205B622F2A2C3B5D205445585429
++}
++
++test stored-alter-edge-add-unicode {
++CREATE TABLE "été"("é" TEXT DEFAULT 'é');
++ALTER TABLE "été" ADD "你好" TEXT DEFAULT '你好';
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|été|435245415445205441424C452022C3A974C3A9222822C3A92220544558542044454641554C542027C3A9272C2022E4BDA0E5A5BD2220544558542044454641554C542027E4BDA0E5A5BD2729
++}
++
++test stored-alter-edge-add-nested {
++CREATE TABLE t(a CHECK(a IN (1,2)), b DEFAULT ('x,y'));
++ALTER TABLE t ADD c CHECK(c IN (3,4));
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286120434845434B286120494E2028312C3229292C20622044454641554C54202827782C7927292C206320434845434B286320494E2028332C34292929
++}
++
++test stored-alter-edge-add-after-generated {
++CREATE TABLE t(a,b AS (coalesce(a,7)));
++ALTER TABLE t ADD c INT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C622041532028636F616C6573636528612C3729292C206320494E5429
++}
++
++test stored-alter-edge-add-constraint-spacing {
++CREATE TABLE t(a ,
++CONSTRAINT ck CHECK(a>0) );
++ALTER TABLE t ADD b INT;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C4520742861202C206220494E542C0A434F4E53545241494E5420636B20434845434B28613E30292029
++}
++
++test stored-alter-edge-drop-first-comment {
++CREATE TABLE t(/* kept , */ a /* gone */, /* also gone */ b,c);
++ALTER TABLE t DROP a;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074282F2A206B657074202C202A2F20622C6329
++}
++
++test stored-alter-edge-drop-middle-nested {
++CREATE TABLE t(a, b TEXT DEFAULT ('x,y'), c);
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C206329
++}
++
++test stored-alter-edge-drop-last-comment {
++CREATE TABLE t(a, /* comment */ b);
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286129
++}
++
++test stored-alter-edge-drop-last-trailing-comment {
++CREATE TABLE t(a, b /* trailing , */ );
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286129
++}
++
++test stored-alter-edge-drop-last-before-constraint {
++CREATE TABLE t(a, b, /* preserved */ CHECK(a>0));
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C202F2A20707265736572766564202A2F20434845434B28613E302929
++}
++
++test stored-alter-edge-drop-last-constraint-space {
++CREATE TABLE t(a, b
++, UNIQUE(a));
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428612C20554E4951554528612929
++}
++
++test stored-alter-edge-drop-first-quoted {
++CREATE TABLE t([a,;/*], b, c);
++ALTER TABLE t DROP [a,;/*];
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C45207428622C206329
++}
++
++test stored-alter-edge-drop-unicode {
++CREATE TABLE "été"("é", "你好", x);
++ALTER TABLE "été" DROP "你好";
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|été|435245415445205441424C452022C3A974C3A9222822C3A9222C207829
++}
++
++test stored-alter-edge-drop-line-comment {
++CREATE TABLE t(a, -- removed
++ b -- removed
++);
++ALTER TABLE t DROP b;
++SELECT type,name,hex(sql) FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name;
++}
++expect {
++    table|t|435245415445205441424C452074286129
++}
++
++test stored-alter-edge-add-line-comment {
++CREATE TABLE t(a -- first
++);
++ALTER TABLE t ADD b INT -- added
++;
++}
++expect error {
++}
++
++test stored-alter-edge-drop-last-comma-in-comment {
++CREATE TABLE t(a, /* comma , here */ b);
++ALTER TABLE t DROP b;
++}
++expect error {
++}
++
++test stored-alter-edge-drop-last-comma-line-comment {
++CREATE TABLE t(a, -- comma , here
++ b);
++ALTER TABLE t DROP b;
++}
++expect error {
++}
++
++
++test stored-alter-edge-semicolon-line-comment {
++CREATE TABLE t(a);
++ALTER TABLE t ADD b INT CHECK(b>0); -- following comment
++;
++SELECT hex(sql) FROM sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C45207428612C206220494E5420434845434B28623E302929
++}
++
++test stored-alter-edge-semicolon-block-comment {
++CREATE TABLE t(a);
++ALTER TABLE t ADD b TEXT /* retained */; /* next (;) */;
++SELECT hex(sql) FROM sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C45207428612C20622054455854202F2A2072657461696E6564202A2F29
++}
+diff --git a/sqlite/conformance/turso-sqltests/alter_column.sqltest b/sqlite/conformance/turso-sqltests/alter_column.sqltest
+index 3b0ca502e..ecfed160c 100644
+--- a/sqlite/conformance/turso-sqltests/alter_column.sqltest
++++ b/sqlite/conformance/turso-sqltests/alter_column.sqltest
+@@ -514,7 +514,7 @@ test alter-table-add-column-with-fk-updates-schema {
+     SELECT sql FROM sqlite_schema WHERE name = 's';
+ }
+ expect {
+-    CREATE TABLE s (a, b, FOREIGN KEY (b) REFERENCES t(a))
++    CREATE TABLE s(a, b REFERENCES t(a))
+ }
+ 
+ test alter-table-add-self-ref-fk-updates-schema {
+@@ -523,7 +523,7 @@ test alter-table-add-self-ref-fk-updates-schema {
+     SELECT sql FROM sqlite_schema WHERE name = 's';
+ }
+ expect {
+-    CREATE TABLE s (a, b, FOREIGN KEY (b) REFERENCES s(a))
++    CREATE TABLE s(a, b REFERENCES s(a))
+ }
+ 
+ # NOT NULL column without default on EMPTY table should succeed (SQLite behavior)
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index 8d04e881b..0018c3541 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -50,6 +50,15 @@ impl Dialect for SqliteDialect {
+         schema_text::format_create_sql(input, canonical)
+     }
+ 
++    fn format_altered_column_sql(
++        &self,
++        original: &str,
++        input: &str,
++        canonical: String,
++    ) -> Result<String> {
++        schema_text::format_altered_column_sql(original, input, canonical)
++    }
++
+     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+         Arc::new(SqliteDialect)
+     }
+diff --git a/sqlite/frontend/schema_text.rs b/sqlite/frontend/schema_text.rs
+index b9af215e8..4777b5469 100644
+--- a/sqlite/frontend/schema_text.rs
++++ b/sqlite/frontend/schema_text.rs
+@@ -1,4 +1,7 @@
+-use turso_core::{ast::Name, Result};
++use turso_core::{
++    ast::{self, Name},
++    LimboError, Result,
++};
+ use turso_parser::{lexer::Lexer, parser::Parser, token::TokenType};
+ 
+ pub(crate) fn format_create_sql(input: &str, canonical: String) -> Result<String> {
+@@ -40,25 +43,7 @@ struct CreateSpan<'a> {
+ 
+ fn create_span(sql: &str) -> Result<Option<CreateSpan<'_>>> {
+     use TokenType::*;
+-    let mut tokens = Vec::new();
+-    let mut lexer = Lexer::new(sql.as_bytes());
+-    while !lexer.remaining().is_empty() {
+-        let start = sql.len() - lexer.remaining().len();
+-        let token = lexer.next().expect("nonempty SQL has a token")?;
+-        // SQLite accepts any bytes up to ']' in a bracket-quoted name.
+-        // Do not lex quotes, comment markers or semicolons inside that name.
+-        if token.token_type == TK_LBRACKET {
+-            while let Some(byte) = lexer.eat() {
+-                if byte == b']' {
+-                    break;
+-                }
+-            }
+-        }
+-        let end = sql.len() - lexer.remaining().len();
+-        if token.token_type != TK_NONE {
+-            tokens.push((token.token_type, start, end));
+-        }
+-    }
++    let tokens = sql_tokens(sql)?;
+     let kind = |index: usize| tokens.get(index).map(|t| t.0);
+     let mut index = 0;
+     while kind(index) == Some(TK_SEMI) {
+@@ -132,3 +117,159 @@ fn create_span(sql: &str) -> Result<Option<CreateSpan<'_>>> {
+         end,
+     }))
+ }
++
++fn sql_tokens(sql: &str) -> Result<Vec<(TokenType, usize, usize)>> {
++    use TokenType::*;
++    let mut tokens = Vec::new();
++    let mut lexer = Lexer::new(sql.as_bytes());
++    while !lexer.remaining().is_empty() {
++        let start = sql.len() - lexer.remaining().len();
++        let token = lexer.next().expect("nonempty SQL has a token")?;
++        // SQLite accepts any bytes up to ']' in a bracket-quoted name.
++        // Do not lex quotes, comment markers or semicolons inside that name.
++        if token.token_type == TK_LBRACKET {
++            while let Some(byte) = lexer.eat() {
++                if byte == b']' {
++                    break;
++                }
++            }
++        }
++        let end = sql.len() - lexer.remaining().len();
++        if token.token_type != TK_NONE {
++            tokens.push((token.token_type, start, end));
++        }
++    }
++    Ok(tokens)
++}
++
++pub(crate) fn format_altered_column_sql(
++    original: &str,
++    input: &str,
++    canonical: String,
++) -> Result<String> {
++    use TokenType::*;
++    let mut parser = Parser::new(input.as_bytes());
++    let Some(ast::Cmd::Stmt(ast::Stmt::AlterTable(alter))) = parser.next_cmd()? else {
++        return Err(LimboError::InternalError(
++            "column text rewrite requires ALTER TABLE".into(),
++        ));
++    };
++    let input = &input[..parser.offset()];
++    let source = create_span(original)?.expect("stored table has a CREATE span");
++    let stored = create_span(&canonical)?.expect("translated table has a CREATE span");
++    if !Name::from_string(source.name)
++        .as_str()
++        .eq_ignore_ascii_case(Name::from_string(stored.name).as_str())
++    {
++        return Ok(canonical);
++    }
++    let Some(ast::Cmd::Stmt(ast::Stmt::CreateTable {
++        body: ast::CreateTableBody::ColumnsAndConstraints { columns, .. },
++        ..
++    })) = Parser::new(original.as_bytes()).next_cmd()?
++    else {
++        return Err(LimboError::InternalError(
++            "column text rewrite requires stored columns".into(),
++        ));
++    };
++    let tokens = sql_tokens(original)?;
++    let open = tokens
++        .iter()
++        .position(|t| t.0 == TK_LP)
++        .expect("table has columns");
++    let mut depth = 1;
++    let mut starts = vec![tokens[open + 1].1];
++    let mut commas = Vec::new();
++    let mut close = None;
++    for (index, token) in tokens.iter().enumerate().skip(open + 1) {
++        match token.0 {
++            TK_LP => depth += 1,
++            TK_RP => {
++                depth -= 1;
++                if depth == 0 {
++                    close = Some(token.1);
++                    break;
++                }
++            }
++            TK_COMMA if depth == 1 => {
++                commas.push(token.1);
++                starts.push(tokens[index + 1].1);
++            }
++            _ => {}
++        }
++    }
++    // SQLite inserts before the comma that introduces table constraints,
++    // or before the closing parenthesis when there are no constraints.
++    let add_offset = commas
++        .get(columns.len() - 1)
++        .copied()
++        .unwrap_or_else(|| close.expect("table has a closing parenthesis"));
++    let sql = match alter.body {
++        ast::AlterTableBody::AddColumn(_) => {
++            let input_tokens = sql_tokens(input)?;
++            let alter_start = input_tokens
++                .iter()
++                .position(|t| t.0 == TK_ALTER)
++                .expect("parsed ALTER has an ALTER token");
++            let mut name = alter_start + 2;
++            while input_tokens.get(name + 1).is_some_and(|t| t.0 == TK_DOT) {
++                name += 2;
++            }
++            let mut definition = name + 2;
++            if input_tokens[definition].0 == TK_COLUMNKW {
++                definition += 1;
++            }
++            // Parser lookahead can consume comments after a semicolon. They
++            // belong to the next statement, not to the added definition.
++            let end = input_tokens
++                .iter()
++                .find(|t| t.0 == TK_SEMI)
++                .map_or(input.len(), |t| t.1);
++            let column = input[input_tokens[definition].1..end]
++                .trim_end_matches(|c: char| c.is_ascii_whitespace());
++            format!(
++                "{}, {}{}",
++                &original[..add_offset],
++                column,
++                &original[add_offset..]
++            )
++        }
++        ast::AlterTableBody::DropColumn(name) => {
++            let index = columns
++                .iter()
++                .position(|c| c.col_name.as_str().eq_ignore_ascii_case(name.as_str()))
++                .expect("validated DROP names a stored column");
++            let (start, end) = if index + 1 < columns.len() {
++                (starts[index], starts[index + 1])
++            } else {
++                // SQLite walks backward to the nearest comma byte, including
++                // one in a comment. Validate the result before storing it:
++                // such a comment can make SQLite reject the ALTER statement.
++                (
++                    original[..starts[index]]
++                        .rfind(',')
++                        .expect("DROP leaves another column"),
++                    add_offset,
++                )
++            };
++            format!("{}{}", &original[..start], &original[end..])
++        }
++        _ => {
++            return Err(LimboError::InternalError(
++                "column text rewrite requires ADD or DROP".into(),
++            ))
++        }
++    };
++    // Splicing a trailing line comment can hide the closing parenthesis.
++    // Reject invalid text before the schema UPDATE, preserving statement undo.
++    let Some(ast::Cmd::Stmt(ast::Stmt::CreateTable {
++        body: ast::CreateTableBody::ColumnsAndConstraints { .. },
++        ..
++    })) = Parser::new(sql.as_bytes()).next_cmd()?
++    else {
++        return Err(LimboError::ParseError(
++            "invalid table definition after ALTER COLUMN".into(),
++        ));
++    };
++    Ok(sql)
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 0331a757b..d3c024805 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7257,3 +7257,95 @@ fn logical_temp_trigger_returning_rows_and_subqueries_match_sqlite() {
+         }
+     }
+ }
++
++#[test]
++fn logical_alter_column_text_rows_and_indexes_rollback_and_reopen() {
++    for without_rowid in [false, true] {
++        for scope in ["main", "temp"] {
++            let model = Model::new();
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let suffix = if without_rowid { " WITHOUT ROWID" } else { "" };
++            let setup = format!("CREATE TABLE {scope}.t(k INTEGER PRIMARY KEY, a TEXT /* keep */, b INT /* drop */, c TEXT, UNIQUE(a)){suffix}; INSERT INTO {scope}.t VALUES(1,'x',2,'y'); CREATE INDEX {scope}.ix ON t(c); CREATE TABLE main.prior_work(k)");
++            conn.execute(&setup).unwrap();
++            sqlite.execute_batch(&setup).unwrap();
++            let queries = [
++                format!("SELECT type,name,sql FROM {scope}.sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"),
++                format!("SELECT * FROM {scope}.t ORDER BY k"),
++                format!("SELECT k,c FROM {scope}.t INDEXED BY ix ORDER BY c"),
++                "SELECT * FROM main.prior_work ORDER BY k".into(),
++            ];
++            for step in [
++                "BEGIN; INSERT INTO main.prior_work VALUES(7); SAVEPOINT s".into(),
++                format!("ALTER TABLE {scope}.t DROP COLUMN b"),
++                format!("ALTER TABLE {scope}.t ADD COLUMN [extra q] TEXT DEFAULT 'q,r' /* retained */"),
++                "ROLLBACK TO s; RELEASE s; COMMIT".into(),
++                format!("ALTER TABLE {scope}.t ADD COLUMN [extra q] TEXT DEFAULT 'q,r' /* retained */; ALTER TABLE {scope}.t DROP COLUMN b"),
++            ] {
++                conn.execute(&step).unwrap();
++                sqlite.execute_batch(&step).unwrap();
++                for query in &queries {
++                    assert_eq!(super::common::limbo_exec_rows(&conn, query), super::common::sqlite_exec_rows(&sqlite, query), "{scope} {suffix}: {step}; {query}");
++                }
++            }
++            if scope == "main" {
++                drop(conn);
++                let reopened = model.open();
++                for query in &queries {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&reopened, query),
++                        super::common::sqlite_exec_rows(&sqlite, query),
++                        "reopen {suffix}: {query}"
++                    );
++                }
++                reopened
++                    .execute("INSERT INTO t(k,a,c) VALUES(2,'second','z')")
++                    .unwrap();
++                sqlite
++                    .execute_batch("INSERT INTO t(k,a,c) VALUES(2,'second','z')")
++                    .unwrap();
++                assert_eq!(
++                    super::common::limbo_exec_rows(&reopened, &queries[1]),
++                    super::common::sqlite_exec_rows(&sqlite, &queries[1])
++                );
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_alter_column_invalid_splice_undo_keeps_prior_work_and_original_rows() {
++    for scope in ["main", "temp"] {
++        for (definition, alter) in [
++            ("(a,b)", "ADD c INT -- trailing\n"),
++            ("(a, /* comma , here */ b)", "DROP b"),
++            ("(a, -- comma , here\n b)", "DROP b"),
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let setup = format!("CREATE TABLE {scope}.t{definition}; INSERT INTO {scope}.t VALUES(1,2),(3,4); CREATE TABLE main.prior_work(k); BEGIN; INSERT INTO main.prior_work VALUES(7); SAVEPOINT s");
++            conn.execute(&setup).unwrap();
++            sqlite.execute_batch(&setup).unwrap();
++            let sql = format!("ALTER TABLE {scope}.t {alter}");
++            assert!(conn.execute(&sql).is_err(), "{sql}");
++            assert!(sqlite.execute_batch(&sql).is_err(), "{sql}");
++            assert!(!conn.get_auto_commit());
++            for step in ["SELECT 1", "RELEASE s; COMMIT"] {
++                conn.execute(step).unwrap();
++                sqlite.execute_batch(step).unwrap();
++                for query in [
++                    format!("SELECT sql FROM {scope}.sqlite_schema WHERE name='t'"),
++                    format!("SELECT * FROM {scope}.t ORDER BY a"),
++                    "SELECT * FROM main.prior_work".into(),
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, &query),
++                        super::common::sqlite_exec_rows(&sqlite, &query),
++                        "{sql}; {step}; {query}"
++                    );
++                }
++            }
++        }
++    }
++}

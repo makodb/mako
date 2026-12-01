@@ -170,10 +170,27 @@ Its frontend suites pass, but Mako qualification is incomplete: the RocksDB
 SQLite differential gate exposes a stored-schema-text mismatch after native,
 replica and distributed histories pass. Preserve the SQLite expectation and
 fix the text before completing both engines' remaining checks.
-The selected DELETE file explicitly defers a TEMP case and excludes a Turso MVCC
-extension case. Unsupported fixture forms, TEMP,
-read-only WAL journal error mapping, defensive configuration and the full
-applicable corpus remain open.
+The [TEMP and schema-text checkpoint](temp-and-schema-text.md) now passes its
+frontend qualification and is running combined Mako checks. It adds private
+TEMP lifecycle and metadata, SQLite CREATE text preservation and catalog-based
+TEMP trigger ownership. Full backend compatibility remains incomplete.
+Both root41 adapter gates pass all native, replication, distributed, differential
+and shared-KV histories, plus strict Clippy. The next combined candidate adds
+qualified page-size and semantic-rename frontends. Focused Mako storage,
+transaction, recovery, fixture and SQL regressions pass. Its full two-engine
+run first stopped on connection opening during reader exclusion. The scoped
+metadata-read correction passes focused native and KV histories. Its replacement
+run passed RocksDB native and replication histories, then exposed an unwrapped
+uncertain connection-opening result in a distributed test helper. Original-ID
+opening recovery now passes on both engines. Frontend patches 44 through 46 are
+also applied, covering cached page-size preparation, declared catalog names and
+TEMP page-size hints. The current 271-input candidate requires 179 native and
+2,771 selected SQL cases per engine. Every previously selected case remains.
+Both engines pass the 12 affected native histories, two opening-recovery
+histories and 40 new SQL controls. The complete combined gate is running.
+Unsupported fixture forms, persistent ATTACH, read-only WAL journal error
+mapping, defensive configuration and the full applicable corpus remain open.
+TEMP support is implemented, with its broader combined qualification pending.
 Snapshot-only tests are excluded by the upstream testing guide's
 `--snapshot-filter __never__` selection and must be recorded as exclusions.
 Keep upstream failures separate from new backend failures. Passing this corpus

@@ -11,6 +11,8 @@ pub(super) struct Imported {
     pub user_version: i64,
     pub application_id: i64,
     pub schema_version: i64,
+    pub page_size: i64,
+    pub materialized: bool,
 }
 fn fixture(error: impl std::fmt::Display) -> BackendError {
     BackendError::CreateDatabase(format!("SQLite fixture import: {error}"))
@@ -252,6 +254,9 @@ fn load_schema_and_rows(
     source: &Sqlite,
     destination: &Connection,
 ) -> Result<Imported, BackendError> {
+    let page_size = scalar(source, "PRAGMA page_size")?;
+    let materialized = scalar(source, "PRAGMA page_count")? != 0;
+    run(destination, format!("PRAGMA page_size={page_size}"))?;
     let mut schema = source
         .prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid")
         .map_err(fixture)?;
@@ -312,15 +317,26 @@ fn load_schema_and_rows(
     }
     let user_version = scalar(source, "PRAGMA user_version")?;
     let application_id = scalar(source, "PRAGMA application_id")?;
-    run(
-        destination,
-        format!("PRAGMA user_version={user_version}; PRAGMA application_id={application_id}"),
-    )?;
     let schema_version = scalar(source, "PRAGMA schema_version")?;
-    run(
-        destination,
-        format!("PRAGMA schema_version={schema_version}"),
-    )?;
+    if materialized {
+        run(
+            destination,
+            format!("PRAGMA user_version={user_version}; PRAGMA application_id={application_id}; PRAGMA schema_version={schema_version}"),
+        )?;
+    } else if user_version != 0 || application_id != 0 || schema_version != 0 || !schema.is_empty()
+    {
+        return Err(fixture(
+            "unmaterialized SQLite fixture contains persistent metadata",
+        ));
+    }
+    // Writing even a zero-valued cookie would materialize an empty source and
+    // prevent later page-size selection. Preserve that state in cloned fixtures.
+    let actual_size = sql_scalar(destination, "PRAGMA page_size")?;
+    if actual_size != page_size {
+        return Err(fixture(format!(
+            "fixture page size {page_size} was not preserved; actual value is {actual_size}"
+        )));
+    }
     // A silently ignored setter must not publish a fixture with other metadata.
     let actual = sql_scalar(destination, "PRAGMA schema_version")?;
     if actual != schema_version {
@@ -334,5 +350,7 @@ fn load_schema_and_rows(
         user_version,
         application_id,
         schema_version,
+        page_size,
+        materialized,
     })
 }

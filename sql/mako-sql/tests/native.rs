@@ -69,6 +69,13 @@ impl Backend for support::Cluster {
     ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.backend.begin_sql_scoped(scope)
     }
+    fn read_sql_metadata(
+        &self,
+        scope: mako_kv::SqlScope,
+        key: &[u8],
+    ) -> mako_kv::Result<mako_kv::MetadataRead> {
+        self.backend.read_sql_metadata(scope, key)
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }
@@ -1231,3 +1238,18 @@ fn assert_clean(conn: &Connection) {
         );
     }
 }
+
+#[path = "support/temp.rs"]
+mod temp;
+
+#[path = "support/temp_journal.rs"]
+mod temp_journal;
+
+#[path = "support/page_size.rs"]
+mod page_size;
+
+#[path = "support/schema_rename.rs"]
+mod schema_rename;
+
+#[path = "support/catalog_names.rs"]
+mod catalog_names;

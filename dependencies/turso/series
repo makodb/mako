@@ -33,3 +33,15 @@
 0032-support-recursive-triggers.patch
 0033-match-sqlite-rowid-update-order.patch
 0034-support-instead-of-view-triggers.patch
+0035-support-private-temp-transactions.patch
+0036-support-private-temp-pragmas.patch
+0037-match-sqlite-temp-store-lifecycle.patch
+0038-preserve-sqlite-create-text.patch
+0039-support-private-temp-journal-policy.patch
+0040-order-temp-triggers-and-returning.patch
+0041-preserve-sqlite-alter-column-text.patch
+0042-support-logical-page-size.patch
+0043-preserve-sqlite-rename-text.patch
+0044-prepare-cached-page-size.patch
+0045-preserve-catalog-names.patch
+0046-inherit-temp-page-size-hint.patch

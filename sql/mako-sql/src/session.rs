@@ -1,5 +1,7 @@
 #[path = "journal.rs"]
 mod journal;
+#[path = "page_size.rs"]
+mod page_size;
 use crate::cursor::Cursor;
 use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
 use journal::{Access, JournalState, Membership};
@@ -9,6 +11,7 @@ use mako_kv::{
     WriteMode,
 };
 use mako_sql_storage::{Database as Catalog, JournalPolicy, Kind, Read, Rows};
+use page_size::FormatState;
 use std::sync::{Arc, Mutex};
 use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, ReservationMode, Tree};
 use turso_core::{ConnectOpts, LimboError, Result};
@@ -121,9 +124,16 @@ impl Database {
         self.connect_access(true)
     }
     fn connect_access(&self, readonly: bool) -> std::result::Result<Connection, OpenError> {
+        // Turso loads the logical schema lazily. Capture format metadata now
+        // so an idle connection keeps its opening value until real SQL access.
+        let mut format = FormatState::default();
+        format.observe(self.read_page_size().map_err(OpenError::from_storage)?);
         let session = Arc::new(Session {
             database: self.clone(),
-            state: Arc::new(Mutex::new(State::default())),
+            state: Arc::new(Mutex::new(State {
+                format,
+                ..State::default()
+            })),
             readonly,
         });
         let db = turso_core::Database::open_logical(
@@ -229,6 +239,7 @@ struct State {
     exclusion_requested: bool,
     rollback_mode: RollbackMode,
     journal: JournalState,
+    format: FormatState,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
@@ -331,7 +342,7 @@ impl Session {
                 kv_error(e)
             }
         })?;
-        self.adopt_candidate(state, candidate, Access::Read, false)
+        self.adopt_candidate(state, candidate, Access::Read, false, true)
     }
     fn adopt_candidate(
         &self,
@@ -339,10 +350,12 @@ impl Session {
         candidate: StagedSession,
         access: Access,
         new_view: bool,
+        write_format: bool,
     ) -> Result<()> {
         use mako_sql_storage::Error as E;
         let mut writer = Writer::new(candidate, self.database.table);
         let refresh = new_view && (!state.journal.schema_probe || !state.journal.schema_seen);
+        let refresh_format = new_view && (!state.journal.schema_probe || !state.format.observed);
         let result = (|| -> mako_sql_storage::Result<_, Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
             let policy = if new_view {
@@ -371,20 +384,28 @@ impl Session {
                 } else {
                     None
                 };
+            let mut format = state.format;
+            if refresh_format {
+                format.observe(self.database.catalog.page_size(&mut writer)?);
+            }
+            if write_format {
+                self.materialize_format(&mut writer, &mut format)?;
+            }
             let marks = state
                 .marks
                 .iter()
                 .map(|_| writer.session.savepoint().map_err(kv))
                 .collect::<mako_sql_storage::Result<Vec<_>, Failure>>()?;
-            Ok((policy, exclusive, membership, marks))
+            Ok((policy, exclusive, membership, marks, format))
         })();
-        let (policy, exclusive, membership, marks) = match result {
+        let (policy, exclusive, membership, marks, format) = match result {
             Ok(prepared) => prepared,
             Err(error) => return Err(self.cancel_candidate(state, writer, error)),
         };
         // Publish connection state only after admission and all private marks
         // succeed. Refusal preserves an earlier reader and completed lease.
         state.source = Source::Active(writer);
+        state.format = format;
         state.exclusion_requested = exclusive;
         state.journal.effective = Some(policy);
         if refresh {
@@ -410,12 +431,19 @@ impl Session {
                     state.error(&e);
                     kv_error(e)
                 })?;
-                self.adopt_candidate(&mut state, candidate, access, true)?;
+                self.adopt_candidate(&mut state, candidate, access, true, true)?;
             } else {
+                // New candidates and retained-reader successors prepare their
+                // format before publication. Only an already active reader
+                // still needs materialization after its writer admission.
+                let needs_format = !state.sql_write && matches!(state.source, Source::Active(_));
                 let policy = state.journal.effective.expect("captured SQL policy");
                 self.admit_mode(&mut state, access.mode(policy).expect("writer access"))?;
                 if access.excludes(policy) && !state.sql_write {
                     self.exclude(&mut state)?;
+                }
+                if needs_format {
+                    self.materialize_current_format(&mut state)?;
                 }
             }
             state.sql_write = true;
@@ -472,7 +500,7 @@ impl Session {
                 state.error(&e);
                 kv_error(e)
             })?;
-            self.adopt_candidate(state, candidate, Access::Read, true)?;
+            self.adopt_candidate(state, candidate, Access::Read, true, false)?;
         }
         Ok(())
     }
@@ -574,6 +602,7 @@ impl Session {
         };
         state.marks.clear();
         state.sql_write = false;
+        state.format.materialized = false;
         state.exclusion_requested = false;
         state.begun = keep && !matches!(state.source, Source::Empty);
         if matches!(state.source, Source::Empty) {
@@ -591,6 +620,10 @@ impl Session {
     }
 }
 impl logical::Session for Session {
+    fn page_size(&self, requested: Option<u32>) -> Result<u32> {
+        self.cached_page_size(requested)
+    }
+
     fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
         Ok(IOResult::Done(self.check_integrity(roots)?))
     }
@@ -717,6 +750,9 @@ impl logical::Session for Session {
         let token = state.marks[i].1;
         if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
             s.session.rollback_to(token).map_err(kv_error)?;
+        }
+        if state.format.materialized {
+            self.materialize_current_format(&mut state)?;
         }
         state.marks.truncate(i + 1);
         Ok(())

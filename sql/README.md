@@ -194,6 +194,28 @@ log owns durability; no SQLite WAL or Turso pager stores authoritative user data
 Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
 controls are rejected because they do not configure Mako's log or reservations.
 
+`PRAGMA page_size` uses SQLite format metadata, separate from logical tree-node
+sizes and the execution pager. Valid initial sizes are powers of two from 512
+through 65536. Opening a connection certifies one scoped format-header read
+through ordinary OCC/2PC. This operation returns no SQL view or connection membership and remains
+available during SQL reader exclusion. It retains routing, authority and uncertain
+outcome checks. Cached getters use that cache without starting a SQL data transaction. Actual database
+access refreshes the cache. New TEMP stores inherit the connection's current
+size. The first admitted write materializes the format in its Mako transaction.
+Savepoint undo retains that materialization, while full rollback discards it
+and keeps the local choice until the connection closes. Failed completion fences
+cached getters with the original outcome identity.
+
+The logical format header is version 3 and stores policy plus page size, with
+zero marking an unmaterialized SQL database. Earlier development headers and
+invalid geometry are rejected without recreating data. Fixture import preserves
+both the stored size and an empty source's unmaterialized state. These changes
+have focused native, recovery and fixture checks; combined qualification with
+schema renames is still pending. Cached metadata preparation under exclusion now
+avoids catalog reads and retains the provider failure fence. Its focused Mako
+histories pass on both engines. Physical export APIs remain part of application
+compatibility work.
+
 The [replication qualification](../docs/testing/turso-sql/replication.md) covers
 three application/replica processes for one logical owner on both engines.
 Committed rows, indexes and catalog survive leader replacement. Lost commit
@@ -215,10 +237,11 @@ gaps include:
 
 - Defensive connection configuration and remaining cancellation cases.
 - Broader two-engine recovery, sanitizer coverage and writer scaling.
-- Larger records, attachment/temp-database integration, storage-facing pragmas,
+- Larger records, persistent attachment integration, storage-facing pragmas,
   full compatibility coverage, C bindings and external SQL session transport.
 
-The logical frontend rejects mapped-out storage operations such as ATTACH,
-explicit TEMP tables, VACUUM and native page pragmas. The
+The logical frontend supports connection-private TEMP tables, indexes and
+transaction undo. Persistent ATTACH, VACUUM and remaining native page operations
+still require implementation. The
 full target and remaining exit checks are in
 [the implementation plan](../docs/plans/turso-sql.md).
