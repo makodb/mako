@@ -1234,8 +1234,27 @@ Mako operation has actually completed.
   preserving explicit overrides and all semantic assertions. The current full
   run still targets the preceding storage implementation and 131,207 Python
   checks; the new createIndexes comparisons have not been added to that run.
-- Current next work: implement atomic `dropIndexes` and connect secondary query
-  hints, bounds and access. Continue the remaining build and option audits. Continue remaining
+- `dropIndexes` now accepts names, key patterns and arrays of names, protects
+  `_id_`, rejects ambiguous patterns and removes ready indexes atomically.
+  Duplicate/missing names leave the requested indexes intact. Successful removal
+  queues durable tree cleanup and invalidates the collection's plan cache.
+- Build cancellation matches the reference's whole-group rule. A subset or
+  superset of a pending group's names cannot cancel it. `"*"` cancels all groups;
+  the array form retains the reference's distinct behavior after cancellation.
+  Cancellation remains committed when a subsequent removal fails, including an
+  `_id_` error or another independently active build. Startup and cleanup tests
+  verify that recreated index names keep their new trees and uniqueness rules.
+  Create replies now report the index count observed when their build finishes.
+- The removal command passes 160 request/catalog comparisons and 11 write-rule
+  comparisons against MongoDB 8.0.38. Controlled reference runs cover 13 pending
+  group scenarios and independently active builds. Three new native tests cover
+  rollback, cancellation, restart and cleanup; the 89-test library suite and the
+  subsequent seven-test index lifecycle run pass (90 library tests in total).
+  All 20 native integration tests, 466 creation and 1,662 catalog regressions,
+  all six Node scenarios, formatting and all-target Clippy pass. Registration
+  of these test modules still awaits
+  completion of the preceding full run. Both index commands remain partial.
+- Current next work: connect secondary query hints, bounds and access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

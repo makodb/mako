@@ -348,6 +348,16 @@ impl Context {
                     &request.specs,
                 )
             }
+            "dropIndexes" => {
+                let request = crate::index_command::Drop::parse(command)?;
+                self.engine.store.transaction(&mut self.worker, |tx| {
+                    tx.drop_indexes(
+                        string(command, "$db")?,
+                        &request.collection,
+                        &request.selection,
+                    )
+                })?
+            }
             "planCacheClear" => self.clear_plan_cache(command),
             "drop" => self.drop_collection(command),
             "dropDatabase" => self.drop_database(command),

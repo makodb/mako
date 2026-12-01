@@ -50,10 +50,18 @@ impl Store {
         collection: &str,
         specs: &[Document],
     ) -> Result<Document> {
-        let started =
+        let mut started =
             self.transaction(worker, |tx| tx.start_indexes(database, collection, specs))?;
         for build in started.builds {
-            self.finish_index_build(worker, database, collection, &build)?;
+            let after = self.finish_index_build(worker, database, collection, &build)?;
+            let before = started.response.get_i32("numIndexesBefore").unwrap() as usize;
+            started.response.insert("numIndexesAfter", after as i32);
+            started.response.remove("note");
+            if after == before {
+                started.response.insert("note", "all indexes already exist");
+            } else if after < before + specs.len() {
+                started.response.insert("note", "index already exists");
+            }
         }
         Ok(started.response)
     }
@@ -64,13 +72,23 @@ impl Store {
         database: &str,
         collection: &str,
         build: &Build,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         loop {
             match self.transaction(worker, |tx| {
-                tx.build_secondary_batch(database, collection, build)
+                if tx.build_secondary_batch(database, collection, build)? {
+                    Ok(Some(
+                        tx.metadata(database, collection, false)?
+                            .ok_or_else(aborted)?
+                            .indexes
+                            .len()
+                            + 1,
+                    ))
+                } else {
+                    Ok(None)
+                }
             }) {
-                Ok(true) => return Ok(()),
-                Ok(false) => std::thread::yield_now(),
+                Ok(Some(count)) => return Ok(count),
+                Ok(None) => std::thread::yield_now(),
                 Err(error) => {
                     self.transaction(worker, |tx| {
                         tx.abort_index_build(database, collection, build)
@@ -800,5 +818,200 @@ mod tests {
                     .unwrap();
             }
         }
+    }
+
+    #[test]
+    fn drop_indexes_matches_whole_builds_and_preserves_abort_on_later_error() {
+        use crate::index_command::Selection;
+        let cases = [
+            (Selection::Name("ready".into()), None, false, false),
+            (Selection::Name("a".into()), Some(27), false, true),
+            (
+                Selection::Names(vec!["b".into(), "a".into()]),
+                None,
+                true,
+                true,
+            ),
+            (Selection::Name("*".into()), None, true, false),
+            (
+                Selection::Names(vec!["a".into(), "missing".into()]),
+                Some(27),
+                false,
+                true,
+            ),
+            (
+                Selection::Names(vec!["a".into(), "_id_".into()]),
+                Some(27),
+                false,
+                true,
+            ),
+            (Selection::Key(doc! {"a":1}), Some(27), false, true),
+            (
+                Selection::Names(vec!["a".into(), "a".into()]),
+                Some(27),
+                false,
+                true,
+            ),
+            (
+                Selection::Names(vec!["*".into(), "missing".into()]),
+                None,
+                true,
+                true,
+            ),
+            (
+                Selection::Names(vec!["*".into(), "_id_".into()]),
+                Some(72),
+                true,
+                true,
+            ),
+        ];
+        for (selection, error, cancelled, ready_retained) in cases {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            for id in 0..9 {
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.insert("build", "rows", &doc! {"_id":id,"a":id,"b":id})
+                    })
+                    .unwrap();
+            }
+            store
+                .create_indexes(
+                    &mut worker,
+                    "build",
+                    "rows",
+                    &specs(vec![doc! {"key":{"c":1},"name":"ready"}]),
+                )
+                .unwrap();
+            let build = store
+                .transaction(&mut worker, |tx| {
+                    tx.start_indexes(
+                        "build",
+                        "rows",
+                        &specs(vec![
+                            doc! {"key":{"a":1},"name":"a"},
+                            doc! {"key":{"b":1},"name":"b"},
+                        ]),
+                    )
+                })
+                .unwrap()
+                .builds
+                .remove(0);
+            assert!(!store
+                .transaction(&mut worker, |tx| tx
+                    .build_secondary_batch("build", "rows", &build))
+                .unwrap());
+            let response = store
+                .transaction(&mut worker, |tx| {
+                    tx.drop_indexes("build", "rows", &selection)
+                })
+                .unwrap();
+            if let Some(code) = error {
+                assert_eq!(response.unwrap_err().code, code);
+            } else {
+                let response = response.unwrap();
+                assert_eq!(response.get_i32("nIndexesWas"), Ok(4));
+                assert_eq!(
+                    response.contains_key("msg"),
+                    matches!(selection, Selection::Name(ref name) if name == "*")
+                );
+            }
+            let finished = store.finish_index_build(&mut worker, "build", "rows", &build);
+            if cancelled {
+                assert_eq!(finished.unwrap_err().code, 276);
+            } else {
+                assert_eq!(finished.unwrap(), if ready_retained { 4 } else { 3 });
+            }
+            drop(worker);
+            drop(store);
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            while store.reclaim_batch(&mut worker).unwrap() {}
+            store
+                .transaction(&mut worker, |tx| {
+                    let metadata = tx.metadata("build", "rows", false)?.unwrap();
+                    assert_eq!(
+                        metadata.indexes.len(),
+                        usize::from(ready_retained) + if cancelled { 0 } else { 2 }
+                    );
+                    assert_eq!(
+                        metadata
+                            .indexes
+                            .iter()
+                            .any(|index| index.spec.get_str("name") == Ok("ready")),
+                        ready_retained
+                    );
+                    assert!(tx.get("build", "rows", &Bson::Int32(8))?.is_some());
+                    for id in &build.indexes {
+                        for kind in [identifier_index::NODE_KIND, identifier_index::ENTRY_KIND] {
+                            let prefix = identifier_index::prefix(kind, id);
+                            let records = tx.inner.scan(
+                                tx.table,
+                                &prefix,
+                                Some(&prefix_successor(&prefix)),
+                                1,
+                            )?;
+                            assert_eq!(records.is_empty(), cancelled);
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn dropping_one_build_commits_its_abort_before_reporting_another_active_build() {
+        use crate::index_command::Selection;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("build", "rows", &doc! {"_id":1,"a":1,"b":1})
+            })
+            .unwrap();
+        let mut builds = Vec::new();
+        for field in ["a", "b"] {
+            builds.push(
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.start_indexes(
+                            "build",
+                            "rows",
+                            &specs(vec![doc! {"key":{field:1},"name":field}]),
+                        )
+                    })
+                    .unwrap()
+                    .builds
+                    .remove(0),
+            );
+        }
+        let response = store
+            .transaction(&mut worker, |tx| {
+                tx.drop_indexes("build", "rows", &Selection::Name("a".into()))
+            })
+            .unwrap();
+        assert_eq!(response.unwrap_err().code, 12587);
+        assert_eq!(
+            store
+                .finish_index_build(&mut worker, "build", "rows", &builds[0])
+                .unwrap_err()
+                .code,
+            276
+        );
+        assert_eq!(
+            store
+                .finish_index_build(&mut worker, "build", "rows", &builds[1])
+                .unwrap(),
+            2
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(rows(tx, "b")?.len(), 1);
+                Ok(())
+            })
+            .unwrap();
     }
 }

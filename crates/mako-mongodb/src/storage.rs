@@ -22,6 +22,7 @@ use sto_rocksdb::{
 };
 
 mod index_build;
+mod index_drop;
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;

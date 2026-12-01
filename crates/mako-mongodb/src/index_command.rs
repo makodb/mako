@@ -11,6 +11,96 @@ pub(crate) struct Create {
     pub specs: Vec<Document>,
 }
 
+pub(crate) enum Selection {
+    Name(String),
+    Names(Vec<String>),
+    Key(Document),
+}
+
+pub(crate) struct Drop {
+    pub collection: String,
+    pub selection: Selection,
+}
+
+impl Drop {
+    pub fn parse(command: &Document) -> Result<Self> {
+        crate::index_catalog::validate_read_concern_type(command)?;
+        let mut selection = None;
+        for (field, value) in command {
+            command::validate_field_name(
+                field,
+                &[
+                    "dropIndexes",
+                    "index",
+                    "writeConcern",
+                    "readConcern",
+                    "maxTimeMS",
+                ],
+            )?;
+            if field == "index" {
+                selection = Some(match value {
+                    Bson::String(name) => Selection::Name(name.clone()),
+                    Bson::Document(key) => Selection::Key(key.clone()),
+                    Bson::Array(names) => Selection::Names(
+                        names
+                            .iter()
+                            .map(|name| {
+                                name.as_str().map(str::to_owned).ok_or_else(|| {
+                                    Error::new(14, "TypeMismatch", "index names must be strings")
+                                })
+                            })
+                            .collect::<Result<_>>()?,
+                    ),
+                    _ => {
+                        return Err(Error::new(
+                            14,
+                            "TypeMismatch",
+                            "index must be a name, key pattern or array of names",
+                        ))
+                    }
+                });
+            }
+        }
+        command::validate_generic_fields(command)?;
+        let selection =
+            selection.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "missing index"))?;
+        let collection = match command.get("dropIndexes") {
+            Some(Bson::String(name) | Bson::Symbol(name)) => name.clone(),
+            _ => {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    "dropIndexes requires a collection name",
+                ))
+            }
+        };
+        no_deadline(command)?;
+        crate::index_catalog::local_read_concern(command, "dropIndexes")?;
+        crate::document::write_concern(command)?;
+        Ok(Self {
+            collection,
+            selection,
+        })
+    }
+}
+
+fn no_deadline(command: &Document) -> Result<()> {
+    if let Some(value) = command.get("maxTimeMS") {
+        let count = crate::key::numeric_i64(value)
+            .ok()
+            .flatten()
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| Error::bad_value("maxTimeMS must be a nonnegative integer"))?;
+        if crate::compare::compare(value, &Bson::Int64(count))? != std::cmp::Ordering::Equal {
+            return Err(Error::bad_value("maxTimeMS must be an integer"));
+        }
+        if count != 0 {
+            return Err(Error::unsupported("command deadlines are not implemented"));
+        }
+    }
+    Ok(())
+}
+
 impl Create {
     pub fn parse(command: &Document) -> Result<Self> {
         crate::index_catalog::validate_read_concern_type(command)?;
@@ -95,19 +185,7 @@ impl Create {
                 ))
             }
         };
-        if let Some(value) = command.get("maxTimeMS") {
-            let count = crate::key::numeric_i64(value)
-                .ok()
-                .flatten()
-                .filter(|value| *value >= 0)
-                .ok_or_else(|| Error::bad_value("maxTimeMS must be a nonnegative integer"))?;
-            if crate::compare::compare(value, &Bson::Int64(count))? != std::cmp::Ordering::Equal {
-                return Err(Error::bad_value("maxTimeMS must be an integer"));
-            }
-            if count != 0 {
-                return Err(Error::unsupported("command deadlines are not implemented"));
-            }
-        }
+        no_deadline(command)?;
         crate::index_catalog::local_read_concern(command, "createIndexes")?;
         crate::document::write_concern(command)?;
         if command

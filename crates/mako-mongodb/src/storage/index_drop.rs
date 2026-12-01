@@ -1,0 +1,289 @@
+//! Index removal validates ready members atomically. Aborting a matching build
+//! remains committed even when a subsequent ready-index removal fails.
+use super::*;
+use crate::index_command::Selection;
+
+fn missing() -> Error {
+    Error::new(27, "IndexNotFound", "index not found")
+}
+
+fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
+    Ok(match selection {
+        Selection::Name(name) => vec![name.clone()],
+        Selection::Names(names) => names.clone(),
+        Selection::Key(key) => {
+            let mut matches = Vec::new();
+            for spec in std::iter::once(Collection::identifier_index_spec())
+                .chain(metadata.indexes.iter().map(|index| index.spec.clone()))
+            {
+                if crate::compare::compare(
+                    spec.get("key").expect("normalized index"),
+                    &Bson::Document(key.clone()),
+                )? == std::cmp::Ordering::Equal
+                {
+                    matches.push(spec.get_str("name").expect("normalized index").to_owned());
+                }
+            }
+            match matches.len() {
+                0 => return Err(missing()),
+                1 => matches,
+                _ => {
+                    return Err(Error::new(
+                        181,
+                        "AmbiguousIndexKeyPattern",
+                        "multiple indexes match the key pattern; identify by name",
+                    ))
+                }
+            }
+        }
+    })
+}
+
+fn ready_indexes(
+    metadata: &Collection,
+    names: &[String],
+    aborted: bool,
+    wildcard: bool,
+) -> Result<Vec<[u8; 12]>> {
+    if aborted && !wildcard && metadata.indexes.iter().any(|index| index.build.is_some()) {
+        return Err(Error::new(
+            12587,
+            "BackgroundOperationInProgressForNamespace",
+            "another index build is still running",
+        ));
+    }
+    if names.first().is_some_and(|name| name == "*") && (!aborted || wildcard) {
+        return Ok(metadata.indexes.iter().map(|index| index.id).collect());
+    }
+    let mut removed = Vec::new();
+    for name in names {
+        if name == "_id_" {
+            return Err(Error::new(72, "InvalidOptions", "cannot drop _id index"));
+        }
+        let index = metadata.indexes.iter().find(|index| {
+            index.spec.get_str("name") == Ok(name.as_str()) && !removed.contains(&index.id)
+        });
+        let Some(index) = index else {
+            if aborted {
+                continue;
+            }
+            return Err(missing());
+        };
+        if index.build.is_some() {
+            return Err(Error::new(
+                27,
+                "IndexNotFound",
+                "cannot drop an unfinished member without its entire build group",
+            ));
+        }
+        removed.push(index.id);
+    }
+    Ok(removed)
+}
+
+impl DocumentTransaction<'_> {
+    /// The outer result controls transaction commit. The inner result is the
+    /// command response, allowing build cancellation to survive a later error.
+    pub(crate) fn drop_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+        selection: &Selection,
+    ) -> Result<Result<Document>> {
+        let mut metadata = self
+            .metadata(database, collection, false)?
+            .ok_or_else(|| Error::new(26, "NamespaceNotFound", "collection does not exist"))?;
+        let names = names(&metadata, selection)?;
+        let count = metadata.indexes.len() + 1;
+        let wildcard = matches!(selection, Selection::Name(name) if name == "*");
+        let all_builds = names.first().is_some_and(|name| name == "*");
+        let mut sorted_names = names.clone();
+        sorted_names.sort();
+        let mut groups = Vec::new();
+        for index in &metadata.indexes {
+            let Some(build) = &index.build else {
+                continue;
+            };
+            if groups.contains(&build.uuid) {
+                continue;
+            }
+            let mut members: Vec<_> = metadata
+                .indexes
+                .iter()
+                .filter(|index| {
+                    index
+                        .build
+                        .as_ref()
+                        .is_some_and(|member| member.uuid == build.uuid)
+                })
+                .map(|index| {
+                    index
+                        .spec
+                        .get_str("name")
+                        .expect("normalized index")
+                        .to_owned()
+                })
+                .collect();
+            members.sort();
+            if all_builds || sorted_names == members {
+                groups.push(build.uuid);
+            }
+        }
+        let mut removed = Vec::new();
+        metadata.indexes.retain(|index| {
+            if index
+                .build
+                .as_ref()
+                .is_some_and(|build| groups.contains(&build.uuid))
+            {
+                removed.push(index.id);
+                false
+            } else {
+                true
+            }
+        });
+        let aborted = !groups.is_empty();
+        let response = ready_indexes(&metadata, &names, aborted, wildcard).map(|ready| {
+            metadata.indexes.retain(|index| !ready.contains(&index.id));
+            removed.extend(ready);
+            let mut reply = doc! {"nIndexesWas":count as i32};
+            if all_builds && (!aborted || wildcard) {
+                reply.insert("msg", "non-_id indexes dropped for collection");
+            }
+            reply.insert("ok", 1.0);
+            reply
+        });
+        if !removed.is_empty() {
+            for id in removed {
+                self.queue_cleanup(&id)?;
+            }
+            self.inner.put(
+                self.table,
+                &catalog_key(database, collection)?,
+                &metadata.encode()?,
+            )?;
+            self.cache_invalidations
+                .push(crate::plan_cache::Invalidation::Collection(
+                    database.into(),
+                    collection.into(),
+                ));
+        }
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_removal_rolls_back_and_cleanup_preserves_recreated_names() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for id in 0..9 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("drop", "rows", &doc! {"_id":id,"a":id,"b":id})
+                })
+                .unwrap();
+        }
+        let specs = ["a", "b"].map(|name| {
+            crate::index_spec::normalize(&doc! {"key":{name:1},"name":name,"unique":true}).unwrap()
+        });
+        store
+            .create_indexes(&mut worker, "drop", "rows", &specs)
+            .unwrap();
+        let before = store
+            .transaction(&mut worker, |tx| {
+                Ok(tx.metadata("drop", "rows", false)?.unwrap())
+            })
+            .unwrap();
+        let result: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.drop_indexes(
+                "drop",
+                "rows",
+                &Selection::Names(vec!["a".into(), "b".into()]),
+            )??;
+            Err(Error::bad_value("force rollback after removal"))
+        });
+        assert!(result.is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.metadata("drop", "rows", false)?.unwrap().encode()?,
+                    before.encode()?
+                );
+                for index in &before.indexes {
+                    assert_eq!(
+                        Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, true)?
+                            .record_count()?,
+                        9
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.drop_indexes("drop", "rows", &Selection::Name("a".into()))
+            })
+            .unwrap()
+            .unwrap();
+        // Reuse the catalog name before the old tree's cleanup runs.
+        store
+            .create_indexes(&mut worker, "drop", "rows", &specs[..1])
+            .unwrap();
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        while store.reclaim_batch(&mut worker).unwrap() {}
+        store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("drop", "rows", false)?.unwrap();
+                let recreated = metadata
+                    .indexes
+                    .iter()
+                    .find(|index| index.spec.get_str("name") == Ok("a"))
+                    .unwrap();
+                assert_ne!(recreated.id, before.indexes[0].id);
+                assert!(Tree::secondary(
+                    &mut tx.inner,
+                    tx.table,
+                    before.indexes[0].id,
+                    &before.indexes[0].spec,
+                    true
+                )?
+                .root()?
+                .is_none());
+                for index in &metadata.indexes {
+                    assert_eq!(
+                        Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, true)?
+                            .record_count()?,
+                        9
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        for (a, b) in [(1, 20), (20, 1)] {
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx.insert(
+                        "drop",
+                        "rows",
+                        &doc! {"_id":99,"a":a,"b":b}
+                    ))
+                    .unwrap_err()
+                    .code,
+                11000
+            );
+        }
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("drop", "rows", &doc! {"_id":99,"a":99,"b":99})
+            })
+            .unwrap();
+    }
+}
