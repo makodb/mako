@@ -1,0 +1,244 @@
+//! Secondary bounds retain the identity of the innermost object elemMatch.
+//! Separate clauses with equal paths do not identify the same array element.
+use super::{Condition, Expression, Query};
+use crate::{error::Result, index_bounds::Bounds};
+use std::collections::BTreeSet;
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub identity: Vec<usize>,
+    // The reference enumerator measures the elemMatch node's own path, which
+    // is relative to an enclosing elemMatch. Nested clauses can consequently
+    // retain more fetch predicates than a single dotted elemMatch clause.
+    pub length: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct FieldBounds {
+    pub bounds: Option<Bounds>,
+    pub scope: Option<Scope>,
+}
+
+impl Query {
+    pub(crate) fn secondary_residual(&self, plan: &crate::secondary_bounds::Plan) -> Result<Query> {
+        fn exact(value: &Condition) -> bool {
+            match value {
+                Condition::Compare(_, value) => !matches!(
+                    value,
+                    bson::Bson::Null
+                        | bson::Bson::Array(_)
+                        | bson::Bson::MinKey
+                        | bson::Bson::MaxKey
+                ),
+                Condition::In(children) | Condition::And(children) => children.iter().all(exact),
+                _ => false,
+            }
+        }
+        fn residual(
+            value: &Expression,
+            plan: &crate::secondary_bounds::Plan,
+        ) -> Result<Expression> {
+            Ok(match value {
+                Expression::Field(path, condition) if exact(condition) => {
+                    let field = plan
+                        .components
+                        .iter()
+                        .find(|field| field.name == path.join("."));
+                    if let (Some(field), Some(bounds)) =
+                        (field, super::bounds::secondary_condition(condition, false)?)
+                    {
+                        if field.logical.intersect(&bounds) == field.logical {
+                            Expression::Always(true)
+                        } else {
+                            value.clone()
+                        }
+                    } else {
+                        value.clone()
+                    }
+                }
+                Expression::And(children) => Expression::And(
+                    children
+                        .iter()
+                        .map(|child| residual(child, plan))
+                        .collect::<Result<_>>()?,
+                ),
+                Expression::Or(children) => Expression::Or(
+                    children
+                        .iter()
+                        .map(|child| residual(child, plan))
+                        .collect::<Result<_>>()?,
+                ),
+                _ => value.clone(),
+            })
+        }
+        Ok(Query {
+            root: residual(&self.root, plan)?,
+            literal_id: false,
+        })
+    }
+
+    pub(crate) fn secondary_scoped_bounds(
+        &self,
+        field: &str,
+        multikey: Option<&BTreeSet<usize>>,
+    ) -> Result<FieldBounds> {
+        let context = Context {
+            field,
+            arrays: multikey,
+        };
+        context.expression(&self.root, "", &None, &mut Vec::new())
+    }
+}
+
+struct Context<'a> {
+    field: &'a str,
+    arrays: Option<&'a BTreeSet<usize>>,
+}
+
+impl Context<'_> {
+    fn expression(
+        &self,
+        value: &Expression,
+        prefix: &str,
+        scope: &Option<Scope>,
+        location: &mut Vec<usize>,
+    ) -> Result<FieldBounds> {
+        match value {
+            Expression::Field(parts, condition) => {
+                let path = if prefix.is_empty() {
+                    parts.join(".")
+                } else {
+                    format!("{prefix}.{}", parts.join("."))
+                };
+                location.push(0);
+                let result = self.condition(condition, &path, parts.len(), scope, location);
+                location.pop();
+                result
+            }
+            Expression::And(children) | Expression::Or(children) => {
+                let mut results = Vec::with_capacity(children.len());
+                for (i, child) in children.iter().enumerate() {
+                    location.push(i);
+                    results.push(self.expression(child, prefix, scope, location)?);
+                    location.pop();
+                }
+                Ok(if matches!(value, Expression::And(_)) {
+                    self.conjunction(results)
+                } else {
+                    union(results)
+                })
+            }
+            Expression::Always(false) => Ok(FieldBounds {
+                bounds: Some(Bounds::empty()),
+                scope: scope.clone(),
+            }),
+            _ => Ok(FieldBounds::default()),
+        }
+    }
+
+    fn condition(
+        &self,
+        value: &Condition,
+        path: &str,
+        length: usize,
+        scope: &Option<Scope>,
+        location: &mut Vec<usize>,
+    ) -> Result<FieldBounds> {
+        match value {
+            Condition::And(children) => {
+                let mut results = Vec::with_capacity(children.len());
+                for (i, child) in children.iter().enumerate() {
+                    location.push(i);
+                    results.push(self.condition(child, path, length, scope, location)?);
+                    location.pop();
+                }
+                Ok(self.conjunction(results))
+            }
+            Condition::ElemObject(child) => {
+                let scope = Some(Scope {
+                    identity: location.clone(),
+                    length,
+                });
+                location.push(0);
+                let result = self.expression(child, path, &scope, location);
+                location.pop();
+                result
+            }
+            _ if path != self.field => Ok(FieldBounds::default()),
+            Condition::ElemValue(child) => Ok(FieldBounds {
+                bounds: super::bounds::secondary_condition(child, false)?,
+                scope: scope.clone(),
+            }),
+            _ => {
+                let multikey = self.arrays.is_none_or(|paths| {
+                    paths
+                        .iter()
+                        .any(|offset| scope.as_ref().is_none_or(|scope| *offset >= scope.length))
+                });
+                Ok(FieldBounds {
+                    bounds: super::bounds::secondary_condition(value, multikey)?,
+                    scope: scope.clone(),
+                })
+            }
+        }
+    }
+
+    fn conjunction(&self, children: Vec<FieldBounds>) -> FieldBounds {
+        let mut result = FieldBounds::default();
+        let mut competing = false;
+        for child in children {
+            let Some(next) = child.bounds else { continue };
+            if next == Bounds::all() {
+                continue;
+            }
+            if let Some(previous) = &result.bounds {
+                let same_element = self.arrays.is_some_and(|paths| {
+                    paths.iter().all(|offset| {
+                        result.scope.as_ref().is_some_and(|scope| {
+                            child.scope.as_ref() == Some(scope) && *offset < scope.length
+                        })
+                    })
+                });
+                if previous != &next && !same_element {
+                    competing = true;
+                }
+                result.bounds = Some(previous.intersect(&next));
+                if result.scope != child.scope {
+                    result.scope = None;
+                }
+            } else {
+                result.bounds = Some(next);
+                result.scope = child.scope;
+            }
+        }
+        if competing {
+            result.bounds = Some(Bounds::all());
+            result.scope = None;
+        }
+        result
+    }
+}
+
+fn union(children: Vec<FieldBounds>) -> FieldBounds {
+    let mut result: Option<FieldBounds> = None;
+    for child in children {
+        let Some(bounds) = child.bounds else {
+            return FieldBounds::default();
+        };
+        if let Some(result) = &mut result {
+            result.bounds = Some(result.bounds.take().expect("union bounds").union(bounds));
+            if result.scope != child.scope {
+                result.scope = None;
+            }
+        } else {
+            result = Some(FieldBounds {
+                bounds: Some(bounds),
+                scope: child.scope,
+            });
+        }
+    }
+    result.unwrap_or(FieldBounds {
+        bounds: Some(Bounds::empty()),
+        scope: None,
+    })
+}

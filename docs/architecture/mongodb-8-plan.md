@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find hints and leading-field ranges implemented; compound/multikey candidate planning, additional index families/options and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -1318,7 +1318,41 @@ Mako operation has actually completed.
   The new range modules await registration to keep that run's imported inputs
   stable. The prepared next run targets 151,764 Python checks. The inventory
   remains 18 partial and 142 pending commands; full compatibility is incomplete.
-- Current next work: implement compound bounds and multikey candidate selection,
+- Explicit secondary scans now check every compound component before fetching
+  and deduplicating records. Equality prefixes produce direct tree ranges;
+  interval-count and byte limits fall back to exact component checks over the
+  leading range. A nonallocating parser finds BSON component boundaries in
+  ascending and descending keys, including escaped strings and nested values.
+- Object `$elemMatch` bounds retain their expression identity and innermost
+  relative path, matching the pinned reference enumerator. Separate clauses do
+  not identify the same array element. Shared array paths combine bounds only
+  when that scope permits it; independent competing predicates remain pending.
+- Eligible scalar suffix sorts skip point prefixes or merge exploded point-union
+  scans. Expansion follows the reference's 200-scan limit and remaining-suffix
+  multikey restriction. Heads retain their original key and record incarnation;
+  removing that key discards the head, while unindexed changes remain visible
+  during fetch. Multikey deduplication occurs when a head is buffered and survives
+  its invalidation. The shared extra scan-bound budget is 8 MiB. Retained head and
+  continuation keys still need a shared byte budget; full resource support is
+  not claimed.
+- The final compound candidate passes 97 library tests, 20 native integration
+  tests, formatting and all-target Clippy. Native coverage verifies reopened
+  compound scopes and invalidated multikey merge heads. The 1,826 existing
+  secondary cursor comparisons, 10,032 hint comparisons and seven Node scenarios
+  also pass, along with all 18,094 prior range comparisons.
+- All 4,106 new compound comparisons pass against MongoDB 8.0.38: 720 range cases,
+  50 object scopes, 1,280 sorted/pagination cases, 32 cursor mutations, 56 merge
+  lifetimes, 1,880 typed-key cases, 40 expansion-boundary cases, 32 long-key cases
+  and 16 mixed-BSON merge-sort cases. The long-key fixtures exercise fallback
+  beyond the concatenated-bound budget. These checks do not close the retained
+  key memory gap described above.
+- The broader 133,670-check run on source `cbbc7f0cf` is still active without a
+  reported failure. Its binary and imported test inputs remain unchanged. The
+  guarded registration prepared for the next run includes range and compound
+  suites, bringing that run's target to 155,870 Python checks and seven Node
+  scenarios. The inventory remains 18 partial and 142 pending commands.
+- Current next work: bound retained secondary merge keys by bytes, implement
+  independent multikey predicate candidate selection and general compound OR plans,
   then automatic query plans,
   then connect aggregate/count/distinct access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated

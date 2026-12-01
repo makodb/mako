@@ -20,13 +20,6 @@ pub(crate) struct IdentifierBranches {
 }
 
 impl Query {
-    /// Bounds for one index component. Separate predicates on a multikey path
-    /// can match different array elements. Their competing scans need plan
-    /// selection; until then, keep the full range rather than intersect them.
-    pub fn secondary_scan_bounds(&self, field: &str, multikey: bool) -> Result<Option<Bounds>> {
-        secondary_expression(&self.root, field, multikey)
-    }
-
     /// Competing access paths for a bounded OR beneath common identifier
     /// predicates. General Boolean factoring and multiple OR choices are
     /// handled separately from this initial enumeration path.
@@ -278,33 +271,7 @@ fn secondary_conjunction(
     })
 }
 
-fn secondary_expression(value: &Expression, field: &str, multikey: bool) -> Result<Option<Bounds>> {
-    match value {
-        Expression::Field(path, predicate) if path.join(".") == field => {
-            secondary_condition(predicate, multikey)
-        }
-        Expression::And(children) => secondary_conjunction(
-            children
-                .iter()
-                .map(|child| secondary_expression(child, field, multikey)),
-            multikey,
-        ),
-        Expression::Or(children) => {
-            let mut bounds = Bounds::empty();
-            for child in children {
-                let Some(next) = secondary_expression(child, field, multikey)? else {
-                    return Ok(None);
-                };
-                bounds = bounds.union(next);
-            }
-            Ok(Some(bounds))
-        }
-        Expression::Always(false) => Ok(Some(Bounds::empty())),
-        _ => Ok(None),
-    }
-}
-
-fn secondary_condition(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
+pub(super) fn secondary_condition(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
     match single(value) {
         Condition::And(children) => secondary_conjunction(
             children

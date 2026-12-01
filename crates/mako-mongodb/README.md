@@ -421,10 +421,23 @@ The collection-size work allowance currently counts index nodes after the fixed
 Remaining per-operator index tightness, general Boolean/common predicate rewrites,
 multiple OR choices, covered and blocking-sort candidates, canonical query and
 aggregation dependency rewrites, remaining cache commands,
-secondary indexes, collation and the broader resource audit remain separate work.
+automatic secondary planning, collation and the broader resource audit remain separate work.
 Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.
+
+Explicit `find` hints can use ordinary secondary indexes by name or key pattern.
+Scans apply compound bounds before multikey deduplication, seek through equality
+prefixes, and combine shared array bounds only within the same object `$elemMatch`.
+Eligible point unions can merge up to 200 ordered scans to supply a suffix sort.
+These cursors retain the index identity, planning-time multikey decision and
+record incarnations across batches. Buffered merge heads check that their original
+index key still exists before fetching the current document. Removing that key
+invalidates the head; updates to unindexed fields remain visible at fetch time.
+Independent multikey predicate selection, general compound OR plans, covered and
+automatic secondary plans, other command families and the remaining resource
+audit are incomplete. Exploded scans currently cap branch count and additional
+bound bytes; retained continuation keys still need a shared byte budget.
 
 Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener

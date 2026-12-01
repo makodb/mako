@@ -9,6 +9,37 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn fetch_secondary_reference(
+        &mut self,
+        index: &crate::secondary_scan::Index,
+        key: &[u8],
+        record: &RecordRef,
+    ) -> Result<Option<Document>> {
+        // A buffered IXSCAN head is valid only while its original key remains
+        // in the index. Unindexed updates are visible at FETCH; a moved key is
+        // discarded even when the record's incarnation has not changed.
+        if !Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+            .contains(key)?
+        {
+            return Ok(None);
+        }
+        self.fetch_reference(record)
+    }
+
+    pub(crate) fn first_secondary_reference(
+        &mut self,
+        index: &crate::secondary_scan::Index,
+        bounds: &crate::secondary_bounds::Plan,
+        after: Option<&[u8]>,
+        reverse: bool,
+    ) -> Result<Option<(Vec<u8>, RecordRef)>> {
+        let candidate = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+            .first_secondary_reference(bounds, after, reverse)?;
+        candidate
+            .map(|(key, record)| self.record_reference(record).map(|record| (key, record)))
+            .transpose()
+    }
+
     pub(crate) fn resolve_secondary_hint(
         &mut self,
         database: &str,
@@ -89,12 +120,12 @@ impl DocumentTransaction<'_> {
     pub(crate) fn visit_secondary_cursor(
         &mut self,
         index: &crate::secondary_scan::Index,
-        bounds: &crate::index_bounds::Bounds,
+        bounds: &crate::secondary_bounds::Plan,
         after: Option<&[u8]>,
         reverse: bool,
         visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
         Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            .visit_bounds(bounds, after, reverse, visitor)
+            .visit_secondary_bounds(bounds, after, reverse, visitor)
     }
 }

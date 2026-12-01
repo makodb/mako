@@ -21,6 +21,8 @@ mod cache;
 mod membership;
 #[path = "query_paths.rs"]
 mod paths;
+#[path = "query_secondary.rs"]
+mod secondary;
 #[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;

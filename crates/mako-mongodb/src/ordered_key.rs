@@ -3,6 +3,10 @@
 use crate::error::{Error, Result};
 use bson::{Bson, Document};
 
+#[path = "ordered_key_parse.rs"]
+mod parse;
+pub(crate) use parse::component_len;
+
 pub(crate) fn encode(value: &Bson) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     append(value, &mut output)?;
@@ -229,6 +233,27 @@ mod tests {
             .map(|value| Bson::Document(doc! {"v": [value]}))
             .collect::<Vec<_>>();
         values.extend(nested);
+        for value in &values {
+            let encoded = encode(value).unwrap();
+            for descending in [false, true] {
+                let mut key: Vec<_> = encoded
+                    .iter()
+                    .map(|byte| if descending { !byte } else { *byte })
+                    .collect();
+                key.extend([0, 255, 17, 0, 0]);
+                assert_eq!(
+                    component_len(&key, descending).unwrap(),
+                    encoded.len(),
+                    "{value:?}"
+                );
+                for end in 0..encoded.len() {
+                    assert!(
+                        component_len(&key[..end], descending).is_err(),
+                        "truncated {value:?} at {end}"
+                    );
+                }
+            }
+        }
         let keys = values
             .iter()
             .map(|value| encode(value).unwrap())

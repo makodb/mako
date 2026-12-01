@@ -11,7 +11,7 @@ use crate::{
     sort::{Sort, Sorted, Sorter},
     storage::DocumentTransaction,
 };
-use bson::{Bson, Document};
+use bson::Document;
 
 pub(crate) struct Index {
     pub id: [u8; 12],
@@ -25,11 +25,13 @@ pub(crate) struct Cursor {
     projection: Projection,
     sort: Option<Sort>,
     sorted: Option<Sorted>,
+    merge: Option<crate::secondary_merge::Merge>,
+    merge_query: Option<Query>,
     allow_disk: bool,
     reverse: bool,
     seen: Option<RecordSet>,
     after: Option<Vec<u8>>,
-    bounds: crate::index_bounds::Bounds,
+    bounds: crate::secondary_bounds::Plan,
     pending: Option<Document>,
     plan_eof: bool,
 }
@@ -48,11 +50,13 @@ impl Cursor {
             projection,
             sort,
             sorted: None,
+            merge: None,
+            merge_query: None,
             allow_disk,
             reverse: false,
             seen: None,
             after: None,
-            bounds: crate::index_bounds::Bounds::empty(),
+            bounds: crate::secondary_bounds::Plan::empty(),
             pending: None,
             plan_eof,
         }
@@ -78,10 +82,17 @@ impl Cursor {
         {
             self.seen = Some(RecordSet::new());
         }
-        self.bounds = crate::secondary_bounds::leading(&index, &self.query)?;
+        self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
         if let Some(sort) = &self.sort {
-            if let Some(reverse) = index_order(&index, sort, &self.query)? {
+            if let Some(reverse) = index_order(&index, sort, &self.bounds)? {
                 self.reverse = reverse;
+                self.sort = None;
+            } else if let Some(merge) =
+                crate::secondary_merge::Merge::plan(&index, &self.bounds, sort)
+            {
+                self.merge_query = Some(self.query.secondary_residual(&self.bounds)?);
+                self.merge = Some(merge);
+                self.seen = None;
                 self.sort = None;
             }
         }
@@ -111,6 +122,44 @@ impl Cursor {
         let size = remaining.map_or(batch_size, |remaining| remaining.min(batch_size));
         if size == 0 {
             return Ok((Vec::new(), *remaining != Some(0)));
+        }
+        if let Some(merge) = &mut self.merge {
+            let residual = self.merge_query.as_ref().expect("merge residual");
+            let mut batch = Vec::new();
+            let mut budget = Budget::find(first);
+            let mut exhausted = false;
+            if let Some(document) = self.pending.take() {
+                budget.push(crate::codec::encode(&document)?.len());
+                batch.push(document);
+            }
+            while batch.len() < size {
+                let Some((key, record)) = merge.next(tx, index)? else {
+                    exhausted = true;
+                    break;
+                };
+                let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
+                    continue;
+                };
+                if !residual.matches(&document)? {
+                    continue;
+                }
+                if *skip != 0 {
+                    *skip -= 1;
+                    continue;
+                }
+                let document = self.projection.apply(document, &self.query)?;
+                let bytes = crate::codec::encode(&document)?.len();
+                if !budget.accepts(bytes) {
+                    self.pending = Some(document);
+                    break;
+                }
+                budget.push(bytes);
+                batch.push(document);
+            }
+            if let Some(remaining) = remaining {
+                *remaining -= batch.len();
+            }
+            return Ok((batch, !exhausted && *remaining != Some(0)));
         }
         if let Some(sort) = self.sort.take() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
@@ -198,54 +247,66 @@ fn first_record(seen: &mut Option<RecordSet>, key: &[u8]) -> Result<bool> {
     seen.insert(key[start..].to_vec())
 }
 
-fn index_order(index: &Index, sort: &Sort, query: &Query) -> Result<Option<bool>> {
-    let key = index.spec.get_document("key").expect("normalized index");
-    if sort.fields.len() > key.len() || index.paths.is_none() {
+fn index_order(
+    index: &Index,
+    sort: &Sort,
+    plan: &crate::secondary_bounds::Plan,
+) -> Result<Option<bool>> {
+    let Some(paths) = &index.paths else {
         return Ok(None);
-    }
+    };
+    let point = |i: usize| {
+        let bounds = &plan.components[i].logical;
+        bounds.intervals.len() == 1 && bounds.intervals[0].lower == bounds.intervals[0].upper
+    };
     let mut reverse = None;
-    for (field, ((path, ascending), (name, direction))) in sort.fields.iter().zip(key).enumerate() {
-        if path.join(".") != *name {
-            return Ok(None);
+    let mut position = 0;
+    for (path, ascending) in &sort.fields {
+        let name = path.join(".");
+        // A scalar equality field is constant in the output documents. A
+        // multikey point can be skipped in the index prefix, but is not a
+        // constant document sort key (the array may contain other values).
+        if plan
+            .components
+            .iter()
+            .enumerate()
+            .any(|(i, field)| field.name == name && paths[i].is_empty() && point(i))
+        {
+            continue;
         }
-        let paths = index.paths.as_ref().expect("known multikey paths");
-        if !paths[field].is_empty() {
-            for ((bounded_name, _), multikey) in key.iter().zip(paths) {
-                if !multikey.is_empty()
-                    && bounded_name.split('.').next() == name.split('.').next()
-                    && query
-                        .secondary_scan_bounds(bounded_name, true)?
-                        .is_some_and(|bounds| {
-                            // isMinToMax in the reference checks the endpoint
-                            // values, including ranges open at MinKey/MaxKey.
-                            bounds.intervals.len() != 1
-                                || bounds.intervals[0].lower.key.as_ref() != [1]
-                                || bounds.intervals[0].upper.key.as_ref() != [129]
-                        })
+        while position < plan.components.len()
+            && plan.components[position].name != name
+            && point(position)
+        {
+            position += 1;
+        }
+        let Some(field) = plan
+            .components
+            .get(position)
+            .filter(|field| field.name == name)
+        else {
+            return Ok(None);
+        };
+        if !paths[position].is_empty() {
+            for (bounded, multikey) in plan.components.iter().zip(paths) {
+                if !multikey.is_empty() && bounded.name.split('.').next() == name.split('.').next()
                 {
-                    return Ok(None);
+                    let intervals = &bounded.logical.intervals;
+                    if intervals.len() != 1
+                        || intervals[0].lower.key.as_ref() != [1]
+                        || intervals[0].upper.key.as_ref() != [129]
+                    {
+                        return Ok(None);
+                    }
                 }
             }
         }
-        if paths[field].is_empty()
-            && query
-                .secondary_scan_bounds(name, false)?
-                .is_some_and(|bounds| {
-                    bounds.intervals.len() == 1
-                        && bounds.intervals[0].lower == bounds.intervals[0].upper
-                })
-        {
-            // A scalar equality supplies either sort direction. It does not
-            // reverse the remaining key components or record-id tie order.
-            continue;
-        }
-        let indexed_ascending =
-            crate::compare::compare(direction, &Bson::Int32(0))? == std::cmp::Ordering::Greater;
-        let backwards = *ascending != indexed_ascending;
+        let backwards = *ascending == field.descending;
         if reverse.is_some_and(|previous| previous != backwards) {
             return Ok(None);
         }
         reverse = Some(backwards);
+        position += 1;
     }
     Ok(Some(reverse.unwrap_or(false)))
 }
@@ -253,7 +314,121 @@ fn index_order(index: &Index, sort: &Sort, query: &Query) -> Result<Option<bool>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bson::doc;
+    use bson::{doc, Bson};
+
+    #[test]
+    fn reopened_compound_scans_keep_element_scope_and_merge_continuations() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let arrays = [
+            vec![doc! {"x":0,"y":9}, doc! {"x":4,"y":1}],
+            vec![doc! {"x":4,"y":9}],
+            vec![doc! {"x":2,"y":3}, doc! {"x":6,"y":0}],
+            vec![doc! {"x":1,"y":8}, doc! {"x":5,"y":2}],
+            vec![doc! {"x":7,"y":7}],
+        ];
+        for (id, array) in arrays.into_iter().enumerate() {
+            let id = id as i32;
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert(
+                        "compound",
+                        "rows",
+                        &doc! {"_id":id,"a":array,"b":[id % 2,9],"c":id},
+                    )
+                })
+                .unwrap();
+        }
+        let definitions = [
+            doc! {"key":{"a.x":1,"a.y":-1},"name":"elements"},
+            doc! {"key":{"b":1,"c":1},"name":"merge"},
+        ]
+        .iter()
+        .map(crate::index_spec::normalize)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+        store
+            .create_indexes(&mut worker, "compound", "rows", &definitions)
+            .unwrap();
+        drop(worker);
+        drop(store);
+        let store = crate::storage::Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let mut scoped = Cursor::new(
+            Query::parse(&doc! {"a":{"$elemMatch":{"x":{"$gte":4},"y":{"$gte":8}}}}).unwrap(),
+            Projection::parse(&doc! {"_id":1}).unwrap(),
+            None,
+            false,
+            false,
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                scoped.resolve(
+                    tx,
+                    "compound",
+                    "rows",
+                    &Hint::Index(Bson::String("elements".into())),
+                )?;
+                let (rows, more) =
+                    scoped.page(tx, "compound", "rows", 10, true, &mut 0, &mut None)?;
+                assert_eq!(rows, vec![doc! {"_id":1}]);
+                assert!(!more);
+                Ok(())
+            })
+            .unwrap();
+        let mut merged = Cursor::new(
+            Query::parse(&doc! {"b":{"$in":[0,1]}}).unwrap(),
+            Projection::parse(&doc! {"_id":1}).unwrap(),
+            Sort::parse(&doc! {"c":1}).unwrap(),
+            false,
+            false,
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                merged.resolve(
+                    tx,
+                    "compound",
+                    "rows",
+                    &Hint::Index(Bson::String("merge".into())),
+                )?;
+                assert!(merged.merge.is_some());
+                let (rows, more) =
+                    merged.page(tx, "compound", "rows", 1, true, &mut 0, &mut None)?;
+                assert_eq!(rows, vec![doc! {"_id":0}]);
+                assert!(more);
+                let update = crate::update::Update::parse(
+                    &Bson::Document(doc! {"$set":{"c":20}}),
+                    false,
+                    &[],
+                )?;
+                tx.update_next(
+                    "compound",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":1})?,
+                    &update,
+                    false,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let mut ids = Vec::new();
+        loop {
+            let (rows, more) = store
+                .transaction(&mut worker, |tx| {
+                    merged.page(tx, "compound", "rows", 1, false, &mut 0, &mut None)
+                })
+                .unwrap();
+            ids.extend(rows.iter().map(|row| row.get_i32("_id").unwrap()));
+            if !more {
+                break;
+            }
+        }
+        // The prefetched record's old key was removed. Its multikey dedup
+        // history survives invalidation, so its later key is not returned.
+        assert_eq!(ids, vec![2, 3, 4]);
+    }
 
     #[test]
     fn ranges_visit_qualifying_array_keys_and_keep_separate_element_matches() {

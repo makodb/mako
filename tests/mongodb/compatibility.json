@@ -393,7 +393,8 @@
         "read concern",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
         "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
-        "remaining multikey range candidate selection, compound bound combination and object elemMatch paths, covered plans, automatic selection, complete expression/filter timing and legacy indexes with unknown multikey history"
+        "remaining independent multikey predicate candidate selection and general compound OR plans, covered plans, automatic selection, complete expression/filter timing and legacy indexes with unknown multikey history",
+        "byte-bounded continuation/head storage for exploded secondary scans and the remaining compound-bound resource audit"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -437,7 +438,11 @@
         "tests/mongodb/secondary_hint_driver.mjs",
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "tests/mongodb/secondary_range_cases.py",
-        "tests/mongodb/secondary_nested_range_cases.py"
+        "tests/mongodb/secondary_nested_range_cases.py",
+        "crates/mako-mongodb/src/query_secondary.rs",
+        "crates/mako-mongodb/src/ordered_key_parse.rs",
+        "crates/mako-mongodb/src/secondary_merge.rs",
+        "tests/mongodb/secondary_compound_cases.py"
       ]
     },
     "findAndModify": {
@@ -981,7 +986,11 @@
         "tests/mongodb/secondary_hint_driver.mjs",
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "tests/mongodb/secondary_range_cases.py",
-        "tests/mongodb/secondary_nested_range_cases.py"
+        "tests/mongodb/secondary_nested_range_cases.py",
+        "crates/mako-mongodb/src/query_secondary.rs",
+        "crates/mako-mongodb/src/ordered_key_parse.rs",
+        "crates/mako-mongodb/src/secondary_merge.rs",
+        "tests/mongodb/secondary_compound_cases.py"
       ]
     }
   },

@@ -37,6 +37,7 @@ mod query;
 mod record_set;
 mod regex;
 mod secondary_bounds;
+mod secondary_merge;
 mod secondary_scan;
 pub mod server;
 mod sort;

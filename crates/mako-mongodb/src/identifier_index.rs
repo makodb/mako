@@ -431,7 +431,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(())
     }
 
-    fn contains(&mut self, key: &[u8]) -> Result<bool> {
+    pub fn contains(&mut self, key: &[u8]) -> Result<bool> {
         let mut id = self.root()?.ok_or_else(invalid)?.id;
         let mut depth = 0;
         while id != NIL {
@@ -638,6 +638,48 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
     ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
         let mut found = None;
         self.visit_entries(bounds, after, reverse, true, |tree, key, entry, _| {
+            found = Some((key.to_vec(), tree.record(entry)?));
+            Ok(false)
+        })?;
+        Ok(found)
+    }
+
+    pub fn visit_secondary_bounds(
+        &mut self,
+        plan: &crate::secondary_bounds::Plan,
+        after: Option<&[u8]>,
+        reverse: bool,
+        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        self.visit_entries(
+            &plan.scan,
+            after,
+            reverse,
+            true,
+            |tree, key, entry, document| {
+                if !plan.matches(key)? {
+                    return Ok(true);
+                }
+                let document = match document {
+                    Some(document) => document,
+                    None => tree.document(entry)?,
+                };
+                visitor(key, document)
+            },
+        )
+    }
+
+    pub fn first_secondary_reference(
+        &mut self,
+        plan: &crate::secondary_bounds::Plan,
+        after: Option<&[u8]>,
+        reverse: bool,
+    ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+        let mut found = None;
+        self.visit_entries(&plan.scan, after, reverse, true, |tree, key, entry, _| {
+            if !plan.matches(key)? {
+                return Ok(true);
+            }
             found = Some((key.to_vec(), tree.record(entry)?));
             Ok(false)
         })?;
