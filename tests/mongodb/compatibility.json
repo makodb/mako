@@ -628,9 +628,24 @@
         "tests/mongodb/driver.mjs"
       ]
     },
-    "NextplanCacheClear": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancacheclear/"
+    "planCacheClear": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancacheclear/",
+      "gaps": [
+        "nonbinary collation and remaining query/projection operators, canonical rewrites and cache keys",
+        "secondary-index, covered, blocking-sort and SBE plan families and complete cache-command key audit",
+        "positive command deadlines, full generic-option and namespace validation",
+        "sessions, transactions, causal concerns, authorization and distributed cache administration",
+        "remaining resource, concurrent DDL, cancellation and failure audits"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/plan_cache_clear_cases.py",
+        "tests/mongodb/plan_cache_clear_lifetime_cases.py"
+      ]
     },
     "planCacheClearFilters": {
       "status": "pending",

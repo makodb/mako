@@ -303,8 +303,18 @@ impl Context {
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
             return command::execute(command, connection_id);
         }
-        validate_api(command)
-            .and_then(|()| self.dispatch(command, name))
+        let help = if name == "planCacheClear" {
+            crate::plan_cache_clear::help_requested(command)
+        } else {
+            Ok(false)
+        };
+        help.and_then(|help| {
+            validate_api(command)?;
+            if help {
+                return Ok(doc! { "ok": 1.0, "help": "help for: planCacheClear Drops one or all plan cache entries in a collection." });
+            }
+            self.dispatch(command, name)
+        })
             .unwrap_or_else(|error| error.response())
     }
 
@@ -329,6 +339,7 @@ impl Context {
             "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
             "listIndexes" => self.list_indexes(command),
+            "planCacheClear" => self.clear_plan_cache(command),
             "drop" => self.drop_collection(command),
             "dropDatabase" => self.drop_database(command),
             "renameCollection" => self.rename_collection(command),
@@ -338,6 +349,27 @@ impl Context {
                 format!("no such command: '{name}'"),
             )),
         }
+    }
+
+    fn clear_plan_cache(&mut self, command: &Document) -> Result<Document> {
+        use crate::plan_cache_clear::{Request, Selection};
+        let request = Request::parse(command)?;
+        let context = self.engine.store.expression_context();
+        self.engine.store.transaction(&mut self.worker, |tx| {
+            let Some(namespace) = tx.plan_cache_namespace(request.database, request.collection)?
+            else {
+                return Ok(());
+            };
+            // Collection lookup precedes shape parsing. The transaction gate
+            // serializes clearing with catalog changes and plan selection.
+            match Selection::parse(command, &context)? {
+                Selection::All => tx.plan_cache()?.clear(&namespace, None),
+                Selection::Shape(key) => tx.plan_cache()?.clear(&namespace, Some(&key)),
+                Selection::Uncached => (),
+            }
+            Ok(())
+        })?;
+        Ok(doc! { "ok": 1.0 })
     }
 
     fn drop_database(&mut self, command: &Document) -> Result<Document> {

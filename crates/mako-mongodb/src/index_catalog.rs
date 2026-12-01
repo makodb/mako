@@ -18,12 +18,7 @@ pub(crate) struct Request {
 
 impl Request {
     pub fn parse(command: &Document) -> Result<Self> {
-        if command
-            .get("readConcern")
-            .is_some_and(|value| !matches!(value, Bson::Null | Bson::Undefined | Bson::Document(_)))
-        {
-            return Err(type_error("readConcern", "object"));
-        }
+        validate_read_concern_type(command)?;
         let mut batch_size = usize::MAX;
         let mut build_uuid = false;
         let mut build_info = false;
@@ -102,7 +97,7 @@ impl Request {
                 return Err(Error::unsupported("command deadlines are not implemented"));
             }
         }
-        read_concern(command)?;
+        local_read_concern(command, "listIndexes")?;
         if command.contains_key("writeConcern") {
             return Err(Error::new(
                 72,
@@ -136,7 +131,17 @@ fn optional_bool(field: &str, value: &Bson) -> Result<Option<bool>> {
     })
 }
 
-fn read_concern(command: &Document) -> Result<()> {
+pub(crate) fn validate_read_concern_type(command: &Document) -> Result<()> {
+    if command
+        .get("readConcern")
+        .is_some_and(|value| !matches!(value, Bson::Null | Bson::Undefined | Bson::Document(_)))
+    {
+        return Err(type_error("readConcern", "object"));
+    }
+    Ok(())
+}
+
+pub(crate) fn local_read_concern(command: &Document, name: &str) -> Result<()> {
     let Ok(concern) = command.get_document("readConcern") else {
         return Ok(());
     };
@@ -154,7 +159,7 @@ fn read_concern(command: &Document) -> Result<()> {
                     return Err(Error::new(
                         72,
                         "InvalidOptions",
-                        "listIndexes requires local readConcern",
+                        format!("{name} requires local readConcern"),
                     ));
                 }
                 Bson::String(_) => return Err(Error::bad_value("unknown readConcern level")),

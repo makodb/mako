@@ -130,6 +130,25 @@ impl Cache {
         }
     }
 
+    pub fn clear(&mut self, namespace: &Namespace, key: Option<&Key>) {
+        let Some(key) = key else {
+            self.collections.remove(namespace);
+            return;
+        };
+        if let Some(entries) = self.collections.get_mut(namespace) {
+            // A command shape matches both Stable API modes, and removes
+            // inactive entries as well as active choices.
+            entries.retain(|other, _| {
+                other.predicate != key.predicate
+                    || other.fields != key.fields
+                    || other.reverse != key.reverse
+            });
+            if entries.is_empty() {
+                self.collections.remove(namespace);
+            }
+        }
+    }
+
     pub fn invalidate(&mut self, change: &Invalidation) {
         if let Invalidation::Rename(database, source, target) = change {
             self.collections.retain(|namespace, _| {
@@ -186,6 +205,132 @@ mod tests {
             false,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn clear_matches_reference_shape_groups_and_preserves_other_collections() {
+        use crate::plan_cache_clear::Selection;
+        use crate::projection::Projection;
+        let filter = doc! {"$and": [
+            {"$or": [{"_id": {"$gte": 1, "$lt": 151}}, {"_id": {"$gte": 152, "$lt": 301}}]},
+            {"_id": {"$lte": 300}}
+        ]};
+        let query = Query::parse(&filter).unwrap();
+        let commands = [
+            (doc! {}, None),
+            (doc! {"query": &filter}, Some((None, 0))),
+            (
+                doc! {"query": &filter, "projection": {"renamed": "$value"}},
+                Some((None, 1)),
+            ),
+            (
+                doc! {"query": &filter, "sort": {"_id": 1}},
+                Some((Some(false), 0)),
+            ),
+            (
+                doc! {"query": &filter, "sort": {"_id": -1}, "projection": {"value": 1}},
+                Some((Some(true), 1)),
+            ),
+            (
+                doc! {"query": &filter, "collation": {"locale": "simple"}},
+                Some((None, 0)),
+            ),
+            (doc! {"query": &filter, "unknown": 1}, Some((None, 0))),
+            (
+                doc! {"query": &filter, "sort": {"$natural": 1}},
+                Some((None, 0)),
+            ),
+            (
+                doc! {"query": &filter, "sort": {"$natural": -1}},
+                Some((None, 0)),
+            ),
+            (doc! {"query": &filter, "sort": []}, Some((None, 0))),
+            (
+                doc! {"query": &filter, "collation": {"locale": "simple", "strength": 3}},
+                Some((None, 0)),
+            ),
+        ];
+        let projections = [
+            doc! {},
+            doc! {"value": 1},
+            doc! {"constant": {"$literal": 1}},
+        ];
+        let keys: Vec<_> = [None, Some(false), Some(true)]
+            .into_iter()
+            .flat_map(|reverse| {
+                projections
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, projection)| {
+                        [false, true].map(|strict| {
+                            (
+                                reverse,
+                                index,
+                                Key::new(
+                                    &query,
+                                    Projection::parse(projection).unwrap().cache_fields(),
+                                    reverse,
+                                    strict,
+                                )
+                                .unwrap(),
+                            )
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let ns = namespace("rows");
+        let other = namespace("other");
+        // The pinned reference contains 18 active entries. Repeat with inactive
+        // entries too: neither activity nor apiStrict restricts removal.
+        for active in [false, true] {
+            for (command, removed) in &commands {
+                let mut cache = Cache::default();
+                for (_, _, key) in &keys {
+                    for target in [&ns, &other] {
+                        let plan = Plan {
+                            index: 0,
+                            works: 101,
+                        };
+                        cache.record(target.clone(), key.clone(), plan);
+                        if active {
+                            cache.record(target.clone(), key.clone(), plan);
+                        }
+                    }
+                }
+                match Selection::parse(command, &crate::expression::Context::default()).unwrap() {
+                    Selection::All => cache.clear(&ns, None),
+                    Selection::Shape(key) => cache.clear(&ns, Some(&key)),
+                    Selection::Uncached => panic!("reference shape should be cached"),
+                }
+                assert_eq!(cache.collections[&other].len(), 18);
+                assert_eq!(
+                    cache.collections.get(&ns).map_or(0, HashMap::len),
+                    if removed.is_none() { 0 } else { 16 }
+                );
+                for (reverse, index, key) in &keys {
+                    let present = cache
+                        .collections
+                        .get(&ns)
+                        .is_some_and(|entries| entries.contains_key(key));
+                    assert_eq!(
+                        present,
+                        removed.is_some_and(|target| target != (*reverse, *index)),
+                        "{command:?} {key:?}"
+                    );
+                }
+            }
+        }
+        for sort in [doc! {"value":1}, doc! {"_id":1,"value":1}] {
+            assert!(matches!(
+                Selection::parse(
+                    &doc! {"query": &filter,"sort":sort},
+                    &crate::expression::Context::default()
+                )
+                .unwrap(),
+                Selection::Uncached
+            ));
+        }
     }
 
     #[test]

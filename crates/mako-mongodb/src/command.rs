@@ -221,12 +221,12 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
         && command
             .keys()
             .next()
-            .is_some_and(|name| name == "renameCollection")
+            .is_some_and(|name| matches!(name.as_str(), "renameCollection" | "planCacheClear"))
     {
         return Err(Error::new(
             323,
             "APIStrictError",
-            "renameCollection is not in API Version 1",
+            format!("{} is not in API Version 1", command.keys().next().unwrap()),
         ));
     }
     Ok(())

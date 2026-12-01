@@ -1130,10 +1130,39 @@ Mako operation has actually completed.
   and was corrected before counting comparisons. Validation also passes 72 library
   tests, 20 native integration tests, formatting, all-target Clippy and four Node
   driver scenarios. The new modules await registration
-  until the preceding cache-enabled full regression completes. Selective and
-  complete cache clearing are next, using saved reference command/effect probes.
-- Current next work: finish remaining candidate planning and cache semantics, then add secondary index catalog commands and remaining index plans, grouping
-  and the remaining expressions and stages. Keep source cache layouts, deprecated
+  until the preceding cache-enabled full regression completes.
+- `planCacheClear` now removes all collection entries or matching implemented
+  query, projection-dependency and sort shapes. It ignores the strict API flag
+  when selecting entries and removes inactive entries too. Cache changes run
+  under the storage gate without document writes or cursor invalidation.
+  Missing collections succeed before shape parsing. Request validation covers
+  object/array shape inputs, namespace names and symbols, local concerns,
+  zero/invalid time limits, binary collation options, Stable API restrictions
+  and help requests. Ordinary unknown command fields are ignored; unimplemented
+  session and transaction controls remain rejected.
+- Independent cache inspection on MongoDB 8.0.38 checks 15 clear operations over
+  18 active entries per collection. Selective clears remove both strict API
+  modes and preserve other sort/projection groups. Both `$natural` directions
+  clear the unsorted shape; a nonidentifier sort preserves those entries. Help
+  preserves all entries. Native tests cover these groups with active and inactive
+  entries and exercise actual warmed commands, rejected clears, other namespaces
+  and unchanged storage commit positions. The new command passes 641 request
+  comparisons, 24 raw BSON comparisons, 74 library tests, 20 native integration
+  tests, formatting, all-target Clippy and all four Node driver scenarios.
+  All 240 cursor-lifetime comparisons pass on the final candidate, for 905 new
+  command/raw-BSON/lifetime comparisons. The shared catalog lookup and concern
+  helpers also pass all 1,662 existing index-catalog comparisons. Registration of
+  the new modules awaits the preceding full regression.
+- The initial command matrix exposed existing unsupported `$add` and `$divide`
+  expressions; they remain pending in the expression inventory. The focused
+  validation matrix uses implemented expressions for optimizer error precedence.
+  Remaining command gaps include nonbinary collation, positive deadlines,
+  full generic/namespace validation, broader canonical keys, secondary plans,
+  sessions, authorization and distributed behavior. The command inventory typo
+  `NextplanCacheClear` is corrected to `planCacheClear`; its status is partial.
+- Current next work: add durable secondary index catalog records, key maintenance
+  and create/drop commands, then connect indexed query access. Continue remaining
+  candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the
   protected namespace, command-option, BSON and deprecated-wire-type audits.

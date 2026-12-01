@@ -407,11 +407,20 @@ keeps at most 5,000 entries per collection and evicts the least recently used.
 Committed drops and cross-database renames clear entries; renames within a
 database preserve the source collection's entries. Aborted catalog changes
 preserve the cache. Bounds and predicates are rebuilt for every request.
+`planCacheClear` removes all entries in a collection or entries matching the
+implemented query, projection-dependency and sort shape. Shape removal covers
+both strict API modes and inactive entries. Explicit binary collation matches
+the default, and `$natural` in either direction matches an unsorted shape.
+Other collections and open cursors retain their state. Missing collections
+succeed before shape parsing; malformed requests and help requests preserve
+cached choices. The command is outside Stable API version 1. Nonbinary
+collations, positive deadlines, remaining shape operators and generic options
+remain incomplete.
 The collection-size work allowance currently counts index nodes after the fixed
 10,000-step budget; this avoids decoding documents but remains a linear traversal.
 Remaining per-operator index tightness, general Boolean/common predicate rewrites,
 multiple OR choices, covered and blocking-sort candidates, canonical query and
-aggregation dependency rewrites, cache commands,
+aggregation dependency rewrites, remaining cache commands,
 secondary indexes, collation and the broader resource audit remain separate work.
 Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads

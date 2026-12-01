@@ -357,6 +357,39 @@ impl DocumentTransaction<'_> {
             .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))
     }
 
+    pub(crate) fn plan_cache_namespace(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<crate::plan_cache::Namespace>> {
+        Ok(self
+            .lookup_collection(database, collection)?
+            .map(|metadata| crate::plan_cache::Namespace {
+                database: database.into(),
+                collection: collection.into(),
+                generation: metadata.generation,
+            }))
+    }
+
+    fn lookup_collection(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<Collection>> {
+        // Catalog reads accept '$' and long names that creation rejects.
+        let mut key = catalog_prefix(database)?;
+        key.extend(collection.as_bytes());
+        if key.len() > MAX_KEY_BYTES {
+            return Ok(None);
+        }
+        let epoch = self.database_epoch(database)?;
+        let Some(bytes) = self.inner.get(self.table, &key)? else {
+            return Ok(None);
+        };
+        let metadata = Collection::decode(&bytes)?;
+        Ok((metadata.database_epoch == epoch).then_some(metadata))
+    }
+
     fn build_identifier_index(&mut self, namespace: [u8; 12]) -> Result<bool> {
         let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
         let root = match tree.root()? {
@@ -621,18 +654,9 @@ impl DocumentTransaction<'_> {
         let missing = || Error::new(26, "NamespaceNotFound", "collection does not exist");
         let (name, metadata) = match target {
             Target::Name(name) => {
-                // Catalog reads accept namespaces, including '$', which cannot
-                // be created by this adapter. Avoid applying create validation.
-                let mut key = prefix.clone();
-                key.extend(name.as_bytes());
-                if key.len() > MAX_KEY_BYTES {
-                    return Err(missing());
-                }
-                let bytes = self.inner.get(self.table, &key)?.ok_or_else(missing)?;
-                let metadata = Collection::decode(&bytes)?;
-                if metadata.database_epoch != epoch {
-                    return Err(missing());
-                }
+                let metadata = self
+                    .lookup_collection(database, name)?
+                    .ok_or_else(missing)?;
                 (name.clone(), metadata)
             }
             Target::Uuid(uuid) => {
@@ -1495,6 +1519,126 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_command_removes_warmed_choices_without_writing_or_affecting_other_namespaces() {
+        use crate::document::{Context, Engine};
+        use crate::plan_cache::Key;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for collection in ["rows", "other"] {
+                    for id in 1..=300 {
+                        tx.insert("cache", collection, &doc! {"_id": id, "value": "before"})?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        let namespaces = store
+            .transaction(&mut worker, |tx| {
+                Ok([
+                    tx.plan_cache_namespace("cache", "rows")?.unwrap(),
+                    tx.plan_cache_namespace("cache", "other")?.unwrap(),
+                ])
+            })
+            .unwrap();
+        drop(worker);
+        let mut context = Context::new(Engine::new(Arc::clone(&store))).unwrap();
+        let filter = doc! {"$and": [
+            {"$or": [{"_id": {"$gte": 1, "$lt": 151}}, {"_id": {"$gte": 152, "$lt": 301}}]},
+            {"_id": {"$lte": 300}}
+        ]};
+        let keys = [false, true].map(|strict| {
+            Key::new(
+                &Query::parse(&filter).unwrap(),
+                vec!["_id".into(), "value".into()],
+                None,
+                strict,
+            )
+            .unwrap()
+        });
+        let cases = [
+            (doc! {}, None, false),
+            (
+                doc! {"query": &filter, "projection": {"value": 1}},
+                None,
+                false,
+            ),
+            (
+                doc! {"query": &filter, "projection": {"renamed": "$value"}},
+                None,
+                false,
+            ),
+            (
+                doc! {"query": &filter, "projection": {"value": 1}, "sort": {"$natural": 1}},
+                None,
+                false,
+            ),
+            (
+                doc! {"query": &filter, "projection": {"other": 1}},
+                None,
+                true,
+            ),
+            (doc! {"query": &filter, "sort": null}, Some(2), true),
+            (doc! {"apiVersion": "1", "apiStrict": true}, Some(323), true),
+            (doc! {"help": true}, None, true),
+        ];
+        for (extra, error, retained) in cases {
+            for collection in ["rows", "other"] {
+                for strict in [false, true] {
+                    for _ in 0..2 {
+                        let response = context.execute(&doc! {"find": collection, "filter": &filter, "projection": {"value": 1}, "batchSize": 1000, "apiVersion": "1", "apiStrict": strict, "$db": "cache"}, 1);
+                        assert_eq!(response.get_f64("ok"), Ok(1.0), "{response:?}");
+                        assert_eq!(
+                            response.get_document("cursor").unwrap().get_i64("id"),
+                            Ok(0)
+                        );
+                    }
+                }
+            }
+            for namespace in &namespaces {
+                for key in &keys {
+                    assert!(store
+                        .plan_cache
+                        .lock()
+                        .unwrap()
+                        .get(namespace, key)
+                        .is_some());
+                }
+            }
+            let before = store.database.applied().unwrap().index;
+            let mut command = doc! {"planCacheClear": "rows", "$db": "cache"};
+            command.extend(extra);
+            let response = context.execute(&command, 1);
+            assert_eq!(
+                response.get_i32("code").ok(),
+                error,
+                "{command:?}: {response:?}"
+            );
+            assert_eq!(
+                response.get_f64("ok"),
+                Ok(if error.is_some() { 0.0 } else { 1.0 })
+            );
+            assert_eq!(store.database.applied().unwrap().index, before);
+            for (index, namespace) in namespaces.iter().enumerate() {
+                for key in &keys {
+                    assert_eq!(
+                        store
+                            .plan_cache
+                            .lock()
+                            .unwrap()
+                            .get(namespace, key)
+                            .is_some(),
+                        index == 1 || retained,
+                        "{command:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn cache_rename_and_drop_changes_follow_committed_catalog_operations() {
