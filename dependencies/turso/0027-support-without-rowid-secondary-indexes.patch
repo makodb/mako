@@ -1,0 +1,3689 @@
+diff --git a/core/error.rs b/core/error.rs
+index 144799226..3151ec4a9 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -521,6 +521,7 @@ impl From<turso_ext::ResultCode> for LimboError {
+ }
+
+ pub const SQLITE_ERROR: usize = 1;
++pub const SQLITE_CORRUPT: usize = 11;
+ pub const SQLITE_CONSTRAINT: usize = 19;
+ pub const SQLITE_CONSTRAINT_CHECK: usize = SQLITE_CONSTRAINT | (1 << 8);
+ pub const SQLITE_CONSTRAINT_PRIMARYKEY: usize = SQLITE_CONSTRAINT | (6 << 8);
+diff --git a/core/incremental/view.rs b/core/incremental/view.rs
+index 9c289ef87..83bdb5d02 100644
+--- a/core/incremental/view.rs
++++ b/core/incremental/view.rs
+@@ -113,6 +113,7 @@ pub fn create_dbsp_state_index(
+         })?;
+     }
+     Ok(Index {
++        primary_key: None,
+         name: "dbsp_state_pk".to_string(),
+         table_name: state_table.name.clone(),
+         root_page,
+diff --git a/core/mvcc/database/tests.rs b/core/mvcc/database/tests.rs
+index bc8acf485..6018c8979 100644
+--- a/core/mvcc/database/tests.rs
++++ b/core/mvcc/database/tests.rs
+@@ -2420,6 +2420,7 @@ fn test_checkpoint_index_writer_overwrites_existing_interior_key() {
+     let db = MvccTestDb::new();
+     let pager = db.conn.pager.load().clone();
+     let index = crate::schema::Index {
++        primary_key: None,
+         name: "testindex".to_string(),
+         table_name: "test".to_string(),
+         root_page: 0,
+diff --git a/core/schema.rs b/core/schema.rs
+index dd8ed6da1..cc739aca4 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -3740,35 +3740,9 @@ impl Schema {
+         automatic_indices: HashMap<String, Vec<(String, i64)>>,
+         mvcc_enabled: bool,
+     ) -> Result<()> {
+-        for unparsed_sql_from_index in from_sql_indexes {
+-            let (namespace, table_name) = self.demangle_name(&unparsed_sql_from_index.table_name);
+-            let table = self.get_btree_table(namespace, table_name).ok_or_else(|| {
+-                LimboError::Corrupt(format!(
+-                    "sqlite_schema contains index for missing table '{}': rootpage={} sql={}",
+-                    unparsed_sql_from_index.table_name,
+-                    unparsed_sql_from_index.root_page,
+-                    unparsed_sql_from_index.sql
+-                ))
+-            })?;
+-            let mut index = Index::from_sql(
+-                dialect,
+-                syms,
+-                &unparsed_sql_from_index.sql,
+-                unparsed_sql_from_index.root_page,
+-                table.as_ref(),
+-                self,
+-            )?;
+-            let index_name = self.demangle_name(&index.name).1.to_string();
+-            index.name = index_name;
+-            index.table_name.clone_from(&table.name);
+-            self.add_index(namespace, Arc::new(index))?;
+-        }
+-
+         for automatic_index in automatic_indices {
+-            // Autoindexes must be parsed in definition order.
+-            // The SQL statement parser enforces that the column definitions come first, and compounds are defined after that,
+-            // e.g. CREATE TABLE t (a, b, UNIQUE(a, b)), and you can't do something like CREATE TABLE t (a, b, UNIQUE(a, b), c);
+-            // Hence, we can process the singles first (unique_set.columns.len() == 1), and then the compounds (unique_set.columns.len() > 1).
++            // unique_sets retains inline constraints followed by table constraints
++            // in their declaration order, matching automatic index numbers.
+             let (namespace, table_name) = self.demangle_name(&automatic_index.0);
+             let table = self.get_btree_table(namespace, table_name).ok_or_else(|| {
+                 LimboError::Corrupt(format!(
+@@ -3797,6 +3771,9 @@ impl Schema {
+                         table.name
+                     );
+                     pk_index_added = true;
++                    if !table.has_rowid {
++                        continue;
++                    }
+
+                     if unique_set.columns.len() == 1 {
+                         let col_name = &unique_set.columns.first().unwrap().name;
+@@ -3884,6 +3861,32 @@ impl Schema {
+                 );
+             }
+         }
++        // Explicit indexes were created after the table's automatic indexes.
++        // add_index inserts newest first, so preserve that order after reopen.
++        for unparsed_sql_from_index in from_sql_indexes {
++            let (namespace, table_name) = self.demangle_name(&unparsed_sql_from_index.table_name);
++            let table = self.get_btree_table(namespace, table_name).ok_or_else(|| {
++                LimboError::Corrupt(format!(
++                    "sqlite_schema contains index for missing table '{}': rootpage={} sql={}",
++                    unparsed_sql_from_index.table_name,
++                    unparsed_sql_from_index.root_page,
++                    unparsed_sql_from_index.sql
++                ))
++            })?;
++            let mut index = Index::from_sql(
++                dialect,
++                syms,
++                &unparsed_sql_from_index.sql,
++                unparsed_sql_from_index.root_page,
++                table.as_ref(),
++                self,
++            )?;
++            let index_name = self.demangle_name(&index.name).1.to_string();
++            index.name = index_name;
++            index.table_name.clone_from(&table.name);
++            self.add_index(namespace, Arc::new(index))?;
++        }
++
+         Ok(())
+     }
+
+@@ -5262,6 +5265,7 @@ impl TryClone for Index {
+
+     fn try_clone(&self) -> Result<Self, Self::Error> {
+         Ok(Self {
++            primary_key: self.primary_key.try_clone()?,
+             name: self.name.clone(),
+             table_name: self.table_name.clone(),
+             root_page: self.root_page,
+@@ -5884,6 +5888,40 @@ impl Drop for ColumnsMut<'_> {
+ }
+
+ impl BTreeTable {
++    pub fn without_rowid_primary_index_name(&self) -> Option<String> {
++        if self.has_rowid {
++            return None;
++        }
++        let mut constraints = self.unique_sets.iter();
++        let ordinal = constraints
++            .position(|us| us.is_primary_key)
++            .expect("WITHOUT ROWID table has a primary key");
++        Some(format!("sqlite_autoindex_{}_{}", self.name, ordinal + 1))
++    }
++
++    /// The primary tree takes the position of its automatic index in SQLite's
++    /// constraint list. Explicit indexes come first; automatic indexes run in
++    /// reverse declaration order, with REPLACE constraints at the end.
++    pub fn without_rowid_primary_key_position<'a>(
++        &self,
++        indices: impl Iterator<Item = &'a Index>,
++    ) -> Option<usize> {
++        let name = self.without_rowid_primary_index_name()?;
++        let conflict = self
++            .unique_sets
++            .iter()
++            .find(|set| set.is_primary_key)
++            .and_then(|set| set.conflict_clause);
++        let primary_order = Index::constraint_order(&name, conflict);
++        Some(
++            indices
++                .take_while(|index| {
++                    Index::constraint_order(&index.name, index.on_conflict) < primary_order
++                })
++                .count(),
++        )
++    }
++
+     #[allow(clippy::too_many_arguments)]
+     pub fn new(
+         root_page: i64,
+@@ -6224,16 +6262,15 @@ impl BTreeTable {
+     /// Whether `index` is the automatic index that enforces this table's
+     /// PRIMARY KEY. An INTEGER PRIMARY KEY is the rowid and has no such index.
+     pub fn is_primary_key_index(&self, index: &Index) -> bool {
+-        self.get_rowid_alias_column().is_none()
+-            && index
+-                .name
+-                .starts_with(crate::util::PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX)
+-            && index.columns.len() == self.primary_key_columns.len()
+-            && index
+-                .columns
+-                .iter()
+-                .zip(&self.primary_key_columns)
+-                .all(|(index_col, (pk_col, _))| index_col.name.eq_ignore_ascii_case(pk_col))
++        if self.get_rowid_alias_column().is_some() {
++            return false;
++        }
++        self.unique_sets
++            .iter()
++            .position(|set| set.is_primary_key)
++            .is_some_and(|ordinal| {
++                index.name == format!("sqlite_autoindex_{}_{}", self.name, ordinal + 1)
++            })
+     }
+
+     pub fn has_virtual_columns(&self) -> bool {
+@@ -7954,11 +7991,11 @@ pub fn create_table(
+         primary_key_columns,
+         primary_key_is_inline,
+         has_autoincrement,
+-        columns: cols,
+         is_strict,
+         foreign_keys,
+         unique_sets: {
+-            // If there are any unique sets that have identical column names in the same order (even if they are PRIMARY KEY and UNIQUE and have different sort orders), remove the duplicates.
++            // Constraints share an automatic index only when their columns and
++            // effective collations match. Sort directions do not affect sharing.
+             // Examples:
+             // PRIMARY KEY (a, b) and UNIQUE (a desc, b) are the same
+             // PRIMARY KEY (a, b) and UNIQUE (b, a) are not the same
+@@ -7975,7 +8012,19 @@ pub fn create_table(
+                             .columns
+                             .iter()
+                             .zip(unique_sets[j].columns.iter())
+-                            .all(|(a, b)| a.name.eq_ignore_ascii_case(&b.name))
++                            .all(|(a, b)| {
++                                let declared = cols
++                                    .iter()
++                                    .find(|col| {
++                                        col.name
++                                            .as_ref()
++                                            .is_some_and(|name| name.eq_ignore_ascii_case(&a.name))
++                                    })
++                                    .and_then(Column::text_collation);
++                                a.name.eq_ignore_ascii_case(&b.name)
++                                    && a.collation.or(declared).unwrap_or(TextCollation::Binary)
++                                        == b.collation.or(declared).unwrap_or(TextCollation::Binary)
++                            })
+                     {
+                         // SQLite rejects duplicate constraints on the same columns when both
+                         // specify ON CONFLICT with different resolve types.
+@@ -7989,7 +8038,14 @@ pub fn create_table(
+                                 );
+                             }
+                         }
+-                        unique_sets.remove(j);
++                        let duplicate = unique_sets.remove(j);
++                        unique_sets[i].is_primary_key |= duplicate.is_primary_key;
++                        if unique_sets[i].conflict_clause.is_none() {
++                            unique_sets[i].conflict_clause = duplicate.conflict_clause;
++                        }
++                        if duplicate.is_primary_key && unique_sets[i].constraint_name.is_none() {
++                            unique_sets[i].constraint_name = duplicate.constraint_name;
++                        }
+                     } else {
+                         j += 1;
+                     }
+@@ -7998,6 +8054,7 @@ pub fn create_table(
+             }
+             unique_sets
+         },
++        columns: cols,
+         check_constraints,
+         rowid_alias_conflict_clause,
+         primary_key_constraint_name,
+@@ -8005,6 +8062,18 @@ pub fn create_table(
+         logical_to_physical_map: vec![],
+         column_dependencies: Default::default(),
+     };
++    if let Some(primary) = table.unique_sets.iter().find(|set| set.is_primary_key) {
++        // A later PRIMARY KEY can share an earlier UNIQUE index. SQLite keeps
++        // that index's directions and inherits its explicit conflict policy.
++        table.primary_key_columns = primary
++            .columns
++            .iter()
++            .map(|column| (normalize_ident(&column.name), column.sort_order))
++            .collect();
++        if !table.has_rowid {
++            table.rowid_alias_conflict_clause = primary.conflict_clause;
++        }
++    }
+     table.prepare_generated_columns()?;
+     if table.is_strict {
+         for column in table.columns.iter_mut() {
+@@ -9003,6 +9072,9 @@ pub fn sqlite_schema_table() -> Result<BTreeTable> {
+ #[allow(dead_code)]
+ #[derive(Debug, Clone)]
+ pub struct Index {
++    /// Complete table primary-key positions and any auxiliary stored fields.
++    /// Declared key fields stay in `columns` for UNIQUE prefix checks.
++    pub primary_key: Option<IndexPrimaryKey>,
+     pub name: String,
+     pub table_name: String,
+     pub root_page: i64,
+@@ -9023,6 +9095,26 @@ pub struct Index {
+     pub constraint_name: Option<String>,
+ }
+
++/// Row identity stored by a secondary index on a WITHOUT ROWID table.
++#[derive(Debug, Clone)]
++pub struct IndexPrimaryKey {
++    /// Fields not already present with the primary key's collation.
++    pub auxiliary: Vec<IndexColumn>,
++    /// Stored field position of each primary-key component, in key order.
++    pub positions: Vec<usize>,
++}
++
++impl TryClone for IndexPrimaryKey {
++    type Error = TryReserveError;
++
++    fn try_clone(&self) -> Result<Self, Self::Error> {
++        Ok(Self {
++            auxiliary: self.auxiliary.try_clone()?,
++            positions: self.positions.try_clone()?,
++        })
++    }
++}
++
+ #[allow(dead_code)]
+ #[derive(Debug, Clone)]
+ pub struct IndexColumn {
+@@ -9135,6 +9227,89 @@ impl IndexColumn {
+ }
+
+ impl Index {
++    fn constraint_order(
++        name: &str,
++        on_conflict: Option<ResolveType>,
++    ) -> (bool, bool, std::cmp::Reverse<usize>) {
++        let ordinal = name
++            .strip_prefix(crate::util::PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX)
++            .and_then(|name| name.rsplit_once('_'))
++            .and_then(|(_, ordinal)| ordinal.parse::<usize>().ok());
++        (
++            on_conflict == Some(ResolveType::Replace),
++            ordinal.is_some(),
++            std::cmp::Reverse(ordinal.unwrap_or(0)),
++        )
++    }
++
++    /// Stored fields before an optional trailing integer rowid.
++    pub fn record_columns(&self) -> impl Iterator<Item = &IndexColumn> {
++        self.columns
++            .iter()
++            .chain(self.primary_key.iter().flat_map(|key| key.auxiliary.iter()))
++    }
++
++    pub fn record_columns_mut(&mut self) -> impl Iterator<Item = &mut IndexColumn> {
++        self.columns.iter_mut().chain(
++            self.primary_key
++                .iter_mut()
++                .flat_map(|key| key.auxiliary.iter_mut()),
++        )
++    }
++
++    pub fn record_column_count(&self) -> usize {
++        self.columns.len()
++            + self
++                .primary_key
++                .as_ref()
++                .map_or(0, |key| key.auxiliary.len())
++            + usize::from(self.has_rowid)
++    }
++
++    /// SQLite retains ascending auxiliary PK fields for implicit UNIQUE indexes.
++    /// Explicit CREATE INDEX uses each primary-key field's declared direction.
++    pub fn with_primary_key(mut self, table: &BTreeTable, implicit: bool) -> Result<Self> {
++        if table.has_rowid || self.index_method.is_some() {
++            return Ok(self);
++        }
++        let constraint = table
++            .unique_sets
++            .iter()
++            .find(|set| set.is_primary_key)
++            .expect("WITHOUT ROWID table has a primary-key constraint");
++        let primary = Self::automatic_from_primary_key(
++            table,
++            (String::new(), table.root_page),
++            table.primary_key_columns.len(),
++            constraint.conflict_clause,
++            &constraint.columns,
++            None,
++        )?;
++        let mut auxiliary = Vec::try_with_capacity_ext(primary.columns.len())?;
++        let mut positions = Vec::try_with_capacity_ext(primary.columns.len())?;
++        for mut column in primary.columns {
++            if let Some(position) = self.columns.iter().position(|stored| {
++                stored.pos_in_table == column.pos_in_table
++                    && stored.collation == column.collation
++                    && stored.expression().is_none()
++            }) {
++                positions.push(position);
++            } else {
++                positions.push(self.columns.len() + auxiliary.len());
++                if implicit {
++                    column.order = SortOrder::Asc;
++                    column.nulls_order = None;
++                }
++                auxiliary.push(column);
++            }
++        }
++        self.primary_key = Some(IndexPrimaryKey {
++            auxiliary,
++            positions,
++        });
++        Ok(self)
++    }
++
+     pub fn from_sql(
+         dialect: &dyn crate::dialect::Dialect,
+         syms: &SymbolTable,
+@@ -9176,6 +9351,7 @@ impl Index {
+                     };
+                     let descriptor = module.attach(dialect, &configuration)?;
+                     Ok(Index {
++                        primary_key: None,
+                         name: index_name,
+                         table_name: normalize_ident(tbl_name.as_str()),
+                         root_page,
+@@ -9190,6 +9366,7 @@ impl Index {
+                     })
+                 } else {
+                     Ok(Index {
++                        primary_key: None,
+                         name: index_name,
+                         table_name: normalize_ident(tbl_name.as_str()),
+                         root_page,
+@@ -9201,7 +9378,8 @@ impl Index {
+                         index_method: None,
+                         on_conflict: None,
+                         constraint_name: None,
+-                    })
++                    }
++                    .with_primary_key(table, false)?)
+                 }
+             }
+             _ => todo!("Expected create index statement"),
+@@ -9266,6 +9444,7 @@ impl Index {
+         assert!(primary_keys.len() == column_count);
+
+         Ok(Index {
++            primary_key: None,
+             name: normalize_ident(index_name.as_str()),
+             table_name: table.name.clone(),
+             root_page,
+@@ -9320,6 +9499,7 @@ impl Index {
+         }
+
+         Ok(Index {
++            primary_key: None,
+             name: normalize_ident(index_name.as_str()),
+             table_name: table.name.clone(),
+             root_page,
+@@ -9331,7 +9511,8 @@ impl Index {
+             index_method: None,
+             on_conflict: conflict_clause,
+             constraint_name,
+-        })
++        }
++        .with_primary_key(table, true)?)
+     }
+
+     /// Given a column position in the table, return the position in the index.
+@@ -9341,8 +9522,7 @@ impl Index {
+     /// CREATE INDEX idx ON t(b)
+     /// then column_table_pos_to_index_pos(1) returns Some(0)
+     pub fn column_table_pos_to_index_pos(&self, table_pos: usize) -> Option<usize> {
+-        self.columns
+-            .iter()
++        self.record_columns()
+             .position(|c| c.pos_in_table == table_pos && c.expr.is_none())
+     }
+
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index bcd3f8330..b679c95d4 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -720,6 +720,9 @@ impl CursorStep {
+     }
+ }
+
++/// Repositioning with last, rewind, seek or seek_unpacked clears the null-row
++/// flag from an unmatched outer join. Reading or refreshing a positioned record
++/// preserves that flag. The next_row/prev_row helpers handle their own transition.
+ pub trait CursorTrait: Any + Send + Sync {
+     /// Move cursor to last entry.
+     fn last(&mut self) -> IOResultOr<()>;
+@@ -12115,6 +12118,7 @@ mod tests {
+                 .block(|| pager.btree_create(&CreateBTreeFlags::new_index()))
+                 .unwrap() as i64;
+             let index_def = Index {
++                primary_key: None,
+                 name: "testindex".to_string(),
+                 where_clause: None,
+                 columns: IndexColumn::new_many((0..10).map(|i| format!("test{i}"))),
+@@ -12289,6 +12293,7 @@ mod tests {
+                 .block(|| pager.btree_create(&CreateBTreeFlags::new_index()))
+                 .unwrap() as i64;
+             let index_def = Index {
++                primary_key: None,
+                 name: "testindex".to_string(),
+                 where_clause: None,
+                 columns: IndexColumn::new_many(vec!["testcol"]),
+@@ -12691,6 +12696,7 @@ mod tests {
+                 .block(|| pager.btree_create(&CreateBTreeFlags::new_index()))
+                 .unwrap() as i64;
+             let index_def = Index {
++                primary_key: None,
+                 name: "testindex".to_string(),
+                 where_clause: None,
+                 columns: IndexColumn::new_many(vec!["testcol"]),
+@@ -14439,6 +14445,7 @@ mod tests {
+         )
+         .unwrap() as i64;
+         let index = Index {
++            primary_key: None,
+             name: "seek_empty_index".to_string(),
+             where_clause: None,
+             columns: IndexColumn::new_many(["value".to_string()]),
+@@ -15272,6 +15279,7 @@ mod tests {
+             )
+             .unwrap() as i64;
+             let index = Index {
++                primary_key: None,
+                 name: "peer_index".to_string(),
+                 where_clause: None,
+                 columns: IndexColumn::new_many(["k".to_string(), "v".to_string()]),
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 09534bae4..6b33149a7 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -2384,7 +2384,7 @@ fn rewrite_index_for_column_rewrite(
+     new_column_name: &str,
+ ) -> Arc<Index> {
+     let mut rewritten_index = index.clone();
+-    for column in &mut rewritten_index.columns {
++    for column in rewritten_index.record_columns_mut() {
+         if let Some(expr) = &mut column.expr {
+             rename_identifiers(expr.as_mut(), old_column_name, new_column_name);
+             if column.pos_in_table == EXPR_INDEX_SENTINEL {
+@@ -2686,11 +2686,19 @@ fn emit_strict_column_conversion(
+ }
+
+ fn non_virtual_affinity_str(table: &BTreeTable) -> String {
+-    table
++    let stored_count = table
+         .columns()
+         .iter()
+         .filter(|col| !col.is_virtual_generated())
+-        .map(|col| col.affinity().aff_mask())
++        .count();
++    (0..stored_count)
++        .map(|physical| {
++            table
++                .column_at_physical_offset(physical)
++                .expect("stored column exists")
++                .affinity()
++                .aff_mask()
++        })
+         .collect()
+ }
+
+diff --git a/core/translate/compound_select.rs b/core/translate/compound_select.rs
+index c4a56d031..092f7bfe5 100644
+--- a/core/translate/compound_select.rs
++++ b/core/translate/compound_select.rs
+@@ -745,6 +745,7 @@ fn create_dedupe_index(
+     }
+
+     let dedupe_index = Arc::new(Index {
++        primary_key: None,
+         columns: dedupe_columns,
+         name: "compound_dedupe".to_string(),
+         root_page: 0,
+@@ -948,6 +949,7 @@ fn create_collection_index(
+     }
+
+     let index = Arc::new(Index {
++        primary_key: None,
+         columns,
+         name: "compound_collection".to_string(),
+         root_page: 0,
+diff --git a/core/translate/delete.rs b/core/translate/delete.rs
+index 6830c7456..deb1bcd7a 100644
+--- a/core/translate/delete.rs
++++ b/core/translate/delete.rs
+@@ -58,11 +58,10 @@ fn validate_delete(
+         crate::bail_parse_error!("unsafe use of virtual table \"{}\"", tbl_name);
+     }
+     if table.btree().is_some_and(|bt| !bt.has_rowid) {
+-        let (has_fks, has_indexes, has_views) = resolver.with_schema(namespace.database_id, |s| {
++        let (has_fks, has_views) = resolver.with_schema(namespace.database_id, |s| {
+             (
+                 s.has_child_fks(namespace.id, tbl_name)
+                     || s.any_resolved_fks_referencing(namespace.id, tbl_name),
+-                s.get_indices(namespace.id, tbl_name).next().is_some(),
+                 !s.get_dependent_materialized_views(namespace.id, tbl_name)
+                     .is_empty(),
+             )
+@@ -70,9 +69,6 @@ fn validate_delete(
+         if connection.foreign_keys_enabled() && has_fks {
+             crate::bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+         }
+-        if has_indexes {
+-            crate::bail_parse_error!("secondary indexes on WITHOUT ROWID tables are not supported");
+-        }
+         if has_views {
+             crate::bail_parse_error!(
+                 "materialized views on WITHOUT ROWID tables are not supported"
+@@ -565,6 +561,7 @@ fn ensure_delete_uses_key_set(program: &mut ProgramBuilder, plan: &mut DeletePla
+             columns.try_push(key)?;
+         }
+         let index = Arc::new(Index {
++            primary_key: None,
+             name: "delete_primary_keys".to_string(),
+             table_name: String::new(),
+             root_page: 0,
+diff --git a/core/translate/emitter/delete.rs b/core/translate/emitter/delete.rs
+index c56620441..30a2d152b 100644
+--- a/core/translate/emitter/delete.rs
++++ b/core/translate/emitter/delete.rs
+@@ -659,9 +659,9 @@ fn emit_delete_insns<'a>(
+     let iteration_idx_delete_ctx = if let Some(index) = iteration_index {
+         let iteration_index_cursor =
+             program.resolve_cursor_id(&CursorKey::index(internal_id, index.clone()));
+-        let num_regs = index.columns.len() + 1;
++        let num_regs = index.record_column_count();
+         let start_reg = program.alloc_registers(num_regs);
+-        for (reg_offset, column_index) in index.columns.iter().enumerate() {
++        for (reg_offset, column_index) in index.record_columns().enumerate() {
+             emit_index_column_value_old_image(
+                 program,
+                 &t_ctx.resolver,
+@@ -672,10 +672,12 @@ fn emit_delete_insns<'a>(
+                 start_reg + reg_offset,
+             )?;
+         }
+-        program.emit_insn(Insn::RowId {
+-            cursor_id: main_table_cursor_id,
+-            dest: start_reg + num_regs - 1,
+-        });
++        if index.has_rowid {
++            program.emit_insn(Insn::RowId {
++                cursor_id: main_table_cursor_id,
++                dest: start_reg + num_regs - 1,
++            });
++        }
+         Some((iteration_index_cursor, start_reg, num_regs))
+     } else {
+         None
+@@ -837,9 +839,9 @@ fn emit_delete_row_common(
+                 });
+                 skip_label
+             });
+-            let num_regs = index.columns.len() + 1;
++            let num_regs = index.record_column_count();
+             let start_reg = program.alloc_registers(num_regs);
+-            for (reg_offset, column_index) in index.columns.iter().enumerate() {
++            for (reg_offset, column_index) in index.record_columns().enumerate() {
+                 emit_index_column_value_old_image(
+                     program,
+                     &t_ctx.resolver,
+@@ -850,10 +852,12 @@ fn emit_delete_row_common(
+                     start_reg + reg_offset,
+                 )?;
+             }
+-            program.emit_insn(Insn::RowId {
+-                cursor_id: main_table_cursor_id,
+-                dest: start_reg + num_regs - 1,
+-            });
++            if index.has_rowid {
++                program.emit_insn(Insn::RowId {
++                    cursor_id: main_table_cursor_id,
++                    dest: start_reg + num_regs - 1,
++                });
++            }
+             program.emit_insn(Insn::IdxDelete {
+                 start_reg,
+                 num_regs,
+diff --git a/core/translate/emitter/new_values.rs b/core/translate/emitter/new_values.rs
+index 0c1908d48..df86e0235 100644
+--- a/core/translate/emitter/new_values.rs
++++ b/core/translate/emitter/new_values.rs
+@@ -82,11 +82,14 @@ pub(crate) fn emit_input_conversion(
+         // UPDATE gives the new values their affinity itself, earlier.
+         return Ok(());
+     }
+-    let affinities = table
+-        .columns()
+-        .iter()
+-        .filter(|column| !column.is_virtual_generated())
+-        .map(|column| column.affinity());
++    // Input registers use stored column order, including primary-key columns
++    // before the remaining columns of a WITHOUT ROWID table.
++    let affinities = (0..layout.num_non_virtual_cols()).map(|offset| {
++        table
++            .column_at_physical_offset(offset)
++            .expect("stored input column")
++            .affinity()
++    });
+     if affinities
+         .clone()
+         .all(|affinity| affinity == Affinity::Blob)
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index 9af356b30..c2ccb0b63 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -1976,31 +1976,41 @@ fn emit_update_insns<'a>(
+         }
+     }
+
+-    if let (
+-        Some(table),
+-        DmlKey::PrimaryKey {
+-            start_reg: old_start,
+-            count,
+-        },
+-    ) = (&primary_table, old_key)
+-    {
+-        emit_without_rowid_update_pk_check(
+-            program,
+-            &mut t_ctx.resolver,
+-            table,
+-            target_table_cursor_id,
+-            old_start,
+-            start,
+-            count,
+-            or_conflict,
+-            skip_row_label,
+-        )?;
+-        old_key.seek(
+-            program,
+-            target_table_cursor_id,
+-            check_rowid_not_exists_label.unwrap(),
+-        );
+-    }
++    let primary_check_position = primary_table.as_ref().and_then(|table| {
++        table.without_rowid_primary_key_position(
++            indexes_to_update.iter().map(|index| index.as_ref()),
++        )
++    });
++    let emit_primary_check =
++        |program: &mut ProgramBuilder, resolver: &mut Resolver| -> Result<()> {
++            if let (
++                Some(table),
++                DmlKey::PrimaryKey {
++                    start_reg: old_start,
++                    count,
++                },
++            ) = (&primary_table, old_key)
++            {
++                emit_without_rowid_update_pk_check(
++                    program,
++                    resolver,
++                    table,
++                    target_table_cursor_id,
++                    old_start,
++                    start,
++                    count,
++                    or_conflict,
++                    skip_row_label,
++                )?;
++                old_key.seek(
++                    program,
++                    target_table_cursor_id,
++                    check_rowid_not_exists_label.unwrap(),
++                );
++            }
++
++            Ok(())
++        };
+
+     // =========================================================================
+     // Three-phase index update — matches SQLite's separated architecture.
+@@ -2019,6 +2029,7 @@ fn emit_update_insns<'a>(
+         record_reg: usize,
+         idx_start_reg: usize,
+         num_cols: usize,
++        record_count: usize,
+         old_satisfies_where: Option<usize>,
+         new_satisfies_where: Option<usize>,
+     }
+@@ -2077,7 +2088,12 @@ fn emit_update_insns<'a>(
+
+     // ---- Phase 1: Constraint checks + new key build ----
+     let mut seen_replace = false;
+-    for (index, (idx_cursor_id, record_reg)) in indexes_to_update.iter().zip(index_cursors) {
++    for (position, (index, (idx_cursor_id, record_reg))) in
++        indexes_to_update.iter().zip(index_cursors).enumerate()
++    {
++        if primary_check_position == Some(position) {
++            emit_primary_check(program, &mut t_ctx.resolver)?;
++        }
+         let (old_satisfies_where, new_satisfies_where) = if index.where_clause.is_some() {
+             let old_satisfied_reg = emit_partial_index_where_old_image(
+                 program,
+@@ -2133,10 +2149,12 @@ fn emit_update_insns<'a>(
+
+         // Build new index key for constraint checking and later insertion (Phase 3).
+         let num_cols = index.columns.len();
+-        let idx_start_reg = program.alloc_registers(num_cols + 1);
++        let stored_columns = index.record_columns().count();
++        let record_count = index.record_column_count();
++        let idx_start_reg = program.alloc_registers(record_count);
+         let rowid_reg = effective_rowid_reg;
+
+-        for (i, col) in index.columns.iter().enumerate() {
++        for (i, col) in index.record_columns().enumerate() {
+             emit_index_column_value_new_image(
+                 program,
+                 &t_ctx.resolver,
+@@ -2153,18 +2171,19 @@ fn emit_update_insns<'a>(
+             )?;
+         }
+         // last register is the rowid
+-        program.emit_insn(Insn::Copy {
+-            src_reg: rowid_reg,
+-            dst_reg: idx_start_reg + num_cols,
+-            extra_amount: 0,
+-        });
++        if index.has_rowid {
++            program.emit_insn(Insn::Copy {
++                src_reg: rowid_reg,
++                dst_reg: idx_start_reg + stored_columns,
++                extra_amount: 0,
++            });
++        }
+
+         // Apply affinity BEFORE MakeRecord so the index record has correctly converted values.
+         // This is needed for all indexes (not just unique) because the index should store
+         // values with proper affinity conversion.
+         let aff = index
+-            .columns
+-            .iter()
++            .record_columns()
+             .map(|ic| {
+                 if ic.pos_in_table == EXPR_INDEX_SENTINEL {
+                     Affinity::Blob.aff_mask()
+@@ -2177,13 +2196,13 @@ fn emit_update_insns<'a>(
+             .collect::<String>();
+         program.emit_insn(Insn::Affinity {
+             start_reg: idx_start_reg,
+-            count: NonZeroUsize::new(num_cols).expect("nonzero col count"),
++            count: NonZeroUsize::new(stored_columns).expect("nonzero col count"),
+             affinities: aff,
+         });
+
+         program.emit_insn(Insn::MakeRecord {
+             start_reg: to_u32(idx_start_reg),
+-            count: to_u32(num_cols + 1),
++            count: to_u32(record_count),
+             dest_reg: to_u32(*record_reg),
+             index_name: Some(index.name.clone()),
+             affinity_str: None,
+@@ -2231,19 +2250,53 @@ fn emit_update_insns<'a>(
+             });
+
+             let idx_rowid_reg = program.alloc_register();
+-            program.emit_insn(Insn::IdxRowId {
+-                cursor_id: *idx_cursor_id,
+-                dest: idx_rowid_reg,
+-            });
++            if let Some(key) = &index.primary_key {
++                let DmlKey::PrimaryKey {
++                    start_reg: old_start,
++                    count,
++                } = old_key
++                else {
++                    unreachable!("composite secondary locator requires a primary-key table");
++                };
++                let table = target_table.table.require_btree()?;
++                let info = crate::types::IndexInfo::new_from_primary_key(&table)?;
++                let different = program.allocate_label();
++                let existing = program.alloc_registers(count);
++                assert_eq!(key.positions.len(), count);
++                for (i, position) in key.positions.iter().copied().enumerate() {
++                    program.emit_insn(Insn::Column {
++                        cursor_id: *idx_cursor_id,
++                        column: position,
++                        dest: existing + i,
++                        default: None,
++                    });
++                    program.emit_insn(Insn::Ne {
++                        lhs: old_start + i,
++                        rhs: existing + i,
++                        target_pc: different,
++                        flags: CmpInsFlags::default(),
++                        collation: info.key_info[i].collation,
++                    });
++                }
++                program.emit_insn(Insn::Goto {
++                    target_pc: constraint_check,
++                });
++                program.preassign_label_to_next_insn(different);
++            } else {
++                program.emit_insn(Insn::IdxRowId {
++                    cursor_id: *idx_cursor_id,
++                    dest: idx_rowid_reg,
++                });
+
+-            // Skip over the UNIQUE constraint failure if the existing row is the one that we are currently changing
+-            program.emit_insn(Insn::Eq {
+-                lhs: beg,
+-                rhs: idx_rowid_reg,
+-                target_pc: constraint_check,
+-                flags: CmpInsFlags::default(),
+-                collation: CollationSeq::for_internal_values(),
+-            });
++                // Skip over the UNIQUE constraint failure if the existing row is the one that we are currently changing
++                program.emit_insn(Insn::Eq {
++                    lhs: beg,
++                    rhs: idx_rowid_reg,
++                    target_pc: constraint_check,
++                    flags: CmpInsFlags::default(),
++                    collation: CollationSeq::for_internal_values(),
++                });
++            }
+             match idx_conflict {
+                 ResolveType::Ignore => {
+                     // For IGNORE, skip this row's update but continue with other rows
+@@ -2314,11 +2367,16 @@ fn emit_update_insns<'a>(
+             record_reg: *record_reg,
+             idx_start_reg,
+             num_cols,
++            record_count,
+             old_satisfies_where,
+             new_satisfies_where,
+         });
+     }
+
++    if primary_check_position == Some(indexes_to_update.len()) {
++        emit_primary_check(program, &mut t_ctx.resolver)?;
++    }
++
+     turso_assert_eq!(
+         idx_phase_ctxs.len(),
+         indexes_to_update.len(),
+@@ -2516,9 +2574,9 @@ fn emit_update_insns<'a>(
+             });
+         }
+
+-        let num_regs = index.columns.len() + 1;
++        let num_regs = index.record_column_count();
+         let delete_start_reg = program.alloc_registers(num_regs);
+-        for (reg_offset, column_index) in index.columns.iter().enumerate() {
++        for (reg_offset, column_index) in index.record_columns().enumerate() {
+             emit_index_column_value_old_image(
+                 program,
+                 &t_ctx.resolver,
+@@ -2529,10 +2587,12 @@ fn emit_update_insns<'a>(
+                 delete_start_reg + reg_offset,
+             )?;
+         }
+-        program.emit_insn(Insn::RowId {
+-            cursor_id: target_table_cursor_id,
+-            dest: delete_start_reg + num_regs - 1,
+-        });
++        if index.has_rowid {
++            program.emit_insn(Insn::RowId {
++                cursor_id: target_table_cursor_id,
++                dest: delete_start_reg + num_regs - 1,
++            });
++        }
+         program.emit_insn(Insn::IdxDelete {
+             start_reg: delete_start_reg,
+             num_regs,
+@@ -2545,30 +2605,36 @@ fn emit_update_insns<'a>(
+         }
+     }
+
+-    // ---- Phase 3: Insert new index entries ----
+-    for ctx in idx_phase_ctxs.iter() {
+-        let mut skip_insert_label = None;
++    // A WITHOUT ROWID primary tree participates in the same delete/insert
++    // sequence as its indexes. Delete its old record before any new entry.
++    let emit_index_inserts = |program: &mut ProgramBuilder| {
++        for ctx in idx_phase_ctxs.iter() {
++            let mut skip_insert_label = None;
+
+-        if let Some(new_satisfied) = ctx.new_satisfies_where {
+-            skip_insert_label = Some(program.allocate_label());
+-            program.emit_insn(Insn::IfNot {
+-                reg: new_satisfied,
+-                target_pc: skip_insert_label.unwrap(),
+-                jump_if_null: true,
+-            });
+-        }
++            if let Some(new_satisfied) = ctx.new_satisfies_where {
++                skip_insert_label = Some(program.allocate_label());
++                program.emit_insn(Insn::IfNot {
++                    reg: new_satisfied,
++                    target_pc: skip_insert_label.unwrap(),
++                    jump_if_null: true,
++                });
++            }
+
+-        program.emit_insn(Insn::IdxInsert {
+-            cursor_id: ctx.idx_cursor_id,
+-            record_reg: ctx.record_reg,
+-            unpacked_start: Some(ctx.idx_start_reg),
+-            unpacked_count: Some((ctx.num_cols + 1) as u32),
+-            flags: IdxInsertFlags::new().nchange(true),
+-        });
++            program.emit_insn(Insn::IdxInsert {
++                cursor_id: ctx.idx_cursor_id,
++                record_reg: ctx.record_reg,
++                unpacked_start: Some(ctx.idx_start_reg),
++                unpacked_count: Some(ctx.record_count as u32),
++                flags: IdxInsertFlags::new().nchange(true),
++            });
+
+-        if let Some(label) = skip_insert_label {
+-            program.preassign_label_to_next_insn(label);
++            if let Some(label) = skip_insert_label {
++                program.preassign_label_to_next_insn(label);
++            }
+         }
++    };
++    if primary_table.is_none() {
++        emit_index_inserts(program);
+     }
+
+     match &target_table.table {
+@@ -2646,6 +2712,10 @@ fn emit_update_insns<'a>(
+                 });
+             }
+
++            if primary_table.is_some() {
++                emit_index_inserts(program);
++            }
++
+             program.emit_insn(Insn::Insert {
+                 cursor: target_table_cursor_id,
+                 key_reg: effective_rowid_reg,
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 5670ced48..6a2425765 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -195,8 +195,8 @@ pub fn translate_create_index(
+     let Some(tbl) = table.btree() else {
+         crate::bail_parse_error!("virtual tables may not be indexed");
+     };
+-    if !tbl.has_rowid {
+-        bail_parse_error!("CREATE INDEX on WITHOUT ROWID tables is not supported");
++    if !tbl.has_rowid && using.is_some() {
++        bail_parse_error!("custom index methods on WITHOUT ROWID tables are not supported");
+     }
+     // Not checked when the schema loads or when a nested statement such as VACUUM
+     // replays the stored schema, so databases that already have such an index keep
+@@ -295,21 +295,25 @@ pub fn translate_create_index(
+             )?);
+         }
+     }
+-    let idx = Arc::new(Index {
+-        name: idx_name.clone(),
+-        table_name: tbl.name.clone(),
+-        root_page: 0, //  we dont have access till its created, after we parse the schema table
+-        columns,
+-        unique,
+-        ephemeral: false,
+-        has_rowid: tbl.has_rowid,
+-        // store the *original* where clause, because we need to rewrite it
+-        // before translating, and it cannot reference a table alias
+-        where_clause: where_clause.clone(),
+-        index_method: index_method.clone(),
+-        on_conflict: None,
+-        constraint_name: None,
+-    });
++    let idx = Arc::new(
++        Index {
++            primary_key: None,
++            name: idx_name.clone(),
++            table_name: tbl.name.clone(),
++            root_page: 0, //  we dont have access till its created, after we parse the schema table
++            columns,
++            unique,
++            ephemeral: false,
++            has_rowid: tbl.has_rowid,
++            // store the *original* where clause, because we need to rewrite it
++            // before translating, and it cannot reference a table alias
++            where_clause: where_clause.clone(),
++            index_method: index_method.clone(),
++            on_conflict: None,
++            constraint_name: None,
++        }
++        .with_primary_key(&tbl, false)?,
++    );
+
+     if !idx.validate_where_expr(&table, resolver) {
+         crate::bail_parse_error!(
+@@ -443,7 +447,8 @@ pub(crate) fn emit_refill_index(
+     let pseudo_cursor_id = program.alloc_cursor_id(CursorType::Pseudo(PseudoCursorType {
+         column_count: tbl.columns().len(),
+     }));
+-    let columns = &idx.columns;
++    let columns: Vec<_> = idx.record_columns().collect();
++    let record_count = idx.record_column_count();
+     let tbl_name = normalize_ident(tbl.name.as_str());
+
+     let mut table_references = TableReferences::new(
+@@ -515,7 +520,7 @@ pub(crate) fn emit_refill_index(
+             skip_row_label = Some(label);
+         }
+
+-        let start_reg = program.alloc_registers(columns.len() + 1);
++        let start_reg = program.alloc_registers(record_count);
+         for (i, col) in columns.iter().enumerate() {
+             emit_index_column_value_from_cursor(
+                 program,
+@@ -528,14 +533,16 @@ pub(crate) fn emit_refill_index(
+             )?;
+         }
+         let rowid_reg = start_reg + columns.len();
+-        program.emit_insn(Insn::RowId {
+-            cursor_id: table_cursor_id,
+-            dest: rowid_reg,
+-        });
++        if idx.has_rowid {
++            program.emit_insn(Insn::RowId {
++                cursor_id: table_cursor_id,
++                dest: rowid_reg,
++            });
++        }
+         let record_reg = program.alloc_register();
+         program.emit_insn(Insn::MakeRecord {
+             start_reg: to_u32(start_reg),
+-            count: to_u32(columns.len() + 1),
++            count: to_u32(record_count),
+             dest_reg: to_u32(record_reg),
+             index_name: Some(idx.name.clone()),
+             affinity_str: None,
+@@ -545,7 +552,7 @@ pub(crate) fn emit_refill_index(
+             cursor_id: index_cursor_id,
+             record_reg,
+             unpacked_start: Some(start_reg),
+-            unpacked_count: Some((columns.len() + 1) as u32),
++            unpacked_count: Some((record_count) as u32),
+             flags: IdxInsertFlags::new().use_seek(false),
+         });
+
+@@ -561,8 +568,7 @@ pub(crate) fn emit_refill_index(
+         program.preassign_label_to_next_insn(loop_end_label);
+     } else {
+         let order_collations_nulls = idx
+-            .columns
+-            .iter()
++            .record_columns()
+             .map(|c| (c.order, c.collation, c.nulls_order))
+             .try_collect()?;
+         program.emit_insn(Insn::SorterOpen {
+@@ -578,7 +584,7 @@ pub(crate) fn emit_refill_index(
+         program.emit_insn(Insn::OpenPseudo {
+             cursor_id: pseudo_cursor_id,
+             content_reg,
+-            num_fields: columns.len() + 1,
++            num_fields: record_count,
+         });
+
+         program.emit_insn(Insn::OpenRead {
+@@ -615,7 +621,7 @@ pub(crate) fn emit_refill_index(
+             skip_row_label = Some(label);
+         }
+
+-        let start_reg = program.alloc_registers(columns.len() + 1);
++        let start_reg = program.alloc_registers(record_count);
+         for (i, col) in columns.iter().enumerate() {
+             emit_index_column_value_from_cursor(
+                 program,
+@@ -628,14 +634,16 @@ pub(crate) fn emit_refill_index(
+             )?;
+         }
+         let rowid_reg = start_reg + columns.len();
+-        program.emit_insn(Insn::RowId {
+-            cursor_id: table_cursor_id,
+-            dest: rowid_reg,
+-        });
++        if idx.has_rowid {
++            program.emit_insn(Insn::RowId {
++                cursor_id: table_cursor_id,
++                dest: rowid_reg,
++            });
++        }
+         let record_reg = program.alloc_register();
+         program.emit_insn(Insn::MakeRecord {
+             start_reg: to_u32(start_reg),
+-            count: to_u32(columns.len() + 1),
++            count: to_u32(record_count),
+             dest_reg: to_u32(record_reg),
+             index_name: Some(idx.name.clone()),
+             affinity_str: None,
+@@ -688,7 +696,7 @@ pub(crate) fn emit_refill_index(
+             program.emit_insn(Insn::SorterCompare {
+                 cursor_id: sorter_cursor_id,
+                 sorted_record_reg: content_reg,
+-                num_regs: columns.len(),
++                num_regs: idx.columns.len(),
+                 pc_when_nonequal: goto_label,
+             });
+             program.emit_insn(Insn::Halt {
+@@ -778,9 +786,6 @@ pub fn translate_reindex(
+                 "REINDEX is not supported for custom index methods without a backing btree"
+             );
+         }
+-        if !table.has_rowid {
+-            bail_parse_error!("REINDEX on WITHOUT ROWID tables is not supported");
+-        }
+         let index_cursor_id = program.alloc_cursor_index(None, &index)?;
+         emit_refill_index(
+             program,
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 71dccd5a6..4f0727833 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -447,7 +447,14 @@ pub fn translate_insert(
+         if has_fks {
+             crate::bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+         }
+-        if on_conflict == Some(ResolveType::Replace) || !upsert_actions.is_empty() {
++        if on_conflict == Some(ResolveType::Replace)
++            || !upsert_actions.is_empty()
++            || (on_conflict.is_none()
++                && btree_table
++                    .unique_sets
++                    .iter()
++                    .any(|set| set.conflict_clause == Some(ResolveType::Replace)))
++        {
+             crate::bail_parse_error!(
+                 "UPSERT and REPLACE on WITHOUT ROWID tables are not supported"
+             );
+@@ -463,13 +470,6 @@ pub fn translate_insert(
+                 "materialized views on WITHOUT ROWID tables are not supported"
+             );
+         }
+-        if resolver.with_schema(database_id, |s| {
+-            s.get_indices(namespace.id, table_name.as_str())
+-                .next()
+-                .is_some()
+-        }) {
+-            crate::bail_parse_error!("secondary indexes on WITHOUT ROWID tables are not supported");
+-        }
+     }
+
+     let mut ctx = InsertEmitCtx::new(
+@@ -1548,11 +1548,12 @@ fn emit_commit_phase(
+         let commit_skip_label =
+             emit_partial_index_check(program, resolver, index, insertion, ctx.table)?;
+
+-        let num_cols = index.columns.len();
+-        let idx_start_reg = program.alloc_registers(num_cols + 1);
++        let num_cols = index.record_columns().count();
++        let record_count = index.record_column_count();
++        let idx_start_reg = program.alloc_registers(record_count);
+
+         // Build [key cols..., rowid] from insertion registers
+-        for (i, idx_col) in index.columns.iter().enumerate() {
++        for (i, idx_col) in index.record_columns().enumerate() {
+             emit_index_column_value_for_insert(
+                 program,
+                 resolver,
+@@ -1562,16 +1563,18 @@ fn emit_commit_phase(
+                 idx_start_reg + i,
+             )?;
+         }
+-        program.emit_insn(Insn::Copy {
+-            src_reg: insertion.key_register(),
+-            dst_reg: idx_start_reg + num_cols,
+-            extra_amount: 0,
+-        });
++        if index.has_rowid {
++            program.emit_insn(Insn::Copy {
++                src_reg: insertion.key_register(),
++                dst_reg: idx_start_reg + num_cols,
++                extra_amount: 0,
++            });
++        }
+
+         let record_reg = program.alloc_register();
+         program.emit_insn(Insn::MakeRecord {
+             start_reg: to_u32(idx_start_reg),
+-            count: to_u32(num_cols + 1),
++            count: to_u32(record_count),
+             dest_reg: to_u32(record_reg),
+             index_name: Some(index.name.clone()),
+             affinity_str: None,
+@@ -1580,7 +1583,7 @@ fn emit_commit_phase(
+             cursor_id: idx_cursor_id,
+             record_reg,
+             unpacked_start: Some(idx_start_reg),
+-            unpacked_count: Some((num_cols + 1) as u32),
++            unpacked_count: Some((record_count) as u32),
+             flags: IdxInsertFlags::new().nchange(true),
+         });
+
+@@ -4177,6 +4180,19 @@ fn build_constraints_to_check(
+         constraints_to_check.push((ResolvedUpsertTarget::Index(index.clone()), position));
+     }
+
++    if !has_rowid {
++        let table = resolver.with_schema(namespace.database_id, |schema| {
++            schema
++                .get_btree_table(namespace.id, table_name)
++                .expect("insert table exists")
++        });
++        let position = table
++            .without_rowid_primary_key_position(indices.iter().map(|index| index.as_ref()))
++            .expect("WITHOUT ROWID primary tree");
++        let primary = constraints_to_check.remove(0);
++        constraints_to_check.insert(position, primary);
++    }
++
+     constraints_to_check.sort_by(|(_, p1), (_, p2)| match (p1, p2) {
+         (Some(p1), Some(p2)) => p1.cmp(p2),
+         (Some(_), None) => std::cmp::Ordering::Less,
+@@ -4191,7 +4207,8 @@ fn build_constraints_to_check(
+     // With UPSERT clauses SQLite does not defer it (`upsertIpkDelay` in
+     // `sqlite3GenerateConstraintChecks`): the rowid is checked right after the
+     // UPSERT target indexes, before the other indexes.
+-    let defer_ipk_replace_after_other_checks = !has_statement_conflict
++    let defer_ipk_replace_after_other_checks = has_rowid
++        && !has_statement_conflict
+         && rowid_alias_conflict_clause == Some(ResolveType::Replace)
+         && constraints_to_check.len() > 1
+         && upsert_actions.is_empty();
+diff --git a/core/translate/integrity_check.rs b/core/translate/integrity_check.rs
+index d9a8962b2..71aaf3ce8 100644
+--- a/core/translate/integrity_check.rs
++++ b/core/translate/integrity_check.rs
+@@ -335,9 +335,9 @@ fn translate_integrity_check_for_schema(
+                 where_expr = Some(bind_expr_for_table(pred, &mut table_references, resolver)?);
+             }
+
+-            let mut columns = Vec::with_capacity(index.columns.len());
+-            let mut unique_nullable = Vec::with_capacity(index.columns.len());
+-            for col in &index.columns {
++            let mut columns = Vec::with_capacity(index.record_column_count());
++            let mut unique_nullable = Vec::with_capacity(index.record_column_count());
++            for col in index.record_columns() {
+                 if let Some(expr) = col.expression() {
+                     columns.push(BoundIndexColumn::Expr(Box::new(bind_expr_for_table(
+                         expr,
+@@ -483,7 +483,7 @@ fn translate_integrity_check_for_schema(
+                 value: 1,
+             });
+
+-            let key_start_reg = program.alloc_registers(bound_index.columns.len() + 1);
++            let key_start_reg = program.alloc_registers(bound_index.index.record_column_count());
+             for (i, col) in bound_index.columns.iter().enumerate() {
+                 let target = key_start_reg + i;
+                 match col {
+@@ -528,10 +528,12 @@ fn translate_integrity_check_for_schema(
+             }
+
+             let rowid_reg = key_start_reg + bound_index.columns.len();
+-            program.emit_insn(Insn::RowId {
+-                cursor_id: table_cursor_id,
+-                dest: rowid_reg,
+-            });
++            if bound_index.index.has_rowid {
++                program.emit_insn(Insn::RowId {
++                    cursor_id: table_cursor_id,
++                    dest: rowid_reg,
++                });
++            }
+
+             if !quick {
+                 let found_label = program.allocate_label();
+@@ -540,7 +542,7 @@ fn translate_integrity_check_for_schema(
+                     cursor_id: bound_index.cursor_id,
+                     target_pc: found_label,
+                     record_reg: key_start_reg,
+-                    num_regs: bound_index.columns.len() + 1,
++                    num_regs: bound_index.index.record_column_count(),
+                 });
+                 //TODO these 3 registers are always used together, need to package them in a struct
+                 emit_row_missing_from_index_error(
+@@ -585,7 +587,7 @@ fn translate_integrity_check_for_schema(
+                     program.emit_insn(Insn::IdxGT {
+                         cursor_id: bound_index.cursor_id,
+                         start_reg: key_start_reg,
+-                        num_regs: bound_index.columns.len(),
++                        num_regs: bound_index.index.columns.len(),
+                         target_pc: unique_ok,
+                     });
+                     program.emit_string8(
+diff --git a/core/translate/main_loop/in_seek.rs b/core/translate/main_loop/in_seek.rs
+index 723283264..760900741 100644
+--- a/core/translate/main_loop/in_seek.rs
++++ b/core/translate/main_loop/in_seek.rs
+@@ -149,6 +149,7 @@ pub(super) fn open_in_seek_source_cursor(
+                 .and_then(|idx| idx.columns.first())
+                 .map_or(CollationSeq::BINARY, |c| c.collation);
+             let ephemeral_index = Arc::new(Index {
++                primary_key: None,
+                 name: String::new(),
+                 table_name: String::new(),
+                 root_page: 0,
+diff --git a/core/translate/main_loop/init.rs b/core/translate/main_loop/init.rs
+index 4a269bc2c..3c3ad8285 100644
+--- a/core/translate/main_loop/init.rs
++++ b/core/translate/main_loop/init.rs
+@@ -611,6 +611,7 @@ fn right_join_metadata(
+     };
+     let key_len = key_columns.len();
+     let matched_rows_index = Arc::new(Index {
++        primary_key: None,
+         name: format!("right_join_matches_{}", usize::from(table.internal_id)),
+         table_name: table.table.get_name().to_string(),
+         root_page: 0,
+diff --git a/core/translate/main_loop/open.rs b/core/translate/main_loop/open.rs
+index b6bc8bb64..99bcb7ab0 100644
+--- a/core/translate/main_loop/open.rs
++++ b/core/translate/main_loop/open.rs
+@@ -781,16 +781,39 @@ pub(super) fn emit_right_join_key(
+     index_cursor_id: Option<CursorID>,
+ ) {
+     if let Some(primary_key_columns) = &right_join.primary_key_columns {
+-        turso_assert!(
+-            index_cursor_id.is_none(),
+-            "a WITHOUT ROWID table has no secondary index to drive its loop"
+-        );
+-        for (key_position, &column_position) in primary_key_columns.iter().enumerate() {
+-            program.emit_column_or_rowid(
+-                table_cursor_id,
+-                column_position,
+-                right_join.key_start_reg + key_position,
+-            );
++        if let Some(index_cursor_id) = index_cursor_id {
++            let Some(CursorType::BTreeIndex(index)) = program.get_cursor_type(index_cursor_id)
++            else {
++                unreachable!("WITHOUT ROWID join index must be a B-tree index");
++            };
++            let positions: Vec<usize> = if let Some(key) = &index.primary_key {
++                key.positions.clone()
++            } else {
++                primary_key_columns
++                    .iter()
++                    .map(|column| {
++                        index
++                            .column_table_pos_to_index_pos(*column)
++                            .expect("temporary WITHOUT ROWID index contains the primary key")
++                    })
++                    .collect()
++            };
++            for (key_position, column) in positions.into_iter().enumerate() {
++                program.emit_insn(Insn::Column {
++                    cursor_id: index_cursor_id,
++                    column,
++                    dest: right_join.key_start_reg + key_position,
++                    default: None,
++                });
++            }
++        } else {
++            for (key_position, &column_position) in primary_key_columns.iter().enumerate() {
++                program.emit_column_or_rowid(
++                    table_cursor_id,
++                    column_position,
++                    right_join.key_start_reg + key_position,
++                );
++            }
+         }
+     } else if let Some(index_cursor_id) = index_cursor_id {
+         // The index drives this loop, so its rowid identifies the current row.
+diff --git a/core/translate/optimizer/access_method.rs b/core/translate/optimizer/access_method.rs
+index 0e8e505f3..7262502f1 100644
+--- a/core/translate/optimizer/access_method.rs
++++ b/core/translate/optimizer/access_method.rs
+@@ -2237,6 +2237,7 @@ fn materialized_subquery_ephemeral_index(
+     }
+
+     Ok(Arc::new(Index {
++        primary_key: None,
+         // Match the runtime autoindex naming so EQP and bytecode make it clear
+         // that this is a synthetic probe/index-on-temp-table path.
+         name: format!("ephemeral_subquery_{}", rhs_table.internal_id),
+diff --git a/core/translate/optimizer/constraints.rs b/core/translate/optimizer/constraints.rs
+index 40cd29f1f..b3e9cab75 100644
+--- a/core/translate/optimizer/constraints.rs
++++ b/core/translate/optimizer/constraints.rs
+@@ -1354,7 +1354,9 @@ pub fn table_constraints_from_where_clause(
+             .filter(|idx| idx.index_method.is_none())
+         {
+             if let Some(position_in_index) = match constraint.table_col_pos {
+-                Some(pos) => index.column_table_pos_to_index_pos(pos),
++                Some(pos) => index
++                    .column_table_pos_to_index_pos(pos)
++                    .filter(|position| *position < index.columns.len()),
+                 None => constraint.expr.as_ref().and_then(|e| {
+                     let normalized =
+                         normalize_expr_for_index_matching(e, table_reference, table_references);
+diff --git a/core/translate/optimizer/join.rs b/core/translate/optimizer/join.rs
+index e13b6ce1b..2e1a51395 100644
+--- a/core/translate/optimizer/join.rs
++++ b/core/translate/optimizer/join.rs
+@@ -3319,6 +3319,7 @@ mod tests {
+         let mut access_methods_arena = Vec::new();
+         let mut available_indexes = AvailableIndexes::default();
+         let index = Arc::new(Index {
++            primary_key: None,
+             name: "sqlite_autoindex_test_table_1".to_string(),
+             table_name: "test_table".to_string(),
+             where_clause: None,
+@@ -3417,6 +3418,7 @@ mod tests {
+         let mut available_indexes = AvailableIndexes::default();
+         // Index on the outer table (table1)
+         let index1 = Arc::new(Index {
++            primary_key: None,
+             name: "index1".to_string(),
+             table_name: "table1".to_string(),
+             where_clause: None,
+@@ -3561,6 +3563,7 @@ mod tests {
+                 // add primary key index called sqlite_autoindex_<tablename>_1
+                 let index_name = format!("sqlite_autoindex_{table_name}_1");
+                 let index = Arc::new(Index {
++                    primary_key: None,
+                     name: index_name,
+                     where_clause: None,
+                     table_name: table_name.to_string(),
+@@ -3584,6 +3587,7 @@ mod tests {
+                 );
+             });
+         let customer_id_idx = Arc::new(Index {
++            primary_key: None,
+             name: "orders_customer_id_idx".to_string(),
+             table_name: "orders".to_string(),
+             where_clause: None,
+@@ -3601,6 +3605,7 @@ mod tests {
+             constraint_name: None,
+         });
+         let order_id_idx = Arc::new(Index {
++            primary_key: None,
+             name: "order_items_order_id_idx".to_string(),
+             table_name: "order_items".to_string(),
+             where_clause: None,
+@@ -4116,6 +4121,7 @@ mod tests {
+
+         // Create a two-column index on (x,y)
+         let index = Arc::new(Index {
++            primary_key: None,
+             name: "idx_xy".to_string(),
+             table_name: "t1".to_string(),
+             where_clause: None,
+@@ -4221,6 +4227,7 @@ mod tests {
+         let columns = _create_column_list(&["c1", "c2", "c3"], Type::Integer);
+         let table = _create_btree_table("t1", columns);
+         let index = Arc::new(Index {
++            primary_key: None,
+             name: "idx1".to_string(),
+             table_name: "t1".to_string(),
+             where_clause: None,
+@@ -4345,6 +4352,7 @@ mod tests {
+         let columns = _create_column_list(&["c1", "c2", "c3"], Type::Integer);
+         let table = _create_btree_table("t1", columns);
+         let index = Arc::new(Index {
++            primary_key: None,
+             name: "idx1".to_string(),
+             table_name: "t1".to_string(),
+             where_clause: None,
+@@ -4531,6 +4539,7 @@ mod tests {
+         unique: bool,
+     ) -> Arc<Index> {
+         Arc::new(Index {
++            primary_key: None,
+             name: name.to_string(),
+             table_name: table_name.to_string(),
+             where_clause: None,
+@@ -4690,6 +4699,7 @@ mod tests {
+         // Index on t2.a
+         let mut available_indexes = AvailableIndexes::default();
+         let index_t2_a = Arc::new(Index {
++            primary_key: None,
+             name: "idx_t2_a".to_string(),
+             table_name: "t2".to_string(),
+             where_clause: None,
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 67975403a..1c3b75eb7 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -104,7 +104,6 @@ impl AvailableIndexes {
+             .joined_tables()
+             .iter()
+             .filter(|jt| matches!(jt.table, Table::BTree(_) | Table::Virtual(_))) // only b-tree tables can have indexes
+-            .filter(|jt| jt.btree().is_none_or(|btree| btree.has_rowid))
+             .filter_map(|jt| {
+                 let indexes: VecDeque<_> =
+                     resolver.with_schema(jt.namespace.database_id, |schema| {
+@@ -2721,11 +2720,14 @@ fn enforce_indexed_by_hints(
+         match indexed {
+             ast::Indexed::IndexedBy(name) => {
+                 let idx_name = name.as_str();
+-                if table_ref.btree().is_some_and(|btree| !btree.has_rowid) {
+-                    crate::bail_parse_error!(
+-                        "INDEXED BY is not supported on WITHOUT ROWID tables: {}",
+-                        idx_name
+-                    );
++                if table_ref
++                    .btree()
++                    .and_then(|table| table.without_rowid_primary_index_name())
++                    .is_some_and(|name| name.eq_ignore_ascii_case(idx_name))
++                {
++                    // The named primary index is this table's own tree.
++                    keep_index_hint_candidates(&mut cs.candidates, None);
++                    continue;
+                 }
+                 // Verify the index exists and belongs to this table.
+                 let forced_index =
+@@ -4647,6 +4649,7 @@ fn ephemeral_index_build(
+         }
+     }
+     let ephemeral_index = Index {
++        primary_key: None,
+         name: format!(
+             "ephemeral_{}_{}",
+             table_reference.table.get_name(),
+diff --git a/core/translate/optimizer/multi_index.rs b/core/translate/optimizer/multi_index.rs
+index 3f66ef422..5386da742 100644
+--- a/core/translate/optimizer/multi_index.rs
++++ b/core/translate/optimizer/multi_index.rs
+@@ -1040,6 +1040,13 @@ pub fn consider_multi_index_union<'a>(
+     resolver: &Resolver,
+     work: Option<&MultiIndexTableWork<'a>>,
+ ) -> Result<Option<AccessMethod>> {
++    if rhs_table
++        .table
++        .btree()
++        .is_some_and(|table| !table.has_rowid)
++    {
++        return Ok(None);
++    }
+     let computed_or_terms;
+     let or_terms = match work {
+         Some(work) => work
+@@ -1244,6 +1251,13 @@ pub fn consider_multi_index_intersection(
+     resolver: &Resolver,
+     work: Option<&MultiIndexTableWork<'_>>,
+ ) -> Result<Option<AccessMethod>> {
++    if rhs_table
++        .table
++        .btree()
++        .is_some_and(|table| !table.has_rowid)
++    {
++        return Ok(None);
++    }
+     let analyze = || {
+         analyze_and_terms_for_multi_index(
+             rhs_table,
+@@ -1542,6 +1556,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                primary_key: None,
+                 name: "idx_item_id".to_string(),
+                 table_name: "item".to_string(),
+                 where_clause: None,
+@@ -1689,6 +1704,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                primary_key: None,
+                 name: "idx_item_a".to_string(),
+                 table_name: "item".to_string(),
+                 where_clause: None,
+@@ -1805,6 +1821,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                primary_key: None,
+                 name: "idx_item_id_kind".to_string(),
+                 table_name: "item".to_string(),
+                 where_clause: None,
+@@ -1990,6 +2007,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                primary_key: None,
+                 name: "idx_item_id".to_string(),
+                 table_name: "item".to_string(),
+                 where_clause: None,
+diff --git a/core/translate/order_by.rs b/core/translate/order_by.rs
+index a65f3a8b0..43b64baa9 100644
+--- a/core/translate/order_by.rs
++++ b/core/translate/order_by.rs
+@@ -173,6 +173,7 @@ impl EmitOrderBy {
+                 ))?;
+             }
+             let index = Arc::new(Index {
++                primary_key: None,
+                 name: index_name,
+                 table_name: String::new(),
+                 ephemeral: true,
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 5362efabd..ff8b2b73f 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -1219,7 +1219,7 @@ fn query_pragma(
+                         index_namespace.id,
+                         &index_name,
+                     )? {
+-                        for (seqno, col) in index.columns.iter().enumerate() {
++                        for (seqno, col) in index.record_columns().enumerate() {
+                             let desc = matches!(col.order, ast::SortOrder::Desc);
+                             let coll = col.collation.to_string().to_uppercase();
+
+@@ -1227,7 +1227,7 @@ fn query_pragma(
+                             emit_index_column_cid_and_name(program, col, base_reg + 1);
+                             program.emit_int(desc as i64, base_reg + 3);
+                             program.emit_string8(coll, base_reg + 4);
+-                            program.emit_int(1, base_reg + 5); // key column
++                            program.emit_int(i64::from(seqno < index.columns.len()), base_reg + 5);
+                             program.emit_result_row(base_reg, 6);
+                         }
+
+@@ -1299,11 +1299,19 @@ fn query_pragma(
+                             None => None,
+                         };
+
+-                        let indices = schema
++                        let mut indices = schema
+                             .get_indices(table_namespace.id, &table_name)
+                             .map(|index| index.as_ref())
+-                            .chain(without_rowid_pk_index.as_ref());
+-                        for (seq, index) in indices.enumerate() {
++                            .collect::<Vec<_>>();
++                        if let Some(primary) = without_rowid_pk_index.as_ref() {
++                            let position = btree
++                                .as_ref()
++                                .expect("primary tree has a table")
++                                .without_rowid_primary_key_position(indices.iter().copied())
++                                .expect("WITHOUT ROWID primary tree");
++                            indices.insert(position, primary);
++                        }
++                        for (seq, index) in indices.into_iter().enumerate() {
+                             let origin = if btree
+                                 .as_ref()
+                                 .is_some_and(|bt| bt.is_primary_key_index(index))
+@@ -1972,27 +1980,31 @@ fn find_index_by_name(
+     {
+         return Ok(Some(index.clone()));
+     }
+-    let Some(table) = index_name
++    let Some((table_name, _)) = index_name
+         .strip_prefix(PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX)
+-        .and_then(|rest| rest.strip_suffix("_1"))
+-        .and_then(|table_name| schema.get_btree_table(namespace, table_name))
++        .and_then(|rest| rest.rsplit_once('_'))
+     else {
+         return Ok(None);
+     };
+-    Ok(without_rowid_primary_key_index(&table)?.map(Arc::new))
++    let Some(table) = schema.get_btree_table(namespace, table_name) else {
++        return Ok(None);
++    };
++    Ok(without_rowid_primary_key_index(&table)?
++        .filter(|index| index.name.eq_ignore_ascii_case(index_name))
++        .map(Arc::new))
+ }
+
+ fn without_rowid_primary_key_index(table: &BTreeTable) -> Result<Option<Index>> {
+     if table.has_rowid {
+         return Ok(None);
+     }
++    let name = table
++        .without_rowid_primary_index_name()
++        .expect("WITHOUT ROWID table has an automatic primary-key name");
+     let primary_key = table.unique_sets.iter().find(|us| us.is_primary_key);
+     let index = Index::automatic_from_primary_key(
+         table,
+-        (
+-            format!("{PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX}{}_1", table.name),
+-            table.root_page,
+-        ),
++        (name, table.root_page),
+         table.primary_key_columns.len(),
+         primary_key.and_then(|us| us.conflict_clause),
+         primary_key.map_or(&[], |us| us.columns.as_slice()),
+diff --git a/core/translate/recursive_cte.rs b/core/translate/recursive_cte.rs
+index 209490953..62e5152e0 100644
+--- a/core/translate/recursive_cte.rs
++++ b/core/translate/recursive_cte.rs
+@@ -272,6 +272,7 @@ fn open_recursive_cte_cursors(
+                 ))?;
+             }
+             let index = Arc::new(Index {
++                primary_key: None,
+                 name: queue_name,
+                 table_name: String::new(),
+                 root_page: 0,
+@@ -315,6 +316,7 @@ fn open_recursive_cte_cursors(
+             })?;
+         }
+         let seen_row_index = Arc::new(Index {
++            primary_key: None,
+             name: format!("recursive-distinct-{}", recursive_cte.name),
+             table_name: String::new(),
+             root_page: 0,
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 4688938c0..63efa0ec1 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -797,11 +797,6 @@ fn validate(
+                 if table.primary_key_columns.is_empty() {
+                     bail_parse_error!("PRIMARY KEY missing on table {}", table_name);
+                 }
+-                if table.unique_sets.iter().any(|us| !us.is_primary_key) {
+-                    bail_parse_error!(
+-                        "secondary UNIQUE constraints on WITHOUT ROWID tables are not supported"
+-                    );
+-                }
+             } else if table.has_autoincrement {
+                 // SQLite allows AUTOINCREMENT only on a key declared exactly as
+                 // INTEGER PRIMARY KEY: quotes around INTEGER are allowed, a size
+@@ -1517,7 +1512,7 @@ pub fn translate_create_table(
+     }
+
+     if let Some(index_regs) = index_regs.as_ref() {
+-        for index_reg in index_regs.iter() {
++        for (_, index_reg) in index_regs.iter() {
+             program.emit_insn(Insn::CreateBtree {
+                 db: database_id,
+                 root: *index_reg,
+@@ -1529,12 +1524,10 @@ pub fn translate_create_table(
+     let automatic_indexes: Vec<AutomaticIndex> = index_regs
+         .into_iter()
+         .flatten()
+-        .enumerate()
+         .map(|(idx, root_reg)| AutomaticIndex {
+             name: format!(
+                 "{PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX}{}_{}",
+-                mangled_tbl_name,
+-                idx + 1
++                mangled_tbl_name, idx
+             ),
+             root_reg,
+         })
+@@ -1769,54 +1762,34 @@ pub fn translate_drop_schema(
+
+ pub const SQLITE_TABLEID: &str = "sqlite_schema";
+
+-/// Check if an automatic PRIMARY KEY index is required for the table.
+-/// If so, create a register for the index root page and return it.
+-///
+-/// An automatic PRIMARY KEY index is not required if:
+-/// - The table has no PRIMARY KEY
+-/// - The table has a single-column PRIMARY KEY whose typename is _exactly_ "INTEGER" e.g. not "INT".
+-///   In this case, the PRIMARY KEY column becomes an alias for the rowid.
+-///
+-/// Otherwise, an automatic PRIMARY KEY index is required.
++/// Allocate roots for automatic indexes in declaration order. A WITHOUT ROWID
++/// primary tree reserves its index number without allocating another root.
+ fn collect_autoindexes(
+     table: &BTreeTable,
+     program: &mut ProgramBuilder,
+-) -> Result<Option<Vec<usize>>> {
+-    let mut regs: Vec<usize> = Vec::new();
+-
+-    // include UNIQUE singles, include PK single only if not rowid alias
+-    for us in table.unique_sets.iter().filter(|us| us.columns.len() == 1) {
+-        if us.is_primary_key && !table.has_rowid {
++) -> Result<Option<Vec<(usize, usize)>>> {
++    let mut regs = Vec::new();
++    let mut ordinal = 0;
++    let constraints = table.unique_sets.iter();
++    for constraint in constraints {
++        // Keep single-column name validation ahead of generated expressions.
++        // CREATE TABLE reports a missing key column before an invalid RAISE().
++        if constraint.columns.len() == 1 && (table.has_rowid || !constraint.is_primary_key) {
++            let name = &constraint.columns[0].name;
++            if table.get_column(name).is_none() {
++                bail_parse_error!("Column {name} not found in table {}", table.name);
++            }
++        }
++        if constraint.is_primary_key && table.get_rowid_alias_column().is_some() {
+             continue;
+         }
+-        let col_name = &us.columns.first().unwrap().name;
+-        let Some((_pos, col)) = table.get_column(col_name) else {
+-            bail_parse_error!("Column {col_name} not found in table {}", table.name);
+-        };
+-
+-        let needs_index = if us.is_primary_key {
+-            !(col.primary_key() && col.is_rowid_alias())
+-        } else {
+-            // UNIQUE single needs an index
+-            true
+-        };
+-
+-        if needs_index {
+-            regs.push(program.alloc_register());
+-        }
+-    }
+-
+-    for _us in table.unique_sets.iter().filter(|us| us.columns.len() > 1) {
+-        if !table.has_rowid && _us.is_primary_key {
++        ordinal += 1;
++        if constraint.is_primary_key && !table.has_rowid {
+             continue;
+         }
+-        regs.push(program.alloc_register());
+-    }
+-    if regs.is_empty() {
+-        Ok(None)
+-    } else {
+-        Ok(Some(regs))
++        regs.push((ordinal, program.alloc_register()));
+     }
++    Ok((!regs.is_empty()).then_some(regs))
+ }
+
+ fn create_vtable_body_to_str(vtab: &ast::CreateVirtualTable, module: Arc<VTabImpl>) -> String {
+diff --git a/core/translate/subquery.rs b/core/translate/subquery.rs
+index 98918d738..18b730489 100644
+--- a/core/translate/subquery.rs
++++ b/core/translate/subquery.rs
+@@ -1210,6 +1210,7 @@ fn get_subquery_parser<'a>(
+                     .try_collect::<Result<crate::alloc::Vec<_>>>()??;
+
+                 let ephemeral_index = Arc::new(Index {
++                    primary_key: None,
+                     columns,
+                     name: format!("ephemeral_index_where_sub_{subquery_id}"),
+                     table_name: String::new(),
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index fb54cf4a6..e7dafb8d7 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -368,11 +368,10 @@ fn prepare_update_plan(
+         bail_parse_error!("UPDATE RETURNING is not available on virtual tables");
+     }
+     if let Some(bt) = table.btree().filter(|bt| !bt.has_rowid) {
+-        let (has_fks, has_indexes, has_views) = resolver.with_schema(database_id, |s| {
++        let (has_fks, has_views) = resolver.with_schema(database_id, |s| {
+             (
+                 s.has_child_fks(namespace.id, &bt.name)
+                     || s.any_resolved_fks_referencing(namespace.id, &bt.name),
+-                s.get_indices(namespace.id, &bt.name).next().is_some(),
+                 !s.get_dependent_materialized_views(namespace.id, &bt.name)
+                     .is_empty(),
+             )
+@@ -380,21 +379,18 @@ fn prepare_update_plan(
+         if connection.foreign_keys_enabled() && has_fks {
+             bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+         }
+-        if has_indexes {
+-            bail_parse_error!("secondary indexes on WITHOUT ROWID tables are not supported");
+-        }
+         if has_views {
+             bail_parse_error!("materialized views on WITHOUT ROWID tables are not supported");
+         }
+         if program.capture_data_changes_info().is_some() {
+             bail_parse_error!("CDC on WITHOUT ROWID tables is not supported");
+         }
+-        if body.or_conflict.or_else(|| {
+-            bt.unique_sets
+-                .iter()
+-                .find(|set| set.is_primary_key)
+-                .and_then(|set| set.conflict_clause)
+-        }) == Some(ast::ResolveType::Replace)
++        if body.or_conflict == Some(ast::ResolveType::Replace)
++            || (body.or_conflict.is_none()
++                && bt
++                    .unique_sets
++                    .iter()
++                    .any(|set| set.conflict_clause == Some(ast::ResolveType::Replace)))
+         {
+             bail_parse_error!("REPLACE on WITHOUT ROWID tables is not supported");
+         }
+@@ -773,7 +769,7 @@ fn collect_indexes_to_update(
+         let mut must_update = rowid_alias_used;
+         let mut expression_cols_used = ColumnUsedMask::default();
+
+-        for col in idx.columns.iter() {
++        for col in idx.record_columns() {
+             if let Some(expr) = col.expr.as_ref() {
+                 let cols_used =
+                     expression_index_column_usage(expr.as_ref(), target_table_ref, resolver)?;
+diff --git a/core/translate/window.rs b/core/translate/window.rs
+index b4c5d1bf6..473d8de23 100644
+--- a/core/translate/window.rs
++++ b/core/translate/window.rs
+@@ -714,6 +714,7 @@ fn allocate_window_minmax(
+             .expect("min/max window calls must have one argument");
+         let collation = ExprContext::new(Some(table_references), resolver).expr_collation(arg)?;
+         let index = Arc::new(Index {
++            primary_key: None,
+             name: format!("window_minmax_{}_{}", program.offset().as_offset_int(), i),
+             table_name: String::new(),
+             root_page: 0,
+diff --git a/core/types.rs b/core/types.rs
+index 2d266081c..7c223259f 100644
+--- a/core/types.rs
++++ b/core/types.rs
+@@ -2830,8 +2830,7 @@ impl IndexInfo {
+         // uniqueness prefix (see `check_index_for_conflicts`).
+         let has_rowid = index.has_rowid && !index.is_backing_btree_index();
+         let key_info = index
+-            .columns
+-            .iter()
++            .record_columns()
+             .map(|c| KeyInfo {
+                 sort_order: c.order,
+                 collation: c.collation,
+@@ -2845,7 +2844,7 @@ impl IndexInfo {
+         Self::new_in(
+             key_info,
+             has_rowid,
+-            index.columns.len() + (has_rowid as usize),
++            index.record_columns().count() + usize::from(has_rowid),
+             index.unique,
+             alloc,
+         )
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 5bb5b7428..a83203701 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -1592,10 +1592,39 @@ impl ProgramBuilder {
+     /// Emit a deferred table seek when the index can identify a table row.
+     pub fn emit_deferred_seek(&mut self, index_cursor_id: CursorID, table_cursor_id: CursorID) {
+         let cursor_type = self.get_cursor_type(index_cursor_id);
+-        // A rowid-free index cannot identify a base-table row. Such a plan must
+-        // read all required values from the index. SQLite emits no DeferredSeek.
+-        if matches!(cursor_type, Some(CursorType::BTreeIndex(index)) if !index.has_rowid) {
+-            return;
++        if let Some(CursorType::BTreeIndex(index)) = cursor_type {
++            if let Some(key) = &index.primary_key {
++                let positions = key.positions.clone();
++                let start_reg = self.alloc_registers(positions.len());
++                for (offset, column) in positions.iter().copied().enumerate() {
++                    self.emit_insn(Insn::Column {
++                        cursor_id: index_cursor_id,
++                        column,
++                        dest: start_reg + offset,
++                        default: None,
++                    });
++                }
++                let found = self.allocate_label();
++                self.emit_insn(Insn::Found {
++                    cursor_id: table_cursor_id,
++                    target_pc: found,
++                    record_reg: start_reg,
++                    num_regs: positions.len(),
++                });
++                self.emit_insn(Insn::Halt {
++                    err_code: crate::error::SQLITE_CORRUPT,
++                    description: "secondary index entry has no primary-key row".to_string(),
++                    constraint_info: None,
++                    on_error: None,
++                    description_reg: None,
++                });
++                self.preassign_label_to_next_insn(found);
++                return;
++            }
++            // A temporary rowid-free index has no separate table locator.
++            if !index.has_rowid {
++                return;
++            }
+         }
+         turso_assert!(
+             matches!(
+@@ -2576,15 +2605,19 @@ impl ProgramBuilder {
+
+         let rowid = self.alloc_register();
+
+-        self.emit_insn(Insn::RowId {
+-            cursor_id,
+-            dest: rowid,
+-        });
+-
+-        self.emit_insn(Insn::IsNull {
+-            reg: rowid,
+-            target_pc: loop_end,
+-        });
++        let has_rowid = self
++            .btree_table_from_cursor(cursor_id)
++            .is_none_or(|table| table.has_rowid);
++        if has_rowid {
++            self.emit_insn(Insn::RowId {
++                cursor_id,
++                dest: rowid,
++            });
++            self.emit_insn(Insn::IsNull {
++                reg: rowid,
++                target_pc: loop_end,
++            });
++        }
+
+         let result = f(self, rowid);
+
+@@ -2592,7 +2625,7 @@ impl ProgramBuilder {
+             cursor_id,
+             pc_if_next: loop_start,
+             fullscan: false,
+-            is_index: false,
++            is_index: !has_rowid,
+         });
+         self.preassign_label_to_next_insn(loop_end);
+         result
+@@ -2679,7 +2712,13 @@ impl ProgramBuilder {
+         let default = 'value: {
+             let default = match cursor_type {
+                 CursorType::BTreeTable(btree) => &btree.columns()[column].default,
+-                CursorType::BTreeIndex(index) => &index.columns[column].default,
++                CursorType::BTreeIndex(index) => {
++                    &index
++                        .record_columns()
++                        .nth(column)
++                        .expect("index column out of bounds")
++                        .default
++                }
+                 CursorType::MaterializedView(btree, _) => &btree.columns()[column].default,
+                 _ => break 'value None,
+             };
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index a03cbd5e0..993b760f7 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -3918,6 +3918,9 @@ pub fn halt(
+             err_code,
+             description,
+         )),
++        crate::error::SQLITE_CORRUPT => {
++            return Err(LimboError::Corrupt(description.to_string()).into());
++        }
+         SQLITE_FULL => Some(LimboError::DatabaseFull),
+         // SQLITE_ERROR is a generic error (e.g. ALTER TABLE validation), not a constraint.
+         // SqlError displays bare like sqlite3_errmsg and abort() doesn't apply
+@@ -13165,13 +13168,18 @@ pub fn op_idx_delete(
+                 *state.active_op_state.idx_delete() = OpIdxDeleteState::Verifying;
+             }
+             OpIdxDeleteState::Verifying => {
+-                let rowid = {
++                let present = {
+                     let cursor = state.get_cursor(*cursor_id);
+                     let cursor = cursor.as_btree_mut();
+-                    return_if_io!(state, cursor.rowid())
++                    if cursor.index_info().is_some_and(|info| !info.has_rowid) {
++                        // A composite-key index has a record but no integer rowid.
++                        return_if_io!(state, cursor.record()).is_some()
++                    } else {
++                        return_if_io!(state, cursor.rowid()).is_some()
++                    }
+                 };
+
+-                if rowid.is_none() && *raise_error_if_no_matching_entry {
++                if !present && *raise_error_if_no_matching_entry {
+                     let reg_values = (*start_reg..*start_reg + *num_regs)
+                         .map(|i| &state.registers[i])
+                         .collect::<Vec<_>>();
+@@ -17864,7 +17872,7 @@ pub fn op_drop_column(
+     conn.with_database_schema_mut(*db, |schema| -> Result<()> {
+         for index in schema.indices_of_table_mut(*namespace, &normalized_table_name) {
+             let index = Arc::make_mut(index);
+-            for index_column in index.columns.iter_mut() {
++            for index_column in index.record_columns_mut() {
+                 if index_column.pos_in_table != EXPR_INDEX_SENTINEL
+                     && index_column.pos_in_table > *column_index
+                 {
+@@ -18187,7 +18195,7 @@ pub fn op_alter_column(
+         // Update this table's indexes that reference the old column.
+         for idx in indexes {
+             let idx = Arc::make_mut(idx);
+-            for ic in &mut idx.columns {
++            for ic in idx.record_columns_mut() {
+                 if let Some(expr) = &mut ic.expr {
+                     rename_identifiers(expr.as_mut(), &old_column_name, &new_name);
+                     if ic.pos_in_table == crate::schema::EXPR_INDEX_SENTINEL {
+diff --git a/docs/sql-reference/statements/alter-table.mdx b/docs/sql-reference/statements/alter-table.mdx
+index 552c0cb82..c4f2a1a66 100644
+--- a/docs/sql-reference/statements/alter-table.mdx
++++ b/docs/sql-reference/statements/alter-table.mdx
+@@ -313,3 +313,10 @@ PRAGMA table_info(posts);
+ - [DROP TABLE](/docs/sql-reference/statements/drop-table) for removing tables
+ - [CREATE INDEX](/docs/sql-reference/statements/create-index) for indexing columns
+ - [Data Types](/docs/sql-reference/data-types) for column types and STRICT table types
++
++## WITHOUT ROWID indexes
++
++Renaming a column refreshes both declared index terms and auxiliary primary-key
++fields. Dropping an unindexed, non-key column rewrites the stored rows and adjusts
++index column positions. These schema and row changes roll back together at a
++transaction or savepoint boundary.
+diff --git a/docs/sql-reference/statements/create-index.mdx b/docs/sql-reference/statements/create-index.mdx
+index eb77d96de..e6c05891f 100644
+--- a/docs/sql-reference/statements/create-index.mdx
++++ b/docs/sql-reference/statements/create-index.mdx
+@@ -20,6 +20,22 @@ CREATE [UNIQUE] INDEX [IF NOT EXISTS] [schema-name.]index-name
+
+ `CREATE INDEX` builds an index on one or more columns or expressions of a table. Turso uses B-tree indexes in the same format as SQLite. The query planner automatically uses indexes when they can speed up a query -- you do not need to reference an index explicitly in your SQL statements.
+
++### WITHOUT ROWID tables
++
++A secondary index on a `WITHOUT ROWID` table stores the primary-key fields needed
++to locate its row. A key field already present with the same collation is not
++stored twice. `PRAGMA index_xinfo` reports these auxiliary fields with `key=0`.
++UNIQUE checks compare only the declared index terms. NULLs in those terms do not
++conflict. Partial, expression and generated-column indexes use the same rules.
++
++Reopening a database preserves the constraint-check order. Explicit indexes
++precede older automatic indexes, with REPLACE constraints after non-REPLACE
++constraints. An earlier IGNORE constraint must not hide a newer UNIQUE error.
++
++INSERT, UPDATE and DELETE maintain these indexes in the table's transaction.
++Changing a primary key updates every affected index entry. `REINDEX` rebuilds
++them from the primary tree. Custom index methods on these tables remain unsupported.
++
+ ### Parameters
+
+ | Parameter | Description |
+diff --git a/docs/sql-reference/statements/create-table.mdx b/docs/sql-reference/statements/create-table.mdx
+index 3312669b3..0d3c26c18 100644
+--- a/docs/sql-reference/statements/create-table.mdx
++++ b/docs/sql-reference/statements/create-table.mdx
+@@ -61,6 +61,14 @@ When several table options are given (for example `STRICT, WITHOUT ROWID`), they
+
+ A `WITHOUT ROWID` table stores primary-key columns first. Each column retains its declared type affinity regardless of that storage order. For example, an `INTEGER` key declared after a `TEXT` payload still stores numeric input as an integer. A COLLATE clause on the primary-key constraint controls key ordering and uniqueness; it does not change the column's default collation in other expressions.
+
++UNIQUE constraints on these tables create secondary indexes. The primary key
++reserves its automatic-index number without a separate `sqlite_schema` index
++row. Constraints with the same ordered columns and collations share an index;
++different collations require separate indexes. When a later primary key shares
++an earlier UNIQUE index, it keeps the first index's sort directions and inherits
++an explicit conflict policy if the primary key did not supply one.
++
++
+ ## Column Definitions
+
+ Each column definition specifies a column name, an optional type, and zero or more column constraints.
+diff --git a/docs/sql-reference/statements/delete.mdx b/docs/sql-reference/statements/delete.mdx
+index 30430d234..8344170a8 100644
+--- a/docs/sql-reference/statements/delete.mdx
++++ b/docs/sql-reference/statements/delete.mdx
+@@ -30,8 +30,9 @@ Trigger bodies and WHEN clauses reject hidden `OLD.rowid`, `OLD._rowid_`, and
+ `OLD.oid` references on these tables. INSERT triggers follow the same rule for
+ `NEW`. Declared columns with those names still work.
+
+-Foreign keys, secondary indexes, CDC, and materialized views on `WITHOUT ROWID`
+-tables are not supported yet.
++Deleting a row also removes its secondary-index entries using its complete
++primary key. Foreign keys, CDC and materialized views on `WITHOUT ROWID` tables
++are not supported yet.
+
+ ### WHERE Clause
+
+diff --git a/docs/sql-reference/statements/insert.mdx b/docs/sql-reference/statements/insert.mdx
+index ac4ab46cc..a8a06eb2e 100644
+--- a/docs/sql-reference/statements/insert.mdx
++++ b/docs/sql-reference/statements/insert.mdx
+@@ -257,6 +257,11 @@ SELECT * FROM orders WHERE order_date < '2023-01-01';
+ DELETE FROM orders WHERE order_date < '2023-01-01';
+ ```
+
++`WITHOUT ROWID` inserts apply each column's affinity before checking constraints
++or running `BEFORE INSERT` triggers. Primary-key storage order does not change
++which affinity belongs to a value. For example, a text primary key of `'001'`
++keeps its leading zeroes even when an integer column precedes it in the declaration.
++
+ ## See Also
+
+ - [INSERT ... ON CONFLICT (UPSERT)](/docs/sql-reference/statements/upsert) for conditional insert-or-update behavior
+diff --git a/docs/sql-reference/statements/reindex.mdx b/docs/sql-reference/statements/reindex.mdx
+index 3d66ae6d1..64d513bfd 100644
+--- a/docs/sql-reference/statements/reindex.mdx
++++ b/docs/sql-reference/statements/reindex.mdx
+@@ -44,12 +44,14 @@ REINDEX idx_customer;
+ REINDEX NOCASE;
+ ```
+
++`REINDEX` supports secondary indexes on `WITHOUT ROWID` tables. The rebuilt
++entries retain the primary-key fields and collations used to locate each row.
++
+ ## Limitations
+
+ REINDEX returns an error in the following cases:
+
+ - When the connection is in MVCC mode (`journal_mode=mvcc`).
+-- On `WITHOUT ROWID` tables.
+ - For custom index methods that have no backing B-tree, such as FTS and vector indexes.
+ - When `PRAGMA query_only` is enabled.
+
+diff --git a/docs/sql-reference/statements/update.mdx b/docs/sql-reference/statements/update.mdx
+index c295d5491..c22a6d2c0 100644
+--- a/docs/sql-reference/statements/update.mdx
++++ b/docs/sql-reference/statements/update.mdx
+@@ -33,8 +33,11 @@ BEFORE and AFTER triggers receive the table's declared columns in `OLD` and
+ `NEW`. These tables have no hidden `rowid`, `_rowid_` or `oid`; a declared
+ column with one of those names is an ordinary column.
+
+-Secondary indexes, foreign-key writes, `REPLACE`, CDC and materialized views
+-on `WITHOUT ROWID` tables remain unsupported.
++Secondary indexes retain the complete primary key as their row locator. Updating
++that key changes its index entries. Primary-key and UNIQUE checks follow SQLite's
++constraint order, including per-constraint IGNORE, FAIL and ROLLBACK policies.
++Foreign-key writes, `REPLACE`, CDC and materialized views on these tables remain
++unsupported.
+
+ ### Conflict Handling
+
+diff --git a/postgres/catalog/generator/src/bki.rs b/postgres/catalog/generator/src/bki.rs
+index ec909de20..309b39af1 100644
+--- a/postgres/catalog/generator/src/bki.rs
++++ b/postgres/catalog/generator/src/bki.rs
+@@ -205,6 +205,7 @@ mod tests {
+                    declare toast 2836 2837 on pg_amop\n";
+         let catalogs = parse(bki).unwrap();
+         let index = |name: &str, unique: bool, columns: &[&str]| Index {
++            primary_key: None,
+             name: name.to_string(),
+             unique,
+             columns: columns.iter().map(|column| column.to_string()).collect(),
+@@ -244,6 +245,7 @@ mod tests {
+         assert_eq!(
+             pg_depend.indexes[0],
+             Index {
++                primary_key: None,
+                 name: "pg_depend_depender_index".to_string(),
+                 unique: false,
+                 columns: vec![
+diff --git a/postgres/catalog/generator/src/grammar.rs b/postgres/catalog/generator/src/grammar.rs
+index 77b53b4bc..2fc63ec7f 100644
+--- a/postgres/catalog/generator/src/grammar.rs
++++ b/postgres/catalog/generator/src/grammar.rs
+@@ -132,6 +132,7 @@ fn index_parser<'src>() -> impl Parser<'src, &'src str, Statement<'src>, ParseEr
+         .map(|(((unique, name), catalog), columns)| Statement::Index {
+             catalog,
+             index: Index {
++                primary_key: None,
+                 name: name.to_string(),
+                 unique,
+                 columns: columns.into_iter().map(str::to_string).collect(),
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-input-affinity.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-input-affinity.sqltest
+new file mode 100644
+index 000000000..5f8301a43
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-input-affinity.sqltest
+@@ -0,0 +1,51 @@
++@database :memory:
++
++test without-rowid-input-affinity-keeps-text-key {
++    CREATE TABLE t(v INTEGER,k TEXT PRIMARY KEY) WITHOUT ROWID;
++    INSERT INTO t VALUES(7,'001'),(8,'002');
++    SELECT k,v,typeof(k),typeof(v) FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    001|7|text|integer
++    002|8|text|integer
++    ok
++}
++
++test without-rowid-input-affinity-before-check {
++    CREATE TABLE t(v INTEGER,k TEXT PRIMARY KEY,CHECK(typeof(v)='integer' AND length(k)=3)) WITHOUT ROWID;
++    INSERT INTO t VALUES('7','001');
++    SELECT k,v,typeof(k),typeof(v) FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    001|7|text|integer
++    ok
++}
++
++test without-rowid-input-affinity-before-trigger {
++    CREATE TABLE t(v INTEGER,k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE audit(k TEXT,v TEXT);
++    CREATE TRIGGER observe BEFORE INSERT ON t BEGIN INSERT INTO audit VALUES(new.k,typeof(new.v)||':'||new.v); END;
++    INSERT INTO t VALUES('7','001');
++    SELECT * FROM audit;
++    SELECT k,v FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    001|integer:7
++    001|7
++    ok
++}
++
++test without-rowid-input-affinity-composite-index {
++    CREATE TABLE t(v INTEGER,a TEXT,b REAL,PRIMARY KEY(a,b)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    INSERT INTO t VALUES('7','0001','2.5');
++    SELECT a,b,v,typeof(a),typeof(b),typeof(v) FROM t INDEXED BY by_v WHERE v=7;
++    PRAGMA integrity_check;
++}
++expect {
++    0001|2.5|7|text|real|integer
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-conflicts.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-conflicts.sqltest
+new file mode 100644
+index 000000000..de83cd576
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-conflicts.sqltest
+@@ -0,0 +1,101 @@
++@database :memory:
++
++test without-rowid-index-conflict-order-insert-pk1-ignore {
++    CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT IGNORE,v TEXT UNIQUE ON CONFLICT ABORT) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    INSERT INTO t(k,v) VALUES('a','two');
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect error {
++    UNIQUE constraint failed: t.v
++}
++
++test without-rowid-index-conflict-order-update-pk1-ignore {
++    CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT IGNORE,v TEXT UNIQUE ON CONFLICT ABORT) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    UPDATE t SET k='a',v='two' WHERE k='c';
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect error {
++    UNIQUE constraint failed: t.v
++}
++
++test without-rowid-index-conflict-order-insert-pk1-abort {
++    CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT ABORT,v TEXT UNIQUE ON CONFLICT IGNORE) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    INSERT INTO t(k,v) VALUES('a','two');
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    a|one
++    b|two
++    c|three
++    ok
++}
++
++test without-rowid-index-conflict-order-update-pk1-abort {
++    CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT ABORT,v TEXT UNIQUE ON CONFLICT IGNORE) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    UPDATE t SET k='a',v='two' WHERE k='c';
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    a|one
++    b|two
++    c|three
++    ok
++}
++
++test without-rowid-index-conflict-order-insert-pk0-ignore {
++    CREATE TABLE t(v TEXT UNIQUE ON CONFLICT ABORT,k TEXT PRIMARY KEY ON CONFLICT IGNORE) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    INSERT INTO t(k,v) VALUES('a','two');
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    a|one
++    b|two
++    c|three
++    ok
++}
++
++test without-rowid-index-conflict-order-update-pk0-ignore {
++    CREATE TABLE t(v TEXT UNIQUE ON CONFLICT ABORT,k TEXT PRIMARY KEY ON CONFLICT IGNORE) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    UPDATE t SET k='a',v='two' WHERE k='c';
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    a|one
++    b|two
++    c|three
++    ok
++}
++
++test without-rowid-index-conflict-order-insert-pk0-abort {
++    CREATE TABLE t(v TEXT UNIQUE ON CONFLICT IGNORE,k TEXT PRIMARY KEY ON CONFLICT ABORT) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    INSERT INTO t(k,v) VALUES('a','two');
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
++
++test without-rowid-index-conflict-order-update-pk0-abort {
++    CREATE TABLE t(v TEXT UNIQUE ON CONFLICT IGNORE,k TEXT PRIMARY KEY ON CONFLICT ABORT) WITHOUT ROWID;
++    INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three');
++    UPDATE t SET k='a',v='two' WHERE k='c';
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-duplicates.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-duplicates.sqltest
+new file mode 100644
+index 000000000..8b562a6f9
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-duplicates.sqltest
+@@ -0,0 +1,135 @@
++@database :memory:
++
++test without-rowid-index-merged-constraint-inherits-ignore {
++    CREATE TABLE t(k TEXT UNIQUE ON CONFLICT IGNORE,v TEXT,PRIMARY KEY(k)) WITHOUT ROWID;
++    INSERT INTO t VALUES('a','first');
++    INSERT INTO t VALUES('a','ignored');
++    SELECT k,v FROM t;
++    CREATE TABLE u(k TEXT PRIMARY KEY,v TEXT,UNIQUE(k) ON CONFLICT IGNORE) WITHOUT ROWID;
++    INSERT INTO u VALUES('a','first');
++    INSERT INTO u VALUES('a','ignored');
++    SELECT k,v FROM u;
++}
++expect {
++    a|first
++    a|first
++}
++
++test without-rowid-index-merged-primary-keeps-first-direction {
++    CREATE TABLE t(k TEXT,v TEXT,UNIQUE(k DESC),PRIMARY KEY(k ASC)) WITHOUT ROWID;
++    PRAGMA index_xinfo(t);
++    CREATE INDEX by_v ON t(v);
++    PRAGMA index_xinfo(by_v);
++    INSERT INTO t VALUES('a','one'),('b','two'),('c','three');
++    SELECT k,v FROM t ORDER BY k;
++    SELECT k,v FROM t ORDER BY k DESC;
++    SELECT k,v FROM t INDEXED BY by_v WHERE v='two';
++    UPDATE t SET k='d' WHERE k='a';
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|k|1|BINARY|1
++    1|1|v|0|BINARY|0
++    0|1|v|0|BINARY|1
++    1|0|k|1|BINARY|0
++    a|one
++    b|two
++    c|three
++    c|three
++    b|two
++    a|one
++    b|two
++    ok
++}
++
++test without-rowid-index-merged-primary-keeps-first-ascending {
++    CREATE TABLE t(k TEXT,v TEXT,UNIQUE(k ASC),PRIMARY KEY(k DESC)) WITHOUT ROWID;
++    PRAGMA index_xinfo(t);
++    CREATE INDEX by_v ON t(v);
++    PRAGMA index_xinfo(by_v);
++    INSERT INTO t VALUES('a','one'),('b','two'),('c','three');
++    SELECT k,v FROM t ORDER BY k;
++    SELECT k,v FROM t ORDER BY k DESC;
++    DELETE FROM t WHERE k='b';
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|k|0|BINARY|1
++    1|1|v|0|BINARY|0
++    0|1|v|0|BINARY|1
++    1|0|k|0|BINARY|0
++    a|one
++    b|two
++    c|three
++    c|three
++    b|two
++    a|one
++    ok
++}
++
++test rowid-index-merged-constraint-inherits-ignore {
++    CREATE TABLE t(k TEXT UNIQUE ON CONFLICT IGNORE,v TEXT,PRIMARY KEY(k));
++    INSERT INTO t VALUES('a','first');
++    INSERT INTO t VALUES('a','ignored');
++    SELECT k,v FROM t;
++    CREATE TABLE u(k TEXT PRIMARY KEY,v TEXT,UNIQUE(k) ON CONFLICT IGNORE);
++    INSERT INTO u VALUES('a','first');
++    INSERT INTO u VALUES('a','ignored');
++    SELECT k,v FROM u;
++}
++expect {
++    a|first
++    a|first
++}
++
++test rowid-index-merged-primary-keeps-first-direction {
++    CREATE TABLE t(k TEXT,v TEXT,UNIQUE(k DESC),PRIMARY KEY(k ASC));
++    PRAGMA index_xinfo(sqlite_autoindex_t_1);
++    CREATE INDEX by_v ON t(v);
++    PRAGMA index_xinfo(by_v);
++    INSERT INTO t VALUES('a','one'),('b','two'),('c','three');
++    SELECT k,v FROM t ORDER BY k;
++    SELECT k,v FROM t ORDER BY k DESC;
++    SELECT k,v FROM t INDEXED BY by_v WHERE v='two';
++    UPDATE t SET k='d' WHERE k='a';
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|k|1|BINARY|1
++    1|-1||0|BINARY|0
++    0|1|v|0|BINARY|1
++    1|-1||0|BINARY|0
++    a|one
++    b|two
++    c|three
++    c|three
++    b|two
++    a|one
++    b|two
++    ok
++}
++
++test rowid-index-merged-primary-keeps-first-ascending {
++    CREATE TABLE t(k TEXT,v TEXT,UNIQUE(k ASC),PRIMARY KEY(k DESC));
++    PRAGMA index_xinfo(sqlite_autoindex_t_1);
++    CREATE INDEX by_v ON t(v);
++    PRAGMA index_xinfo(by_v);
++    INSERT INTO t VALUES('a','one'),('b','two'),('c','three');
++    SELECT k,v FROM t ORDER BY k;
++    SELECT k,v FROM t ORDER BY k DESC;
++    DELETE FROM t WHERE k='b';
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|k|0|BINARY|1
++    1|-1||0|BINARY|0
++    0|1|v|0|BINARY|1
++    1|-1||0|BINARY|0
++    a|one
++    b|two
++    c|three
++    c|three
++    b|two
++    a|one
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-extra.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-extra.sqltest
+new file mode 100644
+index 000000000..7ba5f8255
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-extra.sqltest
+@@ -0,0 +1,243 @@
++@database :memory:
++
++test without-rowid-index-primary-tree-hint {
++    CREATE TABLE t(v TEXT UNIQUE,k TEXT PRIMARY KEY,extra TEXT) WITHOUT ROWID;
++    INSERT INTO t VALUES('one','a','first'),('two','b','second');
++    SELECT k,v,extra FROM t INDEXED BY sqlite_autoindex_t_2 WHERE k='a';
++    SELECT k,v,extra FROM t NOT INDEXED ORDER BY k DESC;
++}
++expect {
++    a|one|first
++    b|two|second
++    a|one|first
++}
++
++test without-rowid-index-list-preserves-primary-ordinal {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT UNIQUE,w TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    CREATE INDEX by_w ON t(w);
++    PRAGMA index_list(t);
++    CREATE TABLE u(v TEXT UNIQUE,k TEXT PRIMARY KEY,w TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(u);
++    CREATE INDEX u_v ON u(v);
++    PRAGMA index_list(u);
++}
++expect {
++    0|sqlite_autoindex_t_3|1|u|0
++    1|sqlite_autoindex_t_2|1|u|0
++    2|sqlite_autoindex_t_1|1|pk|0
++    0|by_w|0|c|0
++    1|sqlite_autoindex_t_3|1|u|0
++    2|sqlite_autoindex_t_2|1|u|0
++    3|sqlite_autoindex_t_1|1|pk|0
++    0|sqlite_autoindex_u_3|1|u|0
++    1|sqlite_autoindex_u_2|1|pk|0
++    2|sqlite_autoindex_u_1|1|u|0
++    0|u_v|0|c|0
++    1|sqlite_autoindex_u_3|1|u|0
++    2|sqlite_autoindex_u_2|1|pk|0
++    3|sqlite_autoindex_u_1|1|u|0
++}
++
++test without-rowid-index-reuses-primary-fields-in-declared-key {
++    CREATE TABLE t(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    CREATE INDEX full_pk ON t(a COLLATE NOCASE,b ASC);
++    PRAGMA index_xinfo(full_pk);
++    INSERT INTO t VALUES('first','Alpha',1),('second','beta',2);
++    UPDATE t SET a='ALPHA',b=11 WHERE b=1;
++    SELECT a,b,v FROM t INDEXED BY full_pk WHERE a COLLATE NOCASE='alpha';
++    DELETE FROM t WHERE b=2;
++    PRAGMA integrity_check;
++}
++expect {
++    0|1|a|0|NOCASE|1
++    1|2|b|0|BINARY|1
++    ALPHA|11|first
++    ok
++}
++
++test without-rowid-index-unique-self-after-primary-key-change {
++    CREATE TABLE t(v TEXT UNIQUE,k TEXT PRIMARY KEY) WITHOUT ROWID;
++    INSERT INTO t VALUES('one','a'),('two','b');
++    UPDATE t SET k='new' WHERE k='a';
++    UPDATE OR IGNORE t SET k='other',v='two' WHERE k='new';
++    SELECT changes();
++    SELECT k,v FROM t ORDER BY k;
++    UPDATE t SET k='NEW',v='ONE' WHERE k='new';
++    SELECT k,v FROM t INDEXED BY sqlite_autoindex_t_1 ORDER BY v;
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    b|two
++    new|one
++    NEW|ONE
++    b|two
++    ok
++}
++
++test without-rowid-index-in-seek-keeps-equal-prefix-rows {
++    CREATE TABLE t(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v COLLATE NOCASE);
++    INSERT INTO t VALUES('one','a',1),('ONE','b',1),('two','c',2),('three','d',3);
++    SELECT v,a,b FROM t INDEXED BY by_v WHERE v COLLATE NOCASE IN ('ONE','two','one',NULL) ORDER BY b,a;
++    UPDATE t SET b=b+10 WHERE v COLLATE NOCASE IN ('one','ONE');
++    SELECT v,a,b FROM t INDEXED BY by_v ORDER BY b,a;
++    PRAGMA integrity_check;
++}
++expect {
++    one|a|1
++    ONE|b|1
++    two|c|2
++    two|c|2
++    three|d|3
++    one|a|11
++    ONE|b|11
++    ok
++}
++
++test without-rowid-index-right-and-full-join-row-identity {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT,extra TEXT) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE TABLE l(id INTEGER PRIMARY KEY,v TEXT);
++    INSERT INTO t VALUES('a','one','first'),('b','two','second'),('c','three','third');
++    INSERT INTO l VALUES(1,'one'),(2,'missing'),(3,'one');
++    SELECT l.id,t.k,t.extra FROM l RIGHT JOIN t INDEXED BY by_v ON l.v=t.v ORDER BY t.k,l.id;
++    SELECT l.id,t.k,t.extra FROM l FULL JOIN t INDEXED BY by_v ON l.v=t.v ORDER BY t.k,l.id;
++    SELECT l.id,t.k,t.v FROM l RIGHT JOIN t INDEXED BY by_v ON l.v=t.v ORDER BY t.k,l.id;
++}
++expect {
++    1|a|first
++    3|a|first
++    |b|second
++    |c|third
++    2||
++    1|a|first
++    3|a|first
++    |b|second
++    |c|third
++    1|a|one
++    3|a|one
++    |b|two
++    |c|three
++}
++
++test without-rowid-index-update-from-retains-complete-keys {
++    CREATE TABLE t(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(b,a)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE TABLE source(old_v TEXT,new_v TEXT,n INTEGER);
++    INSERT INTO t VALUES('old','a',1),('old','b',1),('keep','c',2);
++    INSERT INTO source VALUES('old','new',10);
++    UPDATE t SET v=source.new_v,b=b+source.n FROM source WHERE t.v=source.old_v;
++    SELECT a,b,v FROM t INDEXED BY by_v ORDER BY b,a;
++    PRAGMA integrity_check;
++}
++expect {
++    c|2|keep
++    a|11|new
++    b|11|new
++    ok
++}
++
++test without-rowid-index-delete-trigger-moves-later-target {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE TABLE audit(k INTEGER,v TEXT);
++    INSERT INTO t VALUES(1,'first'),(2,'second'),(3,'third');
++    CREATE TRIGGER before_t BEFORE DELETE ON t WHEN old.k=1 BEGIN UPDATE t SET k=20,v='moved' WHERE k=2; END;
++    CREATE TRIGGER after_t AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(old.k,old.v); END;
++    DELETE FROM t WHERE k<3 RETURNING k,v;
++    SELECT k,v FROM t INDEXED BY by_v ORDER BY k;
++    SELECT k,v FROM audit ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    1|first
++    3|third
++    20|moved
++    1|first
++    ok
++}
++
++test without-rowid-index-schema-savepoint-and-rename {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,extra TEXT) WITHOUT ROWID;
++    INSERT INTO t VALUES(1,'one','first'),(2,'two','second');
++    SAVEPOINT s;
++    CREATE INDEX by_v ON t(v);
++    UPDATE t SET k=k+10;
++    ROLLBACK TO s;
++    RELEASE s;
++    SELECT count(*) FROM sqlite_schema WHERE name='by_v';
++    CREATE INDEX by_v ON t(v);
++    ALTER TABLE t RENAME TO renamed;
++    ALTER TABLE renamed RENAME COLUMN k TO id;
++    SELECT id,v,extra FROM renamed INDEXED BY by_v ORDER BY id;
++    PRAGMA index_xinfo(by_v);
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    1|one|first
++    2|two|second
++    0|1|v|0|BINARY|1
++    1|0|id|0|BINARY|0
++    ok
++}
++
++test without-rowid-index-added-column-default-and-affinity {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,payload TEXT) WITHOUT ROWID;
++    INSERT INTO t VALUES(1,'first'),(2,'second');
++    ALTER TABLE t ADD COLUMN v TEXT DEFAULT 7;
++    CREATE INDEX by_v ON t(v);
++    SELECT k,v,typeof(v) FROM t INDEXED BY by_v WHERE v='7' ORDER BY k;
++    UPDATE t SET k=11,v=8 WHERE k=1;
++    SELECT k,v,typeof(v) FROM t INDEXED BY by_v ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    1|7|text
++    2|7|text
++    2|7|text
++    11|8|text
++    ok
++}
++
++test without-rowid-index-stored-and-virtual-generated-values {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,g TEXT AS(upper(v)) STORED,h TEXT AS(lower(g)) VIRTUAL) WITHOUT ROWID;
++    CREATE INDEX by_g ON t(g);
++    CREATE INDEX by_h ON t(h);
++    INSERT INTO t(k,v) VALUES(1,'one'),(2,'two');
++    UPDATE t SET k=k+10,v='New' WHERE h='one' RETURNING k,v,g,h;
++    SELECT k,v,g,h FROM t INDEXED BY by_g ORDER BY k;
++    DELETE FROM t WHERE h='two';
++    PRAGMA integrity_check;
++}
++expect {
++    11|New|NEW|new
++    2|two|TWO|two
++    11|New|NEW|new
++    ok
++}
++
++test without-rowid-index-or-predicates-preserve-row-counts {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v INTEGER,w INTEGER,extra TEXT) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE INDEX by_w ON t(w);
++    INSERT INTO t VALUES('a',1,2,'first'),('b',2,1,'second'),('c',1,1,'third');
++    UPDATE t SET k=upper(k),extra=extra||'!' WHERE v=1 OR w=1 RETURNING k,extra;
++    SELECT changes();
++    SELECT k,extra FROM t INDEXED BY by_v WHERE v=1 ORDER BY k;
++    SELECT k,extra FROM t INDEXED BY by_w WHERE w=1 ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    A|first!
++    B|second!
++    C|third!
++    3
++    A|first!
++    C|third!
++    B|second!
++    C|third!
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-indexes.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-indexes.sqltest
+new file mode 100644
+index 000000000..f30841e2a
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-indexes.sqltest
+@@ -0,0 +1,256 @@
++@database :memory:
++
++test without-rowid-index-primary-reserves-autoindex-number {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT UNIQUE,w TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_info(sqlite_autoindex_t_1);
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    PRAGMA index_xinfo(sqlite_autoindex_t_3);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES('a','one','first'),('b','two','second');
++    SELECT k,v,w FROM t INDEXED BY sqlite_autoindex_t_2 ORDER BY v;
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|k
++    0|1|v|0|BINARY|1
++    1|0|k|0|BINARY|0
++    0|2|w|0|BINARY|1
++    1|0|k|0|BINARY|0
++    sqlite_autoindex_t_2
++    sqlite_autoindex_t_3
++    a|one|first
++    b|two|second
++    ok
++}
++
++test without-rowid-index-implicit-unique-before-primary {
++    CREATE TABLE t(v TEXT UNIQUE,k TEXT PRIMARY KEY,w TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_info(sqlite_autoindex_t_2);
++    PRAGMA index_xinfo(sqlite_autoindex_t_1);
++    PRAGMA index_xinfo(sqlite_autoindex_t_3);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    PRAGMA index_info(t);
++    PRAGMA index_xinfo(t);
++}
++expect {
++    0|1|k
++    0|0|v|0|BINARY|1
++    1|1|k|0|BINARY|0
++    0|2|w|0|BINARY|1
++    1|1|k|0|BINARY|0
++    sqlite_autoindex_t_1
++    sqlite_autoindex_t_3
++    0|1|k
++    0|1|k|0|BINARY|1
++    1|0|v|0|BINARY|0
++    2|2|w|0|BINARY|0
++}
++
++test without-rowid-index-created-key-layout {
++    CREATE TABLE t(v TEXT,a TEXT COLLATE BINARY,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    INSERT INTO t VALUES('two','beta',2),('one','alpha',1),('three','gamma',3);
++    CREATE INDEX by_v ON t(v);
++    PRAGMA index_info(by_v);
++    PRAGMA index_xinfo(by_v);
++    SELECT v,a,b FROM t INDEXED BY by_v WHERE v>='one' ORDER BY v;
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|v
++    0|0|v|0|BINARY|1
++    1|2|b|1|BINARY|0
++    2|1|a|0|NOCASE|0
++    one|alpha|1
++    three|gamma|3
++    two|beta|2
++    ok
++}
++
++test without-rowid-index-overlap-matches-column-and-collation {
++    CREATE TABLE t(v TEXT,a TEXT COLLATE BINARY,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    CREATE INDEX same_collation ON t(a COLLATE NOCASE,v);
++    CREATE INDEX different_collation ON t(a COLLATE BINARY,v);
++    PRAGMA index_xinfo(same_collation);
++    PRAGMA index_xinfo(different_collation);
++    INSERT INTO t VALUES('two','Alpha',2),('one','alpha',1),('three','beta',3);
++    SELECT v,a,b FROM t INDEXED BY different_collation WHERE a='Alpha';
++    SELECT v,a,b FROM t INDEXED BY same_collation WHERE a COLLATE NOCASE='ALPHA' ORDER BY b;
++}
++expect {
++    0|1|a|0|NOCASE|1
++    1|0|v|0|BINARY|1
++    2|2|b|1|BINARY|0
++    0|1|a|0|BINARY|1
++    1|0|v|0|BINARY|1
++    2|2|b|1|BINARY|0
++    3|1|a|0|NOCASE|0
++    two|Alpha|2
++    one|alpha|1
++    two|Alpha|2
++}
++
++test without-rowid-index-implicit-unique-auxiliary-order {
++    CREATE TABLE t(v TEXT UNIQUE,a TEXT COLLATE BINARY,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    CREATE UNIQUE INDEX explicit_v ON t(v);
++    PRAGMA index_xinfo(sqlite_autoindex_t_1);
++    PRAGMA index_xinfo(explicit_v);
++    INSERT INTO t VALUES(NULL,'beta',2),(NULL,'alpha',1),('one','gamma',3);
++    SELECT v,a,b FROM t INDEXED BY sqlite_autoindex_t_1 ORDER BY b;
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|v|0|BINARY|1
++    1|2|b|0|BINARY|0
++    2|1|a|0|NOCASE|0
++    0|0|v|0|BINARY|1
++    1|2|b|1|BINARY|0
++    2|1|a|0|NOCASE|0
++    |alpha|1
++    |beta|2
++    one|gamma|3
++    ok
++}
++
++test without-rowid-index-mutation-maintains-primary-key-suffix {
++    CREATE TABLE t(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    INSERT INTO t VALUES('same','alpha',1),('same','beta',1),('old','gamma',2);
++    UPDATE t SET b=b+10,v='new' WHERE b=1;
++    DELETE FROM t WHERE v='old';
++    SELECT v,a,b FROM t INDEXED BY by_v ORDER BY v,a;
++    SELECT a,b,v FROM t NOT INDEXED ORDER BY b,a;
++    PRAGMA integrity_check;
++}
++expect {
++    new|alpha|11
++    new|beta|11
++    alpha|11|new
++    beta|11|new
++    ok
++}
++
++test without-rowid-index-unique-null-and-conflict-policy {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE UNIQUE INDEX unique_v ON t(v COLLATE NOCASE);
++    INSERT INTO t VALUES(NULL,1),(NULL,2),('alpha',3);
++    INSERT OR IGNORE INTO t VALUES('ALPHA',4);
++    SELECT changes();
++    UPDATE OR IGNORE t SET v='Alpha' WHERE k=1;
++    SELECT changes();
++    SELECT k,v FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    0
++    1|
++    2|
++    3|alpha
++    ok
++}
++
++test without-rowid-index-partial-expression-generated {
++    CREATE TABLE t(v TEXT,k INTEGER PRIMARY KEY,g TEXT AS (upper(v)) VIRTUAL,active INTEGER) WITHOUT ROWID;
++    CREATE INDEX expression_v ON t(lower(v)) WHERE active=1;
++    CREATE INDEX generated_v ON t(g);
++    INSERT INTO t(v,k,active) VALUES('Alpha',1,1),('Beta',2,0),('Gamma',3,1);
++    UPDATE t SET v='Delta',active=1 WHERE k=2;
++    UPDATE t SET active=0 WHERE k=1;
++    DELETE FROM t WHERE k=3;
++    SELECT k,v FROM t INDEXED BY expression_v WHERE active=1 AND lower(v)='delta';
++    SELECT k,v,g FROM t INDEXED BY generated_v WHERE g='DELTA';
++    PRAGMA integrity_check;
++}
++expect {
++    2|Delta
++    2|Delta|DELTA
++    ok
++}
++
++test without-rowid-index-covering-and-noncovering-scans {
++    CREATE TABLE t(v TEXT,extra TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    INSERT INTO t VALUES('one','payload1','a',1),('two','payload2','b',2),('two','payload3','c',3);
++    SELECT v,a,b FROM t INDEXED BY by_v WHERE v>='two' ORDER BY b;
++    SELECT extra,a,b FROM t INDEXED BY by_v WHERE v='two' ORDER BY b;
++    SELECT v,a,b FROM t INDEXED BY by_v ORDER BY v DESC,b ASC,a DESC;
++}
++expect {
++    two|b|2
++    two|c|3
++    payload2|b|2
++    payload3|c|3
++    two|b|2
++    two|c|3
++    one|a|1
++}
++
++test without-rowid-index-multi-index-or-duplicate-keys {
++    CREATE TABLE t(v INTEGER,w INTEGER,a TEXT,b INTEGER,PRIMARY KEY(b,a)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE INDEX by_w ON t(w);
++    INSERT INTO t VALUES(1,2,'a',1),(2,1,'b',1),(1,1,'c',2),(3,3,'d',2);
++    SELECT a,b FROM t WHERE v=1 OR w=1 ORDER BY b,a;
++    UPDATE t SET v=7 WHERE v=1 OR w=1;
++    SELECT changes();
++    SELECT a,b,v,w FROM t ORDER BY b,a;
++    DELETE FROM t WHERE v=7 OR w=1;
++    SELECT changes();
++    SELECT a,b,v,w FROM t ORDER BY b,a;
++    PRAGMA integrity_check;
++}
++expect {
++    a|1
++    b|1
++    c|2
++    3
++    a|1|7|2
++    b|1|7|1
++    c|2|7|1
++    d|2|3|3
++    3
++    d|2|3|3
++    ok
++}
++
++test without-rowid-index-savepoint-reindex-and-drop {
++    CREATE TABLE t(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(b,a)) WITHOUT ROWID;
++    INSERT INTO t VALUES('one','a',1),('two','b',2);
++    CREATE INDEX by_v ON t(v);
++    SAVEPOINT s;
++    UPDATE t SET v='new',b=b+10;
++    DELETE FROM t WHERE b=11;
++    ROLLBACK TO s;
++    RELEASE s;
++    REINDEX by_v;
++    SELECT v,a,b FROM t INDEXED BY by_v ORDER BY v;
++    DROP INDEX by_v;
++    SELECT v,a,b FROM t ORDER BY b;
++    PRAGMA integrity_check;
++}
++expect {
++    one|a|1
++    two|b|2
++    one|a|1
++    two|b|2
++    ok
++}
++
++test without-rowid-index-binary-and-numeric-primary-keys {
++    CREATE TABLE t(v TEXT,a BLOB,b NUMERIC,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    INSERT INTO t VALUES('same',x'00','1'),('same',x'ff',1.5),('same',x'0000',2);
++    SELECT v,hex(a),b,typeof(b) FROM t INDEXED BY by_v ORDER BY b;
++    UPDATE t SET a=x'01' WHERE b=1.5;
++    DELETE FROM t WHERE a=x'00';
++    SELECT hex(a),b FROM t INDEXED BY by_v ORDER BY b;
++    PRAGMA integrity_check;
++}
++expect {
++    same|00|1|integer
++    same|FF|1.5|real
++    same|0000|2|integer
++    01|1.5
++    0000|2
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-ordinals.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-ordinals.sqltest
+new file mode 100644
+index 000000000..1f48e5368
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-ordinals.sqltest
+@@ -0,0 +1,124 @@
++@database :memory:
++
++test without-rowid-index-compound-primary-before-scalar-unique {
++    CREATE TABLE t(a TEXT,b INTEGER,c TEXT,PRIMARY KEY(a,b),UNIQUE(c)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    INSERT INTO t VALUES('a',1,'one');
++    SELECT a,b FROM t INDEXED BY sqlite_autoindex_t_2 WHERE c='one';
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    sqlite_autoindex_t_2
++    0|2|c|0|BINARY|1
++    1|0|a|0|BINARY|0
++    2|1|b|0|BINARY|0
++    a|1
++    ok
++}
++
++test without-rowid-index-compound-unique-before-scalar-primary {
++    CREATE TABLE t(a TEXT,b INTEGER,c TEXT,UNIQUE(a,b),PRIMARY KEY(c)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    PRAGMA index_xinfo(sqlite_autoindex_t_1);
++    INSERT INTO t VALUES('a',1,'one');
++    SELECT c FROM t INDEXED BY sqlite_autoindex_t_1 WHERE a='a';
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|pk|0
++    1|sqlite_autoindex_t_1|1|u|0
++    0|0|a|0|BINARY|1
++    1|1|b|0|BINARY|1
++    2|2|c|0|BINARY|0
++    one
++    ok
++}
++
++test without-rowid-index-mixed-constraint-order {
++    CREATE TABLE t(a TEXT UNIQUE,b INTEGER,c TEXT,d INTEGER,UNIQUE(c,d),PRIMARY KEY(a,b),UNIQUE(d)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    PRAGMA index_xinfo(sqlite_autoindex_t_4);
++}
++expect {
++    0|sqlite_autoindex_t_4|1|u|0
++    1|sqlite_autoindex_t_3|1|pk|0
++    2|sqlite_autoindex_t_2|1|u|0
++    3|sqlite_autoindex_t_1|1|u|0
++    sqlite_autoindex_t_1
++    sqlite_autoindex_t_2
++    sqlite_autoindex_t_4
++    0|2|c|0|BINARY|1
++    1|3|d|0|BINARY|1
++    2|0|a|0|BINARY|0
++    3|1|b|0|BINARY|0
++    0|3|d|0|BINARY|1
++    1|0|a|0|BINARY|0
++    2|1|b|0|BINARY|0
++}
++
++test rowid-index-compound-primary-before-scalar-unique {
++    CREATE TABLE t(a TEXT,b INTEGER,c TEXT,PRIMARY KEY(a,b),UNIQUE(c));
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    INSERT INTO t VALUES('a',1,'one');
++    SELECT a,b FROM t INDEXED BY sqlite_autoindex_t_2 WHERE c='one';
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    sqlite_autoindex_t_1
++    sqlite_autoindex_t_2
++    0|2|c|0|BINARY|1
++    1|-1||0|BINARY|0
++    a|1
++    ok
++}
++
++test rowid-index-compound-unique-before-scalar-primary {
++    CREATE TABLE t(a TEXT,b INTEGER,c TEXT,UNIQUE(a,b),PRIMARY KEY(c));
++    PRAGMA index_list(t);
++    PRAGMA index_xinfo(sqlite_autoindex_t_1);
++    INSERT INTO t VALUES('a',1,'one');
++    SELECT c FROM t INDEXED BY sqlite_autoindex_t_1 WHERE a='a';
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|pk|0
++    1|sqlite_autoindex_t_1|1|u|0
++    0|0|a|0|BINARY|1
++    1|1|b|0|BINARY|1
++    2|-1||0|BINARY|0
++    one
++    ok
++}
++
++test rowid-index-mixed-constraint-order {
++    CREATE TABLE t(a TEXT UNIQUE,b INTEGER,c TEXT,d INTEGER,UNIQUE(c,d),PRIMARY KEY(a,b),UNIQUE(d));
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    PRAGMA index_xinfo(sqlite_autoindex_t_4);
++}
++expect {
++    0|sqlite_autoindex_t_4|1|u|0
++    1|sqlite_autoindex_t_3|1|pk|0
++    2|sqlite_autoindex_t_2|1|u|0
++    3|sqlite_autoindex_t_1|1|u|0
++    sqlite_autoindex_t_1
++    sqlite_autoindex_t_2
++    sqlite_autoindex_t_3
++    sqlite_autoindex_t_4
++    0|2|c|0|BINARY|1
++    1|3|d|0|BINARY|1
++    2|-1||0|BINARY|0
++    0|3|d|0|BINARY|1
++    1|-1||0|BINARY|0
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-schema.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-schema.sqltest
+new file mode 100644
+index 000000000..e93f4d7f4
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-secondary-schema.sqltest
+@@ -0,0 +1,95 @@
++@database :memory:
++
++test without-rowid-index-duplicate-unique-before-primary {
++    CREATE TABLE t(k TEXT UNIQUE,v TEXT,PRIMARY KEY(k)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    PRAGMA index_info(t);
++    INSERT INTO t VALUES('a','one');
++    SELECT k,v FROM t;
++    CREATE TABLE u(k TEXT COLLATE NOCASE UNIQUE,v TEXT,PRIMARY KEY(k COLLATE BINARY)) WITHOUT ROWID;
++    PRAGMA index_list(u);
++    INSERT INTO u VALUES('a','one');
++    SELECT k,v FROM u;
++}
++expect {
++    0|sqlite_autoindex_t_1|1|pk|0
++    0|0|k
++    a|one
++    0|sqlite_autoindex_u_2|1|pk|0
++    1|sqlite_autoindex_u_1|1|u|0
++    a|one
++}
++
++test without-rowid-index-list-conflict-order {
++    CREATE TABLE t(v UNIQUE,k PRIMARY KEY ON CONFLICT REPLACE,w UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    CREATE INDEX extra ON t(v);
++    PRAGMA index_list(t);
++    CREATE TABLE u(v UNIQUE ON CONFLICT REPLACE,k PRIMARY KEY,w UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(u);
++    CREATE TABLE r(v UNIQUE ON CONFLICT REPLACE,k PRIMARY KEY ON CONFLICT REPLACE,w UNIQUE ON CONFLICT REPLACE) WITHOUT ROWID;
++    PRAGMA index_list(r);
++}
++expect {
++    0|sqlite_autoindex_t_3|1|u|0
++    1|sqlite_autoindex_t_1|1|u|0
++    2|sqlite_autoindex_t_2|1|pk|0
++    0|extra|0|c|0
++    1|sqlite_autoindex_t_3|1|u|0
++    2|sqlite_autoindex_t_1|1|u|0
++    3|sqlite_autoindex_t_2|1|pk|0
++    0|sqlite_autoindex_u_3|1|u|0
++    1|sqlite_autoindex_u_2|1|pk|0
++    2|sqlite_autoindex_u_1|1|u|0
++    0|sqlite_autoindex_r_3|1|u|0
++    1|sqlite_autoindex_r_2|1|pk|0
++    2|sqlite_autoindex_r_1|1|u|0
++}
++
++test without-rowid-index-origin-distinguishes-collation {
++    CREATE TABLE t(k TEXT, v TEXT, PRIMARY KEY(k COLLATE NOCASE),UNIQUE(k COLLATE BINARY)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    INSERT INTO t VALUES('Alpha','one');
++    SELECT v FROM t INDEXED BY sqlite_autoindex_t_2 WHERE k='Alpha';
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    0|0|k|0|BINARY|1
++    1|0|k|0|NOCASE|0
++    one
++}
++
++test without-rowid-index-drop-column-before-primary {
++    CREATE TABLE t(gone TEXT,v TEXT,k TEXT PRIMARY KEY,extra TEXT) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    INSERT INTO t VALUES('drop','one','a','first'),('drop','two','b','second');
++    ALTER TABLE t DROP COLUMN gone;
++    PRAGMA index_xinfo(by_v);
++    UPDATE t SET k='A',v='ONE' WHERE k='a';
++    DELETE FROM t WHERE k='b';
++    SELECT v,k,extra FROM t INDEXED BY by_v WHERE v='ONE';
++    PRAGMA integrity_check;
++}
++expect {
++    0|0|v|0|BINARY|1
++    1|1|k|0|BINARY|0
++    ONE|A|first
++    ok
++}
++
++test rowid-index-origin-distinguishes-collation {
++    CREATE TABLE t(k TEXT, v TEXT, PRIMARY KEY(k COLLATE NOCASE),UNIQUE(k COLLATE BINARY));
++    PRAGMA index_list(t);
++    PRAGMA index_xinfo(sqlite_autoindex_t_2);
++    INSERT INTO t VALUES('Alpha','one');
++    SELECT v FROM t INDEXED BY sqlite_autoindex_t_2 WHERE k='Alpha';
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    0|0|k|0|BINARY|1
++    1|-1||0|BINARY|0
++    one
++}
+diff --git a/sqlite/conformance/turso-sqltests/without_rowid.sqltest b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+index 1c58ad195..d700f2344 100644
+--- a/sqlite/conformance/turso-sqltests/without_rowid.sqltest
++++ b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+@@ -37,11 +37,17 @@ expect error {
+     PRIMARY KEY missing on table t
+ }
+
+-test without-rowid-secondary-unique-rejected {
++test without-rowid-secondary-unique {
+     CREATE TABLE t(a TEXT PRIMARY KEY, b INTEGER UNIQUE, c TEXT) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1,'one'),('b',2,'two');
++    INSERT OR IGNORE INTO t VALUES('c',1,'duplicate');
++    SELECT a,b,c FROM t ORDER BY b;
++    PRAGMA integrity_check;
+ }
+-expect error {
+-    secondary UNIQUE constraints on WITHOUT ROWID tables are not supported
++expect {
++    a|1|one
++    b|2|two
++    ok
+ }
+
+ test without-rowid-autoincrement-rejected {
+@@ -51,12 +57,18 @@ expect error {
+     AUTOINCREMENT is not allowed on WITHOUT ROWID tables
+ }
+
+-test without-rowid-create-index-rejected {
++test without-rowid-create-index {
+     CREATE TABLE t(a TEXT PRIMARY KEY, b INTEGER) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1),('b',1);
+     CREATE INDEX idx_t_b ON t(b);
++    SELECT a,b FROM t INDEXED BY idx_t_b WHERE b=1 ORDER BY a;
++    REINDEX idx_t_b;
++    PRAGMA integrity_check;
+ }
+-expect error {
+-    CREATE INDEX on WITHOUT ROWID tables is not supported
++expect {
++    a|1
++    b|1
++    ok
+ }
+
+ test without-rowid-update-primary-key {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index fb7abcf65..a3e676069 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -559,11 +559,13 @@ impl ModelCursor {
+ }
+ impl CursorTrait for ModelCursor {
+     fn last(&mut self) -> IOResultOr<()> {
++        self.null = false;
+         let row = self.rows()?.pop();
+         self.position(row);
+         Ok(IOResult::Done(()))
+     }
+     fn rewind(&mut self) -> IOResultOr<()> {
++        self.null = false;
+         let row = self.rows()?.into_iter().next();
+         self.position(row);
+         Ok(IOResult::Done(()))
+@@ -617,6 +619,7 @@ impl CursorTrait for ModelCursor {
+         }))
+     }
+     fn seek(&mut self, key: SeekKey<'_>, op: SeekOp) -> IOResultOr<SeekResult> {
++        self.null = false;
+         let info = self.info.clone();
+         self.seek_matching(op, |entry| match &key {
+             SeekKey::TableRowId(rowid) => Ok(entry.rowid.unwrap().cmp(rowid)),
+@@ -629,6 +632,7 @@ impl CursorTrait for ModelCursor {
+         })
+     }
+     fn seek_unpacked(&mut self, registers: &[Register], op: SeekOp) -> IOResultOr<SeekResult> {
++        self.null = false;
+         let info = self.info.clone().unwrap();
+         self.seek_matching(op, |entry| {
+             compare_record(
+@@ -4354,3 +4358,243 @@ fn logical_without_rowid_update_from_retains_complete_keys_and_payloads() {
+         vec![vec![Text("ok".into())]]
+     );
+ }
++
++#[test]
++fn logical_without_rowid_secondary_indexes_keep_primary_keys_and_rollback() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v TEXT,a TEXT COLLATE BINARY,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID; CREATE INDEX by_v ON t(v); CREATE UNIQUE INDEX unique_a ON t(a COLLATE BINARY); INSERT INTO t VALUES('one','Alpha',1),('two','beta',2),('three','gamma',3)").unwrap();
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reader, "SELECT a,b FROM t INDEXED BY by_v WHERE v='one'"),
++        vec![vec![Text("Alpha".into()), Integer(1)]]
++    );
++    conn.execute("BEGIN; SAVEPOINT s; UPDATE t SET b=b+10,v=upper(v); DELETE FROM t WHERE v='TWO'")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v,a,b FROM t INDEXED BY by_v ORDER BY v"),
++        vec![
++            vec![Text("ONE".into()), Text("Alpha".into()), Integer(11)],
++            vec![Text("THREE".into()), Text("gamma".into()), Integer(13)]
++        ]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s").unwrap();
++    let error = conn
++        .prepare("UPDATE t SET a='same'")
++        .unwrap()
++        .step_with_structured_errors()
++        .unwrap_err();
++    assert_eq!(error.sqlite_extended_result_code(), 2067, "{error:?}");
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT a,b FROM t INDEXED BY unique_a ORDER BY a"),
++        vec![
++            vec![Text("Alpha".into()), Integer(1)],
++            vec![Text("beta".into()), Integer(2)],
++            vec![Text("gamma".into()), Integer(3)]
++        ]
++    );
++    conn.execute("UPDATE t SET a='ALPHA',b=11,v='new' WHERE b=1; COMMIT")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reader, "SELECT a,b FROM t INDEXED BY by_v WHERE v='one'"),
++        vec![vec![Text("Alpha".into()), Integer(1)]]
++    );
++    reader.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reopened,
++            "SELECT a,b FROM t INDEXED BY by_v WHERE v='new'"
++        ),
++        vec![vec![Text("ALPHA".into()), Integer(11)]]
++    );
++    reopened
++        .execute("REINDEX by_v; DELETE FROM t WHERE b=2")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_secondary_index_refuses_a_missing_primary_row() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT,extra TEXT) WITHOUT ROWID; CREATE INDEX by_v ON t(v); INSERT INTO t VALUES('key','indexed','payload')").unwrap();
++    let root = match super::common::limbo_exec_rows(
++        &conn,
++        "SELECT rootpage FROM sqlite_schema WHERE name='t'",
++    )[0][0]
++    {
++        Integer(root) => root,
++        ref value => panic!("unexpected root: {value:?}"),
++    };
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reader,
++            "SELECT extra FROM t INDEXED BY by_v WHERE v='indexed'"
++        ),
++        vec![vec![Text("payload".into())]]
++    );
++    {
++        let mut store = model.store.lock().unwrap();
++        store.image.trees.get_mut(&root).unwrap().clear();
++        store.version += 1;
++    }
++    let broken = model.open();
++    let error = broken
++        .execute("SELECT extra FROM t INDEXED BY by_v WHERE v='indexed'")
++        .unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 11, "{error:?}");
++    assert!(matches!(error, LimboError::Corrupt(_)), "{error:?}");
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reader,
++            "SELECT extra FROM t INDEXED BY by_v WHERE v='indexed'"
++        ),
++        vec![vec![Text("payload".into())]]
++    );
++    reader.execute("COMMIT").unwrap();
++}
++
++#[test]
++fn logical_without_rowid_secondary_schema_changes_preserve_index_locators() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(gone TEXT,v TEXT,k INTEGER PRIMARY KEY,extra TEXT) WITHOUT ROWID; CREATE INDEX by_v ON t(v); INSERT INTO t VALUES('drop','one',1,'first'),('drop','two',2,'second')").unwrap();
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reader,
++            "SELECT gone,v,k,extra FROM t INDEXED BY by_v WHERE v='one'"
++        ),
++        vec![vec![
++            Text("drop".into()),
++            Text("one".into()),
++            Integer(1),
++            Text("first".into())
++        ]]
++    );
++    conn.execute("BEGIN; SAVEPOINT s; ALTER TABLE t DROP COLUMN gone; ALTER TABLE t RENAME COLUMN k TO id; UPDATE t SET id=11,v='ONE' WHERE id=1; REINDEX by_v").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT id,v,extra FROM t INDEXED BY by_v WHERE v='ONE'"
++        ),
++        vec![vec![Integer(11), Text("ONE".into()), Text("first".into())]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT gone,k FROM t INDEXED BY by_v WHERE v='one'"),
++        vec![vec![Text("drop".into()), Integer(1)]]
++    );
++    conn.execute("ALTER TABLE t DROP COLUMN gone; ALTER TABLE t RENAME COLUMN k TO id; UPDATE t SET id=11,v='ONE' WHERE id=1; DELETE FROM t WHERE id=2; COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reader,
++            "SELECT gone,k FROM t INDEXED BY by_v WHERE v='one'"
++        ),
++        vec![vec![Text("drop".into()), Integer(1)]]
++    );
++    reader.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT id,v,extra FROM t INDEXED BY by_v"),
++        vec![vec![Integer(11), Text("ONE".into()), Text("first".into())]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_secondary_update_deletes_old_records_before_new_entries() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID; CREATE INDEX by_k ON t(k); INSERT INTO t VALUES(1,'old')").unwrap();
++    model.store.lock().unwrap().events.clear();
++    conn.execute("UPDATE t SET k=2,v='new' WHERE k=1").unwrap();
++    let writes = model
++        .store
++        .lock()
++        .unwrap()
++        .events
++        .iter()
++        .copied()
++        .filter(|event| matches!(*event, "insert" | "delete"))
++        .collect::<Vec<_>>();
++    assert_eq!(
++        writes,
++        vec!["delete", "delete", "delete", "insert", "insert", "insert"]
++    );
++}
++
++#[test]
++fn logical_update_from_left_join_preserves_unmatched_and_later_rows() {
++    use rusqlite::types::Value::Integer;
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE target(id INTEGER PRIMARY KEY,val INTEGER); CREATE TABLE a(id INTEGER PRIMARY KEY,k INTEGER); CREATE TABLE b(k INTEGER PRIMARY KEY,bump INTEGER); INSERT INTO target VALUES(1,10),(2,20),(3,30); INSERT INTO a VALUES(1,100),(2,200),(3,300); INSERT INTO b VALUES(100,7),(300,9); UPDATE target SET val=coalesce(b.bump,-1) FROM a LEFT JOIN b ON a.k=b.k WHERE target.id=a.id").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT id,val FROM target ORDER BY id"),
++        vec![
++            vec![Integer(1), Integer(7)],
++            vec![Integer(2), Integer(-1)],
++            vec![Integer(3), Integer(9)]
++        ]
++    );
++}
++
++#[test]
++fn logical_secondary_constraint_order_survives_schema_reload() {
++    use rusqlite::types::Value::{Integer, Text};
++    for suffix in ["", " WITHOUT ROWID"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(format!("CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT IGNORE,v TEXT UNIQUE ON CONFLICT IGNORE,w TEXT){suffix}; CREATE UNIQUE INDEX unique_w ON t(w); INSERT INTO t VALUES('a','one','first'),('b','two','second')")).unwrap();
++        let before = super::common::limbo_exec_rows(&conn, "PRAGMA index_list(t)");
++        let reopened = model.open();
++        // An explicit UNIQUE failure must precede the older IGNORE constraint.
++        let error = reopened
++            .prepare("INSERT INTO t VALUES('new','one','second')")
++            .unwrap()
++            .step_with_structured_errors()
++            .unwrap_err();
++        assert_eq!(
++            error.sqlite_extended_result_code(),
++            2067,
++            "{suffix}: {error:?}"
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "PRAGMA index_list(t)"),
++            before,
++            "{suffix}"
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "SELECT count(*) FROM t"),
++            vec![vec![Integer(2)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(
++                &reopened,
++                "SELECT k FROM t INDEXED BY unique_w WHERE w='second'"
++            ),
++            vec![vec![Text("b".into())]]
++        );
++    }
++}

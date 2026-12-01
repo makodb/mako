@@ -25,3 +25,8 @@
 0024-route-without-rowid-primary-trees.patch
 0025-delete-without-rowid-primary-keys.patch
 0026-update-without-rowid-primary-keys.patch
+0027-support-without-rowid-secondary-indexes.patch
+0028-support-without-rowid-upsert.patch
+0029-support-without-rowid-replace.patch
+0030-support-without-rowid-foreign-keys.patch
+0031-correct-drop-foreign-key-change-counts.patch

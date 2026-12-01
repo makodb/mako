@@ -792,3 +792,308 @@ fn update_from_outer_join_cursor_repositioning_matches_sqlite() {
         "SELECT id,val FROM target ORDER BY id","COMMIT","PRAGMA integrity_check",
     ],None);
 }
+
+#[test]
+fn without_rowid_secondary_conflict_order_and_rollback_match_sqlite() {
+    let mut steps = Vec::new();
+    for primary_first in [true, false] {
+        for primary in ["ABORT", "FAIL", "IGNORE", "ROLLBACK"] {
+            for unique in ["ABORT", "FAIL", "IGNORE", "ROLLBACK"] {
+                for mutation in [
+                    "INSERT INTO t(k,v) VALUES('prior','zero'),('a','two')",
+                    "UPDATE t SET k='a',v='two' WHERE k='c'",
+                ] {
+                    let columns = if primary_first {
+                        format!("k TEXT PRIMARY KEY ON CONFLICT {primary},v TEXT UNIQUE ON CONFLICT {unique}")
+                    } else {
+                        format!("v TEXT UNIQUE ON CONFLICT {unique},k TEXT PRIMARY KEY ON CONFLICT {primary}")
+                    };
+                    steps.extend([
+                        format!("CREATE TABLE t({columns}) WITHOUT ROWID"),
+                        "INSERT INTO t(k,v) VALUES('a','one'),('b','two'),('c','three')".into(),
+                        "BEGIN".into(),
+                        "INSERT INTO t(k,v) VALUES('earlier','kept')".into(),
+                        mutation.into(),
+                        "SELECT changes(),last_insert_rowid()".into(),
+                        "SELECT k,v FROM t ORDER BY k".into(),
+                        "PRAGMA integrity_check".into(),
+                        "COMMIT".into(),
+                        "DROP TABLE t".into(),
+                    ]);
+                }
+            }
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn without_rowid_secondary_schema_and_mutations_match_sqlite() {
+    compare(&[
+        "CREATE TABLE t(gone TEXT,payload TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE),UNIQUE(payload)) WITHOUT ROWID",
+        "CREATE INDEX by_a ON t(a COLLATE BINARY)",
+        "PRAGMA index_list(t)","PRAGMA index_xinfo(by_a)","PRAGMA index_xinfo(sqlite_autoindex_t_2)",
+        "INSERT INTO t VALUES('drop','one','Alpha',1),('drop','two','beta',2),('drop','three','gamma',3)",
+        "BEGIN","SAVEPOINT s","UPDATE t SET b=b+10,payload=upper(payload)","DELETE FROM t WHERE payload='TWO' RETURNING a,b,payload",
+        "SELECT a,b,payload FROM t INDEXED BY by_a ORDER BY b","PRAGMA integrity_check","ROLLBACK TO s","RELEASE s",
+        "ALTER TABLE t DROP COLUMN gone","ALTER TABLE t RENAME COLUMN a TO label","ALTER TABLE t RENAME TO renamed",
+        "UPDATE renamed SET label='ALPHA',b=11,payload='new' WHERE b=1","COMMIT",
+        "PRAGMA index_list(renamed)","PRAGMA index_xinfo(by_a)","SELECT label,b,payload FROM renamed INDEXED BY by_a ORDER BY b",
+        "REINDEX","PRAGMA integrity_check","DROP INDEX by_a","CREATE INDEX partial ON renamed(lower(payload)) WHERE b>2",
+        "UPDATE renamed SET b=2 WHERE b=3","SELECT label,b,payload FROM renamed ORDER BY b,label","PRAGMA integrity_check",
+    ],None);
+}
+
+#[test]
+fn without_rowid_upsert_constraint_undo_and_trigger_images_match_sqlite() {
+    let mut steps = Vec::new();
+    for mode in ["ABORT", "FAIL", "IGNORE", "ROLLBACK"] {
+        for set in ["k='b'", "v='two'"] {
+            steps.extend([
+                "CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT IGNORE,v TEXT UNIQUE ON CONFLICT FAIL) WITHOUT ROWID".into(),
+                "INSERT INTO t VALUES('a','one'),('b','two')".into(),
+                "BEGIN".into(), "INSERT INTO t VALUES('pending','kept')".into(),
+                format!("INSERT OR {mode} INTO t VALUES('fresh','added'),('a','conflict') ON CONFLICT(k) DO UPDATE SET {set}"),
+                "SELECT changes(),last_insert_rowid()".into(),
+                "SELECT k,v FROM t ORDER BY k".into(), "PRAGMA integrity_check".into(),
+                "COMMIT".into(), "DROP TABLE t".into(),
+            ]);
+        }
+    }
+    for sql in [
+        "CREATE TABLE t(v TEXT,k TEXT PRIMARY KEY,n INTEGER) WITHOUT ROWID",
+        "CREATE INDEX by_v ON t(v)", "CREATE TABLE audit(v TEXT)",
+        "CREATE TRIGGER before_u BEFORE UPDATE ON t BEGIN UPDATE t SET v='trigger' WHERE k=old.k; END",
+        "CREATE TRIGGER after_u AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES(old.v||':'||new.v||':'||new.n); END",
+        "INSERT INTO t VALUES('old','a',1)",
+        "INSERT INTO t VALUES('excluded','a',2) ON CONFLICT(k) DO UPDATE SET n=excluded.n RETURNING k,v,n",
+        "SELECT * FROM audit ORDER BY rowid", "SELECT * FROM t", "SELECT changes(),last_insert_rowid()", "PRAGMA integrity_check",
+    ] { steps.push(sql.into()); }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn without_rowid_upsert_keys_affinities_and_hidden_names_match_sqlite() {
+    compare(&[
+        "CREATE TABLE t(v INTEGER UNIQUE,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID",
+        "CREATE INDEX by_a ON t(a COLLATE BINARY)",
+        "INSERT INTO t VALUES(7,'001',1),(8,'002',2)", "BEGIN", "SAVEPOINT s",
+        "INSERT INTO t VALUES('7','003',3) ON CONFLICT(v) DO UPDATE SET a=excluded.a,b=excluded.b RETURNING a,b,v,typeof(a),typeof(b),typeof(v)",
+        "SELECT a,b,v FROM t INDEXED BY by_a ORDER BY a", "PRAGMA integrity_check", "ROLLBACK TO s", "RELEASE s",
+        "INSERT INTO t VALUES(9,'001',1) ON CONFLICT(a,b) DO UPDATE SET v=excluded.v WHERE v<excluded.v RETURNING a,b,v",
+        "COMMIT", "SELECT changes(),last_insert_rowid()", "PRAGMA integrity_check",
+        "UPDATE t SET rowid=1", "INSERT INTO t VALUES(9,'001',1) ON CONFLICT DO UPDATE SET rowid=1",
+        "CREATE TABLE aliases(rowid TEXT PRIMARY KEY,_rowid_ TEXT,oid INTEGER,v TEXT) WITHOUT ROWID",
+        "INSERT INTO aliases VALUES('a','old',1,'first')",
+        "INSERT INTO aliases VALUES('a','new',2,'second') ON CONFLICT(rowid) DO UPDATE SET _rowid_=excluded._rowid_,oid=aliases.oid+excluded.oid,v=rowid||excluded.v RETURNING rowid,_rowid_,oid,v",
+        "SELECT * FROM aliases", "PRAGMA integrity_check",
+    ], None);
+}
+
+#[test]
+fn without_rowid_replace_constraint_priority_and_undo_match_sqlite() {
+    let mut steps = Vec::new();
+    for pk in ["IGNORE", "REPLACE"] {
+        for unique in ["IGNORE", "REPLACE"] {
+            for operation in [
+                "INSERT INTO t VALUES('a','two')",
+                "UPDATE t SET k='b',v='two' WHERE k='a'",
+                "INSERT OR REPLACE INTO t VALUES('a','two')",
+                "UPDATE OR REPLACE t SET k='b',v='two' WHERE k='a'",
+            ] {
+                steps.extend([
+                    format!("CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT {pk},v TEXT UNIQUE ON CONFLICT {unique}) WITHOUT ROWID"),
+                    "CREATE INDEX by_v ON t(length(v))".into(),
+                    "INSERT INTO t VALUES('a','one'),('b','two')".into(),
+                    "BEGIN".into(),"SAVEPOINT s".into(),operation.into(),
+                    "SELECT changes(),last_insert_rowid()".into(),"SELECT * FROM t ORDER BY k".into(),"PRAGMA integrity_check".into(),
+                    "ROLLBACK TO s".into(),"RELEASE s".into(),"COMMIT".into(),"SELECT * FROM t ORDER BY k".into(),"DROP TABLE t".into(),
+                ]);
+            }
+        }
+    }
+    for operation in ["INSERT OR REPLACE INTO t VALUES('a','two',1),('fresh','three',-1)", "UPDATE OR REPLACE t SET k=CASE k WHEN 'a' THEN 'b' ELSE k END,checked=CASE k WHEN 'c' THEN -1 ELSE 1 END"] {
+        steps.extend([
+            "CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT UNIQUE,checked INTEGER CHECK(checked>0)) WITHOUT ROWID".into(),
+            "INSERT INTO t VALUES('a','one',1),('b','two',1),('c','three',1)".into(),"BEGIN".into(),"INSERT INTO t VALUES('pending','kept',1)".into(),operation.into(),
+            "SELECT changes(),last_insert_rowid()".into(),"SELECT * FROM t ORDER BY k".into(),"PRAGMA integrity_check".into(),"COMMIT".into(),"DROP TABLE t".into(),
+        ]);
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn without_rowid_replace_typed_keys_triggers_and_returning_match_sqlite() {
+    compare(&[
+        "CREATE TABLE t(v INTEGER UNIQUE,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID",
+        "CREATE INDEX by_a ON t(a COLLATE BINARY)","CREATE TABLE audit(v TEXT)",
+        "CREATE TRIGGER deleted AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('delete:'||old.a); END",
+        "CREATE TRIGGER inserted AFTER INSERT ON t BEGIN INSERT INTO audit VALUES('insert:'||new.a); END",
+        "CREATE TRIGGER updated AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES('update:'||new.a); END",
+        "INSERT INTO t VALUES(1,'001',1),(2,'002',2),(3,'003',3)","DELETE FROM audit",
+        "REPLACE INTO t VALUES('2','001',1) RETURNING a,b,v,typeof(a),typeof(b),typeof(v)",
+        "SELECT changes(),last_insert_rowid()","SELECT a,b,v FROM t INDEXED BY by_a ORDER BY a",
+        "UPDATE OR REPLACE t SET a='003',b=3 WHERE b=1 RETURNING a,b,v",
+        "SELECT changes(),last_insert_rowid()","SELECT * FROM audit ORDER BY rowid","PRAGMA integrity_check",
+        "INSERT OR REPLACE INTO t VALUES(9,'003',3) ON CONFLICT(b,a) DO NOTHING","SELECT * FROM t",
+        "CREATE TABLE strict_t(v INTEGER NOT NULL DEFAULT 7,k TEXT PRIMARY KEY CHECK(length(k)=3)) STRICT, WITHOUT ROWID",
+        "REPLACE INTO strict_t VALUES(NULL,'001')","REPLACE INTO strict_t VALUES(9,'x')",
+        "SELECT k,v,typeof(k),typeof(v) FROM strict_t","PRAGMA integrity_check",
+    ],None);
+}
+
+#[test]
+fn without_rowid_foreign_key_actions_and_permuted_keys_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for action in [
+        "NO ACTION",
+        "RESTRICT",
+        "CASCADE",
+        "SET NULL",
+        "SET DEFAULT",
+    ] {
+        for operation in [
+            "UPDATE p SET a='Moved',b=3 WHERE b=1",
+            "DELETE FROM p WHERE b=1",
+        ] {
+            steps.extend([
+                "PRAGMA foreign_keys=ON".into(),
+                "CREATE TABLE p(a TEXT COLLATE NOCASE,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID".into(),
+                format!("CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT DEFAULT 'Fallback',y INTEGER DEFAULT 9,FOREIGN KEY(x,y) REFERENCES p(a,b) ON UPDATE {action} ON DELETE {action}) WITHOUT ROWID"),
+                "CREATE INDEX by_parent ON c(y,x COLLATE NOCASE)".into(),
+                "INSERT INTO p VALUES('One',1),('Two',2),('Fallback',9)".into(),
+                "INSERT INTO c VALUES('first','one',1),('second','Two',2)".into(),
+                "BEGIN".into(),"SAVEPOINT s".into(),operation.into(),
+                "SELECT * FROM p ORDER BY b".into(),"SELECT * FROM c INDEXED BY by_parent ORDER BY k".into(),
+                "PRAGMA foreign_key_check".into(),"PRAGMA integrity_check".into(),
+                "ROLLBACK TO s".into(),"RELEASE s".into(),"COMMIT".into(),
+                "SELECT * FROM c ORDER BY k".into(),"PRAGMA foreign_keys=OFF".into(),"DROP TABLE c".into(),"DROP TABLE p".into(),
+            ]);
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn without_rowid_deferred_foreign_keys_and_drop_undo_match_sqlite() {
+    compare(&[
+        "PRAGMA foreign_keys=ON", "CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID",
+        "CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID",
+        "SAVEPOINT outer_tx", "INSERT INTO c VALUES('first','one',1)", "RELEASE outer_tx",
+        "PRAGMA foreign_key_check", "SAVEPOINT inner_tx", "INSERT INTO c VALUES('discarded','missing',2)",
+        "ROLLBACK TO inner_tx", "RELEASE inner_tx", "INSERT INTO p VALUES('one',1)", "RELEASE outer_tx",
+        "BEGIN", "DELETE FROM p", "COMMIT", "PRAGMA foreign_key_check", "DELETE FROM c", "COMMIT",
+        "SELECT count(*) FROM c", "INSERT INTO p VALUES('one',1)", "INSERT INTO c VALUES('kept','one',1)",
+        "BEGIN", "SAVEPOINT s", "DROP TABLE p", "PRAGMA foreign_key_check", "COMMIT", "ROLLBACK TO s", "RELEASE s", "COMMIT",
+        "SELECT * FROM p", "SELECT * FROM c", "PRAGMA foreign_key_check", "PRAGMA integrity_check",
+        "BEGIN", "DROP TABLE p", "DROP TABLE c", "COMMIT", "SELECT count(*) FROM sqlite_schema",
+    ],None);
+}
+
+#[test]
+fn without_rowid_drop_cascades_and_replace_rechecks_match_sqlite() {
+    let mut steps=vec![
+        "PRAGMA foreign_keys=ON".to_string(),"CREATE TABLE audit(n INTEGER)".into(),
+        "CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID".into(),"CREATE INDEX by_v ON p(v)".into(),
+        "CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID".into(),
+        "CREATE TRIGGER dc AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p INDEXED BY by_v; END".into(),
+        "INSERT INTO p VALUES('a','one'),('b','two')".into(),"INSERT INTO c VALUES('ca','a'),('cb','b')".into(),
+        "INSERT INTO audit VALUES(99)".into(),"SELECT changes(),total_changes()".into(),"BEGIN".into(),"SAVEPOINT s".into(),
+        "DROP TABLE p".into(),"SELECT changes(),total_changes()".into(),"SELECT * FROM audit ORDER BY rowid".into(),
+        "ROLLBACK TO s".into(),"RELEASE s".into(),"COMMIT".into(),"SELECT * FROM p".into(),"SELECT * FROM c".into(),
+        "DROP TABLE p".into(),"DROP TABLE c".into(),"DROP TABLE audit".into(),
+    ];
+    for operation in [
+        "REPLACE INTO p VALUES('b','new')",
+        "UPDATE OR REPLACE p SET k='b' WHERE k='a'",
+        "UPDATE p SET k='b' WHERE k='a'",
+    ] {
+        steps.extend([
+            "CREATE TABLE p(k TEXT PRIMARY KEY ON CONFLICT REPLACE,v TEXT) WITHOUT ROWID".into(),
+            "CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID".into(),
+            "CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('b','trigger'); END".into(),
+            "INSERT INTO p VALUES('a','one'),('b','two')".into(),"INSERT INTO c VALUES('child','b')".into(),
+            "BEGIN".into(),"INSERT INTO p VALUES('pending','kept')".into(),operation.into(),
+            "SELECT * FROM p ORDER BY k".into(),"SELECT * FROM c".into(),"COMMIT".into(),"PRAGMA foreign_key_check".into(),"PRAGMA integrity_check".into(),
+            "PRAGMA foreign_keys=OFF".into(),"DROP TABLE c".into(),"DROP TABLE p".into(),"PRAGMA foreign_keys=ON".into(),
+        ]);
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn drop_foreign_key_counts_and_statement_undo_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        for (action, explicit) in [
+            ("NO ACTION", true),
+            ("RESTRICT", true),
+            ("NO ACTION DEFERRABLE INITIALLY DEFERRED", false),
+        ] {
+            steps.extend([
+                "PRAGMA foreign_keys=ON".into(),
+                format!("CREATE TABLE p(k INTEGER PRIMARY KEY){suffix}"),
+                format!("CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE {action}){suffix}"),
+                "CREATE TABLE audit(n INTEGER)".into(),
+                "INSERT INTO p VALUES(1),(2),(3)".into(),
+                "INSERT INTO c VALUES(1,1),(2,2),(3,3)".into(),
+                "INSERT INTO audit VALUES(99),(100)".into(),
+            ]);
+            if explicit {
+                steps.push("BEGIN".into());
+            }
+            steps.extend([
+                "SELECT changes(),total_changes()".into(),
+                "DROP TABLE p".into(),
+                "SELECT changes(),total_changes()".into(),
+                "SELECT * FROM p ORDER BY k".into(),
+                "SELECT * FROM c ORDER BY k".into(),
+            ]);
+            if explicit {
+                steps.push("COMMIT".into());
+            }
+            steps.extend([
+                "PRAGMA foreign_key_check".into(),
+                "PRAGMA foreign_keys=OFF".into(),
+                "DROP TABLE c".into(),
+                "DROP TABLE p".into(),
+                "DROP TABLE audit".into(),
+            ]);
+        }
+        for rows in [0, 3] {
+            steps.extend([
+                "PRAGMA foreign_keys=ON".into(),
+                format!("CREATE TABLE p(k INTEGER PRIMARY KEY){suffix}"),
+                format!("CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED){suffix}"),
+                "CREATE TABLE other(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED)".into(),
+                "CREATE TABLE audit(n INTEGER)".into(), "INSERT INTO p VALUES(1)".into(),
+            ]);
+            if rows > 0 {
+                steps.push("INSERT INTO c VALUES(1,1),(2,1),(3,1)".into());
+            }
+            steps.extend([
+                "BEGIN".into(),
+                "INSERT INTO other VALUES(1,9)".into(),
+                "INSERT INTO audit VALUES(99),(100)".into(),
+                "SELECT changes(),total_changes()".into(),
+                "SAVEPOINT s".into(),
+                "DROP TABLE c".into(),
+                "SELECT changes(),total_changes()".into(),
+                "PRAGMA foreign_key_check".into(),
+                "ROLLBACK TO s".into(),
+                "RELEASE s".into(),
+                "SELECT count(*) FROM c".into(),
+                "DELETE FROM other".into(),
+                "COMMIT".into(),
+                "SELECT changes(),total_changes()".into(),
+                "PRAGMA foreign_key_check".into(),
+                "PRAGMA foreign_keys=OFF".into(),
+                "DROP TABLE other".into(),
+                "DROP TABLE c".into(),
+                "DROP TABLE p".into(),
+                "DROP TABLE audit".into(),
+            ]);
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}

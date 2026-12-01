@@ -632,8 +632,8 @@ Exit: durable SQL data and schema recover entirely from Mako; no Turso user
 database or WAL file is authoritative. Real-backend SQL tests pass in both
 storage configurations, and existing Rocks callers retain their behavior.
 
-The next WITHOUT ROWID qualification combines the secondary-index, UPSERT and
-REPLACE patches after the UPDATE checkpoint. Each patch keeps its isolated
+The combined WITHOUT ROWID qualification covers secondary-index, UPSERT,
+REPLACE and foreign-key patches after the UPDATE checkpoint. Each patch keeps its isolated
 frontend source identity and regression evidence. One final combined source
 must pass both Mako engines' complete adapter and recovery suites, the expanded
 SQL selection, runner checks and dependency checks. Report these as combined
@@ -737,6 +737,12 @@ Resume from the recorded checkpoint without repeating qualified work unless
 dependencies or source changes invalidate it. Routine implementation choices
 do not need repeated approval; surface changes to the agreed compatibility or
 architecture target rather than making them silently.
+
+The combined WITHOUT ROWID checkpoint resolves the UNIQUE-index REINDEX panic
+and qualifies foreign-key operations on both engines. Continue with recursive
+trigger configuration and REPLACE delete-trigger behavior, preserving the
+SQLite failure baseline and complete mutation order. Then resume full Mako
+corpus discovery and close fixture, TEMP/ATTACH and application API gaps.
 
 After staged/queued retained completion passes, begin phase 3's catalog and
 cursor implementation while the remaining phase 2d transaction-mode and error
@@ -940,10 +946,15 @@ and corrected RETURNING row images. Its exact packaged frontend tree passes
 95 models, 1,874 core tests and 23,431 native Turso SQL cases. Both Mako engines
 pass 133 native histories, 15 SQLite comparisons, replica/distributed recovery,
 86 shared-KV histories and 700 selected SQL cases. Four ATTACH cases remain
-deferred, and five existing RETURNING cases require the CLI backend. Secondary
-indexes, UPSERT/REPLACE and foreign keys
-on these tables remain explicit frontend gaps. Complete those operations before
-claiming WITHOUT ROWID compatibility. Keep physical-file tests,
+deferred, and five existing RETURNING cases require the CLI backend. The
+[combined WITHOUT ROWID checkpoint](../testing/turso-sql/without-rowid-dml.md)
+then adds complete secondary locators, UNIQUE constraints, schema changes,
+stored-order input conversion, both conflict operations and foreign keys.
+Its final frontend passes 116 models, 1,874 core tests and 23,654 native SQL cases. Both Mako engines
+pass 147 native histories, 25 SQLite comparisons, replica/distributed recovery,
+86 shared-KV histories and 1,955 selected SQL cases. The selection retains its
+TEMP/ATTACH, WAL-checkpoint, CLI and extension exclusions. Recursive-trigger configuration
+remains open. Complete that behavior before claiming WITHOUT ROWID compatibility. Keep physical-file tests,
 frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,

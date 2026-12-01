@@ -1,0 +1,949 @@
+diff --git a/core/translate/fkeys.rs b/core/translate/fkeys.rs
+index c3fd0696c..9d3f9d743 100644
+--- a/core/translate/fkeys.rs
++++ b/core/translate/fkeys.rs
+@@ -2,9 +2,7 @@ use crate::ast::{self, Expr, Literal, Name, QualifiedName, RefAct};
+
+ use super::{translate_inner, ProgramBuilder, ProgramBuilderOpts};
+ use crate::namespace::NamespaceRef;
+-use crate::translate::emitter::{
+-    delete::emit_fk_child_decrement_for_key, emit_columns_and_dependencies, DmlKey,
+-};
++use crate::translate::emitter::{emit_columns_and_dependencies, DmlKey};
+ use crate::translate::expr::{emit_constraint_values_decode, emit_stored_column};
+ use crate::translate::plan::ColumnMask;
+ use crate::turso_assert;
+@@ -2767,6 +2765,34 @@ pub fn emit_fk_drop_table_check(
+     connection: &Arc<Connection>,
+     namespace: NamespaceRef,
+ ) -> Result<()> {
++    let incoming = resolver.with_schema(namespace.database_id, |schema| {
++        schema.any_resolved_fks_referencing(namespace.id, parent_table_name)
++    });
++    let skip_delete = if incoming {
++        None
++    } else {
++        let has_deferred = resolver.with_schema(namespace.database_id, |schema| {
++            schema
++                .get_btree_table(namespace.id, parent_table_name)
++                .is_some_and(|table| {
++                    table
++                        .foreign_keys
++                        .iter()
++                        .any(|fk| resolver.fk_is_deferred(fk))
++                })
++        });
++        if !has_deferred {
++            return Ok(());
++        }
++        // An unreferenced child needs the implicit DELETE only when the
++        // connection has outstanding deferred violations, as in SQLite.
++        let done = program.allocate_label();
++        program.emit_insn(Insn::FkIfZero {
++            deferred: true,
++            target_pc: done,
++        });
++        Some(done)
++    };
+     // Use ordinary row deletion so cascades and child triggers see each parent
+     // and all its index entries disappear before the actions run. Merely
+     // counting violations leaves stale parents visible through cyclic actions.
+@@ -2784,6 +2810,7 @@ pub fn emit_fk_drop_table_check(
+         program.is_mvcc_enabled(),
+         depth,
+     );
++    deletion.flags.set_parent_change_counts(true);
+     deletion.prologue();
+     drop_resolver.as_superuser(|resolver| {
+         super::delete::translate_delete(
+@@ -2798,99 +2825,20 @@ pub fn emit_fk_drop_table_check(
+             connection,
+         )
+     })?;
++    // The enclosing DROP publishes this DELETE's counters only when the
++    // statement succeeds, including its final deferred-constraint check.
+     deletion.epilogue(drop_resolver.schema());
+     let prepared = deletion.build(connection, true, "DROP TABLE implicit DELETE")?;
+     let ignore_jump_target = program.allocate_label();
+-    // The subprogram contributes total_changes(), while changes() retains the
+-    // preceding statement's count, as it does for SQLite's implicit DELETE.
+     program.emit_insn(Insn::Program {
+         param_registers: Vec::new(),
+         program: Subprogram::PreparedProgram(prepared.prepared().clone()),
+         ignore_jump_target,
+     });
+     program.preassign_label_to_next_insn(ignore_jump_target);
+-    Ok(())
+-}
+-
+-/// Before DROP TABLE removes a child table, subtracts from the deferred
+-/// counter one violation for each row whose parent key is missing, because
+-/// those violations go away with the row. SQLite's `sqlite3FkDropTable` gets
+-/// the same result when it deletes the rows of the table.
+-pub fn emit_fk_drop_child_table_check(
+-    program: &mut ProgramBuilder,
+-    resolver: &Resolver,
+-    child_table_name: &str,
+-    namespace: NamespaceRef,
+-) -> Result<()> {
+-    let database_id = namespace.database_id;
+-    let child_tbl = resolver
+-        .with_schema(database_id, |s| {
+-            s.get_btree_table(namespace.id, child_table_name)
+-        })
+-        .ok_or_else(|| {
+-            LimboError::InternalError(format!("child table {child_table_name} not found"))
+-        })?;
+-    // Only a deferred key can have violations that the statement does not
+-    // reject at once.
+-    let mut deferred_fks = Vec::new();
+-    for fk in child_tbl
+-        .foreign_keys
+-        .iter()
+-        .filter(|fk| resolver.fk_is_deferred(fk))
+-    {
+-        match resolver.with_schema(database_id, |s| {
+-            s.resolve_child_fk(namespace.id, fk, &child_tbl)
+-        }) {
+-            Ok(resolved) => deferred_fks.push((fk, resolved.map(|(fk_ref, _)| fk_ref))),
+-            // Like SQLite, DROP TABLE ignores a key whose parent has no
+-            // matching UNIQUE index. No statement counted violations for it,
+-            // because each one failed with the mismatch error.
+-            Err(LimboError::ForeignKeyConstraint(_)) => {}
+-            Err(err) => return Err(err),
+-        }
+-    }
+-    if deferred_fks.is_empty() {
+-        return Ok(());
++    if let Some(done) = skip_delete {
++        program.preassign_label_to_next_insn(done);
+     }
+-
+-    let done = program.allocate_label();
+-    program.emit_insn(Insn::FkIfZero {
+-        deferred: true,
+-        target_pc: done,
+-    });
+-    let child_cur = open_read_table(program, &child_tbl, database_id);
+-    let scan_done = program.allocate_label();
+-    program.emit_insn(Insn::Rewind {
+-        cursor_id: child_cur,
+-        pc_if_empty: scan_done,
+-    });
+-    let scan_loop = program.allocate_label();
+-    program.preassign_label_to_next_insn(scan_loop);
+-    let rowid_reg = program.alloc_register();
+-    crate::translate::fkeys::emit_fk_rowid(program, &child_tbl, child_cur, rowid_reg);
+-    for (fk, fk_ref) in &deferred_fks {
+-        emit_fk_child_decrement_for_key(
+-            program,
+-            &child_tbl,
+-            child_cur,
+-            rowid_reg,
+-            fk,
+-            fk_ref.as_ref(),
+-            database_id,
+-            resolver,
+-        )?;
+-    }
+-    program.emit_insn(Insn::Next {
+-        cursor_id: child_cur,
+-        pc_if_next: scan_loop,
+-        fullscan: false,
+-        is_index: false,
+-    });
+-    program.preassign_label_to_next_insn(scan_done);
+-    program.emit_insn(Insn::Close {
+-        cursor_id: child_cur,
+-    });
+-    program.preassign_label_to_next_insn(done);
+     Ok(())
+ }
+
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 63efa0ec1..d14f4a3b6 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -36,7 +36,7 @@ use crate::translate::expr::expr_type::{
+     value_type, BuiltinType, ExprType,
+ };
+ use crate::translate::expr::{takes_input_of_type, walk_expr, WalkControl};
+-use crate::translate::fkeys::{emit_fk_drop_child_table_check, emit_fk_drop_table_check};
++use crate::translate::fkeys::emit_fk_drop_table_check;
+ use crate::translate::plan::{compound_column_affinity, Plan, QueryDestination};
+ use crate::translate::planner::ROWID_STRS;
+ use crate::translate::select::{emit_select_plan, prepare_select_plan};
+@@ -2049,20 +2049,9 @@ pub fn translate_drop_table(
+             dependents,
+         ));
+     }
+-    // Check if foreign keys are enabled and if this table is referenced by foreign keys
+-    // Fire FK actions (CASCADE, SET NULL, SET DEFAULT) or check for violations (RESTRICT, NO ACTION)
+-    if connection.foreign_keys_enabled()
+-        && resolver.with_schema(database_id, |s| {
+-            s.any_resolved_fks_referencing(namespace.id, name)
+-        })
+-    {
++    if connection.foreign_keys_enabled() {
+         emit_fk_drop_table_check(program, resolver, name, connection, namespace)?;
+     }
+-    if connection.foreign_keys_enabled()
+-        && resolver.with_schema(database_id, |s| s.has_child_fks(namespace.id, name))
+-    {
+-        emit_fk_drop_child_table_check(program, resolver, name, namespace)?;
+-    }
+     // r1 and r2. The catalog may overwrite both while it deletes its rows.
+     // r2 then gets the root page that `Destroy` moved, as in SQLite's
+     // bytecode.
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index a83203701..61a03fbb7 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -436,6 +436,7 @@ impl ProgramBuilderFlags {
+     const WRITES_STORED_VALUES: u16 = 1 << 10;
+     const HIDES_CONSTRAINT_VALUES: u16 = 1 << 11;
+     const READS_DATABASE_FILE: u16 = 1 << 12;
++    const PARENT_CHANGE_COUNTS: u16 = 1 << 13;
+
+     const fn new(is_subprogram: bool) -> Self {
+         let mut new = Self(0);
+@@ -530,6 +531,17 @@ impl ProgramBuilderFlags {
+         self.set(Self::IS_SUBPROGRAM, v)
+     }
+
++    /// Whether a subprogram contributes its direct change counters to its
++    /// caller instead of publishing them as a completed nested statement.
++    #[inline]
++    pub const fn parent_change_counts(self) -> bool {
++        self.get(Self::PARENT_CHANGE_COUNTS)
++    }
++    #[inline]
++    pub const fn set_parent_change_counts(&mut self, value: bool) {
++        self.set(Self::PARENT_CHANGE_COUNTS, value);
++    }
++
+     #[inline]
+     /// Whether the resolve_type was explicitly set from a statement-level OR clause.
+     /// When false, per-constraint ON CONFLICT clauses from CREATE TABLE should be used.
+@@ -2854,6 +2866,7 @@ impl ProgramBuilder {
+             hides_constraint_values: self.flags.hides_constraint_values(),
+             trigger: self.trigger.take(),
+             is_subprogram: self.flags.is_subprogram(),
++            parent_change_counts: self.flags.parent_change_counts(),
+             has_materialized_views: self.has_materialized_views,
+             resolve_type: self.resolve_type,
+             prepare_context,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index e82956b87..9820396d6 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -55,7 +55,7 @@ use crate::vdbe::hash_table::{
+     HashEntry, HashInsertResult, HashTable, HashTableConfig, PendingHashInsert, DEFAULT_MEM_BUDGET,
+ };
+ use crate::vdbe::insn::{AlterColumnData, ConstraintInfo, InsertFlags};
+-use crate::vdbe::metrics::{HashJoinMetrics, StatementMetrics};
++use crate::vdbe::metrics::HashJoinMetrics;
+ use crate::vdbe::vacuum::VacuumInPlaceOpContext;
+ use crate::vdbe::value::ComparisonOp;
+ use crate::vdbe::ValueIteratorExt;
+@@ -3859,10 +3859,7 @@ pub fn halt(
+             let result = program.commit_txn(connection, pager.clone(), state, None, false);
+             return state.done_or_suspend(result);
+         }
+-        if program.change_cnt_on {
+-            connection.set_changes(state.n_change.load(Ordering::SeqCst));
+-            connection.add_total_changes(state.n_total_change.load(Ordering::SeqCst));
+-        }
++        program.publish_change_counts(state, connection);
+         return Ok(InsnFunctionStepResult::Done);
+     }
+     state.halt_in_progress = true;
+@@ -4025,6 +4022,9 @@ pub fn halt(
+         if can_autocommit_now && connection.foreign_keys_enabled() {
+             let deferred_violations = connection.fk_deferred_violations.swap(0, Ordering::AcqRel);
+             if deferred_violations > 0 {
++                // Logical rollback invalidates this writer before abort()
++                // runs. Publish the failed statement's zero count here.
++                connection.set_changes(0);
+                 vtab_rollback_all(connection)?;
+                 if connection.logical_session.is_some() {
+                     let keep_read = connection.n_active_read_statements.load(Ordering::SeqCst)
+@@ -4115,10 +4115,7 @@ pub fn halt(
+             if let Some(cdc_info) = state.pending_cdc_info.take() {
+                 connection.set_capture_data_changes_info(cdc_info);
+             }
+-            if program.change_cnt_on {
+-                connection.set_changes(state.n_change.load(Ordering::SeqCst));
+-                connection.add_total_changes(state.n_total_change.load(Ordering::SeqCst));
+-            }
++            program.publish_change_counts(state, connection);
+             Ok(InsnFunctionStepResult::Done)
+         }
+     } else {
+@@ -4136,10 +4133,7 @@ pub fn halt(
+         if let Some(cdc_info) = state.pending_cdc_info.take() {
+             connection.set_capture_data_changes_info(cdc_info);
+         }
+-        if program.change_cnt_on {
+-            connection.set_changes(state.n_change.load(Ordering::SeqCst));
+-            connection.add_total_changes(state.n_total_change.load(Ordering::SeqCst));
+-        }
++        program.publish_change_counts(state, connection);
+         Ok(InsnFunctionStepResult::Done)
+     }
+ }
+@@ -6284,7 +6278,7 @@ impl Default for OpProgramState {
+
+ fn finish_subprogram(
+     connection: &Arc<Connection>,
+-    parent_metrics: &mut StatementMetrics,
++    parent_state: &mut ProgramState,
+     statement: &mut Statement,
+     is_trigger: bool,
+     subprogram_aborted: bool,
+@@ -6293,11 +6287,21 @@ fn finish_subprogram(
+ ) {
+     // Add the subprogram's counters to the parent's now, because the parent
+     // drops its cached subprogram statements when it is reset.
+-    parent_metrics.merge(&statement.metrics());
++    parent_state.metrics.merge(&statement.metrics());
+     statement.reset_metrics();
+
+     let pending_changes = statement.n_total_change();
+-    if pending_changes != 0 {
++    if statement.get_program().parent_change_counts {
++        if !subprogram_aborted {
++            parent_state
++                .n_change
++                .store(statement.n_change(), Ordering::SeqCst);
++            parent_state
++                .n_total_change
++                .fetch_add(pending_changes, Ordering::SeqCst);
++            parent_state.inherited_change_counts = Some((statement.n_change(), pending_changes));
++        }
++    } else if pending_changes != 0 {
+         connection.add_total_changes(pending_changes);
+     }
+
+@@ -6465,7 +6469,7 @@ pub fn op_program(
+                                 // The subprogram already aborted itself when it stopped.
+                                 finish_subprogram(
+                                     connection,
+-                                    &mut state.metrics,
++                                    state,
+                                     &mut statement,
+                                     is_trigger,
+                                     true,
+@@ -6492,7 +6496,7 @@ pub fn op_program(
+                                 subprogram_aborted = true;
+                                 finish_subprogram(
+                                     connection,
+-                                    &mut state.metrics,
++                                    state,
+                                     &mut statement,
+                                     is_trigger,
+                                     subprogram_aborted,
+@@ -6513,7 +6517,7 @@ pub fn op_program(
+                             subprogram_aborted = true;
+                             finish_subprogram(
+                                 connection,
+-                                &mut state.metrics,
++                                state,
+                                 &mut statement,
+                                 is_trigger,
+                                 subprogram_aborted,
+@@ -6526,7 +6530,7 @@ pub fn op_program(
+                 }
+                 finish_subprogram(
+                     connection,
+-                    &mut state.metrics,
++                    state,
+                     &mut statement,
+                     is_trigger,
+                     subprogram_aborted,
+@@ -6603,7 +6607,7 @@ pub(super) fn abort_active_subprogram(
+         let result = statement.abort_subprogram(err);
+         finish_subprogram(
+             connection,
+-            &mut state.metrics,
++            state,
+             &mut statement,
+             is_trigger,
+             true,
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index c3d738108..908230d59 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1283,6 +1283,8 @@ pub struct ProgramState {
+     pub(crate) logical_commit_busy: bool,
+     pub n_change: AtomicI64,
+     pub n_total_change: AtomicI64,
++    /// A completed implicit DELETE supplied the enclosing statement's counts.
++    pub(crate) inherited_change_counts: Option<(i64, i64)>,
+     /// The connection's MvStore handle, revalidated with one pointer compare
+     /// per use instead of a full ArcSwap load (see `ProgramState::mv_store`).
+     mv_store_cache: Option<arc_swap::Cache<MvStoreHandle, Option<Arc<MvStore>>>>,
+@@ -1399,6 +1401,7 @@ impl ProgramState {
+             attached_savepoint_pagers: Vec::new(),
+             n_change: AtomicI64::new(0),
+             n_total_change: AtomicI64::new(0),
++            inherited_change_counts: None,
+             explain_state: RwLock::new(ExplainState::default()),
+             pending_fail_error: None,
+             pending_fail_prepare_error: None,
+@@ -1598,6 +1601,7 @@ impl ProgramState {
+         self.attached_savepoint_pagers.clear();
+         *self.n_change.get_mut() = 0;
+         *self.n_total_change.get_mut() = 0;
++        self.inherited_change_counts = None;
+         // reset has exclusive access, so no lock or atomic store is needed.
+         self.explain_state.get_mut().clear();
+         self.pending_fail_error = None;
+@@ -2394,6 +2398,9 @@ pub struct PreparedProgram {
+     pub trigger: Option<Arc<Trigger>>,
+     /// Whether this program is a subprogram (trigger or FK action) that runs within a parent statement.
+     pub is_subprogram: bool,
++    /// DROP's implicit DELETE transfers direct counts to the parent so a later
++    /// constraint or commit failure cannot publish those rows as completed.
++    pub parent_change_counts: bool,
+     /// Whether the schema this program was translated against has any
+     /// materialized views. Lets `op_insert`/`op_delete` skip change-log
+     /// routing entirely for ordinary databases. A schema change always bumps
+@@ -3514,10 +3521,7 @@ impl Program {
+             self.commit_txn_wal(connection, pager, program_state, rollback)
+         }?;
+         if !res.is_io() {
+-            if self.change_cnt_on {
+-                connection.set_changes(program_state.n_change.load(Ordering::SeqCst));
+-                connection.add_total_changes(program_state.n_total_change.load(Ordering::SeqCst));
+-            }
++            self.publish_change_counts(program_state, connection);
+             let transaction_finished = connection.auto_commit.load(Ordering::SeqCst)
+                 && connection.get_tx_state() == TransactionState::None;
+             if transaction_finished {
+@@ -4595,6 +4599,23 @@ impl Program {
+         Ok(())
+     }
+
++    pub(crate) fn publish_change_counts(&self, state: &ProgramState, connection: &Connection) {
++        // DROP's catalog edits use the same VM after its implicit DELETE.
++        // Publish the saved user-row counts, excluding those metadata edits.
++        let counts = state.inherited_change_counts.or_else(|| {
++            self.change_cnt_on.then(|| {
++                (
++                    state.n_change.load(Ordering::SeqCst),
++                    state.n_total_change.load(Ordering::SeqCst),
++                )
++            })
++        });
++        if let Some((changes, total)) = counts {
++            connection.set_changes(changes);
++            connection.add_total_changes(total);
++        }
++    }
++
+     pub fn is_trigger_subprogram(&self) -> bool {
+         self.trigger.is_some() || self.is_subprogram
+     }
+diff --git a/docs/sql-reference/statements/drop-table.mdx b/docs/sql-reference/statements/drop-table.mdx
+index e07491f06..41f98540c 100644
+--- a/docs/sql-reference/statements/drop-table.mdx
++++ b/docs/sql-reference/statements/drop-table.mdx
+@@ -32,7 +32,7 @@ DROP TABLE [IF EXISTS] [schema-name.]table-name;
+ - All indexes built on the table are removed.
+ - All triggers associated with the table are removed.
+ - The table entry is removed from the `sqlite_schema` system table.
+-- If foreign key constraints reference the dropped table, those references become invalid. Turso does not prevent dropping a table that is referenced by foreign keys in other tables.
++- If foreign key constraints reference the dropped table, those references become invalid. With foreign keys enabled, the implicit deletion can reject DROP or run cascading actions.
+ - `DROP TABLE` fails with `database table is locked` while any other statement on the same connection that reads the database is running, even one that reads a different table. Finish or reset that statement first. While `DROP TABLE` waits for I/O, a statement that starts reading the database on the same connection fails with the same error.
+
+ ## Examples
+@@ -60,3 +60,16 @@ DROP TABLE aux.sessions;
+ - [CREATE TABLE](/docs/sql-reference/statements/create-table) for creating tables
+ - [ALTER TABLE](/docs/sql-reference/statements/alter-table) for modifying tables
+ - [DELETE](/docs/sql-reference/statements/delete) for removing rows without dropping the table
++
++## Foreign-key deletion and change counts
++
++With foreign keys enabled, dropping a referenced table first deletes its rows
++without running that table's user triggers. Foreign-key actions and child
++triggers still run. The implicit deletion sets `changes()` to the number of rows
++deleted from the dropped table; `total_changes()` also includes cascaded changes
++and trigger effects. An empty referenced table sets `changes()` to zero.
++
++For a table that is only a child, the implicit deletion runs only if it declares
++a deferred foreign key (or `defer_foreign_keys` is enabled) and the connection
++has outstanding deferred violations. Otherwise DROP preserves the preceding
++statement's change counts. These rules apply to rowid and WITHOUT ROWID tables.
+diff --git a/sqlite/conformance/sqlite-sqltests/drop-foreign-key-counts.sqltest b/sqlite/conformance/sqlite-sqltests/drop-foreign-key-counts.sqltest
+new file mode 100644
+index 000000000..f0da258c7
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/drop-foreign-key-counts.sqltest
+@@ -0,0 +1,387 @@
++@database :memory:
++
++test drop-rowid-fk-parent-counts-0 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE);
++    CREATE TABLE audit(n INTEGER);
++    CREATE TRIGGER cd AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END;
++
++
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|2
++    0|2
++    99
++    100
++    ok
++}
++
++test drop-rowid-fk-parent-counts-1 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE);
++    CREATE TABLE audit(n INTEGER);
++    CREATE TRIGGER cd AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END;
++    INSERT INTO p VALUES(1);
++    INSERT INTO c VALUES(1,1);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|4
++    1|7
++    99
++    100
++    0
++    ok
++}
++
++test drop-rowid-fk-parent-counts-3 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE);
++    CREATE TABLE audit(n INTEGER);
++    CREATE TRIGGER cd AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END;
++    INSERT INTO p VALUES(1),(2),(3);
++    INSERT INTO c VALUES(1,1),(2,2),(3,3);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|8
++    3|17
++    99
++    100
++    2
++    1
++    0
++    ok
++}
++
++test drop-rowid-fk-child-counts-valid {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p );
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1); INSERT INTO c VALUES(1,1),(2,1),(3,1); BEGIN;
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|6
++    2|6
++}
++
++test drop-rowid-fk-child-counts-orphan {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE audit(n INTEGER);
++    BEGIN; INSERT INTO c VALUES(1,9),(2,8),(3,7);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|5
++    3|8
++}
++
++test drop-without-rowid-fk-parent-counts-0 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    CREATE TRIGGER cd AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END;
++
++
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|2
++    0|2
++    99
++    100
++    ok
++}
++
++test drop-without-rowid-fk-parent-counts-1 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    CREATE TRIGGER cd AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END;
++    INSERT INTO p VALUES(1);
++    INSERT INTO c VALUES(1,1);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|4
++    1|7
++    99
++    100
++    0
++    ok
++}
++
++test drop-without-rowid-fk-parent-counts-3 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    CREATE TRIGGER cd AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END;
++    INSERT INTO p VALUES(1),(2),(3);
++    INSERT INTO c VALUES(1,1),(2,2),(3,3);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|8
++    3|17
++    99
++    100
++    2
++    1
++    0
++    ok
++}
++
++test drop-without-rowid-fk-child-counts-valid {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1); INSERT INTO c VALUES(1,1),(2,1),(3,1); BEGIN;
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|6
++    2|6
++}
++
++test drop-without-rowid-fk-child-counts-orphan {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    BEGIN; INSERT INTO c VALUES(1,9),(2,8),(3,7);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|5
++    3|8
++}
++
++test drop-rowid-fk-child-global-guard-0 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE other(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1);
++
++    BEGIN;
++    INSERT INTO other VALUES(1,9);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    DELETE FROM other;
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|4
++    0|4
++}
++
++test drop-rowid-fk-child-global-guard-3 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE other(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1);
++    INSERT INTO c VALUES(1,1),(2,1),(3,1);
++    BEGIN;
++    INSERT INTO other VALUES(1,9);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    DELETE FROM other;
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|7
++    3|10
++}
++
++test drop-rowid-fk-child-pragma-deferred {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p);
++    CREATE TABLE audit(n INTEGER);
++    BEGIN;
++    PRAGMA defer_foreign_keys=ON;
++    INSERT INTO c VALUES(1,9),(2,8),(3,7);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|5
++    3|8
++}
++
++test drop-rowid-foreign-keys-off-counts {
++    CREATE TABLE p(k INTEGER PRIMARY KEY);
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE);
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1),(2),(3);
++    INSERT INTO c VALUES(1,1),(2,2),(3,3);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT count(*) FROM c;
++}
++expect {
++    2|8
++    2|8
++    3
++}
++
++test drop-without-rowid-fk-child-global-guard-0 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE TABLE other(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1);
++
++    BEGIN;
++    INSERT INTO other VALUES(1,9);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    DELETE FROM other;
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|4
++    0|4
++}
++
++test drop-without-rowid-fk-child-global-guard-3 {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE TABLE other(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED);
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1);
++    INSERT INTO c VALUES(1,1),(2,1),(3,1);
++    BEGIN;
++    INSERT INTO other VALUES(1,9);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    DELETE FROM other;
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|7
++    3|10
++}
++
++test drop-without-rowid-fk-child-pragma-deferred {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    BEGIN;
++    PRAGMA defer_foreign_keys=ON;
++    INSERT INTO c VALUES(1,9),(2,8),(3,7);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE c;
++    SELECT changes(),total_changes();
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++    2|5
++    3|8
++}
++
++test drop-without-rowid-foreign-keys-off-counts {
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TABLE audit(n INTEGER);
++    INSERT INTO p VALUES(1),(2),(3);
++    INSERT INTO c VALUES(1,1),(2,2),(3,3);
++    INSERT INTO audit VALUES(99),(100);
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT count(*) FROM c;
++}
++expect {
++    2|8
++    2|8
++    3
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 3fa38858a..a325e4699 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -5144,3 +5144,74 @@ fn logical_without_rowid_primary_writes_follow_its_constraint_position() {
+         "SQLite writes the primary entry at its index-list position: {comparisons:?}"
+     );
+ }
++
++#[test]
++fn logical_drop_foreign_key_change_counts_and_rollback() {
++    use rusqlite::types::Value::Integer;
++    for suffix in ["", " WITHOUT ROWID"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(&format!("PRAGMA foreign_keys=ON; CREATE TABLE p(k INTEGER PRIMARY KEY){suffix}; CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE CASCADE){suffix}; CREATE TABLE audit(n INTEGER); INSERT INTO p VALUES(1),(2),(3); INSERT INTO c VALUES(1,1),(2,2),(3,3); INSERT INTO audit VALUES(99),(100)")).unwrap();
++        let reader = model.open();
++        reader.execute("BEGIN").unwrap();
++        let original = super::common::limbo_exec_rows(&reader, "SELECT * FROM p ORDER BY k");
++        conn.execute("BEGIN; SAVEPOINT s; DROP TABLE p").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT changes(),total_changes()"),
++            vec![vec![Integer(3), Integer(14)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&reader, "SELECT * FROM p ORDER BY k"),
++            original
++        );
++        conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM p ORDER BY k"),
++            original
++        );
++        reader.execute("COMMIT").unwrap();
++
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(&format!("PRAGMA foreign_keys=ON; CREATE TABLE p(k INTEGER PRIMARY KEY){suffix}; CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p DEFERRABLE INITIALLY DEFERRED){suffix}; CREATE TABLE audit(n INTEGER); BEGIN; INSERT INTO c VALUES(1,1),(2,2),(3,3); INSERT INTO audit VALUES(99),(100); SAVEPOINT s; DROP TABLE c")).unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT changes(),total_changes()"),
++            vec![vec![Integer(3), Integer(8)]]
++        );
++        conn.execute("ROLLBACK TO s; RELEASE s; INSERT INTO p VALUES(1),(2),(3); COMMIT")
++            .unwrap();
++        assert!(super::common::limbo_exec_rows(&conn, "PRAGMA foreign_key_check").is_empty());
++
++        for (action, explicit) in [
++            ("NO ACTION", true),
++            ("RESTRICT", true),
++            ("NO ACTION DEFERRABLE INITIALLY DEFERRED", false),
++        ] {
++            for operation in ["DROP TABLE p", "DELETE FROM p"] {
++                let model = Model::new();
++                let conn = model.open();
++                conn.execute(&format!("PRAGMA foreign_keys=ON; CREATE TABLE p(k INTEGER PRIMARY KEY){suffix}; CREATE TABLE c(k INTEGER PRIMARY KEY,pid INTEGER REFERENCES p ON DELETE {action}){suffix}; CREATE TABLE audit(n INTEGER); INSERT INTO p VALUES(1),(2),(3); INSERT INTO c VALUES(1,1),(2,2),(3,3); INSERT INTO audit VALUES(99),(100)")).unwrap();
++                if explicit {
++                    conn.execute("BEGIN").unwrap();
++                }
++                assert!(conn.execute(operation).is_err());
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT changes(),total_changes()"),
++                    vec![vec![Integer(0), Integer(8)]],
++                    "{suffix} {action} {operation}"
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM p"),
++                    vec![vec![Integer(3)]]
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM c"),
++                    vec![vec![Integer(3)]]
++                );
++                if explicit {
++                    conn.execute("COMMIT").unwrap();
++                }
++            }
++        }
++    }
++}

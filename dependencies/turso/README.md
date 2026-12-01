@@ -89,9 +89,19 @@ WITHOUT ROWID tables while accepting declared columns with those names.
 Rowid tables retain their existing integer RowSet path. The twenty-sixth adds
 UPDATE with retained primary keys and UPDATE FROM values. It preserves primary
 key affinity/collation, constraint policies, trigger row images and RETURNING.
-Secondary indexes, UPSERT/REPLACE and foreign keys on WITHOUT ROWID tables remain
-unfinished. The UPDATE checkpoint passes the full adapter suites on both Mako
-engines and 700 selected SQL cases per engine.
+The twenty-seventh adds secondary indexes with complete primary-key locators,
+constraint ordering, REINDEX, schema changes and stored-order input conversion.
+The twenty-eighth adds UPSERT targets and complete-key updates with corruption
+checks and trigger re-seeks. The twenty-ninth adds REPLACE with SQLite's
+constraint and deletion order, and primary-row overwrite for payload-only
+updates. The thirtieth adds foreign keys on these tables, complete-key parent
+and child probes, deferred checks, all actions and DROP's implicit deletion.
+It also fixes primary insertion order and UNIQUE-index sorter comparisons.
+The thirty-first corrects DROP's implicit-deletion counts, transferring them to
+the enclosing statement so constraint failures do not publish deleted rows.
+The combined checkpoint passes both Mako engines' complete adapter suites and
+1,955 selected SQL cases per engine. Recursive-trigger configuration remains
+unfinished.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

@@ -763,9 +763,13 @@ impl Rows {
     pub fn scan(&self, worker: &Worker, request: ScanRequest<'_>) -> Result<RowChunk, Error> {
         let native_worker = unsafe { ffi::worker_handle(&self.0.tree, worker)? };
         let capacity = request.entry_capacity();
+        // An excluded bound can climb out of one layered key and descend
+        // into another before returning its first row. Reserve both paths.
+        // Further leaf pressure returns a complete short page from native.
+        let boundary_leaves = 2 * (self.0.max_key_length.div_ceil(8) + 2);
         let leaf_capacity = capacity
             .checked_mul(2)
-            .and_then(|n| n.checked_add(130))
+            .and_then(|n| n.checked_add(boundary_leaves))
             .ok_or(Error::Native(NativeStatus::OutOfMemory))?;
         let mut addresses = Vec::new();
         let mut stamps = Vec::new();

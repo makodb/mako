@@ -158,8 +158,13 @@ UPDATE FROM values, trigger re-seeks and corrected RETURNING values. It passes
 engines pass 133 native histories, 15 differential histories, replica/distributed
 recovery, 86 shared-KV histories and 700 selected SQL cases. Its selection defers
 four ATTACH cases and excludes five existing CLI-only RETURNING cases.
-Secondary indexes, UPSERT/REPLACE and foreign keys on WITHOUT ROWID tables
-remain unfinished.
+The [combined WITHOUT ROWID checkpoint](without-rowid-dml.md) adds
+complete primary-key locators, UNIQUE constraints, schema changes and both
+conflict operations and foreign keys. Its final frontend passes 116 models, 1,874 core tests and
+23,654 native SQL cases. Both Mako engines pass 147 native histories,
+25 differential histories, replica/distributed recovery, 86 shared-KV histories
+and 1,955 selected SQL cases. The selection retains its TEMP/ATTACH, CLI and
+extension exclusions. Recursive-trigger configuration remains unfinished.
 The selected DELETE file explicitly defers a TEMP case and excludes a Turso MVCC
 extension case. Unsupported fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full
