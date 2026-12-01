@@ -2,6 +2,7 @@
 //! Lower implementations belong to mako-runtime and their own component gates.
 #![forbid(unsafe_code)]
 pub mod admission;
+pub mod catalog_view;
 pub mod commit;
 pub mod contracts;
 pub mod epoch;

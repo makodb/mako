@@ -1,0 +1,245 @@
+//! Alias-specific immutable bases certified under the original transaction ID.
+use super::*;
+use sto_core::protocol::{
+    catalog_view::{Descriptor, Operation, Reply},
+    scope_set::Admission,
+    verified::read_view::Round,
+    write_reservations::Scope,
+};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatalogReadView {
+    transaction: journal::TransactionId,
+    pub(super) descriptor: Descriptor,
+}
+impl CatalogReadView {
+    pub fn scope(&self) -> &Scope {
+        self.descriptor.scope()
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CatalogCapture {
+    Ready(CatalogReadView),
+    Blocked,
+    Capacity,
+}
+
+impl Transaction<'_, '_> {
+    /// Capture a later immutable base for one authorized SQL alias. This does
+    /// not replace the original base or admit writes against the new one.
+    pub fn capture_catalog_view(&mut self, scope: Scope) -> Result<CatalogCapture> {
+        self.attempt(|this| {
+            let started = Instant::now();
+            this.maintain_read_view()?;
+            if this.writes
+                || this
+                    .read_scopes
+                    .as_ref()
+                    .is_none_or(|scopes| !scopes.contains_scope(&scope))
+            {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "alias capture requires an authorized, effect-free catalog",
+                ));
+            }
+            let owners = this.read_view.clone().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "alias capture requires a certified original view",
+                )
+            })?;
+            if owners != this.remotes.owners() {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "alias capture owner set changed",
+                ));
+            }
+            this.catalog_view_serial = this
+                .catalog_view_serial
+                .checked_add(1)
+                .ok_or_else(|| Error::new(ErrorCode::Capacity, "catalog view serial exhausted"))?;
+            let descriptor = Descriptor::new(this.catalog_view_serial, scope)?;
+            let mut round = Round::new(owners.len()).ok_or_else(bad_reply)?;
+            let mut captured = Vec::new();
+            let mut refusal = None;
+            for (member, &owner) in owners.iter().enumerate() {
+                match this.catalog_view_call(owner, &descriptor, Operation::Capture)? {
+                    Reply::Admission(Admission::Admitted) => {
+                        captured.push(owner);
+                        if !round.record_capture(member) {
+                            return Err(bad_reply());
+                        }
+                    }
+                    Reply::Admission(admission) => {
+                        refusal = Some(admission);
+                        break;
+                    }
+                    _ => return Err(bad_reply()),
+                }
+            }
+            if refusal.is_none() {
+                if !round.begin_validation() {
+                    return Err(bad_reply());
+                }
+                for (member, &owner) in owners.iter().enumerate() {
+                    let Reply::Check(facts) =
+                        this.catalog_view_call(owner, &descriptor, Operation::Check)?
+                    else {
+                        return Err(bad_reply());
+                    };
+                    if facts.captured_epoch != facts.current_epoch {
+                        return Err(Error::new(
+                            ErrorCode::Conflict,
+                            "catalog capture epoch changed",
+                        ));
+                    }
+                    if !round.record_check(member, facts.is_current()) {
+                        refusal = Some(Admission::Blocked);
+                        break;
+                    }
+                }
+            }
+            if let Some(refusal) = refusal {
+                // Try every captured owner even if one cancellation is lost.
+                let mut failure = None;
+                for owner in captured {
+                    match this.catalog_view_call(owner, &descriptor, Operation::Cancel) {
+                        Ok(Reply::Done) => (),
+                        Ok(_) => {
+                            failure.get_or_insert_with(bad_reply);
+                        }
+                        Err(error) => {
+                            failure.get_or_insert(error);
+                        }
+                    }
+                }
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                deadline(started)?;
+                return Ok(match refusal {
+                    Admission::Blocked => CatalogCapture::Blocked,
+                    Admission::Capacity => CatalogCapture::Capacity,
+                    Admission::Admitted => unreachable!("refusal"),
+                });
+            }
+            if !round.ready() {
+                return Err(bad_reply());
+            }
+            // After the first confirmation, a lost reply requires cleanup of
+            // this original transaction, never a replacement capture round.
+            for owner in owners {
+                if this.catalog_view_call(owner, &descriptor, Operation::Confirm)? != Reply::Done {
+                    return Err(bad_reply());
+                }
+            }
+            deadline(started)?;
+            this.catalog_views
+                .insert(descriptor.serial(), descriptor.clone());
+            Ok(CatalogCapture::Ready(CatalogReadView {
+                transaction: this.id(),
+                descriptor,
+            }))
+        })
+    }
+    pub(super) fn catalog_view_call(
+        &mut self,
+        owner: u32,
+        descriptor: &Descriptor,
+        operation: Operation,
+    ) -> Result<Reply> {
+        match self.remotes.call(
+            owner,
+            Action::CatalogView {
+                owner,
+                view: descriptor.clone(),
+                operation,
+            },
+        )? {
+            Value::CatalogView { view, reply } if view == *descriptor => Ok(reply),
+            _ => Err(bad_reply()),
+        }
+    }
+    pub(super) fn check_catalog_view(&self, view: &CatalogReadView) -> Result<()> {
+        if view.transaction != self.id()
+            || self.catalog_views.get(&view.descriptor.serial()) != Some(&view.descriptor)
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "catalog view belongs to a different capture or transaction",
+            ));
+        }
+        Ok(())
+    }
+    pub fn get_catalog_view(
+        &mut self,
+        view: &CatalogReadView,
+        target: &Target,
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>> {
+        self.attempt(|this| {
+            this.check_catalog_view(view)?;
+            this.access_owner(target.owner)?;
+            if key.len() > MAX_KEY {
+                return Err(Error::new(
+                    ErrorCode::Capacity,
+                    "key exceeds protocol limit",
+                ));
+            }
+            match this.catalog_view_call(
+                target.owner,
+                &view.descriptor,
+                Operation::Get {
+                    access: target.access.clone(),
+                    key: key.to_vec(),
+                },
+            )? {
+                Reply::Point { value, .. }
+                    if value.as_ref().is_none_or(|bytes| bytes.len() <= MAX_VALUE) =>
+                {
+                    Ok(value)
+                }
+                _ => Err(bad_reply()),
+            }
+        })
+    }
+    pub fn get_catalog_view_routed(
+        &mut self,
+        view: &CatalogReadView,
+        schema: &crate::migration::Schema,
+        table: TableKey,
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>> {
+        self.attempt(|this| {
+            let target = this.routed_target(schema, table, key)?;
+            this.get_catalog_view(view, &target, key)
+        })
+    }
+    pub fn scan_catalog_view_page(
+        &mut self,
+        view: &CatalogReadView,
+        schema: &crate::migration::Schema,
+        table: TableKey,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true, Some(view)))
+    }
+}
+fn deadline(started: Instant) -> Result<()> {
+    if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
+        Err(Error::new(
+            ErrorCode::Transport,
+            "catalog capture exceeded its participant lease budget",
+        ))
+    } else {
+        Ok(())
+    }
+}
+fn bad_reply() -> Error {
+    Error::new(
+        ErrorCode::Transport,
+        "missing or mismatched catalog view reply",
+    )
+}

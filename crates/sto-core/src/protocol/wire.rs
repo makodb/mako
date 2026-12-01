@@ -321,6 +321,11 @@ pub enum Action {
         owner: u32,
         extension: crate::protocol::scope_set::Extension,
     },
+    CatalogView {
+        owner: u32,
+        view: crate::protocol::catalog_view::Descriptor,
+        operation: crate::protocol::catalog_view::Operation,
+    },
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -331,6 +336,7 @@ pub struct ReadSnapshot {
 impl Action {
     pub fn valid(&self) -> bool {
         match self {
+            Self::CatalogView { operation, .. } => operation.valid(),
             Self::SnapshotGet { key, timestamp, .. } => {
                 key.len() <= MAX_KEY && timestamp.is_valid()
             }
@@ -440,6 +446,10 @@ pub enum Value {
     ConnectionLease(ConnectionLeaseId),
     ConnectionExclusion(crate::protocol::reader_exclusion::Admission),
     CatalogExtension(crate::protocol::scope_set::Admission),
+    CatalogView {
+        view: crate::protocol::catalog_view::Descriptor,
+        reply: crate::protocol::catalog_view::Reply,
+    },
 }
 
 /// A distinct identity domain from retained data views. Servers use a separate

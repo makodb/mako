@@ -152,6 +152,47 @@ pub fn produce(
     bytes: &[u8],
     at: Option<MakoTimestamp>,
 ) -> Result<Value> {
+    produce_with(store, protection, transaction, access, bytes, |lower, upper, reverse| {
+        let table = store.table(access.table)?;
+        if let Some(at) = at {
+            Ok(sto::VersionedScan {
+                rows: store.log.snapshot_scan(table.log_id, lower, upper, reverse, 1, at)?
+                    .into_iter().map(|row| sto::VersionedRow {
+                        key: row.key, value: row.value, commit_time: row.commit_time,
+                    }).collect(),
+                read_dependency: MakoTimestamp::ZERO,
+            })
+        } else {
+            participant.scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1).map_err(engine)
+        }
+    })
+}
+
+pub(crate) fn produce_view(
+    store: &Store,
+    protection: &Protection,
+    view: &dyn sto::OwnedReadViewBackend,
+    transaction: Identity,
+    access: &Access,
+    bytes: &[u8],
+) -> Result<Value> {
+    produce_with(store, protection, transaction, access, bytes, |lower, upper, reverse| {
+        let table = store.table(access.table)?;
+        Ok(sto::VersionedScan {
+            rows: view.scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1).map_err(engine)?,
+            read_dependency: MakoTimestamp::ZERO,
+        })
+    })
+}
+
+fn produce_with(
+    store: &Store,
+    protection: &Protection,
+    transaction: Identity,
+    access: &Access,
+    bytes: &[u8],
+    mut read: impl FnMut(Bound, Bound, bool) -> Result<sto::VersionedScan>,
+) -> Result<Value> {
     let request = BoundRequest::decode(bytes).map_err(shard_error)?;
     let expected = identity(
         &Target {
@@ -201,32 +242,13 @@ pub fn produce(
     } else {
         range_upper
     };
-    let table = store.table(access.table)?;
     let reverse = request.bounds.reverse;
     let mut page = Page::new(request).map_err(shard_error)?;
     let mut dependency = MakoTimestamp::ZERO;
     // One lookahead row bounds memory even if every row is 16 MiB. Preserve
     // the same range dependencies and exclusive binary continuation keys.
     loop {
-        let rows = if let Some(at) = at {
-            sto::VersionedScan {
-                rows: store
-                    .log
-                    .snapshot_scan(table.log_id, lower.clone(), upper.clone(), reverse, 1, at)?
-                    .into_iter()
-                    .map(|row| sto::VersionedRow {
-                        key: row.key,
-                        value: row.value,
-                        commit_time: row.commit_time,
-                    })
-                    .collect(),
-                read_dependency: MakoTimestamp::ZERO,
-            }
-        } else {
-            participant
-                .scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1)
-                .map_err(engine)?
-        };
+        let rows = read(lower.clone(), upper.clone(), reverse)?;
         dependency = dependency.max(rows.read_dependency);
         let Some(row) = rows.rows.into_iter().next() else {
             break;

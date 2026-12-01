@@ -18,6 +18,9 @@ pub use crate::wire::Target;
 mod connection_exclusion_client;
 #[path = "catalog_extension_client.rs"]
 mod catalog_extension_client;
+#[path = "catalog_view_client.rs"]
+mod catalog_view_client;
+pub use catalog_view_client::{CatalogCapture, CatalogReadView};
 #[path = "catalog_writers.rs"]
 mod catalog_writers;
 
@@ -181,6 +184,8 @@ impl Client {
             writer_claims: Vec::new(),
             read_view: None,
             read_scopes: None,
+            catalog_view_serial: 0,
+            catalog_views: BTreeMap::new(),
             exclusion_source: None,
             connection_source: None,
             read_view_requested: false,
@@ -324,6 +329,8 @@ pub struct Transaction<'client, 'worker> {
     writer_claims: Vec<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
     read_scopes: Option<sto_core::protocol::scope_set::ScopeSet>,
+    catalog_view_serial: u64,
+    catalog_views: BTreeMap<u64, sto_core::protocol::catalog_view::Descriptor>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
     connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
     read_view_requested: bool,
@@ -701,7 +708,7 @@ impl Transaction<'_, '_> {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false))
+        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false, None))
     }
     /// Read one bounded page. An empty result certifies EOF across all captured
     /// routing segments; continuation uses the last returned binary key.
@@ -719,7 +726,7 @@ impl Transaction<'_, '_> {
                 "paged scans require a historical snapshot or certified read view",
             ));
         }
-        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true))
+        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true, None))
     }
     fn scan_routed_with(
         &mut self,
@@ -728,10 +735,17 @@ impl Transaction<'_, '_> {
         lower: Bound,
         upper: Bound,
         reverse: bool,
-        limit: (usize, bool),
+        limit: (usize, bool, Option<&CatalogReadView>),
     ) -> Result<Vec<Row>> {
-        let (limit, single_page) = limit;
+        let (limit, single_page, catalog_view) = limit;
         self.attempt(|this| {
+            if let Some(view) = catalog_view {
+                this.check_catalog_view(view)?;
+                let scopes: sto_core::protocol::scope_set::ScopeSet = view.scope().clone().into();
+                if table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper) {
+                    return Err(Error::new(ErrorCode::Invalid, "scan exceeds selected catalog view scope"));
+                }
+            }
             if this.read_scopes.as_ref().is_some_and(|scopes| table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper)) {
                 return Err(Error::new(ErrorCode::Invalid, "routed scan exceeds captured SQL scopes"));
             }
@@ -767,7 +781,7 @@ impl Transaction<'_, '_> {
                         segment.upper,
                         reverse,
                         &mut rows,
-                        (limit, single_page),
+                        (limit, single_page, catalog_view),
                     )?;
                     if rows.len() == limit || (single_page && !rows.is_empty()) {
                         break;
@@ -790,7 +804,7 @@ impl Transaction<'_, '_> {
                     upper,
                     reverse,
                     &mut rows,
-                    (limit, single_page),
+                    (limit, single_page, catalog_view),
                 )?;
             }
             Ok(rows)
@@ -803,10 +817,10 @@ impl Transaction<'_, '_> {
         upper: Option<Vec<u8>>,
         reverse: bool,
         rows: &mut Vec<Row>,
-        limit: (usize, bool),
+        limit: (usize, bool, Option<&CatalogReadView>),
     ) -> Result<()> {
         self.access_owner(target.owner)?;
-        let (limit, single_page) = limit;
+        let (limit, single_page, catalog_view) = limit;
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
@@ -814,22 +828,28 @@ impl Transaction<'_, '_> {
             // on one owner. Retain all views between its bounded RPC pages.
             self.maintain_read_view()?;
             let request = driver.request()?;
-            let response = self.remotes.call(
-                target.owner,
-                match self.read_snapshot {
-                    Some(snapshot) => Action::SnapshotScanPage {
-                        access: target.access.clone(),
-                        request,
-                        timestamp: snapshot.timestamp,
+            let bytes = if let Some(view) = catalog_view {
+                use sto_core::protocol::catalog_view::{Operation, Reply};
+                match self.catalog_view_call(target.owner, &view.descriptor, Operation::ScanPage {
+                    access: target.access.clone(), request,
+                })? {
+                    Reply::Page { bytes } => bytes,
+                    _ => return Err(Error::new(ErrorCode::Transport, "missing catalog scan page")),
+                }
+            } else {
+                let response = self.remotes.call(
+                    target.owner,
+                    match self.read_snapshot {
+                        Some(snapshot) => Action::SnapshotScanPage {
+                            access: target.access.clone(), request, timestamp: snapshot.timestamp,
+                        },
+                        None => Action::ScanPage { access: target.access.clone(), request },
                     },
-                    None => Action::ScanPage {
-                        access: target.access.clone(),
-                        request,
-                    },
-                },
-            )?;
-            let Value::Page { bytes, .. } = response else {
-                return Err(Error::new(ErrorCode::Transport, "missing scan page"));
+                )?;
+                let Value::Page { bytes, .. } = response else {
+                    return Err(Error::new(ErrorCode::Transport, "missing scan page"));
+                };
+                bytes
             };
             if driver.consume(&bytes, rows, limit)? || (single_page && !rows.is_empty()) {
                 return Ok(());
@@ -896,6 +916,9 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
+        if !self.catalog_views.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "alias views require explicit catalog writer adoption before mutation"));
+        }
         if self.read_snapshot.is_some() {
             return Err(Error::new(
                 ErrorCode::Invalid,

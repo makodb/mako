@@ -21,6 +21,8 @@ pub(crate) const IDLE_MILLIS: u64 = 30_000;
 
 #[path = "catalog_extension.rs"]
 mod catalog_extension;
+#[path = "catalog_views.rs"]
+mod catalog_views;
 
 pub(crate) struct NativeEngine {
     worker: sto::Worker,
@@ -48,6 +50,7 @@ pub(crate) struct NativeEngine {
     writer_claims: Vec<crate::writer_claims::Held>,
     reader_claim: Option<crate::writer_claims::Readers>,
     captured_view: bool,
+    catalog_views: catalog_views::Views,
     staged_writes: bool,
     snapshot_only: bool,
 }
@@ -79,6 +82,7 @@ impl NativeEngine {
             writer_claims: Vec::new(),
             reader_claim: None,
             captured_view: false,
+            catalog_views: catalog_views::Views::default(),
             staged_writes: false,
             snapshot_only: false,
         })
@@ -99,6 +103,7 @@ impl NativeEngine {
         self.retained = false;
         self.phase = Phase::Aborted;
         self.confirm_exports(Outcome::Abort);
+        self.catalog_views.clear();
         self.finish_writer()?;
         self.pending_extension.take();
         self.reader_claim.take();
@@ -170,8 +175,12 @@ impl NativeEngine {
         term: u32,
         read_only_view: bool,
     ) -> Result<TransactionValue> {
-        if self.pending_extension.is_some() {
-            return Err(Error::new(ErrorCode::Invalid, "catalog extension must confirm before prepare"));
+        if self.pending_extension.is_some() || self.catalog_views.pending() {
+            return Err(Error::new(ErrorCode::Invalid, "catalog capture must confirm before prepare"));
+        }
+        self.catalog_views.check()?;
+        if !read_only_view && !self.catalog_views.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "alias views require read-only completion until writer adoption"));
         }
         if self.snapshot_only {
             return Err(Error::new(
@@ -429,6 +438,7 @@ impl NativeEngine {
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
             self.confirm_exports(outcome);
+            self.catalog_views.clear();
             self.finish_writer()?;
             self.pending_extension.take();
         self.reader_claim.take();
@@ -608,6 +618,7 @@ impl ParticipantEngine for NativeEngine {
             self.writer_claims.clear();
             self.reader_claim = None;
             self.captured_view = false;
+            self.catalog_views.clear();
             self.staged_writes = false;
             self.snapshot_only = false;
             store
@@ -649,6 +660,10 @@ impl ParticipantEngine for NativeEngine {
         self.snapshot_only |= historical;
         let origin = self.writer_origin();
         let preflight = (|| {
+            self.catalog_views.check()?;
+            if !self.catalog_views.is_empty() && matches!(request.action, Action::Stage { .. }) {
+                return Err(Error::new(ErrorCode::Invalid, "alias views require explicit catalog writer adoption before mutation"));
+            }
             if self.pending_extension.is_some() && !matches!(request.action,
                 Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. }
                 | Action::CancelCatalogExtension { .. } | Action::Heartbeat { .. } | Action::CheckReadView { .. })
@@ -700,6 +715,11 @@ impl ParticipantEngine for NativeEngine {
             | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. })
         {
             let result = self.catalog_extension(&store, origin, &request.action);
+            if result.is_err() { self.abort_unprepared()?; }
+            return result;
+        }
+        if let Action::CatalogView { owner, view, operation } = &request.action {
+            let result = self.catalog_view(&store, *owner, request.identity, view, operation);
             if result.is_err() { self.abort_unprepared()?; }
             return result;
         }
@@ -1261,6 +1281,7 @@ fn execute(
                 _ => Ok(Value::Done),
             }
         }
+        Action::CatalogView { .. } => Err(Error::new(ErrorCode::Invalid, "alias capture requires its owning participant")),
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
         Action::ExportConnectionLease { .. } => Err(Error::new(ErrorCode::Invalid, "connection export requires its owning participant")),
