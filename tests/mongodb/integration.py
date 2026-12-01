@@ -34,6 +34,7 @@ from array_expression_cases import array_expression_cases
 from aggregate_cases import aggregate_cases
 from aggregate_transform_cases import aggregate_transform_cases
 from aggregate_source_cases import aggregate_source_cases
+from aggregate_unwind_cases import aggregate_unwind_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -416,6 +417,7 @@ def main():
                     aggregations = aggregate_cases(addresses, client)
                     aggregate_transforms = aggregate_transform_cases(addresses, client)
                     aggregate_sources = aggregate_source_cases(addresses, client)
+                    aggregate_unwinds = aggregate_unwind_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -448,6 +450,7 @@ def main():
                               "python_aggregate_cases": aggregations,
                               "python_aggregate_transform_cases": aggregate_transforms,
                               "python_aggregate_source_cases": aggregate_sources,
+                              "python_aggregate_unwind_cases": aggregate_unwinds,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

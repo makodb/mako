@@ -119,6 +119,13 @@ impl Projection {
 
     pub fn parse_unset(paths: &[&str]) -> Result<Self> {
         let mut root = Node::default();
+        if paths.iter().any(|path| path.contains('\0')) {
+            return Err(Error::new(
+                9527900,
+                "Location9527900",
+                "$unset field contains NUL",
+            ));
+        }
         for path in paths {
             if path.ends_with(".$") || path.contains(".$.") {
                 return Err(projection_error!(
@@ -161,8 +168,12 @@ impl Parser {
             }
             let mut path = parent.to_vec();
             path.extend(field_path(name)?);
-            if path.len() > 128 {
-                return Err(Error::bad_value("projection nesting exceeds limit"));
+            if path.len() > 200 {
+                return Err(Error::new(
+                    15,
+                    "Overflow",
+                    "projection nesting exceeds limit",
+                ));
             }
             if let Bson::Document(nested) = value {
                 if nested.is_empty() && !add_fields {

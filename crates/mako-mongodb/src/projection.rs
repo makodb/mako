@@ -218,8 +218,12 @@ impl Parser {
             } else {
                 name
             })?);
-            if path.len() > 128 {
-                return Err(Error::bad_value("projection nesting exceeds limit"));
+            if path.len() > 200 {
+                return Err(Error::new(
+                    15,
+                    "Overflow",
+                    "projection nesting exceeds limit",
+                ));
             }
             if let Bson::Document(nested) = value {
                 if nested.is_empty() {

@@ -19,7 +19,7 @@ def execute(db, pipeline, batch=10, collection='rows', more=2):
     return trace
 
 
-def run_cases(addresses, client, name, cases):
+def run_cases(addresses, client, name, cases, more=2):
     expected = None
     for address in reversed(addresses):
         with client(address, socketTimeoutMS=60000) as connection:
@@ -29,7 +29,7 @@ def run_cases(addresses, client, name, cases):
                 db.rows.delete_many({})
                 if rows:
                     db.rows.insert_many(rows)
-                actual.append(execute(db, pipeline, batch))
+                actual.append(execute(db, pipeline, batch, more=more))
             compare(actual, expected, cases)
             expected = actual
     return len(cases)

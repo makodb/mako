@@ -161,18 +161,19 @@ impl Pipeline {
         batch: &mut Batch,
     ) -> Result<()> {
         loop {
-            if self.source_batch.is_empty() && !self.source_done {
-                self.load_source(tx, database, collection, generation)?;
-            }
-            let Some(value) = self.source_batch.pop_front() else {
-                return Ok(());
+            let (start, value) = if let Some(expansion) = self.next_expansion()? {
+                expansion
+            } else {
+                if self.source_batch.is_empty() && !self.source_done {
+                    self.load_source(tx, database, collection, generation)?;
+                }
+                let Some(value) = self.source_batch.pop_front() else {
+                    return Ok(());
+                };
+                (self.source_end, value)
             };
-            if let Some(output) = self.apply(value, self.source_end)? {
+            if let Some(output) = self.apply(value, start)? {
                 self.emit(output, batch)?;
-            }
-            if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
-                self.source_batch.clear();
-                self.close_source(cutoff + 1);
             }
             if batch.full() || self.pending.is_some() {
                 return Ok(());

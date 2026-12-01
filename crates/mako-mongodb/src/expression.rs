@@ -138,14 +138,14 @@ impl Expression {
                         return Err(Error::new(40353, "Location40353", "field path ends in '.'"));
                     }
                     if !rest.is_empty() {
-                        field_path(rest)?;
+                        expression_path(rest)?;
                     }
                     match name {
                         "ROOT" | "CURRENT" => rest,
                         "REMOVE" => return Ok(Self::Remove),
                         "NOW" | "USER_ROLES" => {
                             if !rest.is_empty() {
-                                field_path(rest)?;
+                                expression_path(rest)?;
                             }
                             if name == "NOW" {
                                 return if rest.is_empty() {
@@ -196,7 +196,7 @@ impl Expression {
                 let parts = if path.is_empty() {
                     Vec::new()
                 } else {
-                    field_path(path)?
+                    expression_path(path)?
                 };
                 Ok(Self::Field(parts))
             }
@@ -456,6 +456,14 @@ fn extract(document: &Value, path: &[String]) -> Option<Value> {
     }
 }
 
+fn expression_path(path: &str) -> Result<Vec<String>> {
+    // Expressions include their variable or implicit CURRENT component in
+    // the reference's 200-component FieldPath allowance.
+    let mut parts = field_path(&format!("CURRENT.{path}"))?;
+    parts.remove(0);
+    Ok(parts)
+}
+
 pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
     if path.is_empty() {
         return Err(Error::new(40352, "Location40352", "field path is empty"));
@@ -464,6 +472,13 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
         return Err(Error::new(40353, "Location40353", "field path ends in '.'"));
     }
     let parts: Vec<_> = path.split('.').map(str::to_owned).collect();
+    if parts.len() > 200 {
+        return Err(Error::new(
+            15,
+            "Overflow",
+            "field path exceeds nesting limit",
+        ));
+    }
     for part in &parts {
         if part.is_empty() {
             return Err(Error::new(
@@ -475,7 +490,13 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
         if part.starts_with('$')
             && !matches!(
                 part.as_str(),
-                "$ref" | "$id" | "$db" | "$sortKey" | "$recordId" | "$searchScore"
+                "$ref"
+                    | "$id"
+                    | "$db"
+                    | "$sortKey"
+                    | "$recordId"
+                    | "$searchScore"
+                    | "$searchSortValues"
             )
         {
             return Err(Error::new(
@@ -484,9 +505,13 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
                 "field path component starts with '$'",
             ));
         }
-    }
-    if parts.len() > 128 {
-        return Err(Error::bad_value("field path exceeds nesting limit"));
+        if part.contains('\0') {
+            return Err(Error::new(
+                16411,
+                "Location16411",
+                "field path component contains NUL",
+            ));
+        }
     }
     Ok(parts)
 }

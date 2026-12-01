@@ -47,7 +47,9 @@
         "tests/mongodb/aggregate_source_cases.py",
         "crates/mako-mongodb/src/aggregate_plan.rs",
         "crates/mako-mongodb/src/aggregate_source.rs",
-        "crates/mako-mongodb/src/expression_memory.rs"
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "tests/mongodb/aggregate_unwind_cases.py",
+        "crates/mako-mongodb/src/aggregate_unwind.rs"
       ]
     },
     "analyzeShardKey": {
@@ -2704,8 +2706,19 @@
       ]
     },
     "$unwind": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unwind/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unwind/",
+      "gaps": [
+        "composition and optimizer behavior with remaining stages, sort pushdown and indexed sources",
+        "nested pipelines, collectionless sources, views and distributed execution",
+        "complete deprecated BSON, error ordering, cancellation, concurrency and resource audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_unwind.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_unwind_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "$vectorSearch": {
       "status": "pending",

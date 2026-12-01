@@ -15,6 +15,8 @@ use bson::{Bson, Document};
 mod plan;
 #[path = "aggregate_source.rs"]
 mod source;
+#[path = "aggregate_unwind.rs"]
+mod unwind;
 
 pub(crate) struct Pipeline {
     stages: Vec<Stage>,
@@ -40,6 +42,7 @@ enum Stage {
     Skip(u64),
     Limit(u64),
     Count { field: String, count: u64 },
+    Unwind(Box<unwind::Unwind>),
 }
 
 struct Batch {
@@ -49,11 +52,51 @@ struct Batch {
     reserve: usize,
 }
 
+fn validate_expanded_length(stages: &[Stage]) -> Result<()> {
+    // The reference lowers count to a group and a projection even though this
+    // executor implements their result with one stateful stage.
+    let count: usize = stages
+        .iter()
+        .map(|stage| {
+            if matches!(stage, Stage::Count { .. }) {
+                2
+            } else {
+                1
+            }
+        })
+        .sum();
+    if count > 1000 {
+        Err(Error::new(
+            5054701,
+            "Location5054701",
+            "expanded pipeline exceeds the 1000 stage limit",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// Move independent matches and cardinality stages before transforms. Parsing
 /// has already visited every operand; expression folding happens afterward.
 fn reorder(stages: &mut Vec<Stage>) {
     let mut index = 0;
     while index + 1 < stages.len() {
+        if let (Stage::Limit(previous), Stage::Limit(next)) = (&stages[index], &stages[index + 1]) {
+            stages[index] = Stage::Limit((*previous).min(*next));
+            stages.remove(index + 1);
+            continue;
+        }
+        if let Stage::Limit(count) = stages[index + 1] {
+            let push = match &mut stages[index] {
+                Stage::Unwind(unwind) => unwind.push_limit(count),
+                _ => false,
+            };
+            if push {
+                stages.insert(index, Stage::Limit(count));
+                index = index.saturating_sub(1);
+                continue;
+            }
+        }
         if matches!(&stages[index], Stage::Transform(_))
             && matches!(&stages[index + 1], Stage::Skip(_) | Stage::Limit(_))
         {
@@ -75,7 +118,7 @@ fn reorder(stages: &mut Vec<Stage>) {
             continue;
         }
         if (matches!(&stages[index], Stage::Transform(transform) if transform.permits_match_movement())
-            || matches!(&stages[index], Stage::Count { .. }))
+            || matches!(&stages[index], Stage::Count { .. } | Stage::Unwind(_)))
             && matches!(&stages[index + 1], Stage::Match(_))
         {
             let Stage::Match(query) = stages.remove(index + 1) else {
@@ -86,6 +129,7 @@ fn reorder(stages: &mut Vec<Stage>) {
             let (before, after) = query.split_for_transform(
                 &|path| match &stages[index] {
                     Stage::Transform(transform) => transform.input_path(path),
+                    Stage::Unwind(unwind) => unwind.input_path(path),
                     // Count replaces every input field; only clauses with no field
                     // dependencies can cross its grouping operation.
                     Stage::Count { .. } => None,
@@ -132,6 +176,10 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                "$unwind" => {
+                    bytes += crate::codec::encode(value.as_document().unwrap())?.len();
+                    Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?))
+                }
                 "$match" => {
                     let document = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
@@ -224,6 +272,7 @@ impl Pipeline {
             };
             stages.push(stage);
         }
+        validate_expanded_length(&stages)?;
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
         for stage in &mut stages {
@@ -241,6 +290,7 @@ impl Pipeline {
             }
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
+        validate_expanded_length(&stages)?;
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
         let query_plan = source_end == stages.len();
@@ -282,15 +332,52 @@ impl Pipeline {
             .map_or(0, Vec::len)
             .saturating_add(self.pending.as_ref().map_or(0, Value::memory))
             .saturating_add(self.source_batch.memory())
+            .saturating_add(
+                self.stages
+                    .iter()
+                    .map(|stage| match stage {
+                        Stage::Unwind(unwind) => unwind.retained_bytes(),
+                        _ => 0,
+                    })
+                    .fold(0usize, usize::saturating_add),
+            )
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {
-        self.apply_range(value, start, self.stages.len())
+        let output = self.apply_range(value, start, self.stages.len())?;
+        if !self.query_plan {
+            if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
+                self.source_batch.clear();
+                for stage in &mut self.stages[..=cutoff] {
+                    if let Stage::Unwind(unwind) = stage {
+                        unwind.clear();
+                    }
+                }
+                self.close_source(cutoff + 1);
+                self.cutoff = None;
+            }
+        }
+        Ok(output)
+    }
+
+    fn next_expansion(&mut self) -> Result<Option<(usize, Value)>> {
+        for (index, stage) in self.stages.iter_mut().enumerate().rev() {
+            if let Stage::Unwind(unwind) = stage {
+                if let Some(value) = unwind.next()? {
+                    return Ok(Some((index + 1, value)));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             match stage {
+                Stage::Unwind(unwind) => match unwind.start(value)? {
+                    Some(output) => value = output,
+                    None => return Ok(None),
+                },
                 Stage::Transform(transform) => {
                     if self.source_materialized && index + 1 == self.source_end {
                         // Source predicates run over BSON before the projection
@@ -361,7 +448,7 @@ impl Pipeline {
 
     fn close_source(&mut self, finish: usize) {
         self.source_done = true;
-        self.finish = finish;
+        self.finish = self.finish.max(finish);
         self.after = None;
     }
 
@@ -462,7 +549,19 @@ impl Pipeline {
                 }
             }
         }
-        while self.finish < self.stages.len() {
+        loop {
+            if let Some((start, value)) = self.next_expansion()? {
+                if let Some(value) = self.apply(value, start)? {
+                    self.emit(value, &mut batch)?;
+                }
+                if batch.full() || self.pending.is_some() {
+                    return Ok(self.full_batch(batch, first));
+                }
+                continue;
+            }
+            if self.finish >= self.stages.len() {
+                break;
+            }
             let index = self.finish;
             self.finish += 1;
             if let Stage::Count { field, count } = &self.stages[index] {

@@ -118,7 +118,11 @@ no logical session timeout. This negotiation does not claim full API support.
   retain runtime evaluation. Upserts, nested element matches, positional find
   projections and array filters enforce their tested expression restrictions.
 - `aggregate` supports collection scans, `$match`, `$skip`, `$limit`, `$count`,
-  `$set`, `$addFields`, `$project`, `$unset`, `$replaceRoot` and `$replaceWith`.
+  `$set`, `$addFields`, `$project`, `$unset`, `$replaceRoot`, `$replaceWith` and
+  `$unwind`. Unwind streams array elements across batches, supports dotted paths,
+  preserves null/empty inputs when requested and writes BSON Int64 array indexes.
+  Nested unwinds retain shared inputs and resume downstream expansions first.
+  Limits discard upstream work while allowing downstream expansion to finish.
   Transforms use shared values, so large intermediates can be filtered or reduced
   before final BSON serialization. Independent filters move before projections,
   including supported field renames and split conjunctions. Parsing precedes

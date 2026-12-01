@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, ten aggregate stages and 24 expressions have partial support; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, eleven aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -735,8 +735,33 @@ Mako operation has actually completed.
   including binary values, decimals, regexes and scoped JavaScript. Four Node
   driver scenarios, formatting and Clippy pass. The inventory remains unaudited
   and the complete-support gate remains false.
-- Current next work: streaming `$unwind` and its composed cursor behavior,
-  followed by sorting, grouping and the remaining expressions and stages. Keep
+- Added streaming `$unwind` with dotted object paths, optional preservation of
+  missing/null/empty values and BSON Int64 array indexes. Field order survives
+  index-path collisions and removal of empty arrays. Each stage retains one
+  shared input and an array position rather than materializing expanded output.
+- The executor resumes downstream expansions before upstream work. Limits
+  dispose upstream expansions while permitting downstream output, and counts
+  can feed new expansions during finalization. Independent matches move before
+  unwind; preserving unwinds can push a duplicate limit into the source.
+  Adjacent limits coalesce. See the pinned
+  [unwind processor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/unwind_processor.cpp)
+  and [stage optimization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_unwind.cpp).
+- Corrected shared field-path validation: up to 200 components, the expression
+  variable's extra component, NUL errors, permitted metadata fields and the
+  separate runtime unwind depth check. Differential tests cover aggregate and
+  find contexts, nested expansions, count finalization, collection changes,
+  1,000-stage pipelines and 27 MiB shared intermediates reduced before output.
+- Pipeline-length validation accounts for count expansion and duplicated limits
+  after optimization. Parser errors, initial expanded-length errors and constant
+  folding errors retain their tested precedence.
+- The full container suite passes 60 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, all 2,286 new unwind and field-path checks, and every earlier
+  differential matrix. Four Node driver scenarios verify unwind indexes and
+  count/expansion composition under ordinary and Stable API connections.
+  Formatting and Clippy pass. Eleven aggregation stages have partial support;
+  the inventory remains unaudited and the complete-support gate remains false.
+- Current next work: aggregation sorting, grouping and the remaining expressions
+  and stages. Keep
   the remaining source cache layouts, deprecated BSON memory accounting and
   source plan rewrites in the conformance audit. Continue
   native identifier ordering and broader index support.

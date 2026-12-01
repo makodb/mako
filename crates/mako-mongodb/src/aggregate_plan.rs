@@ -45,6 +45,10 @@ impl SourcePlan {
                     false
                 }
                 Stage::Count { .. } => true,
+                Stage::Unwind(unwind) => {
+                    unwind.dependencies(&mut dependencies);
+                    false
+                }
                 Stage::Skip(_) | Stage::Limit(_) => false,
             };
             if exhaustive {
