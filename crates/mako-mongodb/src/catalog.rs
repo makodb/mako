@@ -170,7 +170,11 @@ impl Collection {
     pub fn information(&self, name: &str) -> Document {
         doc! { "name": name, "type": "collection", "options": {},
         "info": { "readOnly": false, "uuid": self.uuid },
-        "idIndex": { "v": 2, "key": { "_id": 1 }, "name": "_id_" } }
+        "idIndex": Self::identifier_index_spec() }
+    }
+
+    pub fn identifier_index_spec() -> Document {
+        doc! { "v": 2, "key": { "_id": 1 }, "name": "_id_" }
     }
 }
 

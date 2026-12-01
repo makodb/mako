@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal, hints and restart backfills implemented; index commands, secondary indexes and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal, hints and restart backfills implemented; ready identifier index listing implemented; secondary index commands and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -876,7 +876,26 @@ Mako operation has actually completed.
   driver scenarios pass, as do formatting and Clippy. The preceding full
   regression run verified the hint increment; this correction has separate
   focused validation. The complete-support gate remains false.
-- Current next work: add index catalog commands and remaining index plans, grouping
+- Added `listIndexes` over the durable ready identifier index, with name and UUID
+  lookup, exact index specifications, build-info wrapping and detached catalog
+  cursors. UUID lookup streams active metadata and ignores old database epochs.
+  Snapshot cursors survive drop, rename, replacement and database drop. Native
+  tests check restart identity, unchanged commit positions and rejection of
+  unfinished roots. Secondary index catalogs, builds, views, time-series,
+  deadlines, causal concerns and the broader option/security audit remain pending.
+- The parser follows the pinned
+  [listIndexes definition](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/list_indexes.idl)
+  and [command implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/list_indexes.cpp).
+  Differential cases cover safe boolean flags, Stable API restrictions, typed
+  batching, namespace and UUID errors, field-order precedence, raw BSON,
+  snapshot lifetime and driver helpers. The new cursor tests also corrected
+  `getMore` namespace mismatches to return code 13 without consuming the cursor.
+- Focused validation passes 1,662 index-catalog comparisons and scenarios,
+  114 native tests, formatting, Clippy and four extended Node driver scenarios.
+  The broader Python regression is running; this entry does not claim its
+  result. Fifteen commands are now partial, with the inventory still unaudited
+  and the complete-support gate false.
+- Current next work: add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

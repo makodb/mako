@@ -22,6 +22,21 @@ for (const address of addresses) {
       await assert.rejects(client.db('admin').command({ makoNonexistentCommand: 1 }), error => error.code === 59);
       const collection = client.db('node_compatibility').collection(stable ? 'stable' : 'plain');
       await collection.insertMany([{ _id: 'a', value: 1 }, { _id: 'b', value: 2 }, { _id: 'c', value: 3 }]);
+      assert.deepEqual(await collection.listIndexes({ batchSize: 1 }).toArray(),
+        [{ v: 2, key: { _id: 1 }, name: '_id_' }]);
+      assert.deepEqual(await collection.indexes(), [{ v: 2, key: { _id: 1 }, name: '_id_' }]);
+      assert.deepEqual(await collection.indexInformation(), { _id_: [['_id', 1]] });
+      assert.equal(await collection.indexExists('_id_'), true);
+      assert.equal(await collection.indexExists('absent'), false);
+      const indexCatalog = await client.db('node_compatibility').command({ listIndexes: collection.collectionName,
+        cursor: { batchSize: 0 } }, { promoteLongs: false });
+      assert(indexCatalog.cursor.id instanceof Long && !indexCatalog.cursor.id.isZero());
+      assert.equal(indexCatalog.cursor.ns, `node_compatibility.${collection.collectionName}`);
+      assert.deepEqual(indexCatalog.cursor.firstBatch, []);
+      const indexesMore = await client.db('node_compatibility').command({ getMore: indexCatalog.cursor.id,
+        collection: collection.collectionName, batchSize: 1 }, { promoteLongs: false });
+      assert(indexesMore.cursor.id.isZero());
+      assert.deepEqual(indexesMore.cursor.nextBatch, [{ v: 2, key: { _id: 1 }, name: '_id_' }]);
       assert.deepEqual((await collection.find({ _id: /^[ab]$/i }).batchSize(1).toArray())
         .map(row => row._id).sort(), ['a', 'b']);
       assert.deepEqual((await collection.find({ _id: { $in: [/b$/], $not: /^a/ } }).toArray())

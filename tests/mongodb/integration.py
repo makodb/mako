@@ -41,6 +41,7 @@ from cursor_batch_cases import cursor_batch_cases
 from identifier_index_cases import identifier_index_cases
 from index_hint_cases import index_hint_cases
 from point_plan_cases import point_plan_cases
+from index_catalog_cases import index_catalog_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -430,6 +431,7 @@ def main():
                     identifier_indexes = identifier_index_cases(addresses, client)
                     index_hints = index_hint_cases(addresses, client)
                     point_plans = point_plan_cases(addresses, client)
+                    index_catalogs = index_catalog_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -469,10 +471,11 @@ def main():
                               "python_identifier_index_cases": identifier_indexes,
                               "python_index_hint_cases": index_hints,
                               "python_point_plan_cases": point_plans,
+                              "python_index_catalog_cases": index_catalogs,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

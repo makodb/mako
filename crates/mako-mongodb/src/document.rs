@@ -300,6 +300,7 @@ impl Context {
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
+            "listIndexes" => self.list_indexes(command),
             "drop" => self.drop_collection(command),
             "dropDatabase" => self.drop_database(command),
             "renameCollection" => self.rename_collection(command),
@@ -404,6 +405,25 @@ impl Context {
             touched: Instant::now(),
         };
         let (batch, more) = self.page(&mut cursor, batch_size)?;
+        self.first_batch(cursor, batch, more)
+    }
+
+    fn list_indexes(&mut self, command: &Document) -> Result<Document> {
+        let request = crate::index_catalog::Request::parse(command)?;
+        let database = string(command, "$db")?;
+        let (collection, snapshot) = self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.list_indexes(database, &request.target, request.build_info)
+        })?;
+        let mut cursor = Cursor {
+            database: database.into(),
+            collection,
+            generation: None,
+            source: CursorSource::Catalog { snapshot },
+            remaining: None,
+            skip: 0,
+            touched: Instant::now(),
+        };
+        let (batch, more) = self.page(&mut cursor, request.batch_size)?;
         self.first_batch(cursor, batch, more)
     }
 
@@ -1009,8 +1029,14 @@ impl Context {
         let cursor = cursors
             .active
             .get_mut(&id)
-            .filter(|cursor| cursor.database == database && cursor.collection == collection)
             .ok_or_else(|| Error::new(43, "CursorNotFound", format!("cursor id {id} not found")))?;
+        if cursor.database != database || cursor.collection != collection {
+            return Err(Error::new(
+                13,
+                "Unauthorized",
+                "getMore namespace does not match the cursor namespace",
+            ));
+        }
         let (batch, more) = match self.page(cursor, batch_size) {
             Ok(result) => result,
             Err(error) => {
@@ -1155,7 +1181,7 @@ fn integer(document: &Document, field: &str, default: Option<i64>) -> Result<i64
     }
 }
 
-fn cursor_batch_size(options: &Document, default: usize) -> Result<usize> {
+pub(crate) fn cursor_batch_size(options: &Document, default: usize) -> Result<usize> {
     let mut batch_size = default;
     for field in options.keys() {
         if field != "batchSize" {

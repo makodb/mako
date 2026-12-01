@@ -515,6 +515,82 @@ impl DocumentTransaction<'_> {
         snapshot.finish()
     }
 
+    pub(crate) fn list_indexes(
+        &mut self,
+        database: &str,
+        target: &crate::index_catalog::Target,
+        build_info: bool,
+    ) -> Result<(String, Snapshot)> {
+        use crate::index_catalog::Target;
+        let prefix = catalog_prefix(database)?;
+        let epoch = self.database_epoch(database)?;
+        let missing = || Error::new(26, "NamespaceNotFound", "collection does not exist");
+        let (name, metadata) = match target {
+            Target::Name(name) => {
+                // Catalog reads accept namespaces, including '$', which cannot
+                // be created by this adapter. Avoid applying create validation.
+                let mut key = prefix.clone();
+                key.extend(name.as_bytes());
+                if key.len() > MAX_KEY_BYTES {
+                    return Err(missing());
+                }
+                let bytes = self.inner.get(self.table, &key)?.ok_or_else(missing)?;
+                let metadata = Collection::decode(&bytes)?;
+                if metadata.database_epoch != epoch {
+                    return Err(missing());
+                }
+                (name.clone(), metadata)
+            }
+            Target::Uuid(uuid) => {
+                let mut found = None;
+                let mut error = None;
+                self.inner.visit_read_only(
+                    self.table,
+                    &prefix,
+                    Some(&prefix_successor(&prefix)),
+                    false,
+                    |key, bytes| {
+                        let result = (|| {
+                            let metadata = Collection::decode(bytes)?;
+                            if metadata.database_epoch == epoch && metadata.uuid == *uuid {
+                                let name =
+                                    std::str::from_utf8(&key[prefix.len()..]).map_err(|_| {
+                                        Error::new(1, "InternalError", "invalid catalog namespace")
+                                    })?;
+                                found = Some((name.to_owned(), metadata));
+                            }
+                            Ok(())
+                        })();
+                        if let Err(problem) = result {
+                            error = Some(problem);
+                        }
+                        found.is_none() && error.is_none()
+                    },
+                )?;
+                if let Some(error) = error {
+                    return Err(error);
+                }
+                found.ok_or_else(missing)?
+            }
+        };
+        let root = Tree::new(&mut self.inner, self.table, metadata.id, true).root()?;
+        if !root.is_some_and(|root| root.ready) {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "identifier index is not ready",
+            ));
+        }
+        let spec = Collection::identifier_index_spec();
+        let mut snapshot = SnapshotWriter::new()?;
+        snapshot.push(&if build_info {
+            doc! { "spec": spec }
+        } else {
+            spec
+        })?;
+        Ok((name, snapshot.finish()?))
+    }
+
     fn collection(
         &mut self,
         database: &str,
@@ -2305,6 +2381,83 @@ mod tests {
             })
             .unwrap();
     }
+    #[test]
+    fn index_catalog_reads_persist_identity_and_require_ready_roots() {
+        use crate::index_catalog::Target;
+        let directory = tempfile::tempdir().unwrap();
+        let identity;
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            identity = store
+                .transaction(&mut worker, |tx| {
+                    tx.create_collection("catalog", "rows")?;
+                    Ok(tx.metadata("catalog", "rows", false)?.unwrap().uuid)
+                })
+                .unwrap();
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let position = store.database.applied().unwrap();
+        let (name, mut snapshot) = store
+            .transaction(&mut worker, |tx| {
+                tx.list_indexes("catalog", &Target::Uuid(identity), true)
+            })
+            .unwrap();
+        assert_eq!(name, "rows");
+        assert_eq!(store.database.applied().unwrap(), position);
+        assert_eq!(snapshot.page(0).unwrap(), (vec![], true));
+        store
+            .transaction(&mut worker, |tx| tx.drop_database("catalog"))
+            .unwrap();
+        assert_eq!(
+            snapshot.page(1).unwrap(),
+            (
+                vec![doc! {
+                    "spec": {"v": 2, "key": {"_id": 1}, "name": "_id_"}
+                }],
+                false
+            )
+        );
+        for target in [Target::Uuid(identity), Target::Name("rows".into())] {
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.list_indexes("catalog", &target, false)
+                    })
+                    .err()
+                    .unwrap()
+                    .code,
+                26
+            );
+        }
+        store
+            .transaction(&mut worker, |tx| tx.create_collection("catalog", "rows"))
+            .unwrap();
+        // A corrupt or unfinished root must not be advertised as a ready index.
+        store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("catalog", "rows", false)?.unwrap();
+                let mut tree = Tree::new(&mut tx.inner, tx.table, metadata.id, false);
+                let mut root = tree.root()?.unwrap();
+                root.ready = false;
+                tree.save_root(&root)
+            })
+            .unwrap();
+        let position = store.database.applied().unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.list_indexes("catalog", &Target::Name("rows".into()), false)
+                })
+                .err()
+                .unwrap()
+                .code,
+            1
+        );
+        assert_eq!(store.database.applied().unwrap(), position);
+    }
+
     fn indexed_ids(
         store: &Store,
         worker: &mut Worker,

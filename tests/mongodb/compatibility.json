@@ -499,8 +499,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listdatabases/"
     },
     "listIndexes": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listindexes/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listindexes/",
+      "gaps": [
+        "secondary index catalog and in-progress builds",
+        "views, time-series and specialized namespaces",
+        "positive maxTimeMS deadlines, causal concerns and remaining generic options",
+        "authorization, sessions, topology and full validation/error-order audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/index_catalog.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "tests/mongodb/index_catalog_cases.py",
+        "tests/mongodb/driver.mjs"
+      ]
     },
     "listShards": {
       "status": "pending",
@@ -843,7 +855,8 @@
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/cursor_resource_cases.py",
-        "tests/mongodb/cursor_batch_cases.py"
+        "tests/mongodb/cursor_batch_cases.py",
+        "tests/mongodb/index_catalog_cases.py"
       ]
     }
   },

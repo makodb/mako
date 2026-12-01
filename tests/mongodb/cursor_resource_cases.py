@@ -6,6 +6,7 @@ import socket
 import struct
 
 from bson import BSON, Regex
+from bson.raw_bson import RawBSONDocument
 from pymongo.errors import OperationFailure
 from aggregate_cases import compare, reply
 
@@ -17,7 +18,12 @@ def wire_database(address, name):
     with socket.create_connection((host, int(port)), timeout=120) as connection, connection.makefile('rb') as reader:
         class Database:
             def command(self, command):
-                body = b'\0'*5 + BSON.encode({**command, '$db': name})
+                if isinstance(command, RawBSONDocument):
+                    elements = command.raw[4:-1] + BSON.encode({'$db': name})[4:-1]
+                    encoded = struct.pack('<i', len(elements)+5) + elements + b'\0'
+                else:
+                    encoded = BSON.encode({**command, '$db': name})
+                body = b'\0'*5 + encoded
                 connection.sendall(struct.pack('<iiii', len(body)+16, 1, 0, 2013) + body)
                 header = reader.read(16)
                 assert len(header) == 16, 'server closed the connection'

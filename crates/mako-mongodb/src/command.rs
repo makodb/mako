@@ -71,6 +71,13 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
 }
 
 pub fn validate_fields(command: &Document, allowed: &[&str]) -> Result<()> {
+    for key in command.keys() {
+        validate_field_name(key, allowed)?;
+    }
+    validate_generic_fields(command)
+}
+
+pub(crate) fn validate_field_name(key: &str, allowed: &[&str]) -> Result<()> {
     const GENERIC: &[&str] = &[
         "$db",
         "$readPreference",
@@ -79,15 +86,17 @@ pub fn validate_fields(command: &Document, allowed: &[&str]) -> Result<()> {
         "apiDeprecationErrors",
         "comment",
     ];
-    for key in command.keys() {
-        if !allowed.contains(&key.as_str()) && !GENERIC.contains(&key.as_str()) {
-            return Err(Error::new(
-                40415,
-                "IDLUnknownField",
-                format!("unsupported field '{key}'"),
-            ));
-        }
+    if !allowed.contains(&key) && !GENERIC.contains(&key) {
+        return Err(Error::new(
+            40415,
+            "IDLUnknownField",
+            format!("unsupported field '{key}'"),
+        ));
     }
+    Ok(())
+}
+
+pub(crate) fn validate_generic_fields(command: &Document) -> Result<()> {
     if let Some(preference) = command.get("$readPreference") {
         let preference = preference
             .as_document()

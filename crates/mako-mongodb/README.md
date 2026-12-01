@@ -206,6 +206,12 @@ no logical session timeout. This negotiation does not claim full API support.
   databases. Listings use the query matcher over catalog metadata and preserve
   snapshot cursors. Renames support boolean `dropTarget` and enforce the tested
   Stable API restriction.
+- `listIndexes` by collection name or UUID returns the ready durable `_id_`
+  specification. It supports catalog batching, optional build-info wrapping,
+  numeric build flags and their Stable API restrictions. Its snapshot survives
+  collection or database drop and rename. UUID lookup ignores stale database
+  generations. Secondary index catalogs, build states, views, time-series,
+  positive command deadlines and causal read concerns remain pending.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 

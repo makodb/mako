@@ -16,6 +16,7 @@ mod expression;
 mod expression_value;
 mod hint;
 mod identifier_index;
+mod index_catalog;
 mod key;
 mod ordered_key;
 mod pipeline_stage;
