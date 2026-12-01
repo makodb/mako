@@ -7,6 +7,7 @@ pub(super) struct SourcePlan {
     pub end: usize,
     pub projection: Option<Box<Projection>>,
     pub empty: bool,
+    pub materialized: bool,
 }
 
 impl SourcePlan {
@@ -29,6 +30,7 @@ impl SourcePlan {
             end,
             projection: None,
             empty: false,
+            materialized: false,
         };
         if end == stages.len() {
             return Ok(plan);
@@ -55,6 +57,8 @@ impl SourcePlan {
         } else if matches!(&stages[end], Stage::Transform(transform)
             if transform.inclusion_projection() && transform.source_projection(!cardinality))
         {
+            plan.materialized = matches!(&stages[end], Stage::Transform(transform)
+                if !transform.source_projection(false));
             plan.end += 1;
         } else if !dependencies.whole {
             plan.projection = Some(Box::new(Projection::from_dependencies(dependencies)?));

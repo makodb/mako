@@ -716,10 +716,29 @@ Mako operation has actually completed.
   checks and every earlier differential matrix. Four Node driver scenarios
   include a constant projection after an identifier match. Formatting and Clippy
   pass. The complete-support gate remains false.
-- Current next work: exact source buffer memory accounting and remaining source
-  plan rewrites. Boundary probes distinguish BSON-backed documents from computed
-  projections; the current byte allowance still uses BSON size alone. Continue
-  the remaining expressions and stages,
+- Source buffer accounting now distinguishes BSON-backed documents from computed
+  projections. It tracks reserved projection fields, omitted values, nested
+  objects and arrays, field-name allocation and source field-cache ownership.
+  Reference memory is separate from the existing retained-memory estimate.
+  Memoized accounting handles shared intermediates without expanding their
+  logical trees. One-byte boundary cases test cursor behavior after collection
+  deletion or insertion, including field-order-dependent ownership and pushed
+  expression predicates. See the pinned
+  [document storage](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/document_value/document.cpp)
+  and [projection allocation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/inclusion_projection_executor.h).
+- Zero skips are removed after the complete pipeline has passed parsing and
+  stage-count validation. They no longer prevent identifier source plans or
+  alter their cursor lifetime. Empty added-field stages remain residual.
+- The full container suite passes 59 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, all 1,777 source-planning checks and every earlier differential
+  matrix. The 412 added checks cover zero skips and source memory boundaries,
+  including binary values, decimals, regexes and scoped JavaScript. Four Node
+  driver scenarios, formatting and Clippy pass. The inventory remains unaudited
+  and the complete-support gate remains false.
+- Current next work: streaming `$unwind` and its composed cursor behavior,
+  followed by sorting, grouping and the remaining expressions and stages. Keep
+  the remaining source cache layouts, deprecated BSON memory accounting and
+  source plan rewrites in the conformance audit. Continue
   native identifier ordering and broader index support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

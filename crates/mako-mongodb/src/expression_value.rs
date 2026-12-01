@@ -4,6 +4,11 @@ use crate::error::{Error, Result};
 use bson::{Bson, Document};
 use std::{collections::BTreeMap, sync::Arc};
 
+#[path = "expression_memory.rs"]
+mod memory;
+use memory::Budget;
+pub(crate) use memory::Layout;
+
 #[derive(Clone)]
 pub(crate) struct Value(Arc<Inner>);
 
@@ -12,8 +17,10 @@ struct Inner {
     bytes: usize,
     memory: usize,
     depth: usize,
+    budget: Budget,
 }
 
+#[derive(Clone)]
 pub(crate) enum Data {
     Scalar(Bson),
     Array(Vec<Value>),
@@ -26,7 +33,7 @@ pub(crate) enum Data {
 impl Value {
     pub fn from_bson(value: Bson) -> Result<Self> {
         match value {
-            Bson::Document(document) => Self::from_document(document),
+            Bson::Document(document) => Self::document(document, true),
             Bson::Array(values) => Ok(Self::array(
                 values
                     .into_iter()
@@ -37,26 +44,50 @@ impl Value {
                 let bytes = crate::expression::value_size(&value)?;
                 let depth = bson_depth(&value);
                 let memory = scalar_memory(&value, bytes);
+                let budget = match &value {
+                    // Value + scoped-code storage is 80 bytes; BSON's length
+                    // headers and terminator contribute nine bytes instead.
+                    Bson::JavaScriptCodeWithScope(_) => bytes.saturating_add(71),
+                    _ => memory,
+                };
                 Ok(Self(Arc::new(Inner {
                     data: Data::Scalar(value),
                     bytes,
                     memory,
                     depth,
+                    budget: Budget::Fixed(budget),
                 })))
             }
         }
     }
 
     pub fn from_document(document: Document) -> Result<Self> {
-        Ok(Self::object(
+        Self::document(document, false)
+    }
+
+    fn document(document: Document, owned: bool) -> Result<Self> {
+        Ok(Self::build_object(
             document
                 .into_iter()
                 .map(|(name, value)| Ok((name, Self::from_bson(value)?)))
                 .collect::<Result<_>>()?,
+            Budget::bson(owned),
         ))
     }
 
     pub fn object(fields: Vec<(String, Value)>) -> Self {
+        let mut layout = Layout::default();
+        for (name, _) in &fields {
+            layout.insert(name);
+        }
+        Self::object_with_layout(fields, layout)
+    }
+
+    pub fn object_with_layout(fields: Vec<(String, Value)>, layout: Layout) -> Self {
+        Self::build_object(fields, Budget::Object(layout))
+    }
+
+    fn build_object(fields: Vec<(String, Value)>, budget: Budget) -> Self {
         let mut bytes = 5usize;
         let mut depth = 1;
         // Object memory uses an estimate; matching every backing BSON/cache
@@ -79,6 +110,7 @@ impl Value {
             bytes,
             memory,
             depth,
+            budget,
         }))
     }
 
@@ -101,6 +133,7 @@ impl Value {
             bytes,
             memory,
             depth,
+            budget: Budget::Array,
         }))
     }
 
@@ -110,6 +143,7 @@ impl Value {
             bytes: 0,
             memory: 16,
             depth: 0,
+            budget: Budget::Fixed(16),
         }))
     }
 
@@ -121,6 +155,44 @@ impl Value {
     }
     pub fn memory(&self) -> usize {
         self.0.memory
+    }
+    pub fn cursor_bytes(&self) -> usize {
+        self.0
+            .budget
+            .size(self, &mut std::collections::HashMap::new())
+            .saturating_sub(16)
+    }
+
+    pub fn owned(&self) -> Self {
+        match self.0.budget.owned_copy() {
+            Some(budget) => Self(Arc::new(Inner {
+                data: self.0.data.clone(),
+                bytes: self.bytes(),
+                memory: self.memory(),
+                depth: self.depth(),
+                budget,
+            })),
+            None => self.clone(),
+        }
+    }
+
+    pub fn cache_field(&self, name: &str) {
+        if let Data::Object { index, fields } = self.data() {
+            if let Some(position) = index.get(name) {
+                if self.0.budget.cache(*position, name) {
+                    fields[*position].1.enable_cursor_cache();
+                }
+            }
+        }
+    }
+
+    pub fn enable_cursor_cache(&self) {
+        self.0.budget.enable();
+        if let Data::Array(values) = self.data() {
+            for value in values {
+                value.enable_cursor_cache();
+            }
+        }
     }
     pub fn depth(&self) -> usize {
         self.0.depth
@@ -217,6 +289,38 @@ fn bson_depth(value: &Bson) -> usize {
 mod tests {
     use super::*;
     use bson::{doc, spec::BinarySubtype, Binary, JavaScriptCodeWithScope, Regex};
+
+    #[test]
+    fn source_expression_ownership_preserves_the_cache_at_evaluation_time() {
+        let input = Value::from_document(doc! { "a": "x".repeat(1024) }).unwrap();
+        let original = input.cursor_bytes();
+        input.cache_field("a");
+        assert_eq!(input.cursor_bytes(), original);
+        input.enable_cursor_cache();
+        let before = input.owned();
+        input.cache_field("a");
+        let after = input.owned();
+        assert_eq!(before.cursor_bytes(), original);
+        assert!(after.cursor_bytes() > original);
+        assert_eq!(before.bytes(), after.bytes());
+        let charged = after.cursor_bytes();
+        after.cache_field("a");
+        after.cache_field("missing");
+        assert_eq!(after.cursor_bytes(), charged);
+    }
+
+    #[test]
+    fn cursor_accounting_memoizes_shared_intermediates_and_saturates() {
+        let mut value = Value::from_bson(Bson::String("x".repeat(1024))).unwrap();
+        for _ in 0..80 {
+            value = Value::object(vec![
+                ("left".into(), value.clone()),
+                ("right".into(), value),
+            ]);
+            value = Value::array(vec![value.clone(), value]);
+        }
+        assert!(value.cursor_bytes() > usize::MAX / 2);
+    }
 
     #[test]
     fn logical_sizes_preserve_bson_types_and_reject_overflow_before_materialization() {

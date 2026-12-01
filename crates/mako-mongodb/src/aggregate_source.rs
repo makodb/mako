@@ -35,10 +35,14 @@ impl SourceBatch {
 
     /// Return the source byte-budget charge. An empty-document source retains
     /// only a count, regardless of the number of documents represented.
-    fn push(&mut self, value: Value) -> Result<usize> {
+    fn push(&mut self, value: Value, materialized: bool) -> Result<usize> {
         match self {
             Self::Rows(rows) => {
-                let bytes = value.bytes();
+                let bytes = if materialized {
+                    value.cursor_bytes()
+                } else {
+                    112usize.saturating_add(value.bytes())
+                };
                 rows.push_back(value);
                 Ok(bytes)
             }
@@ -83,7 +87,7 @@ impl Pipeline {
             Some(projection) => projection.apply_pipeline(&value)?,
             None => value,
         };
-        self.source_batch.push(value)
+        self.source_batch.push(value, self.source_materialized)
     }
 
     fn load_source(
@@ -187,7 +191,7 @@ mod tests {
         let memory = batch.memory();
         let input = Value::from_bson(Bson::String("x".repeat(1024 * 1024))).unwrap();
         for _ in 0..100_000 {
-            assert_eq!(batch.push(input.clone()).unwrap(), 0);
+            assert_eq!(batch.push(input.clone(), false).unwrap(), 0);
         }
         assert_eq!(batch.len(), 100_000);
         assert_eq!(batch.memory(), memory);

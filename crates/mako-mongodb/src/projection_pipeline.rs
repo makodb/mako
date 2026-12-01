@@ -2,7 +2,7 @@
 //! rules. Values remain shared until the pipeline's final document is written.
 use super::*;
 use crate::expression::Dependencies;
-use crate::expression_value::Data;
+use crate::expression_value::{Data, Layout};
 use std::collections::{HashMap, HashSet};
 
 type Memo = HashMap<(usize, usize), Option<Value>>;
@@ -140,12 +140,8 @@ impl Projection {
         if self.root.children.is_empty() {
             return Ok(input.clone());
         }
-        self.root.shared_document(
-            input.fields().unwrap(),
-            input,
-            self.include,
-            &mut Memo::new(),
-        )
+        self.root
+            .shared_document(Some(input), input, self.include, &mut Memo::new())
     }
 }
 
@@ -260,28 +256,43 @@ impl Parser {
 impl Node {
     fn shared_document(
         &self,
-        fields: &[(String, Value)],
+        input: Option<&Value>,
         root: &Value,
         include: bool,
         memo: &mut Memo,
     ) -> Result<Value> {
+        let fields = input.and_then(Value::fields).unwrap_or(&[]);
+        let reserved = if include && input.is_some() {
+            self.children
+                .iter()
+                .filter(|(_, child)| !matches!(child.action, Some(Action::Exclude)))
+                .count()
+        } else {
+            0
+        };
+        let mut layout = Layout::reserved(reserved);
         let mut output = Vec::new();
         let mut emitted = HashSet::new();
         for (name, value) in fields {
             let selected = match self.child(name) {
                 Some(node) if !include || node.has_ordinary() => {
+                    if include && !matches!(node.action, Some(Action::Exclude)) {
+                        input.unwrap().cache_field(name);
+                    }
                     node.shared_value(Some(value), root, include, memo)?
                 }
                 None if !include => Some(value.clone()),
                 _ => None,
             };
             if let Some(value) = selected {
+                layout.insert(name);
                 emitted.insert(name.as_str());
                 output.push((name.clone(), value));
             }
         }
         for (name, node) in &self.children {
             if node.has_computed() && !emitted.contains(name.as_str()) {
+                layout.insert(name);
                 let original = fields
                     .iter()
                     .find(|(key, _)| key == name)
@@ -291,7 +302,7 @@ impl Node {
                 }
             }
         }
-        Ok(Value::object(output))
+        Ok(Value::object_with_layout(output, layout))
     }
 
     fn shared_value(
@@ -316,8 +327,8 @@ impl Node {
                 unreachable!("find-only action in aggregation")
             }
             None => match value.map(Value::data) {
-                Some(Data::Object { fields, .. }) => {
-                    Some(self.shared_document(fields, root, include, memo)?)
+                Some(Data::Object { .. }) => {
+                    Some(self.shared_document(value, root, include, memo)?)
                 }
                 Some(Data::Array(values)) => {
                     let mut output = Vec::new();
@@ -328,7 +339,7 @@ impl Node {
                     }
                     Some(Value::array(output))
                 }
-                _ if self.has_computed() => Some(self.shared_document(&[], root, include, memo)?),
+                _ if self.has_computed() => Some(self.shared_document(None, root, include, memo)?),
                 _ if !include => value.cloned(),
                 _ => None,
             },

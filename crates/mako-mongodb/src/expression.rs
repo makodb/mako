@@ -302,7 +302,7 @@ impl Expression {
             }
             Self::Field(path) => {
                 if path.is_empty() {
-                    Some(root.clone())
+                    Some(root.owned())
                 } else {
                     extract(root, path)
                 }
@@ -333,8 +333,10 @@ impl Expression {
             }
             Self::Object(expressions) => {
                 let mut fields = Vec::new();
+                let mut layout = crate::expression_value::Layout::default();
                 let mut bytes = 5usize;
                 for (name, expression) in expressions {
+                    layout.insert(name);
                     if let Some(value) = expression.evaluate(root, limit)? {
                         bytes = bytes
                             .saturating_add(name.len() + 2)
@@ -343,7 +345,7 @@ impl Expression {
                         fields.push((name.clone(), value));
                     }
                 }
-                Some(Value::object(fields))
+                Some(Value::object_with_layout(fields, layout))
             }
             Self::Slice(expressions) => {
                 let values = expressions
@@ -437,6 +439,7 @@ fn check_limit(bytes: usize, limit: Option<usize>) -> Result<()> {
 }
 
 fn extract(document: &Value, path: &[String]) -> Option<Value> {
+    document.cache_field(&path[0]);
     let value = document.get(&path[0])?;
     if path.len() == 1 {
         return Some(value.clone());

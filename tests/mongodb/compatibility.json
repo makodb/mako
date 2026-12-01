@@ -37,7 +37,7 @@
         "collectionless sources, views, time series, collation and full namespace validation",
         "explain, hint, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
-        "exact source buffer memory estimates and remaining plan-specific cursor behavior"
+        "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -46,7 +46,8 @@
         "crates/mako-mongodb/src/aggregate.rs",
         "tests/mongodb/aggregate_source_cases.py",
         "crates/mako-mongodb/src/aggregate_plan.rs",
-        "crates/mako-mongodb/src/aggregate_source.rs"
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/expression_memory.rs"
       ]
     },
     "analyzeShardKey": {

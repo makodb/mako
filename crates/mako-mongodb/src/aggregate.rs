@@ -28,6 +28,7 @@ pub(crate) struct Pipeline {
     query_plan: bool,
     source_end: usize,
     source_projection: Option<Box<crate::projection::Projection>>,
+    source_materialized: bool,
     source_batch: source::SourceBatch,
     source_batch_count: usize,
     pub bytes: usize,
@@ -223,6 +224,7 @@ impl Pipeline {
             };
             stages.push(stage);
         }
+        stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
         for stage in &mut stages {
             match stage {
@@ -267,6 +269,7 @@ impl Pipeline {
             query_plan,
             source_end,
             source_projection: source_plan.projection,
+            source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
             bytes,
@@ -288,7 +291,14 @@ impl Pipeline {
     fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             match stage {
-                Stage::Transform(transform) => value = transform.apply(&value)?,
+                Stage::Transform(transform) => {
+                    if self.source_materialized && index + 1 == self.source_end {
+                        // Source predicates run over BSON before the projection
+                        // constructs its reference document and field cache.
+                        value.enable_cursor_cache();
+                    }
+                    value = transform.apply(&value)?;
+                }
                 Stage::Match(query) => {
                     if !query.matches(&value)? {
                         return Ok(None);

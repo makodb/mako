@@ -131,14 +131,18 @@ no logical session timeout. This negotiation does not claim full API support.
   Constant projections and empty added-field stages retain their residual
   execution where required by the reference's cursor behavior. Residual
   pipelines buffer source batches with an initial 32-row allowance that doubles
-  on each full source batch, subject to a 4 MiB byte estimate. Source limits
+  on each full source batch, subject to the reference's 4 MiB document-storage
+  allowance. BSON-backed and computed source documents have separate accounting;
+  computed projections account for reserved fields, nested values and the field
+  cache copied when an expression takes ownership of the source. Source limits
   remove the count allowance. Drained sources release their collection dependency
   while buffered rows remain readable. Counts do not retain their entire input.
   Cursors also retain one output deferred by the response byte limit. Tests cover
   first batches, `getMore`, zero-size initial batches, collection changes, output
-  size and depth errors, and several identifier access plans. Exact source memory
-  accounting, remaining optimizer rewrites, sorts and other
-  stages remain pending.
+  size and depth errors, and several identifier access plans. Zero skips are
+  removed after pipeline validation so they do not obstruct identifier plans.
+  Remaining cache layouts and deprecated BSON memory accounting, optimizer
+  rewrites, sorts and other stages remain pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten
   documents or 2 MiB before committing. Predicate errors discard that batch;
