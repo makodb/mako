@@ -317,6 +317,44 @@ pub fn retained_read_view_survives_later_writes(db: &Database) {
     assert!(read(db, &first, b"private").value.is_none());
 }
 
+/// Separate physical captures retain their own bases and never replace an
+/// existing participant or expose its private mutations.
+pub fn independent_read_views_preserve_active_participants(db: &Database) {
+    let t = table(db);
+    let mut writer_owner = Session::new(db);
+    let mut seed = writer_owner.begin_participant(0).unwrap();
+    seed.mutate(&t, 1, Mutation::Put, b"key", b"old", false).unwrap();
+    commit(seed);
+    let mut owner = Session::new(db);
+    let mut participant = owner.begin_participant(0).unwrap();
+    participant.capture_read_view().unwrap();
+    let first = db.capture_read_view().unwrap();
+    assert!(first.read_view_facts().unwrap().is_current());
+    let mut writer = writer_owner.begin_participant(0).unwrap();
+    writer.mutate(&t, 1, Mutation::Put, b"key", b"new", false).unwrap();
+    commit(writer);
+    let second = db.capture_read_view().unwrap();
+    assert!(!first.read_view_facts().unwrap().is_current());
+    assert!(second.read_view_facts().unwrap().is_current());
+    assert_eq!(first.get(&t, b"key").unwrap().value.as_deref(), Some(b"old".as_slice()));
+    assert_eq!(second.get(&t, b"key").unwrap().value.as_deref(), Some(b"new".as_slice()));
+    assert_eq!(participant.get(&t, b"key").unwrap().value.as_deref(), Some(b"old".as_slice()));
+    participant.mutate(&t, 1, Mutation::Put, b"private", b"hidden", false).unwrap();
+    let third = db.capture_read_view().unwrap();
+    assert_eq!(third.get(&t, b"private").unwrap().value, None);
+    assert_eq!(participant.get(&t, b"private").unwrap().value.as_deref(), Some(b"hidden".as_slice()));
+    participant.finish(false).unwrap();
+    drop(owner);
+    drop(writer_owner);
+    for (view, expected) in [(first, b"old".as_slice()), (second, b"new"), (third, b"new")] {
+        view.check_lifetime().unwrap();
+        let rows = view.scan(&t, Unbounded, Unbounded, false, 8).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, b"key");
+        assert_eq!(rows[0].value, expected);
+    }
+}
+
 // Each worker is created and destroyed on its own OS thread. Masstree permits
 // only one worker attachment per thread, including across database handles.
 // Commands carry owned values; transaction borrows never cross a channel.

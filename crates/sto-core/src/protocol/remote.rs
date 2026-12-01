@@ -44,9 +44,12 @@ impl Remotes {
         self.capture_view(None)
     }
     pub fn capture_scoped_read_view(&mut self, scope: &crate::protocol::write_reservations::Scope) -> Result<Vec<u32>> {
-        self.capture_view(Some(scope))
+        self.capture_view(Some(&scope.clone().into()))
     }
-    fn capture_view(&mut self, scope: Option<&crate::protocol::write_reservations::Scope>) -> Result<Vec<u32>> {
+    pub fn capture_catalog_read_view(&mut self, scopes: &crate::protocol::scope_set::ScopeSet) -> Result<Vec<u32>> {
+        self.capture_view(Some(scopes))
+    }
+    fn capture_view(&mut self, scopes: Option<&crate::protocol::scope_set::ScopeSet>) -> Result<Vec<u32>> {
         use crate::protocol::verified::read_view::Round;
         let owners: Vec<_> = self
             .endpoints
@@ -60,8 +63,11 @@ impl Remotes {
             Error::new(ErrorCode::Capacity, "read view needs 1..=256 participants")
         })?;
         for (member, &owner) in owners.iter().enumerate() {
-            let action = scope.map_or(Action::CaptureReadView { owner }, |scope|
-                Action::CaptureScopedReadView { owner, scope: scope.clone() });
+            let action = scopes.map_or(Action::CaptureReadView { owner }, |scopes| {
+                if let [scope] = scopes.as_slice() {
+                    Action::CaptureScopedReadView { owner, scope: scope.clone() }
+                } else { Action::CaptureCatalogReadView { owner, scopes: scopes.clone() } }
+            });
             if self.call(owner, action)? != Value::Done
                 || !round.record_capture(member)
             {

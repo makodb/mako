@@ -146,6 +146,13 @@ pub trait Backend: Any + Send + Sync {
     fn kind(&self) -> EngineKind;
     fn as_any(&self) -> &dyn Any;
     fn worker(&self) -> Result<Box<dyn WorkerBackend>>;
+    /// Capture a separate immutable physical base without opening a transaction
+    /// or replacing any participant's view. This is not a distributed snapshot
+    /// certificate or write admission. Callers must certify and retain authority
+    /// before exposing data. It shares the backend's ordinary view budget.
+    fn capture_read_view(&self) -> Result<Arc<dyn OwnedReadViewBackend>> {
+        Err(Error::invalid("independent read views are unsupported"))
+    }
     fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         None
     }
@@ -380,6 +387,10 @@ impl Database {
     }
     pub fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         self.0.persistent()
+    }
+
+    pub fn capture_read_view(&self) -> Result<Arc<dyn OwnedReadViewBackend>> {
+        self.0.capture_read_view()
     }
 
     pub fn worker(&self) -> Result<Worker> {

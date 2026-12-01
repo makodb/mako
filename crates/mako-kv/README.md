@@ -91,3 +91,59 @@ SQL reader claim, connection lease or reusable view, so SQL reader exclusion doe
 not block this observation. Routing, migration, authority and uncertain completion
 still apply. A failed completion exposes no value and keeps the original ID for
 resolution. SQL row evaluation must continue through a certified SQL session.
+
+`SqlScopes` describes a canonical collection of nonoverlapping catalog prefixes.
+It permits at most 128 scopes and 1 MiB of aggregate prefix metadata. A point
+must belong to one entry, and a scan must fit wholly inside one entry. Adjacent
+prefixes do not authorize a combined scan. Construction rejects duplicate and
+overlapping entries so that their distinct admission identities remain explicit.
+
+`StagedSession::begin_sql_scopes` and `begin_connection_scopes` require the
+provider to return that exact collection. They share one native attempt,
+private overlay, savepoint history and completion across the collection.
+Exported readers retain the same ownership; a successor with changed ownership
+is aborted without changing the original reader. Existing single-scope providers
+use the same path through the default methods.
+
+`RuntimeBackend::begin_sql_scopes` validates every SQL-owned table before
+starting one native attempt. Capture, exported readers and connection memberships
+retain the exact collection. `sql_scope` reports a scope only for a singleton;
+`sql_scopes` reports the complete set. Repeated capture cannot change the set;
+use explicit `extend_catalog_scopes` to add exact catalog authorization.
+
+`SqlWriteModes` assigns Shared or Reserved to each requested catalog. Admission
+can cover a subset of the authorized collection. A typed refusal preserves all
+previous modes and private effects. A weaker request retains an existing
+reservation. Scalar `admit_write_mode` applies the mode to every authorized
+catalog, while an ordinary staged mutation admits only its own catalog.
+Savepoint rollback keeps admitted modes and exclusion gates.
+
+Use `exclude_catalog_readers` or `exclude_catalog_connections` to select one
+catalog. The older methods require a singleton and reject an ambiguous call
+before changing any mode. Retained `begin_successor_catalogs` admits the complete
+requested mode set before exposing the new candidate. Failed candidates clean
+up under their own identities and leave the original reader usable.
+
+Direct native sessions must acquire every new writer scope before their first
+native mutation. Promotions of already held scopes remain possible afterward.
+Staged sessions satisfy this ordering because they send their private mutations
+only at completion. All catalogs share one prepare and decision per owner.
+
+`Session::extend_catalog_scopes` and `StagedSession::extend_catalog_scopes`
+add exact scopes under the same attempt and existing physical base. A successful
+extension preserves every old scope; it cannot widen or replace a prefix.
+`CatalogAdmission::Blocked` and `Capacity` preserve prior ownership, private rows,
+writer modes, savepoints and cursor generations. Errors require cleanup under
+the original transaction identity. The native provider checks SQL ownership of
+every physical table before contacting participants.
+
+Exports made before an extension keep their old scopes. New exports represent
+the enlarged collection; repeated export within one generation shares its owner.
+Every generation completes after the same physical outcome. Losing the terminal
+reply permanently fails all generations, including after later resolution.
+
+These contracts support the ongoing implementation of persistent ATTACH. Initial native
+reader/writer collections, retained leases, prepare records, recovery and live
+authorization extension are qualified. SQLite's per-database/per-alias snapshot
+timing and SQL catalog routing still require implementation. An extension does
+not refresh the captured base and does not imply that SQL ATTACH is complete.

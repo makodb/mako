@@ -16,6 +16,10 @@ mod writer_scopes;
 mod connection_leases;
 #[path = "support/worker_reuse.rs"]
 mod worker_reuse;
+#[path = "support/catalog_sessions.rs"]
+mod catalog_sessions;
+#[path = "support/catalog_extensions.rs"]
+mod catalog_extensions;
 
 #[test]
 fn child_node() {

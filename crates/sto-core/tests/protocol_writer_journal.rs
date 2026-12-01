@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use sto_core::protocol;
 #[path = "protocol_support/prior_writer_format.rs"]
 mod prior_writer_format;
+#[path = "protocol_support/multi_scope_journal.rs"]
+mod multi_scope_journal;
 use sto_core::protocol::{
     journal::{self, Entry, Member, Outcome, Record, Transaction, TransactionId},
     read_lease::Origin,

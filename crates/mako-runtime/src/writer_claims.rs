@@ -8,13 +8,18 @@ use std::{
 };
 use sto_core::protocol::{
     read_lease::Origin,
-    reader_exclusion::{self, GateId, Phase, ReadAdmission, ReaderId},
+    reader_exclusion::{self, GateId, Phase, ReaderId},
     write_reservations::{Acquisition, Claim, Id, Mode, Registry, MAX_WRITER_CLAIMS},
 };
 
 #[path = "scoped_reader.rs"]
 mod scoped_reader;
 pub(crate) use scoped_reader::Reader;
+#[path = "reader_set.rs"]
+mod reader_set;
+pub(crate) use reader_set::Readers;
+#[path = "claim_guard_set.rs"]
+mod claim_guard_set;
 #[path = "scoped_connection.rs"]
 mod scoped_connection;
 pub(crate) use scoped_connection::ConnectionClaim;
@@ -40,6 +45,15 @@ pub(crate) struct Held {
     pub connection_source: Option<ConnectionLeaseId>,
 }
 impl Held {
+    pub(crate) fn frozen(&self) -> Result<sto_core::protocol::journal::writers::Writer> {
+        self.check_exclusion_shape()?;
+        if self.promotion_pending {
+            return Err(Error::new(ErrorCode::Invalid, "writer promotion is not confirmed"));
+        }
+        sto_core::protocol::journal::writers::Writer::new(
+            self.claim.clone(), self.exclusion.is_some(), self.connection_exclusion.is_some(),
+        )
+    }
     fn check_exclusion_shape(&self) -> Result<()> {
         if self.connection_exclusion.is_some() && self.exclusion.is_none() {
             return Err(Error::new(
@@ -443,48 +457,56 @@ impl Claims {
         result
     }
 
-    /// A single Arc owns each claim. Duplicate capture shares that Arc; it must
-    /// never create independently dropping guards for one registry identity.
-    pub(crate) fn capture_reader(
+    /// Keep all guards outside the mutex lifetime, including on refusal. A
+    /// temporary upgraded Weak may become the last owner during this call.
+    pub(crate) fn capture_readers(
         self: &Arc<Self>,
         origin: Origin,
-        scope: &sto_core::protocol::write_reservations::Scope,
+        scopes: &sto_core::protocol::scope_set::ScopeSet,
         protection: &Protection,
-    ) -> Result<Arc<Reader>> {
+    ) -> Result<Readers> {
+        let (admission, readers) = self.try_capture_readers(origin, scopes, protection)?;
+        match admission {
+            sto_core::protocol::scope_set::Admission::Admitted => Ok(readers.expect("admitted collection")),
+            sto_core::protocol::scope_set::Admission::Blocked => Err(Error::new(ErrorCode::Busy, "SQL catalog excludes new admission")),
+            sto_core::protocol::scope_set::Admission::Capacity => Err(Error::new(ErrorCode::Capacity, "SQL catalog admission capacity exhausted")),
+        }
+    }
+
+    pub(crate) fn try_capture_readers(
+        self: &Arc<Self>, origin: Origin,
+        scopes: &sto_core::protocol::scope_set::ScopeSet, protection: &Protection,
+    ) -> Result<(sto_core::protocol::scope_set::Admission, Option<Readers>)> {
         protection.check()?;
-        let mut state = self.registry.lock();
-        if let Some(error) = &state.failure {
-            return Err(error.clone());
-        }
-        if !state.writers.is_ready() {
-            return Err(Error::new(
-                ErrorCode::Busy,
-                "writer admission recovery incomplete",
-            ));
-        }
-        let id = match state.readers.acquire_reader(origin, scope.clone(), true)? {
-            ReadAdmission::Granted(id) => id,
-            ReadAdmission::Blocked => {
-                return Err(Error::new(
-                    ErrorCode::Busy,
-                    "SQL scope excludes new readers",
-                ));
+        let mut output: Vec<_> = scopes.as_slice().iter().map(|_| None).collect();
+        let result = {
+            let mut state = self.registry.lock();
+            if let Some(error) = &state.failure { return Err(error.clone()); }
+            if !state.writers.is_ready() {
+                return Err(Error::new(ErrorCode::Busy, "writer admission recovery incomplete"));
             }
-            ReadAdmission::Capacity => {
-                return Err(Error::new(
-                    ErrorCode::Capacity,
-                    "SQL reader capacity exhausted",
-                ));
+            let State { readers, guards, .. } = &mut *state;
+            let result = claim_guard_set::try_capture(readers, guards, origin, scopes, &mut output,
+                |id, scope| Reader::new(self.clone(), id, origin, scope.clone()));
+            if let Err(error) = &result {
+                if error.code == ErrorCode::Fatal { state.failure = Some(error.clone()); }
             }
+            result
         };
-        if let Some(prior) = state.guards.get(&id.serial) {
-            return prior
-                .upgrade()
-                .ok_or_else(|| Error::new(ErrorCode::Busy, "previous reader is finishing"));
-        }
-        let reader = Arc::new(Reader::new(self.clone(), id, origin, scope.clone()));
-        state.guards.insert(id.serial, Arc::downgrade(&reader));
-        Ok(reader)
+        let admission = result?;
+        protection.check()?;
+        let readers = if admission == sto_core::protocol::scope_set::Admission::Admitted {
+            Some(Readers { scopes: scopes.clone(), guards: output.into_iter().map(|guard| guard.expect("admitted reader")).collect() })
+        } else { None };
+        Ok((admission, readers))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_reader(
+        self: &Arc<Self>, origin: Origin,
+        scope: &sto_core::protocol::write_reservations::Scope, protection: &Protection,
+    ) -> Result<Arc<Reader>> {
+        Ok(self.capture_readers(origin, &scope.clone().into(), protection)?.guards.pop().expect("single reader"))
     }
 
     fn check_reader(&self, id: ReaderId, origin: Origin) -> Result<()> {
@@ -498,56 +520,46 @@ impl Claims {
             .map(|_| ())
     }
 
-    pub(crate) fn capture_connection(
-        self: &Arc<Self>,
-        origin: Origin,
-        reader: &Reader,
-        protection: &Protection,
-    ) -> Result<Arc<ConnectionClaim>> {
+    pub(crate) fn capture_connections(
+        self: &Arc<Self>, origin: Origin, readers: &Readers, protection: &Protection,
+    ) -> Result<Vec<Arc<ConnectionClaim>>> {
+        self.capture_connection_guards(origin, &readers.scopes,
+            &readers.guards.iter().map(AsRef::as_ref).collect::<Vec<_>>(), protection)
+    }
+
+    fn capture_connection_guards(
+        self: &Arc<Self>, origin: Origin,
+        scopes: &sto_core::protocol::scope_set::ScopeSet,
+        readers: &[&Reader], protection: &Protection,
+    ) -> Result<Vec<Arc<ConnectionClaim>>> {
         protection.check()?;
-        self.with_state(|state, _| {
-            if reader.origin != origin {
-                return Err(Error::new(
-                    ErrorCode::Invalid,
-                    "connection seed participant changed",
-                ));
-            }
-            state
-                .readers
-                .check_reader(reader.id, origin, state.writers.is_ready())?;
-            let id = match state
-                .connections
-                .acquire_reader(origin, reader.scope().clone(), true)?
-            {
-                ReadAdmission::Granted(id) => id,
-                ReadAdmission::Blocked => {
-                    return Err(Error::new(
-                        ErrorCode::Busy,
-                        "SQL scope excludes new connections",
-                    ))
+        let mut output: Vec<_> = scopes.as_slice().iter().map(|_| None).collect();
+        let result = {
+            let mut state = self.registry.lock();
+            if let Some(error) = &state.failure { return Err(error.clone()); }
+            for reader in readers {
+                if reader.origin != origin {
+                    return Err(Error::new(ErrorCode::Invalid, "connection seed participant changed"));
                 }
-                ReadAdmission::Capacity => {
-                    return Err(Error::new(
-                        ErrorCode::Capacity,
-                        "SQL connection capacity exhausted",
-                    ))
-                }
-            };
-            if let Some(prior) = state.connection_guards.get(&id.serial) {
-                return prior.upgrade().ok_or_else(|| {
-                    Error::new(ErrorCode::Busy, "previous connection is finishing")
-                });
+                state.readers.check_reader(reader.id, origin, state.writers.is_ready())?;
             }
-            let claim = Arc::new(ConnectionClaim {
-                claims: self.clone(),
-                id,
-                origin,
-            });
-            state
-                .connection_guards
-                .insert(id.serial, Arc::downgrade(&claim));
-            Ok(claim)
-        })
+            let State { connections, connection_guards, .. } = &mut *state;
+            let result = claim_guard_set::capture(connections, connection_guards, origin, scopes, &mut output,
+                |id, _| ConnectionClaim { claims: self.clone(), id, origin });
+            if let Err(error) = &result {
+                if error.code == ErrorCode::Fatal { state.failure = Some(error.clone()); }
+            }
+            result
+        };
+        result?;
+        Ok(output.into_iter().map(|guard| guard.expect("admitted connection")).collect())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_connection(
+        self: &Arc<Self>, origin: Origin, reader: &Reader, protection: &Protection,
+    ) -> Result<Arc<ConnectionClaim>> {
+        Ok(self.capture_connection_guards(origin, &reader.scope().clone().into(), &[reader], protection)?.pop().expect("single connection"))
     }
 
     fn check_connection(&self, id: ReaderId, origin: Origin) -> Result<()> {

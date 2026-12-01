@@ -26,6 +26,17 @@ pub(super) fn row_error(e: masstree::Error) -> Error {
     )
 }
 impl Database {
+    /// Capture another immutable physical base without attaching a worker on
+    /// the caller's thread or changing an active participant. Distributed
+    /// certification and routing authority remain the caller's responsibility.
+    pub fn capture_read_view(&self) -> Result<Arc<OwnedReadView>> {
+        self.check_view_lifetime()?;
+        let cut = self.inner.budget.capture().map_err(row_error)?;
+        let view = OwnedReadView::new(self.clone(), cut)?;
+        view.check_lifetime()?;
+        Ok(view)
+    }
+
     pub(super) fn check_view_lifetime(&self) -> Result<()> {
         if self.inner.core.health() != sto_core::RuntimeHealth::Healthy
             || self.inner.native.health().map_err(row_error)? != masstree::RuntimeHealth::Healthy

@@ -804,11 +804,83 @@ their captures and requires rejection of the mixed cut. It passes on both
 engines. Component accounting is 172,698 Source and 359,815 Total LOC.
 Alias writes remain refused until catalog-local writer adoption and phantom
 checks exist. Shared-KV alias visibility and SQL ATTACH routing remain pending.
+The TEMP/schema checkpoint is committed at `8136a67d9`. The root worktree is
+merging the catalog chain through `17a855119`; its full adapter gates pass
+on both engines and 350 frozen inputs. The merge preserves certified metadata reads and
+multi-catalog begin. Compilation caught one remaining scalar scope in metadata
+bootstrap; it now converts to an exact singleton. Inputs02 records that fix and
+the failed inputs01 build. `sql-catalog-composition-qualified-01.json` records
+179 native, eight replication, eight distributed, 36 differential and 100 KV
+cases per engine, plus strict Clippy.
+Mainline fetch and no-op merge17 still include `8fbd65013`.
+
+Three further storage contracts now have component evidence. Commit `17a855119`
+adds bounded catalog publication facts, including writers that predate capture.
+Its 162 protocol-enabled core cases, 133 default cases and 114 local-only cases
+pass, with strict Clippy and 216,216 modeled interleavings. Commit `49c608181`
+adds allocation-free publication from an existing atomic batch plan and explicit
+ownership through native lock cleanup. Its 171 protocol-enabled and 142 default
+cases pass, including the 100,000-row batch limit, with strict Clippy.
+Commit `7b5823dcf` connects the counters to Masstree row guards and protocol
+tickets. All 63 component and 31 wrapper cases pass, including nine new catalog
+controls, with strict Clippy. Native installation errors and poisoned directory
+insertion fence old markers even if later unlocking succeeds. These last two
+commits remain separate from the running root composition gate.
+Commit `191825790` adds RocksDB catalog tracking to both native application paths.
+It borrows the existing publication plan, retains exact row-writer ownership
+through lock release, and invalidates old markers after checkpoint replacement.
+All 55 RocksDB component cases pass, including nine new catalog controls.
+The 15 distributed alias-view histories pass on each engine with both native
+publication implementations, with strict runtime Clippy. Default and test-hook
+RocksDB Clippy also pass after gating a test-only import. The import-only change
+is recorded explicitly in inputs02; it changes no executable code or assertion.
+`sql-rocks-catalog-qualified-01.json` and
+`sql-catalog-publication-runtime-qualified-01.json` bind those results to 30 and
+130 inputs respectively. This commit remains separate from the root composition.
+Commit `d03b9eb11` binds catalog markers to bounded physical views on both engines.
+The marker precedes physical capture; reads retain immutable data after later
+publication, enforce table/prefix bounds, and reject lost lifetime or epoch.
+`sql-bounded-catalog-qualified-01.json` binds 194 inputs and native archives to
+144 default and 173 protocol core tests, 60 RocksDB, 63 Masstree and 37 wrapper
+cases, with strict Clippy. Thirteen new cases cover range authority, retained
+bases, private writes, capacity cleanup, pending installation and replacement.
+Commit `63dda4459` routes runtime aliases through the bounded storage interface.
+Both engine profiles pass all 183 runtime regressions, including 16 alias-view
+histories. The seven RocksDB and five Masstree adapter cases, storage model and
+strict Clippy also pass. `sql-bounded-catalog-runtime-qualified-01.json` binds
+344 inputs and test binaries. Shared-KV visibility, exports and SQL routing
+remain required.
+Mainline fetch18 and an isolated no-op merge still find `8fbd65013` included in
+both checkouts. All 350 root and 130 isolated frozen input hashes match.
+Fetch19 and another isolated no-op merge still find that mainline included;
+all 350 root and 194 bounded-native-view hashes match. The root RocksDB merge
+gate passes 179 native, eight replication, eight distributed, 36 differential
+and 100 KV cases plus strict Clippy. The Masstree gate now passes the same suites.
+Fetch20 and another isolated no-op merge still include `8fbd65013`; all 350 root
+and 196 current native input hashes match.
+Eight more pinned SQLite writer-adoption histories bring the reference set to
+24. They require one writer alias per physical catalog, preserve an old WAL
+alias while a fresh alias commits, preserve the transaction after stale-alias
+write refusal, and retain alias snapshots across ROLLBACK TO. These are reference
+observations, not Mako compatibility results.
 SQLite's late auxiliary-database reads also require a separate snapshot decision:
 extending authorization on an older global view does not match the pinned
 reference histories. Those cases remain required.
-Next, integrate the qualified catalog contracts and implement catalog-local
-writer adoption, shared-KV alias visibility and SQL ATTACH routing.
+Commit `50373f424` adds native RocksDB alias observations and local writer
+adoption in the original STO frame. Its 81 component tests include 21 new
+histories, with strict Clippy under both feature profiles. Scoped predicates
+share the original physical scanner lock, and ordinary KV dependencies remain
+required. The [alias checkpoint](../testing/turso-sql/catalog-aliases.md) records
+the contracts and limits. Masstree alias operations, distributed writer
+adoption, shared-KV visibility and SQL ATTACH routing remain required.
+Commit `789d63674` records native writer ownership in catalog publication facts.
+Its gate passes 148 default and 177 protocol core tests, 81 RocksDB, 66 Masstree
+and 37 wrapper cases, with strict Clippy. Four core and three native cases are
+new. `sql-catalog-owner-qualified-01.json` binds 196 inputs and native artifacts.
+This supplies scan-validation evidence; Masstree alias transaction operations
+and the distributed writer certificate still need implementation.
+Next, integrate the qualified catalog contracts, complete the Masstree alias
+operations, and connect distributed writer adoption through shared KV to Turso.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 - Turn the compatibility inventory into executable cases with an owner layer

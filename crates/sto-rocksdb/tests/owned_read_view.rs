@@ -26,6 +26,46 @@ fn put(db: &Database, key: &[u8], value: Option<&[u8]>, physical: u64) {
 }
 
 #[test]
+fn independent_captures_share_export_budget_and_never_replace_an_active_base() {
+    let (path, db) = fixture();
+    put(&db, b"key", Some(b"old"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let original = tx.export_read_view().unwrap();
+    put(&db, b"key", Some(b"new"), 20);
+    let mut views = Vec::new();
+    for _ in 1..MAX_OWNED_READ_VIEWS {
+        views.push(db.capture_read_view().unwrap());
+    }
+    assert!(matches!(db.capture_read_view(), Err(Error::TooLarge)));
+    let clone = views.last().unwrap().clone();
+    drop(views.pop());
+    assert!(matches!(db.capture_read_view(), Err(Error::TooLarge)));
+    drop(clone);
+    let latest = db.capture_read_view().unwrap();
+    assert_eq!(
+        latest.get(1, b"key").unwrap().value.as_deref(),
+        Some(b"new".as_slice())
+    );
+    assert_eq!(
+        original.get(1, b"key").unwrap().value.as_deref(),
+        Some(b"old".as_slice())
+    );
+    assert_eq!(
+        tx.get(1, b"key").unwrap().as_deref(),
+        Some(b"old".as_slice())
+    );
+    assert!(Arc::ptr_eq(&original, &tx.export_read_view().unwrap()));
+    tx.rollback();
+    drop(original);
+    drop(latest);
+    drop(views);
+    drop(worker);
+    drop(db);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn exports_are_bounded_and_last_owner_releases_the_reservation() {
     let (path, db) = fixture();
     let mut worker = db.attach_worker().unwrap();

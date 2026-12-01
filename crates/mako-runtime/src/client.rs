@@ -16,6 +16,13 @@ use sto_core::protocol::{
 pub use crate::wire::Target;
 #[path = "connection_exclusion_client.rs"]
 mod connection_exclusion_client;
+#[path = "catalog_extension_client.rs"]
+mod catalog_extension_client;
+#[path = "catalog_view_client.rs"]
+mod catalog_view_client;
+pub use catalog_view_client::{CatalogCapture, CatalogReadView};
+#[path = "catalog_writers.rs"]
+mod catalog_writers;
 
 pub struct Client {
     network: Arc<Network>,
@@ -174,14 +181,18 @@ impl Client {
             accessed: false,
             writes: false,
             writer_admitted: false,
-            writer_claim: None,
+            writer_claims: Vec::new(),
             read_view: None,
-            read_scope: None,
+            read_scopes: None,
+            catalog_view_serial: 0,
+            catalog_views: BTreeMap::new(),
             exclusion_source: None,
             connection_source: None,
             read_view_requested: false,
             exported_read_view: None,
             exported_connection: None,
+            prior_read_views: Vec::new(),
+            prior_connections: Vec::new(),
             last_read_view_heartbeat: Instant::now(),
             network: self.network.clone(),
             timeout: self.timeout,
@@ -315,15 +326,19 @@ pub struct Transaction<'client, 'worker> {
     accessed: bool,
     writes: bool,
     writer_admitted: bool,
-    writer_claim: Option<sto_core::protocol::write_reservations::Claim>,
+    writer_claims: Vec<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
-    read_scope: Option<sto_core::protocol::write_reservations::Scope>,
+    read_scopes: Option<sto_core::protocol::scope_set::ScopeSet>,
+    catalog_view_serial: u64,
+    catalog_views: BTreeMap<u64, sto_core::protocol::catalog_view::Descriptor>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
     connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
     read_view_requested: bool,
     last_read_view_heartbeat: Instant,
     exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
     exported_connection: Option<Arc<crate::retained_connection::RetainedConnection>>,
+    prior_read_views: Vec<Arc<crate::retained_client::RetainedReadView>>,
+    prior_connections: Vec<Arc<crate::retained_connection::RetainedConnection>>,
     network: Arc<Network>,
     timeout: Duration,
     read_snapshot: Option<ReadSnapshot>,
@@ -334,13 +349,13 @@ impl Transaction<'_, '_> {
     pub fn export_connection(&mut self) -> Result<Arc<crate::retained_connection::RetainedConnection>> {
         self.attempt(|this| {
             if let Some(connection) = &this.exported_connection { return Ok(connection.clone()); }
-            if this.writes || this.read_scope.is_none() {
+            if this.writes || this.read_scopes.is_none() {
                 return Err(Error::new(ErrorCode::Invalid, "connection export requires captured SQL before native writes"));
             }
             let owners = this.read_view.as_ref().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection export requires a certified view"))?;
             let authority = this.store.connection_authority(this.protection.as_ref().expect("transaction epoch"))?;
             let remotes = this.remotes.export_connections(owners)?;
-            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout, this.read_scope.as_ref().expect("captured SQL scope").clone()));
+            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout, this.read_scopes.as_ref().expect("captured SQL scope").clone()));
             this.exported_connection = Some(connection.clone());
             Ok(connection)
         })
@@ -357,7 +372,7 @@ impl Transaction<'_, '_> {
             let remotes = this.remotes.export_read_views(owners)?;
             let view = Arc::new(crate::retained_client::RetainedReadView::new(
                 remotes, this.protection.as_ref().expect("transaction epoch").clone(),
-                this.store.owner, this.store.migration, this.timeout, this.read_scope.clone(),
+                this.store.owner, this.store.migration, this.timeout, this.read_scopes.clone(),
             ));
             this.exported_read_view = Some(view.clone());
             Ok(view)
@@ -375,18 +390,23 @@ impl Transaction<'_, '_> {
         &mut self,
         scope: sto_core::protocol::write_reservations::Scope,
     ) -> Result<()> {
-        self.capture_view(Some(scope))
+        self.capture_view(Some(scope.into()))
+    }
+    /// Capture one certified view authorized for independent catalog scopes.
+    /// This is initial capture only; changing a live collection is refused.
+    pub fn capture_catalog_read_view(&mut self, scopes: sto_core::protocol::scope_set::ScopeSet) -> Result<()> {
+        self.capture_view(Some(scopes))
     }
     fn capture_view(
         &mut self,
-        scope: Option<sto_core::protocol::write_reservations::Scope>,
+        scope: Option<sto_core::protocol::scope_set::ScopeSet>,
     ) -> Result<()> {
         self.attempt(|this| {
             if this.read_snapshot.is_some() {
                 return Err(Error::new(ErrorCode::Invalid, "historical reads cannot capture a certified view"));
             }
             if this.read_view.is_some() {
-                if this.read_scope != scope {
+                if this.read_scopes != scope {
                     return Err(Error::new(
                         ErrorCode::Invalid,
                         "captured reader scope changed",
@@ -401,9 +421,9 @@ impl Transaction<'_, '_> {
                 ));
             }
             this.read_view_requested = true;
-            this.read_scope = scope;
-            this.read_view = Some(match &this.read_scope {
-                Some(scope) => this.remotes.capture_scoped_read_view(scope)?,
+            this.read_scopes = scope;
+            this.read_view = Some(match &this.read_scopes {
+                Some(scope) => this.remotes.capture_catalog_read_view(scope)?,
                 None => this.remotes.capture_read_view()?,
             });
             this.last_read_view_heartbeat = Instant::now();
@@ -431,107 +451,6 @@ impl Transaction<'_, '_> {
             Ok(true)
         })
     }
-    /// Initial writer admission over an opaque table/prefix on every captured
-    /// owner. Refusals keep the original reader; errors poison the attempt.
-    /// A Shared writer can promote within the same scope, preserving private
-    /// effects on a typed refusal. Confirm every owner before exposing Reserved.
-    /// Success must arrive within half the native idle lease, including reply
-    /// delivery. A late reply poisons the attempt and requires ordinary abort.
-    pub fn admit_scoped_write(
-        &mut self,
-        claim: sto_core::protocol::write_reservations::Claim,
-    ) -> Result<sto_core::protocol::write_reservations::Admission> {
-        use sto_core::protocol::write_reservations::{Acquisition, Admission, Mode};
-        self.attempt(|this| {
-            let started = Instant::now();
-            let admission = (|| {
-                // Sticky admission still requires live participants. Reservation-
-                // only traffic must renew leases just like data access does.
-                this.maintain_read_view()?;
-                if let Some(prior) = &this.writer_claim {
-                    if *prior == claim {
-                        return Ok(Admission::Admitted);
-                    }
-                    if prior.scope == claim.scope
-                        && prior.mode == Mode::Shared
-                        && claim.mode == Mode::Reserved
-                    {
-                        return this.promote_writer_claims(claim);
-                    }
-                    return Err(Error::new(
-                        ErrorCode::Invalid,
-                        "admitted writer cannot change scope or weaken its mode",
-                    ));
-                }
-                if this.writer_admitted || this.writes {
-                    return Err(Error::new(
-                        ErrorCode::Invalid,
-                        "scoped admission must precede exposed writer work",
-                    ));
-                }
-                let owners = this.read_view.clone().ok_or_else(|| {
-                    Error::new(
-                        ErrorCode::Invalid,
-                        "scoped writer requires a captured read view",
-                    )
-                })?;
-                let admission = this.remotes.read_view_admission(&owners)?;
-                if admission != Admission::Admitted {
-                    return Ok(admission);
-                }
-                let mut acquired = Vec::new();
-                for &owner in &owners {
-                    let Value::WriterClaim(result) = this.remotes.call(
-                        owner,
-                        Action::AcquireWriter {
-                            owner,
-                            claim: claim.clone(),
-                        },
-                    )?
-                    else {
-                        return Err(Error::new(
-                            ErrorCode::Transport,
-                            "missing writer claim result",
-                        ));
-                    };
-                    match result {
-                        Acquisition::Granted(id) => {
-                            if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
-                                return Err(Error::new(
-                                    ErrorCode::Transport,
-                                    "invalid writer claim identity",
-                                ));
-                            }
-                            acquired.push(id);
-                        }
-                        Acquisition::Conflict | Acquisition::Capacity => {
-                            this.retract_writer_claims(&acquired)?;
-                            return Ok(if result == Acquisition::Conflict {
-                                Admission::WriterBusy
-                            } else {
-                                Admission::Capacity
-                            });
-                        }
-                    }
-                }
-                let admission = this.remotes.read_view_admission(&owners)?;
-                if admission != Admission::Admitted {
-                    this.retract_writer_claims(&acquired)?;
-                    return Ok(admission);
-                }
-                this.writer_claim = Some(claim);
-                this.writer_admitted = true;
-                Ok(Admission::Admitted)
-            })()?;
-            if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
-                return Err(Error::new(
-                    ErrorCode::Transport,
-                    "writer admission reply exceeded the participant lease budget",
-                ));
-            }
-            Ok(admission)
-        })
-    }
     /// Retain the exact completed source before exposing a SQL successor. This
     /// does not refresh the candidate's snapshot or admit reader exclusion.
     pub fn bind_exclusion_source(
@@ -552,7 +471,7 @@ impl Transaction<'_, '_> {
                     "source transfer must precede successor access",
                 ));
             }
-            let scope = this.read_scope.as_ref().ok_or_else(|| {
+            let scope = this.read_scopes.as_ref().ok_or_else(|| {
                 Error::new(
                     ErrorCode::Invalid,
                     "source transfer requires scoped capture",
@@ -572,17 +491,22 @@ impl Transaction<'_, '_> {
     /// Request exclusion on every original owner. Pending/Capacity retain all
     /// partial gates and private effects; errors poison this exact attempt.
     pub fn exclude_readers(&mut self) -> Result<sto_core::protocol::reader_exclusion::Admission> {
+        let scope = self.attempt(|this| this.single_writer_scope())?;
+        self.exclude_catalog_readers(scope)
+    }
+    /// Exclude readers of one exact catalog while retaining all other claims.
+    pub fn exclude_catalog_readers(&mut self, scope: sto_core::protocol::write_reservations::Scope) -> Result<sto_core::protocol::reader_exclusion::Admission> {
         self.attempt(|this| {
             let started = Instant::now();
             this.maintain_read_view()?;
-            let claim = this.writer_claim.as_ref().ok_or_else(|| {
+            let claim = this.writer_claims.iter().find(|claim| claim.scope == scope).ok_or_else(|| {
                 Error::new(
                     ErrorCode::Invalid,
                     "reader exclusion requires Reserved ownership",
                 )
             })?;
             if claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
-                || this.read_scope.as_ref() != Some(&claim.scope)
+                || this.read_scopes.as_ref().is_none_or(|scopes| !scopes.contains_scope(&claim.scope))
             {
                 return Err(Error::new(
                     ErrorCode::Invalid,
@@ -595,7 +519,8 @@ impl Transaction<'_, '_> {
                     "reader exclusion requires a certified view",
                 )
             })?;
-            let sources = this.exclusion_source.as_ref().map(|(_, sources)| sources);
+            let sources = this.exclusion_source.as_ref()
+                .filter(|(source, _)| source.contains_scope(&scope)).map(|(_, sources)| sources);
             let admission = this
                 .remotes
                 .exclude_readers(owners, &claim.scope, sources)?;
@@ -632,73 +557,6 @@ impl Transaction<'_, '_> {
             }
         }
         failure.map_or(Ok(()), Err)
-    }
-    fn promote_writer_claims(
-        &mut self,
-        claim: sto_core::protocol::write_reservations::Claim,
-    ) -> Result<sto_core::protocol::write_reservations::Admission> {
-        use sto_core::protocol::write_reservations::{Acquisition, Admission};
-        let owners = self.read_view.clone().ok_or_else(|| {
-            Error::new(
-                ErrorCode::Invalid,
-                "writer promotion requires its original captured owners",
-            )
-        })?;
-        if owners != self.remotes.owners() {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "writer promotion owner set changed",
-            ));
-        }
-        let mut promoted = Vec::new();
-        for owner in owners {
-            let Value::WriterClaim(result) = self.remotes.call(
-                owner,
-                Action::PromoteWriter {
-                    owner,
-                    claim: claim.clone(),
-                },
-            )?
-            else {
-                return Err(Error::new(
-                    ErrorCode::Transport,
-                    "missing writer promotion result",
-                ));
-            };
-            match result {
-                Acquisition::Granted(id) => {
-                    if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
-                        return Err(Error::new(
-                            ErrorCode::Transport,
-                            "invalid writer promotion identity",
-                        ));
-                    }
-                    promoted.push(id);
-                }
-                Acquisition::Conflict | Acquisition::Capacity => {
-                    self.revert_writer_promotions(&promoted)?;
-                    return Ok(if result == Acquisition::Conflict {
-                        Admission::WriterBusy
-                    } else {
-                        Admission::Capacity
-                    });
-                }
-            }
-        }
-        for &id in &promoted {
-            if self
-                .remotes
-                .call(id.owner, Action::ConfirmWriterPromotion { id })?
-                != Value::Done
-            {
-                return Err(Error::new(
-                    ErrorCode::Transport,
-                    "missing writer promotion confirmation",
-                ));
-            }
-        }
-        self.writer_claim = Some(claim);
-        Ok(Admission::Admitted)
     }
     fn revert_writer_promotions(
         &mut self,
@@ -850,7 +708,7 @@ impl Transaction<'_, '_> {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false))
+        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false, None))
     }
     /// Read one bounded page. An empty result certifies EOF across all captured
     /// routing segments; continuation uses the last returned binary key.
@@ -868,7 +726,7 @@ impl Transaction<'_, '_> {
                 "paged scans require a historical snapshot or certified read view",
             ));
         }
-        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true))
+        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true, None))
     }
     fn scan_routed_with(
         &mut self,
@@ -877,10 +735,20 @@ impl Transaction<'_, '_> {
         lower: Bound,
         upper: Bound,
         reverse: bool,
-        limit: (usize, bool),
+        limit: (usize, bool, Option<&CatalogReadView>),
     ) -> Result<Vec<Row>> {
-        let (limit, single_page) = limit;
+        let (limit, single_page, catalog_view) = limit;
         self.attempt(|this| {
+            if let Some(view) = catalog_view {
+                this.check_catalog_view(view)?;
+                let scopes: sto_core::protocol::scope_set::ScopeSet = view.scope().clone().into();
+                if table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper) {
+                    return Err(Error::new(ErrorCode::Invalid, "scan exceeds selected catalog view scope"));
+                }
+            }
+            if this.read_scopes.as_ref().is_some_and(|scopes| table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper)) {
+                return Err(Error::new(ErrorCode::Invalid, "routed scan exceeds captured SQL scopes"));
+            }
             if limit == 0 {
                 return Ok(Vec::new());
             }
@@ -913,7 +781,7 @@ impl Transaction<'_, '_> {
                         segment.upper,
                         reverse,
                         &mut rows,
-                        (limit, single_page),
+                        (limit, single_page, catalog_view),
                     )?;
                     if rows.len() == limit || (single_page && !rows.is_empty()) {
                         break;
@@ -936,7 +804,7 @@ impl Transaction<'_, '_> {
                     upper,
                     reverse,
                     &mut rows,
-                    (limit, single_page),
+                    (limit, single_page, catalog_view),
                 )?;
             }
             Ok(rows)
@@ -949,10 +817,10 @@ impl Transaction<'_, '_> {
         upper: Option<Vec<u8>>,
         reverse: bool,
         rows: &mut Vec<Row>,
-        limit: (usize, bool),
+        limit: (usize, bool, Option<&CatalogReadView>),
     ) -> Result<()> {
         self.access_owner(target.owner)?;
-        let (limit, single_page) = limit;
+        let (limit, single_page, catalog_view) = limit;
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
@@ -960,22 +828,28 @@ impl Transaction<'_, '_> {
             // on one owner. Retain all views between its bounded RPC pages.
             self.maintain_read_view()?;
             let request = driver.request()?;
-            let response = self.remotes.call(
-                target.owner,
-                match self.read_snapshot {
-                    Some(snapshot) => Action::SnapshotScanPage {
-                        access: target.access.clone(),
-                        request,
-                        timestamp: snapshot.timestamp,
+            let bytes = if let Some(view) = catalog_view {
+                use sto_core::protocol::catalog_view::{Operation, Reply};
+                match self.catalog_view_call(target.owner, &view.descriptor, Operation::ScanPage {
+                    access: target.access.clone(), request,
+                })? {
+                    Reply::Page { bytes } => bytes,
+                    _ => return Err(Error::new(ErrorCode::Transport, "missing catalog scan page")),
+                }
+            } else {
+                let response = self.remotes.call(
+                    target.owner,
+                    match self.read_snapshot {
+                        Some(snapshot) => Action::SnapshotScanPage {
+                            access: target.access.clone(), request, timestamp: snapshot.timestamp,
+                        },
+                        None => Action::ScanPage { access: target.access.clone(), request },
                     },
-                    None => Action::ScanPage {
-                        access: target.access.clone(),
-                        request,
-                    },
-                },
-            )?;
-            let Value::Page { bytes, .. } = response else {
-                return Err(Error::new(ErrorCode::Transport, "missing scan page"));
+                )?;
+                let Value::Page { bytes, .. } = response else {
+                    return Err(Error::new(ErrorCode::Transport, "missing scan page"));
+                };
+                bytes
             };
             if driver.consume(&bytes, rows, limit)? || (single_page && !rows.is_empty()) {
                 return Ok(());
@@ -1042,6 +916,9 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
+        if !self.catalog_views.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "alias views require explicit catalog writer adoption before mutation"));
+        }
         if self.read_snapshot.is_some() {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -1186,30 +1063,28 @@ impl Transaction<'_, '_> {
                 result = result.map_err(|error| Error::new(ErrorCode::Unknown, error.to_string()));
             }
         }
-        if let Some(view) = &self.exported_read_view {
+        let mut export_failure = None;
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) {
             if let Some(outcome) = acknowledged {
                 if let Err(error) = view.activate(outcome) {
                     if result.is_ok() {
-                        // The write is known committed. Losing the reader must
-                        // not fence the transaction as Unknown or invite retry.
-                        return Err(Error::new(ErrorCode::CommittedFailure,
+                        export_failure.get_or_insert_with(|| Error::new(ErrorCode::CommittedFailure,
                             format!("transaction committed but its read view failed: {error}")));
                     }
                 }
-            } else {
-                view.abandon_pending();
-            }
+            } else { view.abandon_pending(); }
         }
-        if let Some(connection) = &self.exported_connection {
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) {
             if let Some(outcome) = acknowledged {
                 if let Err(error) = connection.activate(outcome) {
                     if result.is_ok() {
-                        return Err(Error::new(ErrorCode::CommittedFailure,
+                        export_failure.get_or_insert_with(|| Error::new(ErrorCode::CommittedFailure,
                             format!("transaction committed but its connection lease failed: {error}")));
                     }
                 }
             } else { connection.abandon_pending(); }
         }
+        if let Some(error) = export_failure { return Err(error); }
         result
     }
     pub fn abort(mut self) -> Result<()> {
@@ -1234,25 +1109,24 @@ impl Transaction<'_, '_> {
                 format!("transaction cleanup was not confirmed: {error}"),
             )
         });
-        if let Some(view) = &self.exported_read_view {
+        let mut export_failure = None;
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) {
             if result.is_ok() {
-                // Cleanup is known; a failed reader cannot make it uncertain.
                 if let Err(error) = view.activate(Outcome::Abort) {
-                    return Err(Error::new(ErrorCode::Closed,
+                    export_failure.get_or_insert_with(|| Error::new(ErrorCode::Closed,
                         format!("transaction aborted but its read view failed: {error}")));
                 }
-            } else {
-                view.abandon_pending();
-            }
+            } else { view.abandon_pending(); }
         }
-        if let Some(connection) = &self.exported_connection {
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) {
             if result.is_ok() {
                 if let Err(error) = connection.activate(Outcome::Abort) {
-                    return Err(Error::new(ErrorCode::Closed,
+                    export_failure.get_or_insert_with(|| Error::new(ErrorCode::Closed,
                         format!("transaction aborted but its connection lease failed: {error}")));
                 }
             } else { connection.abandon_pending(); }
         }
+        if let Some(error) = export_failure { return Err(error); }
         result
     }
 
@@ -1289,8 +1163,8 @@ impl Transaction<'_, '_> {
 }
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
-        if let Some(view) = &self.exported_read_view { view.abandon_pending(); }
-        if let Some(connection) = &self.exported_connection { connection.abandon_pending(); }
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) { view.abandon_pending(); }
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) { connection.abandon_pending(); }
         let _ = self.abort_inner();
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {

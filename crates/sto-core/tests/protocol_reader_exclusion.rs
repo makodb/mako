@@ -43,6 +43,9 @@ fn gate(result: Exclusion) -> GateId {
     }
 }
 
+#[path = "protocol_support/reader_scope_sets.rs"]
+mod scopes;
+
 #[test]
 fn pending_exclusion_blocks_new_reads_while_old_readers_finish() {
     let mut r = registry(0, 8);

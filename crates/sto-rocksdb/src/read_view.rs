@@ -1,5 +1,5 @@
 //! Immutable base views independent of an affine STO participant's lifetime.
-use crate::database::{data_key, optional_u64, table_key, version_key};
+use crate::database::{data_key, optional_u64, required_u64, table_key, version_key};
 use crate::distributed::{decode_time, time_key, Row};
 use crate::layout::Snapshot;
 use crate::{Database, Error, Position, Result, MAX_COMMAND_BYTES, MAX_KEY_BYTES};
@@ -10,6 +10,23 @@ use std::sync::{atomic::Ordering, Arc};
 /// Runtime leases must impose their own admission, renewal and release policy.
 pub const MAX_OWNED_READ_VIEWS: usize = 128;
 pub const MAX_READ_VIEW_ROWS: usize = 4096;
+
+impl Database {
+    /// Capture an independent physical base without starting a transaction or
+    /// changing any participant's snapshot. The caller must certify the view
+    /// across owners before exposing distributed data.
+    pub fn capture_read_view(self: &Arc<Self>) -> Result<Arc<OwnedReadView>> {
+        self.ensure_distributed()?;
+        let (snapshot, position, epoch) = self.snapshot()?;
+        let generation = required_u64(
+            snapshot.get(crate::database::GENERATION)?,
+            "snapshot generation",
+        )?;
+        let view = OwnedReadView::new(self.clone(), snapshot, position, epoch, generation)?;
+        view.check_lifetime()?;
+        Ok(view)
+    }
+}
 
 /// Keeps the native snapshot and its database root alive after transaction and
 /// worker completion. Reads neither refresh the snapshot nor register new OCC

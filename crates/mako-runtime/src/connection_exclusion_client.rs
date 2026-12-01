@@ -17,13 +17,13 @@ impl Transaction<'_, '_> {
                     Err(Error::new(ErrorCode::Invalid, "connection source changed"))
                 };
             }
-            if this.accessed || this.writes || this.writer_claim.is_some() {
+            if this.accessed || this.writes || !this.writer_claims.is_empty() {
                 return Err(Error::new(
                     ErrorCode::Invalid,
                     "connection binding must precede candidate access and writer admission",
                 ));
             }
-            let scope = this.read_scope.as_ref().ok_or_else(|| {
+            let scope = this.read_scopes.as_ref().ok_or_else(|| {
                 Error::new(
                     ErrorCode::Invalid,
                     "connection binding requires scoped capture",
@@ -44,26 +44,27 @@ impl Transaction<'_, '_> {
     /// Hold both data-reader and connection exclusion at every original owner.
     /// Pending/Capacity preserves the transaction and every acquired gate.
     pub fn exclude_connections(&mut self) -> Result<Admission> {
+        let scope = self.attempt(|this| this.single_writer_scope())?;
+        self.exclude_catalog_connections(scope)
+    }
+    pub fn exclude_catalog_connections(&mut self, scope: sto_core::protocol::write_reservations::Scope) -> Result<Admission> {
         // Acquire the data-reader gates first across the complete participant
         // set. The server also requires its own granted gate before admitting
         // the stronger connection request.
-        let readers = self.exclude_readers()?;
+        let readers = self.exclude_catalog_readers(scope.clone())?;
         if readers != Admission::Granted {
             return Ok(readers);
         }
         self.attempt(|this| {
             let started = Instant::now();
             this.maintain_read_view()?;
-            let scope = this
-                .read_scope
-                .as_ref()
-                .expect("reader exclusion checked scope");
             let owners = this
                 .read_view
                 .as_ref()
                 .expect("reader exclusion checked owners");
-            let sources = this.connection_source.as_ref().map(|(_, sources)| sources);
-            let admission = this.remotes.exclude_connections(owners, scope, sources)?;
+            let sources = this.connection_source.as_ref()
+                .filter(|(source, _)| source.contains_scope(&scope)).map(|(_, sources)| sources);
+            let admission = this.remotes.exclude_connections(owners, &scope, sources)?;
             if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
                 return Err(Error::new(
                     ErrorCode::Transport,

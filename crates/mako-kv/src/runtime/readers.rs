@@ -80,73 +80,15 @@ impl ReadView for NativeReadView {
         self.begin_successor_mode(WriteMode::Shared)
     }
     fn begin_successor_mode(&self, mode: WriteMode) -> Result<Box<dyn Session>> {
-        self.require_successor()?;
-        // The source is confirmed complete before this capture. Checking its
-        // exact publication count again after candidate admission establishes
-        // that the new base includes only that source's committed effects.
-        // Later foreign writes still face the candidate's ordinary OCC checks.
-        let mut candidate = begin_access(
-            &self.shared,
-            &self._cleanup,
-            &self._maintenance,
-            self.access.clone(),
-        )
-        .map_err(|error| transient_admission(error, self.id))?;
-        let id = candidate.id();
-        #[cfg(feature = "test-hooks")]
-        successor_pause::at(self.id, id, successor_pause::Point::BeforeCapture);
-        let admitted = candidate
-            .capture_read_view()
-            .and_then(|()| candidate.admit_write_mode(mode));
-        #[cfg(feature = "test-hooks")]
-        if matches!(admitted, Ok(WriteAdmission::Admitted)) {
-            successor_pause::at(self.id, id, successor_pause::Point::AfterAdmission);
-        }
-        let checked = match admitted {
-            Ok(admitted) => self.require_successor().and_then(|()| {
-                // The original raw bool API conflates a pending physical writer
-                // with a changed generation. A current old source keeps that
-                // candidate refusal transient, as before scoped admission.
-                if matches!(self.access, TableScope::Raw)
-                    && admitted == WriteAdmission::SnapshotChanged
-                {
-                    Err(Error::new(
-                        ErrorKind::TryAgain,
-                        "candidate view could not admit a writer",
-                    )
-                    .with_transaction(id))
-                } else {
-                    crate::scope::admission_result(admitted).map_err(|e| e.with_transaction(id))
-                }
-            }),
-            // A writer may start between the first old-view check and capture.
-            // Recheck the original facts to distinguish staleness from contention.
-            Err(error) if error.kind() == ErrorKind::Busy => self
-                .require_successor()
-                .and(Err(transient_admission(error, id))),
-            Err(error) => Err(error),
+        self.successor(|candidate| candidate.admit_write_mode(mode))
+    }
+    fn begin_successor_catalogs(&self, modes: SqlWriteModes) -> Result<Box<dyn Session>> {
+        let TableScope::Sql(scopes) = &self.access else {
+            return Err(Error::unsupported("catalog successors require SQL scopes")
+                .with_transaction(self.id));
         };
-        let checked = checked.and_then(|()| {
-            if matches!(self.access, TableScope::Sql(_)) {
-                let Response::Unit =
-                    candidate.call(Command::BindExclusionSource(self.inner.clone()))?
-                else {
-                    unreachable!("source binding result")
-                };
-            }
-            Ok(())
-        });
-        match checked {
-            Ok(()) => Ok(candidate),
-            Err(operation) => match candidate.rollback() {
-                Ok(()) => Err(operation),
-                Err(cleanup) => Err(Error::new(
-                    cleanup.kind(),
-                    format!("successor admission failed: {operation}; cleanup failed: {cleanup}"),
-                )
-                .with_transaction(id)),
-            },
-        }
+        modes.check_scopes(scopes).map_err(|e| e.with_transaction(self.id))?;
+        self.successor(|candidate| candidate.admit_catalog_writes(modes))
     }
     fn outcome(&self) -> Result<Outcome> {
         self.inner
@@ -205,6 +147,77 @@ impl ReadView for NativeReadView {
 }
 
 impl NativeReadView {
+    fn successor(&self, admit: impl FnOnce(&mut NativeSession) -> Result<WriteAdmission>)
+        -> Result<Box<dyn Session>>
+    {
+        self.require_successor()?;
+        // The source is confirmed complete before this capture. Checking its
+        // exact publication count again after candidate admission establishes
+        // that the new base includes only that source's committed effects.
+        // Later foreign writes still face the candidate's ordinary OCC checks.
+        let mut candidate = begin_access(
+            &self.shared,
+            &self._cleanup,
+            &self._maintenance,
+            self.access.clone(),
+        )
+        .map_err(|error| transient_admission(error, self.id))?;
+        let id = candidate.id();
+        #[cfg(feature = "test-hooks")]
+        successor_pause::at(self.id, id, successor_pause::Point::BeforeCapture);
+        let admitted = candidate
+            .capture_read_view()
+            .and_then(|()| admit(&mut candidate));
+        #[cfg(feature = "test-hooks")]
+        if matches!(admitted, Ok(WriteAdmission::Admitted)) {
+            successor_pause::at(self.id, id, successor_pause::Point::AfterAdmission);
+        }
+        let checked = match admitted {
+            Ok(admitted) => self.require_successor().and_then(|()| {
+                // The original raw bool API conflates a pending physical writer
+                // with a changed generation. A current old source keeps that
+                // candidate refusal transient, as before scoped admission.
+                if matches!(self.access, TableScope::Raw)
+                    && admitted == WriteAdmission::SnapshotChanged
+                {
+                    Err(Error::new(
+                        ErrorKind::TryAgain,
+                        "candidate view could not admit a writer",
+                    )
+                    .with_transaction(id))
+                } else {
+                    crate::scope::admission_result(admitted).map_err(|e| e.with_transaction(id))
+                }
+            }),
+            // A writer may start between the first old-view check and capture.
+            // Recheck the original facts to distinguish staleness from contention.
+            Err(error) if error.kind() == ErrorKind::Busy => self
+                .require_successor()
+                .and(Err(transient_admission(error, id))),
+            Err(error) => Err(error),
+        };
+        let checked = checked.and_then(|()| {
+            if matches!(self.access, TableScope::Sql(_)) {
+                let Response::Unit =
+                    candidate.call(Command::BindExclusionSource(self.inner.clone()))?
+                else {
+                    unreachable!("source binding result")
+                };
+            }
+            Ok(())
+        });
+        match checked {
+            Ok(()) => Ok(candidate),
+            Err(operation) => match candidate.rollback() {
+                Ok(()) => Err(operation),
+                Err(cleanup) => Err(Error::new(
+                    cleanup.kind(),
+                    format!("successor admission failed: {operation}; cleanup failed: {cleanup}"),
+                )
+                .with_transaction(id)),
+            },
+        }
+    }
     fn require_successor(&self) -> Result<()> {
         use sto_core::protocol::remote::SuccessorState;
         match self

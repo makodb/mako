@@ -39,6 +39,18 @@ impl ReadView for ModelView {
         }
         Ok(candidate)
     }
+    fn begin_successor_catalogs(&self, modes: SqlWriteModes) -> Result<Box<dyn Session>> {
+        let mut candidate = self.begin_successor()?;
+        let id = candidate.id();
+        let admission = candidate.admit_catalog_writes(modes);
+        let failure = match admission {
+            Ok(WriteAdmission::Admitted) => return Ok(candidate),
+            Ok(WriteAdmission::SnapshotChanged) => Error::new(ErrorKind::Busy, "stale successor"),
+            Ok(_) => Error::new(ErrorKind::TryAgain, "successor writer refused"),
+            Err(error) => error,
+        };
+        Err(candidate.rollback().err().unwrap_or(failure).with_transaction(id))
+    }
     fn check(&self) -> Result<()> {
         if self.model.0.lock().unwrap().fail_reads {
             return Err(Error::new(ErrorKind::TryAgain, "reader lost authority"));

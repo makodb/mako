@@ -2,7 +2,7 @@
 use crate::{
     storage::{ConnectionAuthority, Protection, Store},
     wire::*,
-    writer_claims::{ConnectionClaim, Reader},
+    writer_claims::{ConnectionClaim, Readers},
 };
 use parking_lot::Mutex;
 use std::{sync::Arc, time::Instant};
@@ -15,16 +15,19 @@ pub(crate) const LEASE_MILLIS: u64 = 30_000;
 
 pub(crate) struct Connection {
     authority: ConnectionAuthority,
-    claim: Arc<ConnectionClaim>,
+    claims: Vec<Arc<ConnectionClaim>>,
+    scopes: sto_core::protocol::scope_set::ScopeSet,
 }
 impl Connection {
-    pub(crate) fn claim(&self) -> &ConnectionClaim {
-        &self.claim
+    pub(crate) fn claim(&self, scope: &sto_core::protocol::write_reservations::Scope) -> Result<&ConnectionClaim> {
+        self.scopes.as_slice().iter().position(|saved| saved == scope)
+            .map(|index| self.claims[index].as_ref())
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "connection source scope changed"))
     }
 
     fn check(&self) -> Result<()> {
         self.authority.check()?;
-        self.claim.check()?;
+        for claim in &self.claims { claim.check()?; }
         self.authority.check()
     }
 }
@@ -72,13 +75,13 @@ impl Connections {
         store: &Store,
         protection: &Protection,
         origin: Origin,
-        reader: &Reader,
+        reader: &Readers,
     ) -> Result<ConnectionLeaseId> {
         let authority = store.connection_authority(protection)?;
-        let claim = store
+        let claims = store
             .writer_claims
-            .capture_connection(origin, reader, protection)?;
-        let payload = Arc::new(Connection { authority, claim });
+            .capture_connections(origin, reader, protection)?;
+        let payload = Arc::new(Connection { authority, claims, scopes: reader.scopes().clone() });
         self.with(|registry, now| {
             payload.check()?;
             registry.reserve(origin, payload, now, LEASE_MILLIS).map(id)

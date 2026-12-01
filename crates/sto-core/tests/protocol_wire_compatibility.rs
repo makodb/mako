@@ -2,6 +2,62 @@
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
+fn catalog_extensions_append_tags_and_decode_only_strict_additive_transitions() {
+    use sto_core::protocol::{scope_set::{Admission, Extension, ScopeSet}, write_reservations::Scope};
+    let expected = ScopeSet::from(Scope::new(1, b"db/".to_vec()).unwrap());
+    let desired = ScopeSet::new(vec![Scope::new(1, b"db/".to_vec()).unwrap(), Scope::new(2, vec![]).unwrap()]).unwrap();
+    let extension = Extension::new(expected.clone(), desired.clone()).unwrap();
+    for (action, tag) in [
+        (wire::Action::PrepareCatalogExtension { owner: 3, extension: extension.clone() }, 25u32),
+        (wire::Action::ConfirmCatalogExtension { owner: 3, extension: extension.clone() }, 26),
+        (wire::Action::CancelCatalogExtension { owner: 3, extension: extension.clone() }, 27),
+    ] {
+        let bytes = wire::encode(&action).unwrap();
+        assert_eq!(&bytes[4..8], &tag.to_le_bytes());
+        assert_eq!(wire::decode::<wire::Action>(&bytes).unwrap(), action);
+        for (from, to) in [(expected.clone(), expected.clone()), (desired.clone(), expected.clone())] {
+            let malformed = wire::encode(&(tag, 3u32, (from, to))).unwrap();
+            assert!(wire::decode::<wire::Action>(&malformed).is_err());
+        }
+        for end in 0..bytes.len() { assert!(wire::decode::<wire::Action>(&bytes[..end]).is_err()); }
+    }
+    for admission in [Admission::Admitted, Admission::Blocked, Admission::Capacity] {
+        let value = wire::Value::CatalogExtension(admission);
+        let bytes = wire::encode(&value).unwrap();
+        assert_eq!(&bytes[4..8], &11u32.to_le_bytes());
+        assert_eq!(wire::decode::<wire::Value>(&bytes).unwrap(), value);
+    }
+    assert!(wire::decode::<wire::Value>(&wire::encode(&(11u32, 3u32)).unwrap()).is_err());
+}
+
+#[test]
+fn catalog_capture_appends_its_tag_and_validates_the_complete_scope_set() {
+    use sto_core::protocol::{scope_set::ScopeSet, write_reservations::Scope};
+    let scopes = ScopeSet::new(vec![
+        Scope::new(2, vec![]).unwrap(),
+        Scope::new(1, b"db/".to_vec()).unwrap(),
+    ])
+    .unwrap();
+    let action = wire::Action::CaptureCatalogReadView { owner: 3, scopes };
+    let bytes = wire::encode(&action).unwrap();
+    assert_eq!(&bytes[4..8], &24u32.to_le_bytes());
+    assert_eq!(wire::decode::<wire::Action>(&bytes).unwrap(), action);
+    for scopes in [
+        vec![],
+        vec![
+            Scope::new(1, vec![]).unwrap(),
+            Scope::new(1, b"db/".to_vec()).unwrap(),
+        ],
+    ] {
+        let bytes = wire::encode(&(24u32, 3u32, scopes)).unwrap();
+        assert!(wire::decode::<wire::Action>(&bytes).is_err());
+    }
+    for end in 0..bytes.len() {
+        assert!(wire::decode::<wire::Action>(&bytes[..end]).is_err());
+    }
+}
+
+#[test]
 fn v6_envelopes_preserve_tags_and_reject_older_versions() {
     let status = [6, 0, 0, 0, 1, 0, 0, 0];
     assert!(matches!(
@@ -414,4 +470,40 @@ fn connection_capabilities_append_tags_and_have_no_data_access_actions() {
     };
     assert_eq!(decoded, response);
     assert!(wire::decode::<ConnectionLeaseAction>(&wire::encode(&3u32).unwrap()).is_err());
+}
+
+#[test]
+fn catalog_alias_views_append_tags_and_bind_every_reply_to_a_valid_descriptor() {
+    use sto_core::protocol::{catalog_view::{Descriptor, Operation, Reply}, scope_set::Admission, write_reservations::Scope};
+    use sto_core::clock::distributed::CommitTime;
+    let scope = Scope::new(1, vec![0,255]).unwrap();
+    let view = Descriptor::new(17, scope.clone()).unwrap();
+    let access = wire::Access { table:wire::TableKey { table:1,warehouse:0 },route:None };
+    let operations = [Operation::Capture,Operation::Check,Operation::Confirm,Operation::Cancel,
+        Operation::Get { access:access.clone(),key:vec![0,255,0] },
+        Operation::ScanPage { access:access.clone(),request:vec![255,0] }];
+    for (tag, operation) in operations.into_iter().enumerate() {
+        let action = wire::Action::CatalogView { owner:3,view:view.clone(),operation:operation.clone() };
+        assert!(action.valid());
+        let bytes=wire::encode(&action).unwrap();
+        assert_eq!(&bytes[4..8],&28u32.to_le_bytes());
+        assert_eq!(wire::decode::<wire::Action>(&bytes).unwrap(),action);
+        assert_eq!(&wire::encode(&operation).unwrap()[4..8],&(tag as u32).to_le_bytes());
+        for end in 0..bytes.len() { assert!(wire::decode::<wire::Action>(&bytes[..end]).is_err()); }
+        let bad=wire::encode(&(28u32,3u32,(0u64,scope.clone()),operation)).unwrap();
+        assert!(wire::decode::<wire::Action>(&bad).is_err());
+    }
+    for operation in [
+        Operation::Get { access:access.clone(),key:vec![0;wire::MAX_KEY+1] },
+        Operation::ScanPage { access,request:vec![0;wire::SCAN_REQUEST_CAPACITY+1] },
+    ] { assert!(!wire::Action::CatalogView { owner:3,view:view.clone(),operation }.valid()); }
+    let facts=wire::ReadViewCheck { captured_generation:7,current_generation:9,captured_epoch:11,current_epoch:11,writers:0 };
+    for reply in [Reply::Admission(Admission::Admitted),Reply::Admission(Admission::Blocked),Reply::Admission(Admission::Capacity),Reply::Check(facts),Reply::Done,Reply::Point { value:Some(vec![0,255]),commit_time:CommitTime::ZERO },Reply::Page { bytes:vec![255,0] }] {
+        let value=wire::Value::CatalogView { view:view.clone(),reply };
+        let bytes=wire::encode(&value).unwrap();
+        assert_eq!(&bytes[4..8],&12u32.to_le_bytes());
+        assert_eq!(wire::decode::<wire::Value>(&bytes).unwrap(),value);
+        for end in 0..bytes.len() { assert!(wire::decode::<wire::Value>(&bytes[..end]).is_err()); }
+    }
+    assert!(wire::decode::<wire::Value>(&wire::encode(&(12u32,(0u64,scope),Reply::Done)).unwrap()).is_err());
 }

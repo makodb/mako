@@ -3,13 +3,14 @@
 //! payload; tag 3 additionally records granted reader exclusion. Older readers
 //! reject unfamiliar tags rather than silently dropping required ownership.
 //! Tag 4 adds connection exclusion and always implies reader exclusion.
+//! Tag 5 contains the bounded per-catalog writer collection.
 //! This also works inside checkpoint maps and vectors: no EOF-based fallback.
 use super::{Outcome, Participant};
 use crate::protocol::{redo::Row, wire::GatewayReceipt};
 use serde::{
-    Deserialize, Deserializer, Serialize, Serializer,
     de::{Error, SeqAccess, Visitor},
     ser::SerializeTuple,
+    Deserialize, Deserializer, Serialize, Serializer,
 };
 
 pub(super) fn serialize<S: Serializer>(
@@ -29,8 +30,14 @@ pub(super) fn serialize<S: Serializer>(
         tuple.serialize_element(&0u8)?;
         return tuple.end();
     };
-    let mut tuple = serializer.serialize_tuple(if p.writer.is_some() { 3 } else { 2 })?;
-    tuple.serialize_element(&if p.connection_exclusion {
+    let mut tuple = serializer.serialize_tuple(if p.writer.is_some() || p.writers.is_some() {
+        3
+    } else {
+        2
+    })?;
+    tuple.serialize_element(&if p.writers.is_some() {
+        5u8
+    } else if p.connection_exclusion {
         4u8
     } else if p.reader_exclusion {
         3u8
@@ -42,6 +49,9 @@ pub(super) fn serialize<S: Serializer>(
     tuple.serialize_element(&(&p.rows, &p.outcome, &p.receipt))?;
     if let Some(writer) = &p.writer {
         tuple.serialize_element(writer)?;
+    }
+    if let Some(writers) = &p.writers {
+        tuple.serialize_element(writers)?;
     }
     tuple.end()
 }
@@ -75,11 +85,11 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                 .ok_or_else(|| A::Error::custom("missing participant tag"))?;
             match tag {
                 0 => Ok(None),
-                1..=4 => {
+                1..=5 => {
                     let p: LegacyParticipant = seq
                         .next_element()?
                         .ok_or_else(|| A::Error::custom("missing participant"))?;
-                    let writer = if tag >= 2 {
+                    let writer = if (2..=4).contains(&tag) {
                         if p.rows.is_none() || p.receipt.is_some() {
                             return Err(A::Error::custom("invalid prepared writer metadata"));
                         }
@@ -90,13 +100,22 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
                     } else {
                         None
                     };
+                    let writers = if tag == 5 {
+                        Some(
+                            seq.next_element()?
+                                .ok_or_else(|| A::Error::custom("missing catalog writers"))?,
+                        )
+                    } else {
+                        None
+                    };
                     let participant = Participant {
                         rows: p.rows,
                         outcome: p.outcome,
                         receipt: p.receipt,
                         writer,
-                        reader_exclusion: tag >= 3,
+                        reader_exclusion: (3..=4).contains(&tag),
                         connection_exclusion: tag == 4,
+                        writers,
                     };
                     if !valid(&participant) {
                         return Err(A::Error::custom("invalid prepared ownership metadata"));
@@ -111,6 +130,16 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
 }
 
 pub(super) fn valid(p: &Participant) -> bool {
+    if let Some(writers) = &p.writers {
+        return p.writer.is_none()
+            && !p.reader_exclusion
+            && !p.connection_exclusion
+            && p.receipt.is_none()
+            && p.rows.as_ref().is_some_and(|rows| {
+                rows.iter()
+                    .all(|row| writers.contains_key(u64::from(row.table), &row.key))
+            });
+    }
     let writer_valid = p.writer.is_none() || (p.rows.is_some() && p.receipt.is_none());
     let exclusion_valid = !p.reader_exclusion
         || p.writer.as_ref().is_some_and(|writer| {

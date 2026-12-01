@@ -1,7 +1,7 @@
 //! One admission claim shared by a participant, exported views and their users.
 use super::{Claims, Origin, ReaderId};
 use crate::{
-    storage::{shard_error, Protection},
+    storage::Protection,
     wire::*,
 };
 use std::sync::Arc;
@@ -74,44 +74,7 @@ impl Reader {
         }
         Ok(())
     }
-    pub(crate) fn action(&self, action: &Action) -> Result<()> {
-        match action {
-            Action::Get { access, key } => self.point(access, key),
-            Action::Scan {
-                access,
-                lower,
-                upper,
-                ..
-            } => self.range(access, lower, upper),
-            Action::ScanPage { access, request } => {
-                let request = mako_sharding::full_scan_core::BoundRequest::decode(request)
-                    .map_err(shard_error)?;
-                self.range(
-                    access,
-                    &Bound::Included(request.bounds.lo),
-                    &request.bounds.hi.map_or(Bound::Unbounded, Bound::Excluded),
-                )
-            }
-            Action::Stage { writes } => {
-                for write in writes {
-                    self.point(&write.access, &write.key)?;
-                }
-                Ok(())
-            }
-            Action::AcquireWriter { claim, .. } | Action::PromoteWriter { claim, .. }
-                if claim.scope != *self.scope() =>
-            {
-                Err(outside())
-            }
-            Action::CaptureScopedReadView { scope, .. } | Action::ExcludeReaders { scope, .. }
-                | Action::ExcludeConnections { scope, .. }
-                if *scope != self.scope =>
-            {
-                Err(outside())
-            }
-            _ => Ok(()),
-        }
-    }
+
 }
 impl Drop for Reader {
     fn drop(&mut self) {

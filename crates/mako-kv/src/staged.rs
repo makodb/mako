@@ -4,7 +4,8 @@
 //! No mutations reach the participant until commit. Undo only changes private
 //! effects; read dependencies and the original snapshot remain retained.
 use crate::{
-    Backend, Bound, Error, ErrorKind, Result, Row, Session, SqlScope, TransactionId, WriteMode,
+    Backend, Bound, Error, ErrorKind, Result, Row, Session, SqlScope, SqlScopes, TransactionId,
+    SqlWriteModes, WriteMode,
 };
 use std::collections::BTreeMap;
 mod retained;
@@ -94,7 +95,8 @@ pub struct StagedSession {
     bytes: usize,
     limits: Limits,
     write_mode: Option<WriteMode>,
-    scope: Option<SqlScope>,
+    catalog_modes: Option<SqlWriteModes>,
+    scope: Option<SqlScopes>,
     failed: Option<Error>,
 }
 
@@ -109,22 +111,36 @@ impl StagedSession {
         scope: SqlScope,
         limits: Limits,
     ) -> Result<Self> {
-        let inner = backend.begin_sql_scoped(scope.clone())?;
-        Self::capture_scoped(inner, limits, Some(scope))
+        Self::begin_sql_scopes(backend, scope.into(), limits)
+    }
+    pub fn begin_sql_scopes(
+        backend: &dyn Backend,
+        scopes: SqlScopes,
+        limits: Limits,
+    ) -> Result<Self> {
+        let inner = backend.begin_sql_scopes(scopes.clone())?;
+        Self::capture_scoped(inner, limits, Some(scopes))
     }
     pub fn begin_connection(
         source: &dyn crate::ConnectionLease,
         scope: SqlScope,
         limits: Limits,
     ) -> Result<Self> {
-        Self::capture_scoped(source.begin_session()?, limits, Some(scope))
+        Self::begin_connection_scopes(source, scope.into(), limits)
+    }
+    pub fn begin_connection_scopes(
+        source: &dyn crate::ConnectionLease,
+        scopes: SqlScopes,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::capture_scoped(source.begin_session()?, limits, Some(scopes))
     }
     fn capture_scoped(
         inner: Box<dyn Session>,
         limits: Limits,
-        expected: Option<SqlScope>,
+        expected: Option<SqlScopes>,
     ) -> Result<Self> {
-        if inner.sql_scope() != expected {
+        if inner.sql_scopes() != expected {
             let id = inner.id();
             let error = Error::invalid("provider changed the SQL storage scope");
             return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
@@ -133,10 +149,14 @@ impl StagedSession {
     }
     pub(crate) fn capture(mut inner: Box<dyn Session>, limits: Limits) -> Result<Self> {
         let id = inner.id();
+        let scope = inner.sql_scopes();
         if let Err(error) = inner.capture_read_view() {
             return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
         }
-        let scope = inner.sql_scope();
+        if inner.sql_scopes() != scope {
+            let error = Error::invalid("provider changed the SQL storage scopes during capture");
+            return Err(inner.rollback().err().unwrap_or(error).with_transaction(id));
+        }
         Ok(Self {
             inner: Some(inner),
             id,
@@ -148,9 +168,33 @@ impl StagedSession {
             bytes: 0,
             limits,
             write_mode: None,
+            catalog_modes: None,
             scope,
             failed: None,
         })
+    }
+
+    /// Add catalog ownership without changing private rows, savepoints or
+    /// cursor generations. A refusal leaves the old exact set usable.
+    pub fn extend_catalog_scopes(&mut self, desired: SqlScopes) -> Result<crate::CatalogAdmission> {
+        self.healthy()?;
+        let prior = self.scope.clone().ok_or_else(|| {
+            Error::unsupported("catalog extension requires SQL scopes").with_transaction(self.id)
+        })?;
+        desired.check_extension_of(&prior).map_err(|e| e.with_transaction(self.id))?;
+        let admission = self.call(|inner| {
+            if inner.sql_scopes().as_ref() != Some(&prior) {
+                return Err(Error::invalid("provider changed catalog ownership before extension"));
+            }
+            let admission = inner.extend_catalog_scopes(desired.clone())?;
+            let expected = if admission == crate::CatalogAdmission::Admitted { &desired } else { &prior };
+            if inner.sql_scopes().as_ref() != Some(expected) {
+                return Err(Error::invalid("provider changed catalog ownership during extension"));
+            }
+            Ok(admission)
+        })?;
+        if admission == crate::CatalogAdmission::Admitted { self.scope = Some(desired); }
+        Ok(admission)
     }
 
     pub fn id(&self) -> TransactionId {
@@ -159,7 +203,10 @@ impl StagedSession {
     pub fn export_connection(&mut self) -> Result<std::sync::Arc<dyn crate::ConnectionLease>> {
         self.healthy()?;
         if self.scope.is_none() {
-            return Err(Error::unsupported("connection membership requires a SQL scope").with_transaction(self.id));
+            return Err(
+                Error::unsupported("connection membership requires a SQL scope")
+                    .with_transaction(self.id),
+            );
         }
         self.call(|inner| inner.export_connection())
     }
@@ -177,6 +224,9 @@ impl StagedSession {
     /// reader, overlay and mode; savepoint rollback retains admitted ownership.
     pub fn admit_write_mode(&mut self, mode: WriteMode) -> Result<()> {
         self.healthy()?;
+        if let Some(scopes) = &self.scope {
+            return self.admit_catalog_writes(SqlWriteModes::uniform(scopes, mode));
+        }
         if self
             .write_mode
             .is_some_and(|prior| prior == mode || prior == WriteMode::Reserved)
@@ -188,25 +238,46 @@ impl StagedSession {
         self.write_mode = Some(mode);
         Ok(())
     }
-    /// Reserve the writer and request reader exclusion before consuming this
-    /// staged session. Typed refusal preserves private rows, marks and cursors.
-    /// Savepoint rollback does not release an acquired reader gate.
+    /// Admit exact catalog modes as one operation. Successful prior reservations
+    /// survive weaker requests and savepoint rollback. Typed refusal changes no
+    /// modes, private rows or marks.
+    pub fn admit_catalog_writes(&mut self, modes: SqlWriteModes) -> Result<()> {
+        self.healthy()?;
+        let scopes = self.scope.as_ref().ok_or_else(|| {
+            Error::unsupported("catalog writer admission requires SQL scopes").with_transaction(self.id)
+        })?;
+        modes.check_scopes(scopes).map_err(|e| e.with_transaction(self.id))?;
+        let desired = modes.with_prior(self.catalog_modes.as_ref())
+            .map_err(|e| e.with_transaction(self.id))?;
+        if self.catalog_modes.as_ref() == Some(&desired) { return Ok(()); }
+        let admission = self.call(|inner| inner.admit_catalog_writes(modes))?;
+        crate::scope::admission_result(admission).map_err(|e| e.with_transaction(self.id))?;
+        self.catalog_modes = Some(desired);
+        Ok(())
+    }
+    fn single_scope(&self) -> Result<SqlScope> {
+        self.scope.as_ref().ok_or_else(|| {
+            Error::unsupported("catalog exclusion requires SQL scopes")
+        })?.single().cloned().map_err(|e| e.with_transaction(self.id))
+    }
+    /// Reserve and exclude readers of the singleton catalog. Multiple catalogs
+    /// require an explicit scope before any mode can change.
     pub fn exclude_readers(&mut self) -> Result<crate::ReaderExclusion> {
         self.healthy()?;
-        if self.scope.is_none() {
-            return Err(Error::unsupported("reader exclusion requires a SQL scope").with_transaction(self.id));
-        }
-        self.admit_write_mode(WriteMode::Reserved)?;
-        self.call(|inner| inner.exclude_readers())
+        self.exclude_catalog_readers(self.single_scope()?)
     }
-    /// Hold both reader and connection exclusion in this original attempt.
+    pub fn exclude_catalog_readers(&mut self, scope: SqlScope) -> Result<crate::ReaderExclusion> {
+        self.admit_catalog_writes((scope.clone(), WriteMode::Reserved).into())?;
+        self.call(|inner| inner.exclude_catalog_readers(scope))
+    }
+    /// Hold reader and connection exclusion for the singleton catalog.
     pub fn exclude_connections(&mut self) -> Result<crate::ReaderExclusion> {
         self.healthy()?;
-        if self.scope.is_none() {
-            return Err(Error::unsupported("connection exclusion requires a SQL scope").with_transaction(self.id));
-        }
-        self.admit_write_mode(WriteMode::Reserved)?;
-        self.call(|inner| inner.exclude_connections())
+        self.exclude_catalog_connections(self.single_scope()?)
+    }
+    pub fn exclude_catalog_connections(&mut self, scope: SqlScope) -> Result<crate::ReaderExclusion> {
+        self.admit_catalog_writes((scope.clone(), WriteMode::Reserved).into())?;
+        self.call(|inner| inner.exclude_catalog_connections(scope))
     }
     fn check_point(&self, table: u64, key: &[u8]) -> Result<()> {
         if let Some(scope) = &self.scope {
@@ -293,7 +364,12 @@ impl StagedSession {
                 self.limits.bytes,
             )));
         }
-        self.admit_write()?;
+        if let Some(scopes) = &self.scope {
+            let scope = scopes.scope_for_point(table, &key.1)?.clone();
+            self.admit_catalog_writes((scope, WriteMode::Shared).into())?;
+        } else {
+            self.admit_write()?;
+        }
         if !self.changes.contains_key(&key) {
             // Resolve routing, validate the table, and retain the original point
             // or absence dependency before accepting a private mutation.

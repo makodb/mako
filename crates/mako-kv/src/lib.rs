@@ -14,14 +14,17 @@ pub mod queued;
 #[cfg(feature = "rocksdb-engine")]
 pub mod runtime;
 mod scope;
+mod write_modes;
 pub mod staged;
 
 pub use error::{Error, ErrorKind, Result};
-pub use scope::SqlScope;
+pub use scope::{SqlScope, SqlScopes};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::reader_exclusion::Admission as ReaderExclusion;
+pub use sto_core::protocol::scope_set::Admission as CatalogAdmission;
 pub use sto_core::protocol::wire::{Bound, Row};
 pub use sto_core::protocol::write_reservations::{Admission as WriteAdmission, Mode as WriteMode};
+pub use write_modes::SqlWriteModes;
 
 /// Immutable certified base retained after a known transaction outcome. A
 /// pending handle refuses reads; an uncertain completion permanently fails it.
@@ -48,6 +51,14 @@ pub trait ReadView: Send + Sync {
             WriteMode::Shared => self.begin_successor(),
             WriteMode::Reserved => Err(Error::unsupported("reserved successors are unsupported")),
         }
+    }
+    /// Capture and admit all requested catalog modes before returning a new
+    /// candidate. Failure leaves this completed reader intact. Providers must
+    /// refuse unsupported collections before starting partial admission.
+    fn begin_successor_catalogs(&self, _modes: SqlWriteModes) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported(
+            "catalog writer successors are unsupported",
+        ))
     }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     /// Bounded to 1..=4096 rows and the native collection byte budget.
@@ -118,6 +129,17 @@ pub trait Backend: Send + Sync {
             "certified SQL metadata reads are unsupported",
         ))
     }
+    /// Start one attempt authorized for every exact catalog scope. Providers
+    /// must return the same canonical set and capture one common certified view.
+    /// The default preserves existing single-scope implementations and refuses
+    /// multiple scopes before starting any work.
+    fn begin_sql_scopes(&self, scopes: SqlScopes) -> Result<Box<dyn Session>> {
+        if let [scope] = scopes.as_slice() {
+            self.begin_sql_scoped(scope.clone())
+        } else {
+            Err(Error::unsupported("multiple SQL scopes are unsupported"))
+        }
+    }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }
@@ -138,6 +160,21 @@ pub trait Session: Send {
     /// Wrappers must forward this metadata so private overlays can enforce it.
     fn sql_scope(&self) -> Option<SqlScope> {
         None
+    }
+    /// Immutable ownership for a multi-catalog SQL attempt. Existing providers
+    /// inherit the exact singleton reported by sql_scope.
+    fn sql_scopes(&self) -> Option<SqlScopes> {
+        self.sql_scope().map(SqlScopes::from)
+    }
+    /// Add exact SQL catalogs to this original captured attempt. This only
+    /// extends authorization: it does not refresh any physical snapshot. A
+    /// typed refusal preserves ownership, writer modes and existing exports.
+    /// Old exported handles never gain access to the new catalogs. Errors
+    /// require cleanup using this attempt's original identity.
+    fn extend_catalog_scopes(&mut self, _desired: SqlScopes) -> Result<CatalogAdmission> {
+        Err(Error::unsupported(
+            "live SQL catalog extension is unsupported",
+        ))
     }
     /// Capture a common retained view before any data access. Implementations
     /// that cannot provide this guarantee must refuse. Repetition cannot refresh
@@ -175,11 +212,37 @@ pub trait Session: Send {
             )),
         }
     }
+    /// Atomically acquire or promote modes in this original attempt. A typed
+    /// refusal preserves all prior modes, private effects and captured readers.
+    /// The default only delegates an exact singleton SQL session.
+    fn admit_catalog_writes(&mut self, modes: SqlWriteModes) -> Result<WriteAdmission> {
+        if let (Some(scopes), [(scope, mode)]) = (self.sql_scopes(), modes.as_slice()) {
+            if scopes.as_slice() == [scope.clone()] {
+                return self.admit_write_mode(*mode);
+            }
+        }
+        Err(Error::unsupported(
+            "catalog writer admission is unsupported",
+        ))
+    }
     /// Exclude new foreign readers after Reserved SQL writer admission. Pending
     /// and Capacity retain the original transaction and any partial gates.
     /// Errors require ordinary cleanup with the original transaction identity.
     fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
         Err(Error::unsupported("scoped reader exclusion is unsupported"))
+    }
+    /// Exclude readers of this exact catalog while keeping other catalog modes.
+    fn exclude_catalog_readers(&mut self, scope: SqlScope) -> Result<ReaderExclusion> {
+        if self
+            .sql_scopes()
+            .is_some_and(|scopes| scopes.as_slice() == [scope])
+        {
+            self.exclude_readers()
+        } else {
+            Err(Error::unsupported(
+                "catalog reader exclusion is unsupported",
+            ))
+        }
     }
     /// Export before native writes. Repeated calls share one owner. The source
     /// session activates it after every completion acknowledgement; losing a
@@ -191,6 +254,19 @@ pub trait Session: Send {
     /// connection membership. Typed refusal retains every acquired gate.
     fn exclude_connections(&mut self) -> Result<ReaderExclusion> {
         Err(Error::unsupported("connection exclusion is unsupported"))
+    }
+    /// Exclude readers and idle connection membership for one exact catalog.
+    fn exclude_catalog_connections(&mut self, scope: SqlScope) -> Result<ReaderExclusion> {
+        if self
+            .sql_scopes()
+            .is_some_and(|scopes| scopes.as_slice() == [scope])
+        {
+            self.exclude_connections()
+        } else {
+            Err(Error::unsupported(
+                "catalog connection exclusion is unsupported",
+            ))
+        }
     }
     /// Export from this certified SQL capture before native writes. Duplicate
     /// calls share one owner. Only confirmed completion activates that owner.

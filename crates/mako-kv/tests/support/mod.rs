@@ -70,15 +70,22 @@ impl Cluster {
     pub fn new_sql() -> Self {
         Self::configured(true)
     }
+    #[allow(dead_code)]
+    pub fn new_sql_tables() -> Self {
+        Self::configured_tables(2)
+    }
     fn configured(sql: bool) -> Self {
+        Self::configured_tables(usize::from(sql))
+    }
+    fn configured_tables(sql_tables: usize) -> Self {
         let directory = Directory::new();
         let peers = addresses();
         let configure = |owner| {
             let mut config = config(&directory.0, owner, &peers);
-            if sql {
-                config.tables[0].access = mako_runtime::migration::TableAccess::Sql;
-                config.tables[1].name = "default".into();
+            for table in config.tables.iter_mut().take(sql_tables) {
+                table.access = mako_runtime::migration::TableAccess::Sql;
             }
+            if sql_tables == 1 { config.tables[1].name = "default".into(); }
             config
         };
         let mut peer = Peer::spawn(configure(1), &directory.0);
@@ -118,7 +125,18 @@ impl Drop for Directory {
 
 fn addresses() -> BTreeMap<u32, String> {
     let mut sockets = Vec::new();
-    for port in 41000..64000 {
+    // Independent worktrees can reserve disjoint test port ranges. Both child
+    // and embedded nodes use the resulting exact endpoint map.
+    let range = match std::env::var("MAKO_KV_HISTORY_PORT_START") {
+        Ok(start) => {
+            let start: u16 = start.parse().expect("numeric history port start");
+            assert!(start >= 1024);
+            start..start.checked_add(1000).expect("history port range")
+        }
+        Err(std::env::VarError::NotPresent) => 41000..64000,
+        Err(error) => panic!("invalid history port start: {error}"),
+    };
+    for port in range {
         if let Ok(socket) = std::net::TcpListener::bind(("127.0.0.1", port)) {
             sockets.push(socket);
             if sockets.len() == 2 {

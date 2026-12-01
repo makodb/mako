@@ -495,3 +495,116 @@ two-engine TEMP/schema/page-size checkpoint. All 273 frozen inputs, selected
 fixture hashes and the applied Turso tree match after completion.
 Mainline fetch and no-op merge16 again find `8fbd65013` included, with all 273
 root input hashes unchanged. Root compiled inputs and Turso tree remain frozen.
+
+The completed TEMP/schema checkpoint is committed at `8136a67d9`. Its subsequent
+merge of the catalog chain through `17a855119` preserves metadata bootstrap and
+multi-catalog sessions. The initial composition build caught a scalar scope
+passed to the enlarged scope-set type. The correction preserves the original
+scope as a singleton. `sql-catalog-composition-inputs-02.json` freezes 350 files;
+the complete adapter gates are running on both engines. The first failed build
+is retained in `sql-catalog-composition-merge-failure-01.json`. This merge is not
+yet qualified or committed. Mainline fetch and no-op merge17 include `8fbd65013`.
+
+The isolated publication registry is qualified in
+`sql-catalog-publication-qualified-01.json`, followed by its borrowed batch
+extension in `sql-catalog-atomic-qualified-01.json`. Commits `17a855119` and
+`49c608181` record these contracts. Commit `7b5823dcf` adds native Masstree
+publication tracking. `sql-masstree-catalog-qualified-01.json` binds 41 inputs,
+the native archive and test binaries to 63 component and 31 wrapper passes,
+including nine new catalog cases and strict Clippy. Initial development caught
+a private test API call and an incorrect assumption that successful unlock
+reopened a poisoned native table. The final code fences catalog markers after
+native installation failure, and the test requires continued refusal after
+unlock. These component results do not qualify SQL alias writes or the current
+root composition.
+
+Commit `191825790` adds RocksDB publication tracking through native batch plans
+and exact row-lock ownership. Its 55 component tests pass, including nine new
+catalog cases. Both engines also pass the 15 distributed alias-view histories
+with their publication implementations composed, plus strict runtime Clippy.
+An import used only by fault injection needed the matching feature guard in
+production builds. Inputs02 records that import-only change and inherits the
+unchanged executable tests from inputs01; default and test-hook RocksDB Clippy
+pass afterward. `sql-rocks-catalog-qualified-01.json` binds 30 component inputs,
+and `sql-catalog-publication-runtime-qualified-01.json` binds 130 composition
+inputs. The root's longer SQL gate still covers only the pending merge through
+`17a855119`. Native bounded catalog views, read dependencies and writer adoption
+remain required before enabling SQL alias writes.
+
+Commit `d03b9eb11` pairs catalog markers with physical views. Both engines bind
+one table and prefix before capture and reject reads outside that scope. Old
+views remain readable after publication, while scoped currentness changes.
+Partial capture failures release both capacity reservations; clones retain one
+reservation. RocksDB checkpoint replacement invalidates old views, and Masstree
+keeps its physical table identity and cached affine read lane.
+`sql-bounded-catalog-qualified-01.json` binds 194 source inputs, both native
+archives and test binaries to 144 default and 173 protocol core cases,
+60 RocksDB, 63 Masstree and 37 wrapper cases. All strict Clippy checks pass.
+Thirteen new cases exercise these contracts. Runtime routing through the new
+bounded storage interface is the next integration step. Writer adoption remains
+unfinished. The separate root composition gate still covers the merge through
+`17a855119`, with RocksDB native, replication and distributed suites passed and
+the differential suite in progress.
+
+The root RocksDB composition gate now passes all 179 native, eight replication,
+eight distributed, 36 differential and 100 KV cases, with strict Clippy. The
+Masstree composition gate has started. Fetch19 and the isolated no-op mainline
+merge still include `8fbd65013`; all 350 root and 194 bounded-view input hashes
+remain unchanged.
+
+The runtime candidate retains the new bounded catalog handles through capture,
+point reads and scan paging. Its two-owner mapping test distinguishes logical
+SQL table51 from physical table1 and passes on both engines. An initial test
+fixture chose an invalid physical log ID and was corrected to the schema's
+canonical ID. Strict Clippy also caught an obsolete scan helper, which was
+removed. `sql-bounded-catalog-runtime-inputs-01.json` freezes 344 files for the
+storage conformance and complete runtime regressions now running.
+
+Eight further SQLite reference histories are retained in
+`/build/sql-catalog-writer-adoption-probe-01/reference.json`, using the same pinned
+oracle. WAL permits a fresh alias to write while another alias retains older
+rows, including after a refused write through the stale alias. Both journal
+modes refuse two writer aliases for the same physical catalog, even for disjoint
+rows. ROLLBACK TO preserves alias read snapshots and reader exclusion. These
+raise the required attachment reference histories to 24; they do not qualify the
+unfinished Mako writer-adoption implementation.
+
+The bounded runtime candidate is committed at `63dda4459`. Both engine profiles
+pass all 183 runtime cases, including 16 alias histories that select and assert
+the requested engine. Seven RocksDB and five Masstree adapter cases, the storage
+model contract and strict Clippy also pass. The qualification record
+`sql-bounded-catalog-runtime-qualified-01.json` binds all 344 input hashes and
+five test binaries. Component census is 173,981 Source and 363,149 Total LOC.
+This checkpoint and `d03b9eb11` remain in the isolated catalog branch while the
+root's Masstree composition gate runs. The root RocksDB composition record is
+`sql-catalog-composition-rocksdb-qualified-01.json`.
+
+The isolated RocksDB alias checkpoint is committed at `50373f424`. All 81
+component cases pass, including 21 new histories for scoped writer adoption,
+independent aliases, native OCC, rollback, limits and recovery. Default and
+test-hook strict Clippy pass. The result is bound to 196 source files and native
+artifacts in `sql-catalog-transactions-rocks-qualified-01.json`. Component
+accounting is 174,611 Source and 364,474 Total LOC. The
+[alias checkpoint](catalog-aliases.md) distinguishes these native results from
+the remaining runtime, Masstree and Turso integration work.
+
+The root Masstree composition gate now passes 179 native, eight replication,
+eight distributed and 36 differential cases. Its 100-case shared-KV suite and
+strict Clippy remain in progress. These root results cover the pending merge
+through `17a855119`, not the later isolated commits.
+
+Commit `789d63674` adds checked native writer ownership to the existing scoped
+publication records. Masstree guard and borrowed-ticket owners remain visible
+until physical cleanup. The gate passes 148 default and 177 protocol core tests,
+81 RocksDB, 66 Masstree and 37 wrapper cases, with strict Clippy. Seven cases are
+new; the record is `sql-catalog-owner-qualified-01.json`. Source/Total accounting
+is 174,684/364,754. Masstree alias read/write operations remain the next step.
+
+The root composition gate has now passed on both engines, each with 179 native,
+eight replication, eight distributed, 36 differential and 100 shared-KV cases,
+plus strict Clippy. `sql-catalog-composition-qualified-01.json` binds the two
+engine records to the same 350 frozen inputs and packaged frontend tree. The
+pending merge through `17a855119` preserves certified metadata reads and
+multi-catalog begin; its scalar-to-singleton metadata fix is included. Fetch20
+and the isolated no-op merge confirm mainline `8fbd65013` remains included. The
+later catalog checkpoints retain their separate native/runtime qualification.
