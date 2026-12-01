@@ -440,6 +440,15 @@ impl Table {
             config,
         })
     }
+    /// Publication facts for this physical table and prefix. Capture before
+    /// the physical ReadCut and certify afterward; this is not a row dependency.
+    pub fn capture_catalog_pin(&self, prefix: &[u8]) -> Result<rows::CatalogPin, AccessError> {
+        self.resource
+            .adapter()
+            .rows
+            .capture_catalog_pin(prefix)
+            .map_err(access)
+    }
     /// Frozen redo references collected from STO's authoritative write set.
     /// The buffers remain native-owned; byte copies occur at journal encoding.
     pub fn intents(

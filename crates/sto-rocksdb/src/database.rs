@@ -53,6 +53,7 @@ pub struct Database {
     pub(crate) metadata: Mutex<BTreeMap<Key, Weak<KeyMeta>>>,
     pub(crate) next_lock: AtomicU64,
     pub(crate) range: Arc<RangeState>,
+    pub(crate) catalogs: sto_core::catalog::Registry,
     pub(crate) owned_read_views: AtomicUsize,
     #[cfg(feature = "test-hooks")]
     pub(crate) apply_fault: std::sync::atomic::AtomicU8,
@@ -189,6 +190,7 @@ impl Database {
             metadata: Mutex::new(BTreeMap::new()),
             next_lock: AtomicU64::new(3),
             range,
+            catalogs: sto_core::catalog::Registry::default(),
             owned_read_views: AtomicUsize::new(0),
             #[cfg(feature = "test-hooks")]
             apply_fault: std::sync::atomic::AtomicU8::new(0),
@@ -210,10 +212,11 @@ impl Database {
         self.apply_fault.store(fault as u8, Ordering::Release);
     }
     pub fn is_fenced(&self) -> bool {
-        self.fenced.load(Ordering::Acquire)
+        self.fenced.load(Ordering::Acquire) || self.catalogs.check().is_err()
     }
     pub fn fence(&self) {
         self.fenced.store(true, Ordering::Release);
+        self.catalogs.fence();
     }
     pub(crate) fn ensure_serving(&self) -> Result<()> {
         if self.is_fenced() {
@@ -259,7 +262,9 @@ impl Database {
             .next_lock
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |id| id.checked_add(1))
             .map_err(|_| Error::VersionExhausted)?;
-        let meta = Arc::new(KeyMeta::new(generation, lock_id));
+        let meta = Arc::new(KeyMeta::new(
+            generation, lock_id, *table, bytes.clone(), self.catalogs.clone(),
+        ));
         // Dead weak handles are not a permanent key directory or value cache.
         if metadata.len() > 4096 && metadata.len().is_power_of_two() {
             metadata.retain(|_, value| value.strong_count() != 0);
@@ -575,20 +580,15 @@ impl Database {
         if fault == ApplyFault::BeforeBatch as u8 {
             return Err(Error::Storage("injected before atomic batch".into()));
         }
-        rocks.write_batch(&ops)?;
-        #[cfg(feature = "test-hooks")]
-        if fault == ApplyFault::AfterBatch as u8 {
-            return Err(Error::Storage("injected ambiguous atomic batch".into()));
-        }
-        let metadata = mutex(&self.metadata);
-        for (key, generation) in published {
-            if let Some(meta) = metadata.get(&key).and_then(Weak::upgrade) {
-                meta.generation.store(generation, Ordering::Release);
+        // No new row allocation or capacity admission after the decision.
+        self.publish_rows(&published, data_generation, || {
+            rocks.write_batch(&ops)?;
+            #[cfg(feature = "test-hooks")]
+            if fault == ApplyFault::AfterBatch as u8 {
+                return Err(Error::Storage("injected ambiguous atomic batch".into()));
             }
-        }
-        if let Some(generation) = data_generation {
-            self.range.generation.store(generation, Ordering::Release);
-        }
+            Ok(())
+        })?;
         Ok(ApplyOutcome {
             outcome,
             duplicate,

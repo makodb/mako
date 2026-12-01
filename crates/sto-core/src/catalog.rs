@@ -8,12 +8,40 @@
 //! Installation must finish before `published`, and physical cleanup must finish
 //! before `complete`. Unknown installation/cleanup permanently fences the domain.
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+mod atomic;
+pub use atomic::{BatchError, MAX_BATCH_ROWS};
+
+/// Whether both scan bounds stay inside one byte prefix. The exact prefix
+/// successor is permitted only as an excluded upper bound. An empty prefix
+/// spans all keys; a nonempty all-0xff prefix has no finite upper bound.
+/// This checks authority even for empty/inverted ranges and zero-row requests.
+/// Adapters must separately enforce their key, row and byte limits.
+pub fn contains_range(prefix: &[u8], lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> bool {
+    let lower_ok = match lower {
+        Bound::Unbounded => prefix.is_empty(),
+        Bound::Included(key) | Bound::Excluded(key) => key.starts_with(prefix),
+    };
+    let last = prefix.iter().rposition(|byte| *byte != u8::MAX);
+    let upper_ok = match upper {
+        Bound::Unbounded => last.is_none(),
+        Bound::Included(key) => key.starts_with(prefix),
+        Bound::Excluded(key) => {
+            key.starts_with(prefix)
+                || last.is_some_and(|i| {
+                    key.len() == i + 1 && key[..i] == prefix[..i] && key[i] == prefix[i] + 1
+                })
+        }
+    };
+    lower_ok && upper_ok
+}
 
 pub const MAX_SCOPES: usize = 128;
 pub const MAX_PINS: usize = 128;
 pub const MAX_SCOPE_BYTES: usize = 1024 * 1024;
-pub const MAX_WRITERS: usize = 65_536;
+pub const MAX_WRITERS: usize = MAX_BATCH_ROWS;
 pub const MAX_WRITER_BYTES: usize = crate::limits::MAX_TRANSACTION_BYTES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,12 +125,14 @@ struct ScopeState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Phase {
     Preparing,
+    External,
     Installing,
     Published,
 }
 struct WriterState {
     table: u64,
     key: Vec<u8>,
+    owner: Option<crate::OwnerId>,
     phase: Phase,
 }
 impl WriterState {
@@ -130,11 +160,35 @@ pub struct Writer {
     finished: bool,
 }
 
+/// A physical row lock whose publications go through `Registry::publish_atomic`.
+/// Retain it until confirmed lock release, including abort and replay cleanup.
+/// Dropping it without completion permanently fences the publication domain.
+#[must_use = "retain until the native row lock has been released"]
+pub struct ExternalWriter(Writer);
+impl ExternalWriter {
+    /// The physical lock is released. Any committed effects have already passed
+    /// through `publish_atomic`; do not also count them with `Writer::published`.
+    pub fn complete(mut self) -> Result<()> {
+        self.0.finish(Some(Phase::External))
+    }
+    pub fn resolve(self) -> Result<()> {
+        self.0.resolve()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Facts {
     pub captured: u64,
     pub current: u64,
     pub writers: u64,
+}
+/// One atomic sample of scoped publication and native writer ownership.
+/// The owner identity must come from the validating transaction context in the
+/// same native lock domain. It grants no permission to acquire or release locks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OwnerFacts {
+    pub publication: Facts,
+    pub owned_writers: u64,
 }
 impl Facts {
     pub fn is_current(self) -> bool {
@@ -246,6 +300,29 @@ impl Registry {
     /// One reservation per row installation. Coalesced batches may register
     /// several keys; each key is published exactly once. Values stay in STO.
     pub fn writer(&self, table: u64, key: &[u8]) -> Result<Writer> {
+        self.writer_inner(table, key, None)
+    }
+
+    /// Register the owner of the physical lock before attempting acquisition.
+    /// One registry must use one owner-ID domain. Retain the reservation until
+    /// physical cleanup, just as for an untagged writer. A failed acquisition
+    /// may drop its preflight reservation. Untagged writers stay foreign to all
+    /// owners, and publication generations always include every writer.
+    pub fn writer_for_owner(
+        &self,
+        table: u64,
+        key: &[u8],
+        owner: crate::OwnerId,
+    ) -> Result<Writer> {
+        self.writer_inner(table, key, Some(owner))
+    }
+
+    fn writer_inner(
+        &self,
+        table: u64,
+        key: &[u8],
+        owner: Option<crate::OwnerId>,
+    ) -> Result<Writer> {
         if key.len() > crate::limits::MAX_KEY {
             return Err(Error::Capacity);
         }
@@ -277,6 +354,7 @@ impl Registry {
             WriterState {
                 table,
                 key: key.to_vec(),
+                owner,
                 phase: Phase::Preparing,
             },
         );
@@ -319,6 +397,29 @@ impl Pin {
             writers: entry.writers,
         })
     }
+    /// Preserve all publication and writer facts while reporting how many
+    /// reservations belong to the supplied native owner. This includes writers
+    /// that predate capture and writers awaiting cleanup after installation.
+    /// Use ordinary `facts` for read-view certification and writer adoption.
+    pub fn facts_for_owner(&self, owner: crate::OwnerId) -> Result<OwnerFacts> {
+        let state = self.0.domain.lock()?;
+        let entry = state.scopes.get(&self.0.scope.id).ok_or(Error::Fenced)?;
+        let owned_writers = state
+            .writers
+            .values()
+            .filter(|writer| {
+                writer.owner == Some(owner) && self.0.scope.contains(writer.table, &writer.key)
+            })
+            .count() as u64;
+        Ok(OwnerFacts {
+            publication: Facts {
+                captured: self.0.captured,
+                current: entry.generation,
+                writers: entry.writers,
+            },
+            owned_writers,
+        })
+    }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -336,6 +437,21 @@ impl Drop for Lease {
     }
 }
 impl Writer {
+    /// Convert a preflight reservation after acquiring its native row lock.
+    /// The adapter must route every physical installation through
+    /// `Registry::publish_atomic`. An unsuccessful lock acquisition can instead
+    /// drop the original preflight writer without fencing.
+    pub fn retain_for_atomic_batch(self) -> Result<ExternalWriter> {
+        {
+            let mut state = self.domain.lock()?;
+            let writer = state.writers.get_mut(&self.id).ok_or(Error::Invalid)?;
+            if writer.phase != Phase::Preparing {
+                return Err(Error::Invalid);
+            }
+            writer.phase = Phase::External;
+        }
+        Ok(ExternalWriter(self))
+    }
     pub fn start_install(&mut self) -> Result<()> {
         let mut state = self.domain.lock()?;
         let writer = state.writers.get_mut(&self.id).ok_or(Error::Invalid)?;
@@ -345,7 +461,7 @@ impl Writer {
                 Ok(())
             }
             Phase::Installing => Ok(()),
-            Phase::Published => Err(Error::Invalid),
+            Phase::External | Phase::Published => Err(Error::Invalid),
         }
     }
     /// Call after successful physical publication, while its locks remain held.

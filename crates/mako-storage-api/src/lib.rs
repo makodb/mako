@@ -115,6 +115,24 @@ pub trait OwnedReadViewBackend: Send + Sync {
     ) -> Result<Vec<VersionedRow>>;
 }
 
+/// An immutable base bound to one physical table and byte prefix at capture.
+/// Reads cannot select another table or exceed the captured bounds. Catalog
+/// facts describe publication in that scope; global facts still certify the
+/// distributed physical cut. Neither fact replaces native OCC or write admission.
+pub trait CatalogReadViewBackend: Send + Sync {
+    fn check_lifetime(&self) -> Result<()>;
+    fn catalog_facts(&self) -> Result<sto_core::catalog::Facts>;
+    fn read_view_facts(&self) -> Result<ReadViewCheck>;
+    fn get(&self, key: &[u8]) -> Result<VersionedValue>;
+    fn scan(
+        &self,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<VersionedRow>>;
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointRow {
     pub key: Vec<u8>,
@@ -152,6 +170,15 @@ pub trait Backend: Any + Send + Sync {
     /// before exposing data. It shares the backend's ordinary view budget.
     fn capture_read_view(&self) -> Result<Arc<dyn OwnedReadViewBackend>> {
         Err(Error::invalid("independent read views are unsupported"))
+    }
+    /// Register scoped publication ownership before capturing the physical base.
+    /// Failed capture must release both reservations and preserve existing views.
+    fn capture_catalog_read_view(
+        &self,
+        _table: &Table,
+        _prefix: &[u8],
+    ) -> Result<Arc<dyn CatalogReadViewBackend>> {
+        Err(Error::invalid("bounded catalog views are unsupported"))
     }
     fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         None
@@ -391,6 +418,17 @@ impl Database {
 
     pub fn capture_read_view(&self) -> Result<Arc<dyn OwnedReadViewBackend>> {
         self.0.capture_read_view()
+    }
+
+    pub fn capture_catalog_read_view(
+        &self,
+        table: &Table,
+        prefix: &[u8],
+    ) -> Result<Arc<dyn CatalogReadViewBackend>> {
+        if !table.belongs_to(self) {
+            return Err(Error::invalid("foreign catalog table"));
+        }
+        self.0.capture_catalog_read_view(table, prefix)
     }
 
     pub fn worker(&self) -> Result<Worker> {

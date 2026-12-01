@@ -1,0 +1,717 @@
+use std::{ops::Bound::*, sync::Arc, time::Duration};
+use sto_core::clock::{
+    distributed::{CommitTime, DistributedTerm},
+    MakoTimestamp,
+};
+use sto_rocksdb::{
+    distributed::Row, CatalogAdmission::*, CatalogAlias, Command, CommandBody, Database, Error,
+    Prepared, RequestId, Transaction, Worker,
+};
+
+fn fixture() -> (tempfile::TempDir, Arc<Database>) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(dir.path().join("db"), 7, true).unwrap();
+    db.distributed_table(1).unwrap();
+    db.distributed_table(2).unwrap();
+    (dir, db)
+}
+fn time(physical: u64) -> CommitTime {
+    CommitTime::new(
+        MakoTimestamp::new((1 << 48) + physical, 123, 1).unwrap(),
+        DistributedTerm::new(1).unwrap(),
+    )
+}
+fn request(sequence: u64) -> RequestId {
+    RequestId {
+        client: 7,
+        sequence,
+    }
+}
+fn put(db: &Database, table: u64, key: &[u8], value: Option<&[u8]>, physical: u64) {
+    db.apply_distributed(
+        None,
+        &[Row {
+            table,
+            key: key.to_vec(),
+            value: value.map(Vec::from),
+            commit_time: time(physical),
+        }],
+        &vec![],
+    )
+    .unwrap();
+}
+fn bind(tx: &mut Transaction<'_>, db: &Arc<Database>, table: u64, prefix: &[u8]) -> CatalogAlias {
+    tx.bind_catalog_view(db.capture_catalog_read_view(table, prefix).unwrap())
+        .unwrap()
+}
+fn install(db: &Database, prepared: &mut Prepared<'_>, physical: u64) -> Vec<Row> {
+    let CommandBody::Transaction { mutations, .. } =
+        Command::decode(prepared.bytes().unwrap()).unwrap().body
+    else {
+        panic!("expected sealed transaction rows");
+    };
+    let rows: Vec<_> = mutations
+        .into_iter()
+        .map(|mutation| Row {
+            table: mutation.table,
+            key: mutation.key,
+            value: mutation.value,
+            commit_time: time(physical),
+        })
+        .collect();
+    db.apply_distributed(None, &rows, &vec![]).unwrap();
+    prepared.complete_distributed(time(physical)).unwrap();
+    rows
+}
+fn commit(db: &Database, tx: Transaction<'_>, physical: u64) -> Vec<Row> {
+    let mut prepared = tx.prepare(request(physical)).unwrap();
+    prepared.certify().unwrap();
+    install(db, &mut prepared, physical)
+}
+fn on_worker<R: Send>(db: &Arc<Database>, f: impl FnOnce(&mut Worker) -> R + Send) -> R {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| f(&mut db.attach_worker().unwrap()))
+            .join()
+            .unwrap()
+    })
+}
+fn refuses_commit(tx: Transaction<'_>) {
+    match tx.prepare(request(1000)) {
+        Err(Error::Conflict) => (),
+        Ok(mut prepared) => assert!(matches!(prepared.certify(), Err(Error::Conflict))),
+        Err(error) => panic!("expected conflict, got {error}"),
+    }
+}
+
+#[test]
+fn stale_alias_refusal_preserves_a_later_alias_and_its_sealed_redo() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"20"), 20);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let old = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(
+        tx.catalog_get(&old, b"a/key").unwrap().value,
+        Some(b"20".to_vec())
+    );
+    put(&db, 1, b"a/key", Some(b"30"), 30);
+    let fresh = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.adopt_catalog_writer(&old).unwrap(), SnapshotChanged);
+    assert!(!old.is_writable());
+    assert_eq!(tx.adopt_catalog_writer(&fresh).unwrap(), Admitted);
+    tx.catalog_put(&fresh, b"a/key", b"31").unwrap();
+    assert_eq!(
+        tx.catalog_get(&old, b"a/key").unwrap().value,
+        Some(b"20".to_vec())
+    );
+    assert_eq!(
+        tx.catalog_get(&fresh, b"a/key").unwrap().value,
+        Some(b"31".to_vec())
+    );
+    let rows = commit(&db, tx, 31);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (
+            rows[0].table,
+            rows[0].key.as_slice(),
+            rows[0].value.as_deref()
+        ),
+        (1, b"a/key".as_slice(), Some(b"31".as_slice()))
+    );
+    assert_eq!(
+        db.capture_read_view()
+            .unwrap()
+            .get(1, b"a/key")
+            .unwrap()
+            .value,
+        Some(b"31".to_vec())
+    );
+}
+
+#[test]
+fn unrelated_publication_does_not_stale_a_scanned_alias_writer() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"old"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(
+        tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 4)
+            .unwrap()
+            .len(),
+        1
+    );
+    put(&db, 1, b"b/key", Some(b"other"), 20);
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    tx.catalog_put(&alias, b"a/key", b"new").unwrap();
+    assert_eq!(commit(&db, tx, 30).len(), 1);
+}
+
+#[test]
+fn disjoint_alias_scans_share_one_physical_lock_plan() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    for (table, prefix, end) in [
+        (1, b"a/".as_slice(), b"a0".as_slice()),
+        (1, b"b/", b"b0"),
+        (2, b"a/", b"a0"),
+    ] {
+        let alias = bind(&mut tx, &db, table, prefix);
+        assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+        tx.catalog_put(&alias, prefix, b"new").unwrap();
+        assert_eq!(
+            tx.catalog_scan(&alias, Included(prefix), Excluded(end), false, 4)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    assert_eq!(commit(&db, tx, 30).len(), 3);
+}
+
+#[test]
+fn overlapping_aliases_cannot_both_write_and_keep_private_overlays() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/one", Some(b"old"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let writer = bind(&mut tx, &db, 1, b"a/");
+    let reader = bind(&mut tx, &db, 1, b"a/");
+    let wider = bind(&mut tx, &db, 1, b"");
+    let narrower = bind(&mut tx, &db, 1, b"a/one");
+    assert_eq!(tx.adopt_catalog_writer(&writer).unwrap(), Admitted);
+    tx.catalog_put(&writer, b"a/one", b"private").unwrap();
+    for other in [&reader, &wider, &narrower] {
+        assert_eq!(tx.adopt_catalog_writer(other).unwrap(), WriterBusy);
+        assert!(!other.is_writable());
+        assert_eq!(
+            tx.catalog_get(other, b"a/one").unwrap().value,
+            Some(b"old".to_vec())
+        );
+    }
+    assert!(matches!(
+        tx.catalog_put(&reader, b"a/two", b"refused"),
+        Err(Error::InvalidState(_))
+    ));
+    assert_eq!(commit(&db, tx, 30).len(), 1);
+}
+
+#[test]
+fn disjoint_point_writers_retain_native_occ_concurrency() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut first = worker.begin().unwrap();
+    let alias = bind(&mut first, &db, 1, b"a/");
+    assert_eq!(first.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    first.catalog_put(&alias, b"a/one", b"first").unwrap();
+    on_worker(&db, |worker| {
+        let mut second = worker.begin().unwrap();
+        let alias = bind(&mut second, &db, 1, b"a/");
+        assert_eq!(second.adopt_catalog_writer(&alias).unwrap(), Admitted);
+        second.catalog_put(&alias, b"a/two", b"second").unwrap();
+        commit(&db, second, 20);
+    });
+    commit(&db, first, 30);
+    let view = db.capture_read_view().unwrap();
+    assert_eq!(
+        view.get(1, b"a/one").unwrap().value,
+        Some(b"first".to_vec())
+    );
+    assert_eq!(
+        view.get(1, b"a/two").unwrap().value,
+        Some(b"second".to_vec())
+    );
+}
+
+#[test]
+fn alias_read_and_absence_dependencies_survive_writer_adoption() {
+    for present in [false, true] {
+        let (_dir, db) = fixture();
+        if present {
+            put(&db, 1, b"a/read", Some(b"old"), 10);
+        }
+        let mut worker = db.attach_worker().unwrap();
+        let mut tx = worker.begin().unwrap();
+        let alias = bind(&mut tx, &db, 1, b"a/");
+        assert_eq!(
+            tx.catalog_get(&alias, b"a/read").unwrap().value.is_some(),
+            present
+        );
+        assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+        tx.catalog_put(&alias, b"a/write", b"private").unwrap();
+        put(&db, 1, b"a/read", Some(b"changed"), 20);
+        refuses_commit(tx);
+        assert_eq!(
+            db.capture_read_view()
+                .unwrap()
+                .get(1, b"a/write")
+                .unwrap()
+                .value,
+            None
+        );
+    }
+}
+
+#[test]
+fn alias_scan_rejects_phantoms_after_adoption() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 1)
+        .unwrap();
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    tx.catalog_put(&alias, b"a/own", b"private").unwrap();
+    put(&db, 1, b"a/phantom", Some(b"new"), 20);
+    refuses_commit(tx);
+}
+
+#[test]
+fn pending_native_writer_refuses_adoption_without_poisoning_other_aliases() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    let other = bind(&mut tx, &db, 1, b"b/");
+    std::thread::scope(|scope| {
+        let (ready, wait) = std::sync::mpsc::sync_channel(0);
+        let (finish, resume) = std::sync::mpsc::sync_channel(0);
+        let db = &db;
+        let thread = scope.spawn(move || {
+            let mut worker = db.attach_worker().unwrap();
+            let mut tx = worker.begin().unwrap();
+            tx.put(1, b"a/foreign", b"foreign").unwrap();
+            let mut prepared = tx.prepare(request(20)).unwrap();
+            prepared.certify().unwrap();
+            ready.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(30)).unwrap();
+            prepared.reject().unwrap();
+        });
+        wait.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), WriterBusy);
+        assert!(!alias.is_writable());
+        assert_eq!(tx.adopt_catalog_writer(&other).unwrap(), Admitted);
+        tx.catalog_put(&other, b"b/key", b"new").unwrap();
+        commit(db, tx, 30);
+        finish.send(()).unwrap();
+        thread.join().unwrap();
+    });
+}
+
+#[test]
+fn alias_scanner_cannot_certify_while_a_foreign_writer_is_prepared() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 1)
+        .unwrap();
+    tx.catalog_put(&alias, b"a/own", b"private").unwrap();
+    // Keep the affine transaction on its lane while a foreign worker owns
+    // the physical row and shared writer reservation.
+    std::thread::scope(|scope| {
+        let (ready, wait) = std::sync::mpsc::sync_channel(0);
+        let (finish, resume) = std::sync::mpsc::sync_channel(0);
+        let db = &db;
+        let thread = scope.spawn(move || {
+            let mut worker = db.attach_worker().unwrap();
+            let mut foreign = worker.begin().unwrap();
+            foreign.put(1, b"a/foreign", b"new").unwrap();
+            let mut prepared = foreign.prepare(request(21)).unwrap();
+            prepared.certify().unwrap();
+            ready.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(30)).unwrap();
+            prepared.reject().unwrap();
+        });
+        wait.recv_timeout(Duration::from_secs(30)).unwrap();
+        refuses_commit(tx);
+        finish.send(()).unwrap();
+        thread.join().unwrap();
+    });
+}
+
+#[test]
+fn read_only_aliases_complete_against_their_original_snapshots() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"old"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    tx.catalog_get(&alias, b"a/key").unwrap();
+    tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 1)
+        .unwrap();
+    put(&db, 1, b"a/key", Some(b"new"), 20);
+    assert_eq!(
+        tx.catalog_get(&alias, b"a/key").unwrap().value,
+        Some(b"old".to_vec())
+    );
+    let mut prepared = tx.prepare(request(30)).unwrap();
+    assert!(prepared.is_read_only());
+    prepared.certify().unwrap();
+    prepared.complete_read_only().unwrap();
+}
+
+#[test]
+fn alias_scan_merges_only_its_own_intents_and_rollback_discards_them() {
+    let (_dir, db) = fixture();
+    for key in [b"a/1", b"a/3", b"a/5"] {
+        put(&db, 1, key, Some(key), 10);
+    }
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let writer = bind(&mut tx, &db, 1, b"a/");
+    let reader = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.adopt_catalog_writer(&writer).unwrap(), Admitted);
+    tx.catalog_delete(&writer, b"a/1").unwrap();
+    tx.catalog_put(&writer, b"a/2", b"two").unwrap();
+    tx.catalog_put(&writer, b"a/3", b"three").unwrap();
+    tx.catalog_put(&writer, b"a/6", b"six").unwrap();
+    for (reverse, expected) in [(false, vec![b"a/2", b"a/3"]), (true, vec![b"a/6", b"a/5"])] {
+        let rows = tx
+            .catalog_scan(&writer, Included(b"a/"), Excluded(b"a0"), reverse, 2)
+            .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.key.as_slice())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let rows = tx
+        .catalog_scan(&reader, Excluded(b"a/1"), Included(b"a/5"), false, 4)
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.value.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        vec![b"a/3", b"a/5"]
+    );
+    tx.rollback();
+    let view = db.capture_read_view().unwrap();
+    assert_eq!(view.get(1, b"a/1").unwrap().value, Some(b"a/1".to_vec()));
+    assert_eq!(view.get(1, b"a/2").unwrap().value, None);
+    assert_eq!(view.get(1, b"a/3").unwrap().value, Some(b"a/3".to_vec()));
+}
+
+#[test]
+fn legacy_observations_remain_required_when_catalogs_are_added() {
+    for scan in [false, true] {
+        let (_dir, db) = fixture();
+        put(&db, 1, b"b/key", Some(b"old"), 10);
+        let mut worker = db.attach_worker().unwrap();
+        let mut tx = worker.begin().unwrap();
+        let alias = bind(&mut tx, &db, 1, b"a/");
+        assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+        tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 1)
+            .unwrap();
+        if scan {
+            tx.scan(1, b"b/", Some(b"b0"), 1).unwrap();
+        } else {
+            tx.get(1, b"b/key").unwrap();
+        }
+        tx.catalog_put(&alias, b"a/own", b"private").unwrap();
+        put(&db, 1, b"b/key", Some(b"changed"), 20);
+        refuses_commit(tx);
+    }
+}
+
+#[test]
+fn legacy_writes_and_alias_writes_refuse_overlap_before_effects() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    tx.put(1, b"a/legacy", b"legacy").unwrap();
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), WriterBusy);
+    assert!(!alias.is_writable());
+    assert_eq!(commit(&db, tx, 10).len(), 1);
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    assert!(matches!(
+        tx.put(1, b"a/legacy", b"refused"),
+        Err(Error::InvalidState(_))
+    ));
+    tx.catalog_put(&alias, b"a/new", b"alias").unwrap();
+    assert_eq!(commit(&db, tx, 20).len(), 1);
+}
+
+#[test]
+fn range_dependency_includes_original_tombstones_and_omitted_rows() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/1", Some(b"first"), 10);
+    put(&db, 1, b"a/2", Some(b"last"), 40);
+    put(&db, 1, b"a/3", None, 50);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    let rows = tx
+        .catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 1)
+        .unwrap();
+    assert_eq!(rows[0].commit_time, time(10));
+    put(&db, 1, b"a/3", None, 60);
+    assert_eq!(
+        tx.catalog_range_dependency(&alias, Included(b"a/"), Excluded(b"a0"))
+            .unwrap(),
+        time(50).timestamp()
+    );
+    assert_eq!(
+        tx.catalog_range_dependency(&alias, Included(b"a/2"), Excluded(b"a/2"))
+            .unwrap(),
+        MakoTimestamp::ZERO
+    );
+    tx.rollback();
+}
+
+#[test]
+fn binding_clones_shares_capacity_and_foreign_handles_are_rejected() {
+    let (_dir, db) = fixture();
+    let (_other_dir, other) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let view = db.capture_catalog_read_view(1, b"a/").unwrap();
+    let alias = tx.bind_catalog_view(view.clone()).unwrap();
+    for _ in 0..256 {
+        let copy = tx.bind_catalog_view(view.clone()).unwrap();
+        assert_eq!(tx.adopt_catalog_writer(&copy).unwrap(), Admitted);
+    }
+    assert!(alias.is_writable());
+    assert!(matches!(
+        tx.bind_catalog_view(other.capture_catalog_read_view(1, b"a/").unwrap()),
+        Err(Error::InvalidState(_))
+    ));
+    tx.rollback();
+    let mut later = worker.begin().unwrap();
+    let own = bind(&mut later, &db, 1, b"b/");
+    assert!(matches!(
+        later.catalog_get(&alias, b"a/key"),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(matches!(
+        later.adopt_catalog_writer(&alias),
+        Err(Error::InvalidState(_))
+    ));
+    assert_eq!(later.adopt_catalog_writer(&own).unwrap(), Admitted);
+    later.catalog_put(&own, b"b/key", b"own").unwrap();
+    commit(&db, later, 10);
+}
+
+#[test]
+fn aliases_enforce_binary_bounds_and_capacity_before_writing() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a\xff", Some(b"edge"), 10);
+    put(&db, 2, b"\xff", Some(b"high"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a\xff");
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    assert!(matches!(
+        tx.catalog_put(&alias, b"b", b"outside"),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(matches!(
+        tx.catalog_get(&alias, b"b"),
+        Err(Error::InvalidState(_))
+    ));
+    for limit in [0, 1] {
+        assert!(matches!(
+            tx.catalog_scan(&alias, Unbounded, Excluded(b"b"), false, limit),
+            Err(Error::InvalidState(_))
+        ));
+        assert!(matches!(
+            tx.catalog_scan(&alias, Included(b"a\xff"), Included(b"b"), false, limit),
+            Err(Error::InvalidState(_))
+        ));
+    }
+    assert!(matches!(
+        tx.catalog_scan(&alias, Included(b"a\xff"), Excluded(b"b"), false, 4097),
+        Err(Error::TooLarge)
+    ));
+    let mut max = b"a\xff".to_vec();
+    max.resize(sto_rocksdb::MAX_KEY_BYTES, b'z');
+    tx.catalog_put(&alias, &max, b"maximum").unwrap();
+    let mut sentinel = max.clone();
+    sentinel.push(0);
+    assert!(matches!(
+        tx.catalog_put(&alias, &sentinel, b"too long"),
+        Err(Error::TooLarge)
+    ));
+    let rows = tx
+        .catalog_scan(&alias, Included(&max), Excluded(&sentinel), true, 1)
+        .unwrap();
+    assert_eq!(rows[0].value, Some(b"maximum".to_vec()));
+    let high = bind(&mut tx, &db, 2, b"\xff");
+    assert_eq!(
+        tx.catalog_scan(&high, Included(b"\xff"), Unbounded, false, 1)
+            .unwrap()[0]
+            .value,
+        Some(b"high".to_vec())
+    );
+    commit(&db, tx, 20);
+}
+
+#[test]
+fn abandoned_submitted_alias_intents_fence_retained_views() {
+    let (_dir, db) = fixture();
+    let view = db.capture_catalog_read_view(1, b"a/").unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = tx.bind_catalog_view(view.clone()).unwrap();
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    tx.catalog_put(&alias, b"a/key", b"unknown").unwrap();
+    let mut prepared = tx.prepare(request(10)).unwrap();
+    prepared.certify().unwrap();
+    prepared.mark_submitted().unwrap();
+    prepared.mark_unknown().unwrap();
+    drop(prepared);
+    assert!(matches!(view.get(b"a/key"), Err(Error::Fenced)));
+    assert!(matches!(worker.begin(), Err(Error::Fenced)));
+}
+
+#[test]
+fn scanned_old_alias_stays_read_only_when_a_fresh_alias_commits() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"old"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let old = bind(&mut tx, &db, 1, b"a/");
+    tx.catalog_scan(&old, Included(b"a/"), Excluded(b"a0"), false, 4)
+        .unwrap();
+    put(&db, 1, b"a/key", Some(b"new"), 20);
+    assert_eq!(tx.adopt_catalog_writer(&old).unwrap(), SnapshotChanged);
+    let fresh = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.adopt_catalog_writer(&fresh).unwrap(), Admitted);
+    tx.catalog_put(&fresh, b"a/key", b"private").unwrap();
+    assert_eq!(
+        tx.catalog_scan(&old, Included(b"a/"), Excluded(b"a0"), true, 4)
+            .unwrap()[0]
+            .value,
+        Some(b"old".to_vec())
+    );
+    commit(&db, tx, 30);
+}
+
+#[test]
+fn alias_point_intents_use_the_canonical_native_row_lock() {
+    let (_dir, db) = fixture();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+    tx.catalog_put(&alias, b"a/key", b"private").unwrap();
+    let mut prepared = tx.prepare(request(10)).unwrap();
+    prepared.certify().unwrap();
+    on_worker(&db, |worker| {
+        let mut contender = worker.begin().unwrap();
+        contender.put(1, b"a/key", b"foreign").unwrap();
+        refuses_commit(contender);
+    });
+    install(&db, &mut prepared, 10);
+    assert_eq!(
+        db.capture_read_view()
+            .unwrap()
+            .get(1, b"a/key")
+            .unwrap()
+            .value,
+        Some(b"private".to_vec())
+    );
+}
+
+#[test]
+fn catalog_aliases_reject_storage_replacement_and_reopen_committed_rows() {
+    let (dir, db) = fixture();
+    {
+        let mut worker = db.attach_worker().unwrap();
+        let mut tx = worker.begin().unwrap();
+        let alias = bind(&mut tx, &db, 1, b"a/");
+        assert_eq!(tx.adopt_catalog_writer(&alias).unwrap(), Admitted);
+        tx.catalog_put(&alias, b"a/key", b"committed").unwrap();
+        commit(&db, tx, 10);
+    }
+    drop(db);
+    let db = Database::open_distributed(dir.path().join("db"), 7, true).unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(
+        tx.catalog_get(&alias, b"a/key").unwrap().value,
+        Some(b"committed".to_vec())
+    );
+    let (_donor_dir, donor) = fixture();
+    let position = sto_rocksdb::Position { index: 1, term: 1 };
+    donor
+        .apply_distributed(
+            Some(&sto_rocksdb::distributed::Prefix {
+                position,
+                fingerprint: [1; 32],
+            }),
+            &[Row {
+                table: 1,
+                key: b"a/key".to_vec(),
+                value: Some(b"replacement".to_vec()),
+                commit_time: time(20),
+            }],
+            &vec![],
+        )
+        .unwrap();
+    let checkpoint = dir.path().join("checkpoint");
+    donor.create_checkpoint(&checkpoint, position).unwrap();
+    db.publish_checkpoint(&checkpoint, position).unwrap();
+    assert!(matches!(
+        tx.catalog_get(&alias, b"a/key"),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        tx.adopt_catalog_writer(&alias),
+        Err(Error::Conflict)
+    ));
+    refuses_commit(tx);
+    let mut fresh = worker.begin().unwrap();
+    let alias = bind(&mut fresh, &db, 1, b"a/");
+    assert_eq!(
+        fresh.catalog_get(&alias, b"a/key").unwrap().value,
+        Some(b"replacement".to_vec())
+    );
+    fresh.rollback();
+}
+
+#[test]
+fn alias_scan_byte_budget_covers_both_native_rows_and_private_intents() {
+    let (_dir, db) = fixture();
+    let value = vec![b'x'; sto_core::limits::MAX_VALUE];
+    for key in [b"a/1", b"a/2", b"a/3", b"a/4", b"a/5"] {
+        put(&db, 1, key, Some(&value), 10);
+    }
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    let alias = bind(&mut tx, &db, 1, b"a/");
+    assert!(matches!(
+        tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 5),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(
+        tx.catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), true, 1)
+            .unwrap()
+            .len(),
+        1
+    );
+    let private = bind(&mut tx, &db, 1, b"b/");
+    assert_eq!(tx.adopt_catalog_writer(&private).unwrap(), Admitted);
+    for key in [b"b/1", b"b/2", b"b/3", b"b/4", b"b/5"] {
+        tx.catalog_put(&private, key, &value).unwrap();
+    }
+    assert!(matches!(
+        tx.catalog_scan(&private, Included(b"b/"), Excluded(b"b0"), true, 5),
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(
+        tx.catalog_scan(&private, Included(b"b/"), Excluded(b"b0"), false, 1)
+            .unwrap()
+            .len(),
+        1
+    );
+    tx.rollback();
+}

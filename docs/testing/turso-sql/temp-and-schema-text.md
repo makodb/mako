@@ -608,3 +608,22 @@ pending merge through `17a855119` preserves certified metadata reads and
 multi-catalog begin; its scalar-to-singleton metadata fix is included. Fetch20
 and the isolated no-op merge confirm mainline `8fbd65013` remains included. The
 later catalog checkpoints retain their separate native/runtime qualification.
+
+The full composition is committed at `224e2e862`. The next merge brings the
+remaining catalog chain through `789d63674` into the feature branch. Its only
+conflicts were generated accounting data, now regenerated to 174,992 Source and
+366,833 Total LOC. Native code matches all 196 qualified inputs. The 326 runtime
+inputs match the isolated test checkout exactly. The follow-up gate freezes
+612 inputs in `sql-catalog-native-merge-inputs-01.json` and runs 16 runtime alias
+cases and eight SQL snapshot/concurrency/rollback/restart histories per engine,
+plus strict SQL Clippy. This focused integration check does not replace or
+relabel the preceding full SQL qualification.
+
+The follow-up merge gate passes all 16 runtime alias cases and eight focused SQL
+histories on each engine, with strict SQL Clippy. The packaged Turso tree is
+unchanged. `sql-catalog-native-merge-qualified-01.json` binds those results to
+612 inputs, the equivalent runtime source and binaries, and the prior native
+and full SQL records. The qualified native catalog chain is now integrated into
+the root feature worktree. Masstree alias operations and distributed writer
+adoption still need implementation before the shared-KV and Turso ATTACH path
+can be qualified.

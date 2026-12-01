@@ -3,6 +3,8 @@
 //! values exist only in RocksDB and transaction-local native snapshot leases.
 #![deny(unsafe_code)]
 mod checkpoint;
+mod catalog;
+pub use catalog::{CatalogPin, CatalogReadView};
 mod command;
 mod database;
 mod directory;
@@ -21,7 +23,7 @@ pub use command::{
 #[cfg(feature = "test-hooks")]
 pub use database::ApplyFault;
 pub use database::{Database, Table};
-pub use transaction::{Prepared, ReadViewFacts, Transaction, Worker};
+pub use transaction::{CatalogAdmission, CatalogAlias, Prepared, ReadViewFacts, Transaction, Worker};
 pub use read_view::{OwnedReadView, MAX_OWNED_READ_VIEWS, MAX_READ_VIEW_ROWS};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

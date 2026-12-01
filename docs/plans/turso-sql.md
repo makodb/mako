@@ -804,8 +804,8 @@ their captures and requires rejection of the mixed cut. It passes on both
 engines. Component accounting is 172,698 Source and 359,815 Total LOC.
 Alias writes remain refused until catalog-local writer adoption and phantom
 checks exist. Shared-KV alias visibility and SQL ATTACH routing remain pending.
-The TEMP/schema checkpoint is committed at `8136a67d9`. The root worktree is
-merging the catalog chain through `17a855119`; its full adapter gates pass
+The TEMP/schema checkpoint is committed at `8136a67d9`. Merge `224e2e862` brings
+the catalog chain through `17a855119` into the root worktree; its full adapter gates pass
 on both engines and 350 frozen inputs. The merge preserves certified metadata reads and
 multi-catalog begin. Compilation caught one remaining scalar scope in metadata
 bootstrap; it now converts to an exact singleton. Inputs02 records that fix and
@@ -879,8 +879,16 @@ and 37 wrapper cases, with strict Clippy. Four core and three native cases are
 new. `sql-catalog-owner-qualified-01.json` binds 196 inputs and native artifacts.
 This supplies scan-validation evidence; Masstree alias transaction operations
 and the distributed writer certificate still need implementation.
-Next, integrate the qualified catalog contracts, complete the Masstree alias
-operations, and connect distributed writer adoption through shared KV to Turso.
+The next implementation step is to complete Masstree alias operations and
+connect distributed writer adoption through shared KV to Turso.
+The root now includes the remaining catalog chain through `789d63674`. Only
+generated accounting files conflicted; those were regenerated. All 196 native
+input hashes match the qualified source. The 326 runtime build inputs match the
+isolated checkout. The merge gate freezes 612 inputs and checks the 16 runtime
+alias histories plus eight SQL snapshot, concurrency, rollback and restart
+histories on each engine, with strict SQL Clippy. All pass, as recorded in
+`sql-catalog-native-merge-qualified-01.json`. The prior full SQL gate remains
+bound to `224e2e862`; it is not claimed as a rerun of the newer composition.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 - Turn the compatibility inventory into executable cases with an owner layer

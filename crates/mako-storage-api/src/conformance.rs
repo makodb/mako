@@ -2,6 +2,8 @@
 //! test the trusted storage contract separately from distributed protocol proofs.
 use super::*;
 use std::ops::Bound::Unbounded;
+mod catalog_views;
+pub use catalog_views::{bounded_catalog_views, catalog_view_capacity};
 
 fn table(db: &Database) -> Table {
     Session::new(db)

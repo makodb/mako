@@ -7,6 +7,7 @@ use std::{any::Any, ops::Bound, sync::Arc};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
 use sto_masstree_api::native;
+mod catalog_view;
 
 pub fn error(e: native::Error) -> api::Error {
     api::Error {
@@ -37,6 +38,15 @@ pub fn database() -> api::Result<api::Database> {
 }
 struct Masstree(native::Database);
 impl api::Backend for Masstree {
+    fn capture_catalog_read_view(
+        &self,
+        table: &api::Table,
+        prefix: &[u8],
+    ) -> api::Result<Arc<dyn api::CatalogReadViewBackend>> {
+        Ok(Arc::new(catalog_view::View(
+            self.0.capture_catalog_read_view(native_table(table)?, prefix).map_err(error)?,
+        )))
+    }
     fn capture_read_view(&self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
         Ok(Arc::new(View(self.0.capture_read_view().map_err(error)?)))
     }
@@ -319,6 +329,14 @@ impl api::ParticipantBackend for Participant<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bounded_catalog_views() {
+        mako_storage_api::conformance::bounded_catalog_views(&super::database().unwrap());
+    }
+    #[test]
+    fn catalog_view_capacity() {
+        mako_storage_api::conformance::catalog_view_capacity(&super::database().unwrap());
+    }
     #[test]
     fn masstree_retained_read_view_contract() {
         mako_storage_api::conformance::retained_read_view_survives_later_writes(

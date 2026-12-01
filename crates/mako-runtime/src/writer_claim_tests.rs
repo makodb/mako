@@ -68,6 +68,16 @@ impl Node {
         Self::open_with_engine(root, owner, create, false)
     }
     fn open_with_engine(root: &Path, owner: u32, create: bool, masstree: bool) -> Self {
+        Self::open_with_table(root, owner, create, masstree, access().table, 1)
+    }
+    fn open_with_table(
+        root: &Path,
+        owner: u32,
+        create: bool,
+        masstree: bool,
+        key: TableKey,
+        log_id: u16,
+    ) -> Self {
         let log = LocalLog::new(Duration::from_secs(5)).unwrap();
         let database = if masstree {
             #[cfg(feature = "masstree-engine")]
@@ -87,7 +97,7 @@ impl Node {
         let schema = Schema::new(
             vec![TableSpec {
                 access: TableAccess::Sql,
-                id: 1,
+                id: key.table,
                 name: "sql".into(),
                 kind: Kind::Governed,
                 warehouse: false,
@@ -99,7 +109,7 @@ impl Node {
         .unwrap();
         {
             let mut worker = store.database.worker().unwrap();
-            let table = store.open(&mut worker, access().table, 1).unwrap();
+            let table = store.open(&mut worker, key, log_id).unwrap();
             if create {
                 let mut seed = worker.begin().unwrap();
                 seed.put(&table.tree, b"db/a", b"base").unwrap();

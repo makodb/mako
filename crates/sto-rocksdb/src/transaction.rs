@@ -19,27 +19,47 @@ use sto_core::{
     TObject, TransactionLock, ValidationContext, WorkerContext,
 };
 
+#[path = "catalog_transaction.rs"]
+mod catalog_transaction;
+use catalog_transaction::AliasState;
+pub use catalog_transaction::{CatalogAdmission, CatalogAlias};
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Key {
     Range,
     Row(u64, Vec<u8>),
+    CatalogRange(usize),
+    CatalogRow(usize, u64, Vec<u8>),
 }
 pub(crate) struct KeyMeta {
     pub generation: AtomicU64,
     held: AtomicBool,
     identity: u64,
+    table: u64,
+    key: Vec<u8>,
+    catalogs: sto_core::catalog::Registry,
 }
 impl KeyMeta {
-    pub fn new(generation: u64, identity: u64) -> Self {
+    pub fn new(
+        generation: u64,
+        identity: u64,
+        table: u64,
+        key: Vec<u8>,
+        catalogs: sto_core::catalog::Registry,
+    ) -> Self {
         Self {
             generation: AtomicU64::new(generation),
             held: AtomicBool::new(false),
             identity,
+            table,
+            key,
+            catalogs,
         }
     }
 }
 pub(crate) struct KeyGuard {
     before: u64,
+    publication: Option<sto_core::catalog::ExternalWriter>,
 }
 impl TransactionLock for KeyMeta {
     type Guard = KeyGuard;
@@ -48,15 +68,35 @@ impl TransactionLock for KeyMeta {
         _: &LockIdentity,
         _: &AcquireContext<'_>,
     ) -> std::result::Result<KeyGuard, AcquireError> {
+        let publication = self.catalogs.writer(self.table, &self.key)
+            .map_err(crate::catalog::acquire_error)?;
         self.held
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| AcquireError::from(Conflict::LockBusy))?;
+        let publication = match publication.retain_for_atomic_batch() {
+            Ok(publication) => publication,
+            Err(error) => {
+                self.held.store(false, Ordering::Release);
+                return Err(crate::catalog::acquire_error(error));
+            }
+        };
         Ok(KeyGuard {
             before: self.generation.load(Ordering::Acquire),
+            publication: Some(publication),
         })
     }
-    fn release(&self, _: &mut KeyGuard, _: LockDisposition, _: &ReleaseContext<'_>) {
+    fn release(&self, guard: &mut KeyGuard, disposition: LockDisposition, _: &ReleaseContext<'_>) {
         self.held.store(false, Ordering::Release);
+        if let Some(publication) = guard.publication.take() {
+            if matches!(disposition, LockDisposition::Indeterminate { .. }) {
+                self.catalogs.fence();
+                // Drop keeps uncertain metadata owned by the fenced domain.
+            } else if publication.complete().is_err() {
+                self.catalogs.fence();
+            }
+        } else {
+            self.catalogs.fence();
+        }
     }
 }
 const EXCLUSIVE: u64 = 1 << 63;
@@ -156,10 +196,12 @@ pub(crate) struct Local {
     epoch: u64,
     scan: bool,
 }
+#[derive(Clone)]
 pub(crate) struct Observation {
     version: u64,
     epoch: u64,
     meta: Option<Arc<KeyMeta>>,
+    catalog: Option<Arc<AliasState>>,
 }
 impl OpacityToken for Observation {
     fn observation_order(&self) -> ObservationOrder {
@@ -228,7 +270,7 @@ impl TObject for Adapter {
                     Ok(Held::None)
                 }
             }
-            Key::Row(_, _) if item.intent().is_some() => {
+            Key::Row(_, _) | Key::CatalogRow(_, _, _) if item.intent().is_some() => {
                 let meta = item
                     .local()
                     .meta
@@ -247,6 +289,24 @@ impl TObject for Adapter {
                     *generation = next;
                 }
                 Ok(Held::Key(lock))
+            }
+            Key::CatalogRange(_) => {
+                let alias = match item.observation() {
+                    sto_core::ObservationRef::Predicate(observed)
+                    | sto_core::ObservationRef::Read(observed)
+                    | sto_core::ObservationRef::UpgradedPredicate(observed) => {
+                        observed.catalog.as_ref()
+                    }
+                    _ => None,
+                };
+                if alias.is_some_and(|alias| alias.writable()) {
+                    Ok(Held::Range(cx.try_lock(LockRequest::new(
+                        self.identity(1),
+                        Arc::clone(&self.scanner),
+                    ))?))
+                } else {
+                    Ok(Held::None)
+                }
             }
             _ => Ok(Held::None),
         }
@@ -275,6 +335,18 @@ impl TObject for Adapter {
         held: &Held,
         cx: &PredicateContext<'_>,
     ) -> std::result::Result<Observation, CheckError> {
+        if observed.catalog.is_some() {
+            if observed.catalog.as_ref().is_some_and(|alias| alias.writable()) {
+                let Held::Range(token) = held else {
+                    return Err(sto_core::AdapterFault::invariant(
+                        sto_core::AdapterPhase::Validation,
+                    ).into());
+                };
+                cx.guard(token)?;
+            }
+            self.validate_catalog_range(observed, true)?;
+            return Ok(observed.clone());
+        }
         if let Held::Range(token) = held {
             cx.guard(token)?;
         }
@@ -287,6 +359,7 @@ impl TObject for Adapter {
             version: observed.version,
             epoch: observed.epoch,
             meta: None,
+            catalog: None,
         })
     }
     fn check(
@@ -296,6 +369,21 @@ impl TObject for Adapter {
         held: &Held,
         cx: &ValidationContext<'_>,
     ) -> std::result::Result<(), CheckError> {
+        if let Some(alias) = &observed.catalog {
+            alias.check_lifetime()?;
+            if !alias.writable() {
+                return Ok(());
+            }
+            if observed.meta.is_none() {
+                let Held::Range(token) = held else {
+                    return Err(sto_core::AdapterFault::invariant(
+                        sto_core::AdapterPhase::Validation,
+                    ).into());
+                };
+                cx.guard(token)?;
+                return self.validate_catalog_range(observed, true);
+            }
+        }
         if observed.epoch != self.epoch.load(Ordering::Acquire) {
             return Err(Conflict::ReadValidation.into());
         }
@@ -351,6 +439,15 @@ impl TObject for Adapter {
 }
 impl Adapter {
     fn validate_unlocked(&self, observed: &Observation) -> std::result::Result<(), CheckError> {
+        if let Some(alias) = &observed.catalog {
+            alias.check_lifetime()?;
+            if !alias.writable() {
+                return Ok(());
+            }
+            if observed.meta.is_none() {
+                return self.validate_catalog_range(observed, false);
+            }
+        }
         let valid = observed.epoch == self.epoch.load(Ordering::Acquire)
             && if let Some(meta) = &observed.meta {
                 !meta.held.load(Ordering::Acquire)
@@ -388,6 +485,7 @@ impl Worker {
             failed: false,
             owned_read_view: None,
             range_dependency: None,
+            catalogs: Vec::new(),
             #[cfg(test)]
             range_dependency_scans: 0,
             #[cfg(test)]
@@ -418,6 +516,7 @@ pub struct Transaction<'worker> {
     failed: bool,
     owned_read_view: Option<Arc<crate::OwnedReadView>>,
     range_dependency: Option<RangeDependency>,
+    catalogs: Vec<CatalogAlias>,
     #[cfg(test)]
     range_dependency_scans: usize,
     #[cfg(test)]
@@ -545,6 +644,7 @@ impl<'worker> Transaction<'worker> {
                     version,
                     epoch: self.epoch,
                     meta: Some(Arc::clone(&meta)),
+                    catalog: None,
                 })?;
                 *item.local_mut() = Local {
                     snapshot: Some(Arc::clone(&self.snapshot)),
@@ -573,11 +673,14 @@ impl<'worker> Transaction<'worker> {
                         scan: false,
                     };
                 }
-                if scan && !item.local().scan {
+                // Catalog scans can already require this physical scanner
+                // without observing the legacy global-generation predicate.
+                if scan && matches!(item.observation(), sto_core::ObservationRef::Unobserved) {
                     item.set_predicate(Observation {
                         version: generation,
                         epoch: self.epoch,
                         meta: None,
+                        catalog: None,
                     })?;
                     item.local_mut().scan = true;
                 }
@@ -694,6 +797,13 @@ impl<'worker> Transaction<'worker> {
         self.put(table, key, value)
     }
     fn write(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
+        if self.catalogs.iter().any(|alias| {
+            alias.0.writable() && alias.0.contains(table, key)
+        }) {
+            return Err(Error::InvalidState(
+                "legacy write overlaps a writable catalog alias",
+            ));
+        }
         let logical = self.ensure_row(table, key)?;
         if let Err(error) = self.range(false, true) {
             self.failed = true;
@@ -925,8 +1035,10 @@ impl Prepared<'_> {
             let mut mutations = Vec::new();
             self.core
                 .visit_sealed(&self.db.resource, |item| {
-                    if let (Key::Row(table, key), Some(Intent::Row { value, generation })) =
-                        (item.key, item.intent)
+                    if let (
+                        Key::Row(table, key) | Key::CatalogRow(_, table, key),
+                        Some(Intent::Row { value, generation }),
+                    ) = (item.key, item.intent)
                     {
                         mutations.push(MutationRef {
                             table: *table,
@@ -997,8 +1109,10 @@ impl Prepared<'_> {
             let mut failure = None;
             self.core
                 .visit_sealed(&self.db.resource, |item| {
-                    if let (Key::Row(table, key), Some(Intent::Row { value, generation })) =
-                        (item.key, item.intent)
+                    if let (
+                        Key::Row(table, key) | Key::CatalogRow(_, table, key),
+                        Some(Intent::Row { value, generation }),
+                    ) = (item.key, item.intent)
                     {
                         let check = (|| {
                             if rocks.get(&data_key(*table, key))? != *value

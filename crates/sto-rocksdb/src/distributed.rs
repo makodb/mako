@@ -11,7 +11,8 @@ use crate::{
 };
 use mako_rocksdb_store::{BlobOp, Blobs};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{atomic::Ordering, Weak};
+#[cfg(feature = "test-hooks")]
+use std::sync::atomic::Ordering;
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
 
@@ -415,20 +416,15 @@ impl Database {
         if fault == crate::ApplyFault::BeforeBatch as u8 {
             return Err(Error::Storage("injected before external batch".into()));
         }
-        rocks.write_batch(&ops)?;
-        #[cfg(feature = "test-hooks")]
-        if fault == crate::ApplyFault::AfterBatch as u8 {
-            return Err(Error::Storage("injected ambiguous external batch".into()));
-        }
-        let metadata = mutex(&self.metadata);
-        for (key, generation) in published {
-            if let Some(meta) = metadata.get(&key).and_then(Weak::upgrade) {
-                meta.generation.store(generation, Ordering::Release);
+        // No new row allocation or capacity admission after the decision.
+        self.publish_rows(&published, data_generation, || {
+            rocks.write_batch(&ops)?;
+            #[cfg(feature = "test-hooks")]
+            if fault == crate::ApplyFault::AfterBatch as u8 {
+                return Err(Error::Storage("injected ambiguous external batch".into()));
             }
-        }
-        if let Some(generation) = data_generation {
-            self.range.generation.store(generation, Ordering::Release);
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 
