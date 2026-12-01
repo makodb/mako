@@ -20,6 +20,7 @@ mod identifier_index;
 mod index_bounds;
 mod index_branches;
 mod index_catalog;
+mod index_scan;
 mod key;
 mod ordered_key;
 mod pipeline_stage;

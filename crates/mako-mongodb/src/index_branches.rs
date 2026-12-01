@@ -2,6 +2,7 @@
 use crate::{
     branch_rows::{Row, Rows},
     error::Result,
+    index_scan::{Scan, Step},
     query::bounds::IdentifierBranches,
     query::Query,
     record_set::RecordSet,
@@ -11,12 +12,10 @@ use bson::Document;
 use std::collections::HashSet;
 
 struct Branch {
-    bounds: crate::index_bounds::Bounds,
+    scan: Scan,
     filter: Option<Query>,
     fetched: bool,
-    after: Option<Vec<u8>>,
     head: Option<(Vec<u8>, RecordRef, Option<Row>)>,
-    exhausted: bool,
 }
 
 pub(crate) enum Order {
@@ -49,12 +48,10 @@ impl Cursor {
                 .branches
                 .into_iter()
                 .map(|plan| Branch {
-                    bounds: plan.bounds,
+                    scan: Scan::new(plan.bounds),
                     filter: plan.filter,
                     fetched: plan.fetched,
-                    after: None,
                     head: None,
-                    exhausted: false,
                 })
                 .collect(),
             residual: Box::new(plan.residual),
@@ -78,25 +75,56 @@ impl Cursor {
         database: &str,
         collection: &str,
     ) -> Result<Option<(Vec<u8>, Document)>> {
-        while let Some((key, document)) = self.next_branch(tx, database, collection)? {
-            // The branch predicate already ran before buffering. In particular,
-            // a numeric identifier can change BSON type without changing its
-            // index key or record incarnation. Only outer residuals run here.
-            if self.residual.matches(&document)? {
-                return Ok(Some((key, document)));
+        loop {
+            match self.work(tx, database, collection)? {
+                Step::Advanced(row) => return Ok(Some(row)),
+                Step::NeedTime => (),
+                Step::Eof => return Ok(None),
             }
         }
-        Ok(None)
     }
 
-    fn next_branch(
+    pub fn work(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         collection: &str,
-    ) -> Result<Option<(Vec<u8>, Document)>> {
+    ) -> Result<Step<(Vec<u8>, Document)>> {
+        let step = self.work_branch(tx, database, collection)?;
+        if let Step::Advanced((key, document)) = step {
+            // Branch predicates ran before buffering. Numeric identifier type
+            // replacement can preserve the index key and record incarnation;
+            // only outer residuals are evaluated after fetching that record.
+            return Ok(if self.residual.matches(&document)? {
+                Step::Advanced((key, document))
+            } else {
+                Step::NeedTime
+            });
+        }
+        Ok(step)
+    }
+
+    pub fn exhausted(&self) -> bool {
+        match &self.state {
+            State::Sequential { current, .. } => *current == self.branches.len(),
+            State::Sorted { .. } => self
+                .branches
+                .iter()
+                .all(|branch| branch.scan.exhausted() && branch.head.is_none()),
+        }
+    }
+
+    fn work_branch(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Step<(Vec<u8>, Document)>> {
+        if self.exhausted() {
+            return Ok(Step::Eof);
+        }
         match &mut self.state {
-            State::Sorted { reverse, buffered } => Self::next_sorted(
+            State::Sorted { reverse, buffered } => Self::work_sorted(
                 &mut self.branches,
                 *reverse,
                 buffered,
@@ -106,38 +134,38 @@ impl Cursor {
                 collection,
             ),
             State::Sequential { current, seen } => {
-                while let Some(branch) = self.branches.get_mut(*current) {
-                    let Some((key, record)) = tx.first_identifier_reference(
-                        database,
-                        collection,
-                        &branch.bounds,
-                        branch.after.as_deref(),
-                        false,
-                    )?
-                    else {
+                let Some(branch) = self.branches.get_mut(*current) else {
+                    return Ok(Step::Eof);
+                };
+                let (key, record) = match branch.scan.work(tx, database, collection, false)? {
+                    Step::Advanced(row) => row,
+                    Step::NeedTime => return Ok(Step::NeedTime),
+                    Step::Eof => {
                         *current += 1;
-                        continue;
-                    };
-                    branch.after = Some(key.clone());
-                    let Some(document) = tx.fetch_reference(&record)? else {
-                        continue;
-                    };
-                    if let Some(filter) = &branch.filter {
-                        if !filter.matches(&document)? {
-                            continue;
-                        }
+                        return Ok(if *current == self.branches.len() {
+                            Step::Eof
+                        } else {
+                            Step::NeedTime
+                        });
                     }
-                    if !seen.insert(record.dedup_key())? {
-                        continue;
+                };
+                let Some(document) = tx.fetch_reference(&record)? else {
+                    return Ok(Step::NeedTime);
+                };
+                if let Some(filter) = &branch.filter {
+                    if !filter.matches(&document)? {
+                        return Ok(Step::NeedTime);
                     }
-                    return Ok(Some((key, document)));
                 }
-                Ok(None)
+                if !seen.insert(record.dedup_key())? {
+                    return Ok(Step::NeedTime);
+                }
+                Ok(Step::Advanced((key, document)))
             }
         }
     }
 
-    fn next_sorted(
+    fn work_sorted(
         branches: &mut [Branch],
         reverse: bool,
         buffered: &mut HashSet<RecordRef>,
@@ -145,71 +173,62 @@ impl Cursor {
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         collection: &str,
-    ) -> Result<Option<(Vec<u8>, Document)>> {
-        loop {
-            for (slot, branch) in branches.iter_mut().enumerate() {
-                while branch.head.is_none() && !branch.exhausted {
-                    let Some((key, record)) = tx.first_identifier_reference(
-                        database,
-                        collection,
-                        &branch.bounds,
-                        branch.after.as_deref(),
-                        reverse,
-                    )?
-                    else {
-                        branch.exhausted = true;
-                        break;
-                    };
-                    branch.after = Some(key.clone());
-                    let mut document = None;
-                    if let Some(filter) = &branch.filter {
-                        let Some(candidate) = tx.fetch_reference(&record)? else {
-                            continue;
-                        };
-                        if !filter.matches(&candidate)? {
-                            continue;
-                        }
-                        if branch.fetched {
-                            document = Some(candidate);
-                        }
-                    }
-                    // Each branch applies its own key/FETCH predicate before
-                    // OR deduplication. Only FETCH branches retain row values.
-                    if !buffered.insert(record.clone()) {
-                        continue;
-                    }
-                    let row = document
-                        .as_ref()
-                        .map(|document| rows.push(slot, document))
-                        .transpose()?;
-                    branch.head = Some((key, record, row));
+    ) -> Result<Step<(Vec<u8>, Document)>> {
+        if let Some((slot, branch)) = branches
+            .iter_mut()
+            .enumerate()
+            .find(|(_, branch)| branch.head.is_none() && !branch.scan.exhausted())
+        {
+            let (key, record) = match branch.scan.work(tx, database, collection, reverse)? {
+                Step::Advanced(row) => row,
+                Step::NeedTime | Step::Eof => return Ok(Step::NeedTime),
+            };
+            let mut document = None;
+            if let Some(filter) = &branch.filter {
+                let Some(candidate) = tx.fetch_reference(&record)? else {
+                    return Ok(Step::NeedTime);
+                };
+                if !filter.matches(&candidate)? {
+                    return Ok(Step::NeedTime);
+                }
+                if branch.fetched {
+                    document = Some(candidate);
                 }
             }
-            let next = branches
-                .iter()
-                .enumerate()
-                .filter_map(|(i, branch)| branch.head.as_ref().map(|(key, _, _)| (i, key)))
-                .min_by(|a, b| if reverse { b.1.cmp(a.1) } else { a.1.cmp(b.1) })
-                .map(|(i, _)| i);
-            let Some(index) = next else {
-                return Ok(None);
-            };
-            let (key, record, row) = branches[index].head.take().expect("selected branch head");
-            buffered.remove(&record);
-            let document = match row {
-                Some(row) => rows.take(row)?,
-                None => {
-                    let Some(document) = tx.fetch_reference(&record)? else {
-                        continue;
-                    };
-                    document
-                }
-            };
-            // Every branch has passed this immutable, unique identifier key.
-            // Only buffered references can recur in another branch, so the
-            // deduplication set stays bounded by the number of branches.
-            return Ok(Some((key, document)));
+            // Filters precede deduplication. Only FETCH branches own row values.
+            if !buffered.insert(record.clone()) {
+                return Ok(Step::NeedTime);
+            }
+            let row = document
+                .as_ref()
+                .map(|document| rows.push(slot, document))
+                .transpose()?;
+            branch.head = Some((key, record, row));
+            return Ok(Step::NeedTime);
         }
+        let next = branches
+            .iter()
+            .enumerate()
+            .filter_map(|(i, branch)| branch.head.as_ref().map(|(key, _, _)| (i, key)))
+            .min_by(|a, b| if reverse { b.1.cmp(a.1) } else { a.1.cmp(b.1) })
+            .map(|(i, _)| i);
+        let Some(index) = next else {
+            return Ok(Step::Eof);
+        };
+        let (key, record, row) = branches[index].head.take().expect("selected branch head");
+        buffered.remove(&record);
+        let document = match row {
+            Some(row) => rows.take(row)?,
+            None => {
+                let Some(document) = tx.fetch_reference(&record)? else {
+                    return Ok(Step::NeedTime);
+                };
+                document
+            }
+        };
+        // Each branch has passed this immutable key. Only buffered references
+        // can recur, so deduplication remains bounded by branch count.
+        Ok(Step::Advanced((key, document)))
     }
 }
 
@@ -218,6 +237,115 @@ mod tests {
     use super::*;
     use crate::{query::Query, storage::Store};
     use bson::{doc, Bson};
+
+    #[test]
+    fn branch_work_counts_and_result_steps_match_pinned_reference() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let samples = [
+            vec![],
+            vec![1],
+            vec![5],
+            vec![9],
+            vec![1, 5, 9],
+            (0..13).collect(),
+            vec![4, 7, 8, 11],
+            vec![0, 2, 4, 6, 8, 10, 12],
+        ];
+        let left = doc! {"_id": {"$gte": 4, "$lt": 6}};
+        let right = doc! {"_id": {"$gt": 6, "$lt": 10}};
+        let queries = [
+            doc! {"$or": [left.clone(), right.clone()]},
+            doc! {"$or": [{"_id": {"$gte": 4, "$lt": 8}}, right.clone()]},
+            doc! {"$or": [{"_id": {"$gte": 1, "$lt": 8}},
+            {"_id": {"$gt": 3, "$lt": 10, "$type": "int"}}]},
+            doc! {"$or": [{"_id": {"$gte": 1, "$lt": 8, "$mod": [2, 0]}},
+            {"_id": {"$gt": 3, "$lt": 10, "$mod": [2, 1]}}]},
+            doc! {"$or": [{"_id": {"$gte": 4, "$lt": 6}, "flag": 1},
+            {"_id": {"$gt": 6, "$lt": 10}, "flag": 0}]},
+            doc! {"$or": [left, right.clone()], "flag": 1},
+            doc! {"$or": [{"_id": {"$in": [1, 5, 9], "$gte": 4}}, right]},
+            doc! {"$or": [{"_id": {"$gt": 3}, "flag": 1},
+            {"_id": {"$lt": 10}, "flag": 0}]},
+        ];
+        for (sample, identifiers) in samples.iter().enumerate() {
+            store
+                .transaction(&mut worker, |tx| {
+                    let collection = sample.to_string();
+                    tx.create_collection("steps", &collection)?;
+                    for id in identifiers {
+                        tx.insert("steps", &collection, &doc! {"_id": *id, "flag": id % 2})?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let mut cases = 0;
+        for line in include_str!("../tests/fixtures/branch_work.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let query: usize = fields[1].parse().unwrap();
+            let order = match fields[2] {
+                "0" => Order::Sequential,
+                "1" => Order::Sorted(false),
+                "-1" => Order::Sorted(true),
+                _ => unreachable!(),
+            };
+            let plan = Query::parse(&queries[query])
+                .unwrap()
+                .identifier_branches()
+                .unwrap()
+                .unwrap_or_else(|| panic!("expected branch plan: {line}"));
+            let mut cursor = Cursor::new(plan, order);
+            let mut works = 0;
+            let mut waits = 0;
+            let mut rows = Vec::new();
+            let mut positions = Vec::new();
+            loop {
+                works += 1;
+                assert!(works < 100, "nonterminating cursor: {line}");
+                match store
+                    .transaction(&mut worker, |tx| cursor.work(tx, "steps", fields[0]))
+                    .unwrap()
+                {
+                    Step::Advanced((_, document)) => {
+                        rows.push(document.get_i32("_id").unwrap());
+                        positions.push(works);
+                    }
+                    Step::NeedTime => waits += 1,
+                    Step::Eof => break,
+                }
+            }
+            let expected_works: usize = fields[3].parse().unwrap();
+            let expected_waits: usize = fields[4].parse().unwrap();
+            let expected_rows: Vec<i32> = fields[5]
+                .split(',')
+                .filter(|v| *v != "-")
+                .map(|v| v.parse().unwrap())
+                .collect();
+            let expected_positions: Vec<usize> = fields[6]
+                .split(',')
+                .filter(|v| *v != "-")
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(
+                (works, waits, rows, positions),
+                (
+                    expected_works,
+                    expected_waits,
+                    expected_rows,
+                    expected_positions
+                ),
+                "{line}"
+            );
+            assert!(cursor.exhausted(), "{line}");
+            cases += 1;
+        }
+        assert_eq!(cases, 192);
+    }
 
     #[test]
     fn sequential_branches_preserve_live_positions_and_record_incarnations() {

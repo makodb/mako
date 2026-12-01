@@ -38,7 +38,8 @@
         "explain, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
-        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, candidate-plan trial buffering and full range-plan concurrency/resource audit"
+        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, candidate-plan trial buffering and full range-plan concurrency/resource audit",
+        "identifier_trial_cases.py remains a failing audit (154 differences across find and aggregate), outside passing integration coverage"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -65,7 +66,12 @@
         "crates/mako-mongodb/src/record_set.rs",
         "tests/mongodb/identifier_or_cases.py",
         "crates/mako-mongodb/src/branch_rows.rs",
-        "tests/mongodb/identifier_branch_filter_cases.py"
+        "tests/mongodb/identifier_branch_filter_cases.py",
+        "crates/mako-mongodb/src/index_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/index_work.tsv",
+        "crates/mako-mongodb/tests/fixtures/branch_work.tsv",
+        "tests/mongodb/reference_index_work.py",
+        "tests/mongodb/identifier_trial_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -338,7 +344,8 @@
         "exact sort memory accounting, secondary indexed sorts and dotted/computed projection planning",
         "remaining find options and validation",
         "read concern",
-        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, candidate-plan trial buffering and full range-plan concurrency/resource audit"
+        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, candidate-plan trial buffering and full range-plan concurrency/resource audit",
+        "identifier_trial_cases.py remains a failing audit (154 differences across find and aggregate), outside passing integration coverage"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -360,7 +367,12 @@
         "crates/mako-mongodb/src/record_set.rs",
         "tests/mongodb/identifier_or_cases.py",
         "crates/mako-mongodb/src/branch_rows.rs",
-        "tests/mongodb/identifier_branch_filter_cases.py"
+        "tests/mongodb/identifier_branch_filter_cases.py",
+        "crates/mako-mongodb/src/index_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/index_work.tsv",
+        "crates/mako-mongodb/tests/fixtures/branch_work.tsv",
+        "tests/mongodb/reference_index_work.py",
+        "tests/mongodb/identifier_trial_cases.py"
       ]
     },
     "findAndModify": {

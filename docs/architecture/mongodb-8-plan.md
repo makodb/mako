@@ -990,6 +990,28 @@ Mako operation has actually completed.
   [multi-plan executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/multi_plan.cpp),
   [trial limits](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/trial_period_utils.cpp)
   and [cached-plan executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/cached_plan.cpp).
+- Identifier scans and OR branches now expose individual execution steps:
+  a row, work without a row, or EOF. Scans over multiple intervals account for gap
+  seeks; sorted merges fetch one missing head per step, and sequential branches
+  expose transitions, rejected predicates and duplicate records. Existing
+  cursor calls still consume steps until they produce a row or reach EOF.
+- Pinned execution-stat fixtures cover 96 direct scans and 192 branch plans.
+  They check total work, work without rows, returned identifiers and the exact
+  work step producing each row. The fixture generator also runs limited
+  explains to verify output positions. These checks establish the executor
+  foundation; candidate enumeration, trial selection and plan-cache behavior
+  remain pending. The final source passes 60 library tests, 20 MongoDB native
+  integration tests and Clippy across all targets. The final candidate passes
+  27,344 range, OR and branch-filter checks plus four Node driver scenarios.
+  Full regression of this executor-step increment is still pending.
+- Added a pending matrix for trial results covering find and aggregation,
+  projections, runtime errors, sort direction, skip, limit and empty initial
+  batches. Its 480 cases retain 154 failures (84 find, 70 aggregate), all with
+  competing plans; all single-candidate controls match. It is not part of the
+  passing integration count. Reference probes show that find projections can fail during trial selection before an empty
+  initial batch, while aggregation projections left after a source sort can
+  defer the same failure until getMore. The shared source executor must preserve
+  that distinction.
 - Current next work: add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

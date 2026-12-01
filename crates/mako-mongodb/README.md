@@ -379,7 +379,9 @@ spills sorted runs after an 8 MiB accounting threshold. Run compaction bounds
 the number of open files logarithmically; disk usage grows with the history.
 Nested identifier ORs flatten in the reference's normalization order, and
 repeated or redundant conjunctions are absorbed within its tested simplifier
-limits. Outer residuals remain above the branch scan. Index-tag ordering controls
+limits. Index scans expose individual work steps, including interval gap seeks,
+filtered keys and branch exhaustion, for pending trial execution.
+Outer residuals remain above the branch scan. Index-tag ordering controls
 branch order. Remaining per-operator index tightness, general Boolean/common
 predicate rewrites, candidate plan trial buffering, secondary indexes and
 collation remain separate work.
