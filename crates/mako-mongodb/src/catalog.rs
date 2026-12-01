@@ -17,6 +17,7 @@ pub(crate) struct Collection {
 pub(crate) struct Snapshot {
     reader: BufReader<File>,
     remaining: usize,
+    first: bool,
 }
 
 pub(crate) struct SnapshotWriter {
@@ -56,6 +57,7 @@ impl SnapshotWriter {
         Ok(Snapshot {
             reader: BufReader::new(file),
             remaining: self.count,
+            first: true,
         })
     }
 }
@@ -68,7 +70,8 @@ impl Snapshot {
 
     pub fn page(&mut self, batch_size: usize) -> Result<(Vec<Document>, bool)> {
         let mut batch = Vec::new();
-        let mut bytes = 0;
+        let first = std::mem::replace(&mut self.first, false);
+        let mut budget = crate::cursor_batch::Budget::catalog(first);
         while batch.len() < batch_size && self.remaining != 0 {
             let mut header = [0; 4];
             self.reader.read_exact(&mut header).map_err(snapshot_io)?;
@@ -81,7 +84,7 @@ impl Snapshot {
                 ));
             }
             let length = length as usize;
-            if bytes + length > crate::MAX_BSON_BYTES {
+            if !budget.accepts(length) {
                 self.reader
                     .seek(SeekFrom::Current(-4))
                     .map_err(snapshot_io)?;
@@ -97,7 +100,7 @@ impl Snapshot {
                     .map_err(|error| Error::new(1, "InternalError", error.to_string()))?,
             );
             self.remaining -= 1;
-            bytes += length;
+            budget.push(length);
         }
         Ok((batch, self.remaining != 0))
     }
@@ -168,5 +171,58 @@ impl Collection {
         doc! { "name": name, "type": "collection", "options": {},
         "info": { "readOnly": false, "uuid": self.uuid },
         "idIndex": { "v": 2, "key": { "_id": 1 }, "name": "_id_" } }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_batches_follow_reference_response_overhead() {
+        let half = crate::MAX_BSON_BYTES / 2;
+        // Captured from 8.0.38 listCollections over three collections whose
+        // validators make each catalog entry the specified BSON size. Catalog
+        // order is unspecified, so replay the reference's actual entry order.
+        let cases = [
+            (
+                [half - 4; 3],
+                usize::MAX,
+                vec![(1, true), (1, true), (1, false)],
+            ),
+            (
+                [half - 4, half - 5, half - 5],
+                usize::MAX,
+                vec![(2, true), (1, false)],
+            ),
+            ([half - 30; 3], 0, vec![(0, true), (2, true), (1, false)]),
+            ([half - 30; 3], 1, vec![(1, true), (2, false)]),
+            (
+                [half - 30, half - 30, half - 29],
+                1,
+                vec![(1, true), (1, true), (1, false)],
+            ),
+        ];
+        for (sizes, first, expected) in cases {
+            let mut writer = SnapshotWriter::new().unwrap();
+            for size in sizes {
+                let mut row = bson::doc! {"payload": ""};
+                let overhead = crate::codec::encode(&row).unwrap().len();
+                row.insert("payload", "x".repeat(size - overhead));
+                writer.push(&row).unwrap();
+            }
+            let mut snapshot = writer.finish().unwrap();
+            let mut seen = 0;
+            for (index, (count, more)) in expected.into_iter().enumerate() {
+                let batch_size = if index == 0 { first } else { usize::MAX };
+                let (rows, actual_more) = snapshot.page(batch_size).unwrap();
+                assert_eq!((rows.len(), actual_more), (count, more));
+                for row in rows {
+                    assert_eq!(crate::codec::encode(&row).unwrap().len(), sizes[seen]);
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, sizes.len());
+        }
     }
 }

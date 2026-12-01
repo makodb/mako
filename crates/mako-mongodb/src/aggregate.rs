@@ -7,7 +7,6 @@ use crate::{
     pipeline_stage::Transform,
     query::Query,
     storage::DocumentTransaction,
-    MAX_BSON_BYTES,
 };
 use bson::{Bson, Document};
 
@@ -51,9 +50,8 @@ enum Stage {
 
 struct Batch {
     rows: Vec<Document>,
-    bytes: usize,
+    budget: crate::cursor_batch::Budget,
     limit: usize,
-    reserve: usize,
 }
 
 fn validate_expanded_length(stages: &[Stage]) -> Result<()> {
@@ -491,10 +489,10 @@ impl Pipeline {
             ));
         }
         value.check_size(Some(crate::expression::MAX_RESULT_BYTES))?;
-        if !batch.rows.is_empty() && batch.bytes + value.bytes() + batch.reserve > MAX_BSON_BYTES {
+        if !batch.budget.accepts(value.bytes()) {
             self.pending = Some(value);
         } else {
-            batch.bytes += value.bytes() + batch.rows.len().to_string().len() + 2;
+            batch.budget.push(value.bytes());
             let Bson::Document(document) =
                 value.materialize(crate::expression::MAX_RESULT_BYTES)?
             else {
@@ -557,13 +555,8 @@ impl Pipeline {
         }
         let mut batch = Batch {
             rows: Vec::new(),
-            // The reference's append budget includes the OP_MSG header and
-            // partially built cursor/array envelope. getMore also reserves
-            // five bytes for its empty resume-token BSON. Namespace/id fields
-            // are appended later and do not affect this boundary.
-            bytes: if first { 53 } else { 52 },
+            budget: crate::cursor_batch::Budget::aggregate(first),
             limit,
-            reserve: if first { 0 } else { 5 },
         };
         if let Some(value) = self.pending.take() {
             self.emit(value, &mut batch)?;

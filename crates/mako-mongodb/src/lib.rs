@@ -9,6 +9,7 @@ mod catalog;
 mod codec;
 pub mod command;
 mod compare;
+mod cursor_batch;
 pub mod document;
 pub mod error;
 mod expression;

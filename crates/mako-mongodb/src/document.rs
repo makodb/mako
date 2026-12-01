@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 use sto_rocksdb::Worker;
 
 const CURSOR_TTL: Duration = Duration::from_secs(600);
-const MAX_BATCH: usize = 1000;
 
 pub struct Engine {
     store: Arc<Store>,
@@ -44,6 +43,7 @@ enum CursorSource {
         query: Query,
         projection: Box<Projection>,
         after: Option<Vec<u8>>,
+        pending: Option<crate::storage::BufferedRow>,
         sort: Option<Box<Sort>>,
         allow_disk: bool,
         reverse: bool,
@@ -66,6 +66,7 @@ impl Cursor {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         batch_size: usize,
+        first: bool,
     ) -> Result<(Vec<Document>, bool)> {
         if let CursorSource::Aggregate(pipeline) = &mut self.source {
             return pipeline.page(
@@ -149,11 +150,14 @@ impl Cursor {
             defer_limit_eof,
         } = &mut self.source
         {
-            let (batch, more) = if *filter {
-                rows.page_filtered(size, &mut self.skip, projection, query, true)?
-            } else {
-                rows.page(size, &mut self.skip, projection, query)?
-            };
+            let (batch, more) = rows.page_filtered(
+                size,
+                &mut self.skip,
+                projection,
+                query,
+                *filter,
+                crate::cursor_batch::Budget::find(first),
+            )?;
             if let Some(remaining) = &mut self.remaining {
                 *remaining -= batch.len();
             }
@@ -168,6 +172,7 @@ impl Cursor {
             query,
             projection,
             after,
+            pending,
             reverse,
             force_scan,
             ..
@@ -191,11 +196,15 @@ impl Cursor {
             self.remaining = Some(0);
             return Ok((batch, more));
         }
-        let scanned = tx.scan_batch_with(
+        let (scanned, next) = tx.scan_batch_with(
             &self.database,
             &self.collection,
             after.as_deref(),
-            size,
+            crate::storage::CursorScan {
+                limit: size,
+                budget: crate::cursor_batch::Budget::find(first),
+                pending: pending.take(),
+            },
             *reverse,
             |document| {
                 if !query.matches(&document)? {
@@ -208,6 +217,7 @@ impl Cursor {
                 projection.apply(document, query).map(Some)
             },
         )?;
+        *pending = next;
         let mut batch = Vec::with_capacity(scanned.rows.len());
         for (key, document) in scanned.rows {
             *after = Some(key);
@@ -374,13 +384,8 @@ impl Context {
             _ => return Err(type_error("filter", "object")),
         };
         let batch_size = match command.get("cursor") {
-            None => MAX_BATCH,
-            Some(Bson::Document(options)) => {
-                if options.keys().any(|name| name != "batchSize") {
-                    return Err(Error::unsupported("unknown listCollections cursor option"));
-                }
-                nonnegative(options, "batchSize", MAX_BATCH)?.min(MAX_BATCH)
-            }
+            None | Some(Bson::Null | Bson::Undefined) => usize::MAX,
+            Some(Bson::Document(options)) => cursor_batch_size(options, usize::MAX)?,
             _ => return Err(type_error("cursor", "object")),
         };
         let snapshot = self.engine.store.transaction(&mut self.worker, |tx| {
@@ -763,14 +768,7 @@ impl Context {
             }
             _ => return Err(type_error("cursor", "object")),
         };
-        if options.keys().any(|name| name != "batchSize") {
-            return Err(Error::new(
-                40415,
-                "IDLUnknownField",
-                "unknown aggregate cursor option",
-            ));
-        }
-        let batch_size = find_count(options, "batchSize", 101)?.min(MAX_BATCH);
+        let batch_size = cursor_batch_size(options, 101)?;
         let pipeline = crate::aggregate::Pipeline::parse(
             values,
             &self.engine.store.expression_context(),
@@ -794,7 +792,7 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
-            cursor.data_page(tx, batch_size)
+            cursor.data_page(tx, batch_size, true)
         })?;
         self.first_batch(cursor, batch, more)
     }
@@ -864,7 +862,7 @@ impl Context {
         let reverse = direction.unwrap_or(false);
         let force_scan = direction.is_some();
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
-        let batch_size = find_count(command, "batchSize", 101)?.min(MAX_BATCH);
+        let batch_size = find_count(command, "batchSize", 101)?;
         let single_batch = boolean(command, "singleBatch", false)?;
         let context = self.engine.store.expression_context();
         let mut query = Query::parse_unoptimized(filter, &context)?;
@@ -908,6 +906,7 @@ impl Context {
                 query,
                 projection: Box::new(projection),
                 after: None,
+                pending: None,
                 sort: sort.map(Box::new),
                 allow_disk,
                 reverse,
@@ -919,7 +918,7 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
-            cursor.data_page(tx, batch_size)
+            cursor.data_page(tx, batch_size, true)
         })?;
         self.first_batch(cursor, batch, more && !single_batch)
     }
@@ -969,20 +968,26 @@ impl Context {
         if let CursorSource::Catalog { snapshot } = &mut cursor.source {
             return snapshot.page(batch_size);
         }
-        self.engine
-            .store
-            .transaction(&mut self.worker, |tx| cursor.data_page(tx, batch_size))
+        self.engine.store.transaction(&mut self.worker, |tx| {
+            cursor.data_page(tx, batch_size, false)
+        })
     }
 
     fn get_more(&mut self, command: &Document) -> Result<Document> {
         validate_fields(command, &["getMore", "collection", "batchSize"])?;
         let database = string(command, "$db")?;
         let collection = string(command, "collection")?;
-        let id = integer(command, "getMore", None)?;
-        let batch_size = nonnegative(command, "batchSize", MAX_BATCH)?.min(MAX_BATCH);
-        if batch_size == 0 {
-            return Err(Error::bad_value("getMore batchSize must be positive"));
-        }
+        let batch_size = match find_count(command, "batchSize", 0)? {
+            0 => usize::MAX,
+            count => count,
+        };
+        let id = match command.get("getMore") {
+            Some(Bson::Int64(id)) => *id,
+            None | Some(Bson::Null | Bson::Undefined) => {
+                return Err(Error::new(40414, "IDLFailedToParse", "getMore is required"));
+            }
+            _ => return Err(type_error("getMore", "long")),
+        };
         let engine = Arc::clone(&self.engine);
         let mut cursors = engine
             .cursors
@@ -1140,6 +1145,21 @@ fn integer(document: &Document, field: &str, default: Option<i64>) -> Result<i64
     }
 }
 
+fn cursor_batch_size(options: &Document, default: usize) -> Result<usize> {
+    let mut batch_size = default;
+    for field in options.keys() {
+        if field != "batchSize" {
+            return Err(Error::new(
+                40415,
+                "IDLUnknownField",
+                "unknown cursor option",
+            ));
+        }
+        batch_size = find_count(options, field, default)?;
+    }
+    Ok(batch_size)
+}
+
 fn find_count(document: &Document, field: &str, default: usize) -> Result<usize> {
     let value = match document.get(field) {
         None | Some(Bson::Null | Bson::Undefined) => return Ok(default),
@@ -1147,11 +1167,6 @@ fn find_count(document: &Document, field: &str, default: usize) -> Result<usize>
             crate::key::numeric_i64(value)?.ok_or_else(|| type_error(field, "number"))?
         }
     };
-    usize::try_from(value).map_err(|_| Error::bad_value(format!("{field} must be nonnegative")))
-}
-
-fn nonnegative(document: &Document, field: &str, default: usize) -> Result<usize> {
-    let value = integer(document, field, Some(default as i64))?;
     usize::try_from(value).map_err(|_| Error::bad_value(format!("{field} must be nonnegative")))
 }
 

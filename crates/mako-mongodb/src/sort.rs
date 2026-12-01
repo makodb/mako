@@ -557,6 +557,7 @@ impl Sorted {
                 Source::Disk(run) => run.remaining != 0,
             }
     }
+    #[cfg(test)]
     pub fn page(
         &mut self,
         size: usize,
@@ -564,7 +565,14 @@ impl Sorted {
         projection: &crate::projection::Projection,
         query: &crate::query::Query,
     ) -> Result<(Vec<Document>, bool)> {
-        self.page_filtered(size, skip, projection, query, false)
+        self.page_filtered(
+            size,
+            skip,
+            projection,
+            query,
+            false,
+            crate::cursor_batch::Budget::find(false),
+        )
     }
 
     pub fn page_filtered(
@@ -574,10 +582,10 @@ impl Sorted {
         projection: &crate::projection::Projection,
         query: &crate::query::Query,
         filter: bool,
+        mut budget: crate::cursor_batch::Budget,
     ) -> Result<(Vec<Document>, bool)> {
         let mut batch = Vec::new();
-        let mut bytes = 0;
-        while batch.len() < size && bytes < crate::MAX_BSON_BYTES {
+        while batch.len() < size {
             let document = match self.pending.take() {
                 Some(document) => document,
                 None => {
@@ -595,11 +603,11 @@ impl Sorted {
                 }
             };
             let length = bson::to_vec(&document).map_err(bson_error)?.len();
-            if !batch.is_empty() && bytes + length > crate::MAX_BSON_BYTES {
+            if !budget.accepts(length) {
                 self.pending = Some(document);
                 break;
             }
-            bytes += length;
+            budget.push(length);
             batch.push(document);
         }
         // A full batch stops execution before asking the sorter for EOF.

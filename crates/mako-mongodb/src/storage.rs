@@ -164,21 +164,31 @@ pub(crate) struct DeletedBatch {
     pub exhausted: bool,
 }
 
+pub(crate) type BufferedRow = (Vec<u8>, Document);
+
+pub(crate) struct CursorScan {
+    pub limit: usize,
+    pub budget: crate::cursor_batch::Budget,
+    pub pending: Option<BufferedRow>,
+}
+
 struct BatchCollector<F> {
     batch: ScanBatch,
-    bytes: usize,
+    budget: crate::cursor_batch::Budget,
+    pending: Option<BufferedRow>,
     limit: usize,
     transform: F,
 }
 
 impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
-    fn new(limit: usize, transform: F) -> Self {
+    fn new(limit: usize, budget: crate::cursor_batch::Budget, transform: F) -> Self {
         Self {
             batch: ScanBatch {
                 rows: Vec::new(),
                 has_more: false,
             },
-            bytes: 0,
+            budget,
+            pending: None,
             limit,
             transform,
         }
@@ -186,7 +196,7 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
 
     fn visit(&mut self, key: &[u8], value: &[u8]) -> Result<bool> {
         // Lookahead never evaluates a projection beyond the requested count.
-        if self.batch.rows.len() == self.limit || self.bytes >= MAX_BSON_BYTES {
+        if self.batch.rows.len() == self.limit {
             self.batch.has_more = true;
             return Ok(false);
         }
@@ -200,15 +210,21 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
         let Some(document) = (self.transform)(decode_document(value)?)? else {
             return Ok(true);
         };
+        self.append(key, document)
+    }
+
+    fn append(&mut self, key: &[u8], document: Document) -> Result<bool> {
         let length = bson::to_vec(&document)
             .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
             .len();
-        if !self.batch.rows.is_empty() && self.bytes + length > MAX_BSON_BYTES {
-            // The continuation remains at the last returned row in either direction.
+        if !self.budget.accepts(length) {
+            // The query has already produced this result. Keep its projected
+            // value even if the stored row changes before the next getMore.
+            self.pending = Some((key.to_vec(), document));
             self.batch.has_more = true;
             return Ok(false);
         }
-        self.bytes += length;
+        self.budget.push(length);
         self.batch.rows.push((key.to_vec(), document));
         Ok(true)
     }
@@ -562,7 +578,11 @@ impl DocumentTransaction<'_> {
             });
         };
         let (mut start, upper) = scan_range(&namespace, after)?;
-        let mut collector = BatchCollector::new(limit, |document| Ok(Some(document)));
+        let mut collector = BatchCollector::new(
+            limit,
+            crate::cursor_batch::Budget::documents(),
+            |document| Ok(Some(document)),
+        );
         // Public storage scans also support reads after staged writes. Native
         // materialized scans merge those writes; cursor reads use the streaming path.
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
@@ -658,18 +678,29 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
         after: Option<&[u8]>,
-        limit: usize,
+        request: CursorScan,
         reverse: bool,
         transform: impl FnMut(Document) -> Result<Option<Document>>,
-    ) -> Result<ScanBatch> {
+    ) -> Result<(ScanBatch, Option<BufferedRow>)> {
         let Some(namespace) = self.collection(database, collection, false)? else {
-            return Ok(ScanBatch {
-                rows: Vec::new(),
-                has_more: false,
-            });
+            return Ok((
+                ScanBatch {
+                    rows: Vec::new(),
+                    has_more: false,
+                },
+                None,
+            ));
         };
+        let after = request
+            .pending
+            .as_ref()
+            .map(|(key, _)| key.as_slice())
+            .or(after);
         let (start, upper) = scan_direction_range(&namespace, after, reverse)?;
-        let mut collector = BatchCollector::new(limit, transform);
+        let mut collector = BatchCollector::new(request.limit, request.budget, transform);
+        if let Some((key, document)) = request.pending {
+            collector.append(&key, document)?;
+        }
         let mut error = None;
         self.inner
             .visit_read_only(
@@ -688,7 +719,7 @@ impl DocumentTransaction<'_> {
         if let Some(error) = error {
             return Err(error);
         }
-        Ok(collector.batch)
+        Ok((collector.batch, collector.pending))
     }
 
     pub(crate) fn update_next(

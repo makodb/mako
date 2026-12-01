@@ -69,12 +69,14 @@ a 16 MiB user document fits with record and catalog framing. Codec tests check
 the exact command boundary, and document tests cover exact-size persistence,
 reopen, and oversized rejection. Bulk inserts use per-document transactions.
 
-Cursor batches budget 16 MiB of projected document bytes using a native STO
-snapshot iterator in one transaction. A single projected result may use the reference's
-additional 16 KiB BSON result allowance. An unreturned candidate does not advance continuation.
-The differential suite permits an empty terminal batch because servers can
-discover EOF either through lookahead or on the next request. All returned
-documents and byte bounds are checked.
+Cursor batches budget 16 MiB including projected documents, array keys and
+response-builder overhead using a native STO snapshot iterator in one transaction.
+A single projected result may use the reference's additional 16 KiB BSON result
+allowance. A candidate fetched beyond the byte boundary is retained for the
+next batch.
+Dedicated cursor matrices assert plan-specific EOF timing, including empty
+terminal batches where the reference discovers exhaustion on the next request.
+All returned documents and byte bounds are checked.
 
 STO retains its 1 MiB key limit. Identifiers whose canonical encoding exceeds
 that bound now use digest buckets with full-value collision checks and separate
@@ -799,10 +801,32 @@ Mako operation has actually completed.
   every earlier differential matrix and four Node driver scenarios. Formatting
   and Clippy pass. The compatibility inventory remains unaudited and the
   complete-support gate remains false.
-- Current next work: remove the remaining 1,000-document batch cap and correct
-  getMore/listCollections batch defaults and numeric parsing. Extend native
-  identifier ordering, index plans, grouping and the remaining expressions and
-  stages. Keep source cache layouts, deprecated BSON memory accounting, source
+- Removed the 1,000-document batch cap from find, aggregate, getMore and catalog
+  cursors. Find and aggregate keep their default 101-row initial batch; getMore
+  with an omitted or zero count and catalog initial batches use only byte limits.
+  Batch parsing now follows the tested BSON numeric conversions. getMore requires
+  an Int64 identifier, catalog cursors accept null options, and nested cursor
+  validation follows input field order. Invalid getMore batch options preserve
+  the existing cursor.
+- Find, aggregation and catalog cursors share byte accounting for their distinct
+  response builders. Boundary cases separate array-key bytes, initial versus
+  subsequent response framing, and the empty resume token. Find scans retain
+  the projected row fetched beyond the byte boundary, preserving it across later
+  updates and deletes. Reference-derived native catalog tests check initial
+  conservative array accounting and ordinary getMore accounting. See the pinned
+  [find batch builder](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/find_cmd.cpp),
+  [getMore builder](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/getmore_cmd.cpp)
+  and [catalog builder](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/list_collections.cpp).
+- The new cursor batch matrix contains 749 reference comparisons covering large
+  counts, typed options, exact byte thresholds, parser precedence and deferred
+  rows under mutation, including reverse scans and computed projections.
+- Validation passes 64 MongoDB-crate tests, 16 STO tests and 28 RocksDB tests,
+  the full differential suite including all 749 new cursor batch comparisons,
+  and four Node driver scenarios. Formatting and Clippy pass. The compatibility
+  inventory remains unaudited and the complete-support gate remains false.
+- Current next work: extend native identifier ordering, index plans, grouping
+  and the remaining expressions and stages. Keep source cache layouts, deprecated
+  BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the
   protected namespace, command-option, BSON and deprecated-wire-type audits.
   Extend differential cases alongside each change.

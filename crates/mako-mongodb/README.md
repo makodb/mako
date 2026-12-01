@@ -239,10 +239,12 @@ applies to new SST blocks; reopening a database does not rewrite its old blocks.
 Other STO users retain the existing block policy.
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.
-User documents remain limited to 16 MiB. Find cursor reads budget 16 MiB of projected
-document bytes and use one native snapshot iterator per batch, leaving an
-unreturned row for the next batch. A shared collector applies the same size
-checks to public storage scans that also support staged writes. A single projected result may use MongoDB's additional
+User documents remain limited to 16 MiB. Find cursor batches account for projected
+documents, BSON array keys, response framing and the empty resume token. Reads
+use one native snapshot iterator per batch and retain a projected row that
+exceeds the batch budget. Intervening updates or deletes cannot change that
+deferred result. Public storage scans also enforce a document-byte budget.
+A single projected result may use MongoDB's additional
 16 KiB result allowance. Computed containers check their accumulated size as
 they grow, and oversized output returns an error without changing stored data.
 Command BSON permits 32 KiB of envelope overhead.
@@ -336,8 +338,13 @@ If a collection returns to its original namespace before `getMore`, a rename
 within the same database can preserve the cursor, matching the reference server.
 Cursors expire after ten minutes of inactivity. The registry imposes no shared
 cursor-count or memory cap; each blocking executor enforces its own budget.
-The remaining 1,000-document batch cap, getMore/listCollections batch defaults
-and numeric option parsing still need correction.
+Find and aggregate default to 101 initial rows and accept larger requested
+batches. An omitted or zero getMore count imposes only the byte limit. Catalog
+initial batches also default to the byte limit. Numeric batch options follow
+the tested BSON conversions, including fractional, nonfinite and decimal values.
+getMore requires a BSON Int64 cursor identifier. Initial catalog batches use
+the reference's conservative array-key estimate; later batches use cursor
+response accounting.
 Catalog snapshots stream into
 anonymous temporary files and retain only a small read buffer between batches.
 They can exceed 16 MiB while each batch remains bounded. Cursor exhaustion,
