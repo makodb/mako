@@ -99,6 +99,11 @@ pub struct StagedSession {
     inner: Option<Box<dyn Session>>,
     id: TransactionId,
     changes: BTreeMap<Key, Value>,
+    // Previously committed alias values are read-only inputs, never redo.
+    inherited: BTreeMap<Key, Value>,
+    inherited_views: BTreeMap<u64, std::sync::Arc<dyn crate::ReadView>>,
+    inherited_bytes: usize,
+    legacy_reads: std::cell::Cell<bool>,
     undo: Vec<Undo>,
     marks: Vec<Mark>,
     next_mark: u64,
@@ -173,6 +178,10 @@ impl StagedSession {
             inner: Some(inner),
             id,
             changes: BTreeMap::new(),
+            inherited: BTreeMap::new(),
+            inherited_views: BTreeMap::new(),
+            inherited_bytes: 0,
+            legacy_reads: std::cell::Cell::new(false),
             undo: Vec::new(),
             marks: Vec::new(),
             next_mark: 0,
@@ -309,7 +318,9 @@ impl StagedSession {
         Ok(())
     }
     fn healthy(&self) -> Result<()> {
-        self.failed.clone().map_or(Ok(()), Err)
+        self.failed.clone().map_or(Ok(()), Err)?;
+        self.inherited_views.values().try_for_each(|view| view.check())
+            .map_err(|e| e.with_transaction(self.id))
     }
     fn advance(&mut self) -> Result<()> {
         self.generation = self
@@ -334,7 +345,9 @@ impl StagedSession {
         self.healthy()?;
         self.check_target_point(target, key)?;
         valid_key(key)?;
-        if let Some(value) = self.changes.get(&(target, key.to_vec())) {
+        if matches!(target, Target::Table(_)) { self.legacy_reads.set(true); }
+        let key_owned = (target, key.to_vec());
+        if let Some(value) = self.changes.get(&key_owned).or_else(|| self.inherited.get(&key_owned)) {
             return Ok(value.clone());
         }
         self.base_get(target, key)
@@ -360,6 +373,12 @@ impl StagedSession {
         if value.is_some_and(|v| v.len() > sto_core::limits::MAX_VALUE) {
             return Err(Error::invalid("staged value exceeds native limit"));
         }
+        // Admission replaces this alias's old committed overlay with the
+        // equivalent native base before charging a new private mutation.
+        if let Target::Alias { serial, .. } = target {
+            let alias = self.aliases[&serial].handle.clone();
+            self.admit_alias_write(&alias, WriteMode::Shared)?;
+        }
         let key = (target, key.to_vec());
         let previous = self.changes.get(&key);
         let record_undo = !self.marks.is_empty();
@@ -373,9 +392,9 @@ impl StagedSession {
         let bytes = bytes
             .saturating_add(charge(&key, value))
             .saturating_add(undo_charge);
-        if (previous.is_none() && self.changes.len() >= self.limits.keys)
+        if (previous.is_none() && self.changes.len() + self.inherited.len() >= self.limits.keys)
             || (record_undo && self.undo.len() >= self.limits.undo_entries)
-            || bytes > self.limits.bytes
+            || bytes.saturating_add(self.inherited_bytes) > self.limits.bytes
         {
             return Err(Error::invalid(format!(
                 "staged effects exceed private state budget: keys {}/{}, undo entries {}/{}, bytes {}/{}",
@@ -387,9 +406,8 @@ impl StagedSession {
                 self.limits.bytes,
             )));
         }
-        if let Target::Alias { serial, .. } = target {
-            let alias = self.aliases[&serial].handle.clone();
-            self.admit_alias_write(&alias, WriteMode::Shared)?;
+        if matches!(target, Target::Alias { .. }) {
+            // The exact alias was admitted above.
         } else if let Some(scopes) = &self.scope {
             let scope = scopes.scope_for_point(target.table(), &key.1)?.clone();
             self.admit_catalog_writes((scope, WriteMode::Shared).into())?;
@@ -474,6 +492,7 @@ impl StagedSession {
     fn target_cursor(&self, target: Target, lower: Bound, upper: Bound, reverse: bool) -> Result<Cursor> {
         self.healthy()?;
         self.check_target_range(target, &lower, &upper)?;
+        if matches!(target, Target::Table(_)) { self.legacy_reads.set(true); }
         for bound in [&lower, &upper] {
             match bound {
                 Bound::Included(key) | Bound::Excluded(key) => valid_key(key)?,
@@ -587,6 +606,7 @@ impl StagedSession {
         self.healthy()?;
         self.check_target_range(target, &lower, &upper)?;
         let mut rows = Vec::new();
+        if matches!(target, Target::Table(_)) { self.legacy_reads.set(true); }
         let mut bytes = 0usize;
         let mut base = None;
         let mut pending = std::collections::VecDeque::new();
@@ -599,15 +619,7 @@ impl StagedSession {
                 }
                 base = pending.pop_front();
             }
-            let mut matching = self
-                .changes
-                .iter()
-                .filter(|((t, key), _)| *t == target && contains(key, &lower, &upper));
-            let staged = if reverse {
-                matching.next_back()
-            } else {
-                matching.next()
-            };
+            let staged = self.next_effect(target, &lower, &upper, reverse);
             let choose_staged = staged.is_some_and(|((_, key), _)| {
                 base.as_ref().is_none_or(|row: &Row| {
                     if reverse {
@@ -660,7 +672,7 @@ impl StagedSession {
     /// normal atomic commit. A failure consumes this attempt; UnknownCommit must
     /// be resolved by id and must never cause replay of the staged mutations.
     pub fn commit(mut self) -> Result<()> {
-        if let Some(error) = self.failed.take() {
+        if let Err(error) = self.healthy() {
             return Err(self.abort_error(error));
         }
         let mut inner = self.inner.take().expect("active staged session");

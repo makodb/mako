@@ -66,6 +66,7 @@ impl Maintained {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct NativeReadView {
     // Release the remote handles before dropping the last runtime owner.
     pub inner: Arc<RetainedReadView>,
@@ -75,8 +76,19 @@ pub(super) struct NativeReadView {
     pub id: TransactionId,
     pub access: TableScope,
     pub alias: bool,
+    // Inherited data keeps its old physical reader. Only this exporting
+    // attempt's acknowledged completion activates the new owned handle.
+    pub completion: Option<Arc<super::alias_completion::AliasCompletion>>,
 }
 impl ReadView for NativeReadView {
+    fn begin_alias_session(&self) -> Result<Box<dyn Session>> {
+        self.check()?;
+        if !matches!(self.access, TableScope::Sql(_)) {
+            return Err(Error::unsupported("joint aliases require SQL scopes").with_transaction(self.id));
+        }
+        begin_access(&self.shared, &self._cleanup, &self._maintenance, self.access.clone())
+            .map(|session| session as Box<dyn Session>)
+    }
     fn begin_successor(&self) -> Result<Box<dyn Session>> {
         self.begin_successor_mode(WriteMode::Shared)
     }
@@ -100,17 +112,21 @@ impl ReadView for NativeReadView {
         self.successor(|candidate| candidate.admit_catalog_writes(modes))
     }
     fn outcome(&self) -> Result<Outcome> {
+        self.check()?;
+        if let Some(completion) = &self.completion { return completion.outcome(); }
         self.inner
             .outcome()
             .map_err(|e| convert(e).with_transaction(self.id))
     }
     fn check(&self) -> Result<()> {
+        if let Some(completion) = &self.completion { completion.outcome()?; }
         self.inner
             .check()
             .map_err(|e| convert(e).with_transaction(self.id))
     }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.access.point(&self.shared, table, key, self.id)?;
+        self.check()?;
         self.inner
             .get_routed(
                 &self.shared.node.schema,
@@ -132,6 +148,7 @@ impl ReadView for NativeReadView {
     ) -> Result<Vec<Row>> {
         self.access
             .range(&self.shared, table, &lower, &upper, self.id)?;
+        self.check()?;
         self.inner
             .scan_routed(
                 &self.shared.node.schema,
@@ -156,6 +173,13 @@ impl ReadView for NativeReadView {
 }
 
 impl NativeReadView {
+    pub(super) fn invalidate(&self, error: w::Error) {
+        if let Some(completion) = &self.completion { completion.invalidate(convert(error).with_transaction(self.id)); }
+        else { self.inner.invalidate(error); }
+    }
+    pub(super) fn confirm_inherited(&self, outcome: Outcome) {
+        if let Some(completion) = &self.completion { completion.confirm(outcome); }
+    }
     fn successor(&self, admit: impl FnOnce(&mut NativeSession) -> Result<WriteAdmission>)
         -> Result<Box<dyn Session>>
     {

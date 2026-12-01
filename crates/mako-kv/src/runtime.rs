@@ -5,6 +5,7 @@ use crate::{
 };
 mod catalogs;
 mod aliases;
+mod alias_completion;
 mod readers;
 mod replication;
 mod workers;
@@ -566,6 +567,7 @@ fn begin_access(
             aliases: std::collections::BTreeMap::new(),
             alias_exports: std::collections::BTreeMap::new(),
             alias_modes: std::collections::BTreeMap::new(),
+            inherited_aliases: std::collections::BTreeMap::new(),
             alias_connections: std::collections::BTreeMap::new(),
             alias_connection_sources: std::collections::BTreeMap::new(),
         })),
@@ -609,6 +611,8 @@ enum Command {
     AdmitWrite,
     AdmitCatalogs(sto_core::protocol::write_reservations::ClaimSet),
     BindExclusionSource(Arc<mako_runtime::retained_client::RetainedReadView>),
+    BindAliasReadSource(client::CatalogReadView, Arc<mako_runtime::retained_client::RetainedReadView>),
+    CheckAliasReadSource(client::CatalogReadView),
     ExcludeReaders(sto_core::protocol::write_reservations::Scope),
     BindConnectionSource(Arc<mako_runtime::retained_connection::RetainedConnection>),
     ExcludeConnections(sto_core::protocol::write_reservations::Scope),
@@ -651,6 +655,7 @@ struct NativeSession {
     admitted: Option<SqlWriteModes>,
     aliases: std::collections::BTreeMap<u64, client::CatalogReadView>,
     alias_modes: std::collections::BTreeMap<u64, WriteMode>,
+    inherited_aliases: std::collections::BTreeMap<u64, Arc<NativeReadView>>,
     alias_exports: std::collections::BTreeMap<u64, Arc<NativeReadView>>,
     alias_connections: std::collections::BTreeMap<u64, Arc<NativeConnection>>,
     alias_connection_sources: std::collections::BTreeMap<u64, Arc<dyn ConnectionLease>>,
@@ -685,6 +690,7 @@ impl NativeSession {
         .with_transaction(self.id)
     }
     fn finish(&mut self, command: Command) -> Result<()> {
+        let committing = matches!(command, Command::Commit);
         let result = self.call(command).map(|_| ());
         if let Some(done) = self.done.take() {
             if !self.shared.workers.finish(self.index, done) {
@@ -705,6 +711,13 @@ impl NativeSession {
         };
         if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit) {
             self.invalidate_exports();
+        } else {
+            let outcome = if committing && (result.is_ok() || matches!(&result, Err(e) if e.kind() == ErrorKind::CommittedFailure)) {
+                Outcome::Commit
+            } else { Outcome::Abort };
+            for view in self.exported.iter().chain(&self.prior_views).chain(self.alias_exports.values()) {
+                view.confirm_inherited(outcome);
+            }
         }
         result
     }
@@ -714,7 +727,7 @@ impl NativeSession {
                 "owned completion reply was lost; connection cannot be restored"));
         }
         for view in self.exported.iter().chain(&self.prior_views).chain(self.alias_exports.values()) {
-            view.inner.invalidate(w::Error::new(
+            view.invalidate(w::Error::new(
                 w::ErrorCode::Unknown,
                 "owned completion reply was lost; retained reader cannot be restored",
             ));
@@ -743,15 +756,25 @@ impl Session for NativeSession {
         if let Some(view) = self.alias_exports.get(&alias.serial()) {
             return Ok(view.clone());
         }
-        let Response::ReadView(inner) = self.call(Command::ExportAlias(native))? else { unreachable!() };
-        self.readers.register(&inner)?;
+        let (inner, completion) = if let Some(source) = self.inherited_source(alias) {
+            self.call(Command::CheckAliasReadSource(native))?;
+            source.check()?;
+            (source.inner.clone(), Some(Arc::new(alias_completion::AliasCompletion::new(self.id))))
+        } else {
+            let Response::ReadView(inner) = self.call(Command::ExportAlias(native))? else { unreachable!() };
+            self.readers.register(&inner)?;
+            (inner, None)
+        };
         let view = Arc::new(NativeReadView {
             inner, shared: self.shared.clone(), _maintenance: self.readers.clone(),
             _cleanup: self._cleanup.clone(), id: self.id,
-            access: TableScope::Sql(alias.scope().clone().into()), alias: true,
+            access: TableScope::Sql(alias.scope().clone().into()), alias: true, completion,
         });
         self.alias_exports.insert(alias.serial(), view.clone());
         Ok(view)
+    }
+    fn inherit_catalog_alias(&mut self, scope: SqlScope, source: Arc<dyn ReadView>) -> Result<crate::AliasCapture> {
+        self.inherit_alias(scope, source)
     }
     fn capture_catalog_alias(&mut self, scope: SqlScope) -> Result<crate::AliasCapture> {
         self.capture_alias(scope)
@@ -772,6 +795,10 @@ impl Session for NativeSession {
     }
     fn get_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let view = self.alias_point(alias, key)?;
+        if let Some(source) = self.inherited_source(alias) {
+            self.call(Command::CheckAliasReadSource(view))?;
+            return source.get(alias.scope().table(), key);
+        }
         match self.call(Command::GetAlias(view, key.to_vec()))? {
             Response::Value(value) => Ok(value),
             _ => unreachable!(),
@@ -789,6 +816,10 @@ impl Session for NativeSession {
         let view = self.checked_alias(alias)?;
         alias.scope().check_range(alias.scope().table(), &lower, &upper)
             .map_err(|e| e.with_transaction(self.id))?;
+        if let Some(source) = self.inherited_source(alias) {
+            self.call(Command::CheckAliasReadSource(view))?;
+            return source.scan(alias.scope().table(), lower, upper, reverse, 1);
+        }
         match self.call(Command::ScanAlias(view, lower, upper, reverse))? {
             Response::Rows(rows) => Ok(rows),
             _ => unreachable!(),
@@ -879,6 +910,7 @@ impl Session for NativeSession {
             id: self.id,
             access: self.access.clone(),
             alias: false,
+            completion: None,
         });
         self.exported = Some(view.clone());
         Ok(view)
@@ -1178,6 +1210,8 @@ fn serve(
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
             Command::AdmitCatalogs(claims) => tx.admit_catalog_writes(claims).map(Response::Admission),
+            Command::BindAliasReadSource(alias, source) => tx.bind_catalog_read_source(&alias, source).map(|()| Response::Unit),
+            Command::CheckAliasReadSource(alias) => tx.check_catalog_read_source(&alias).map(|()| Response::Unit),
             Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit),
             Command::ExcludeAliasReaders(alias) => tx.exclude_catalog_alias_readers(&alias).map(Response::Exclusion),
             Command::ExcludeReaders(scope) => tx.exclude_catalog_readers(scope).map(Response::Exclusion),

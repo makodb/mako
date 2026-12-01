@@ -5,6 +5,8 @@ use super::{mpsc, Duration, Error, ErrorKind, Mutex, Receiver, Result, SyncSende
 pub enum Point {
     BeforeCapture,
     AfterAdmission,
+    BeforeAliasCapture,
+    BeforeAliasAdmission,
 }
 struct Hook {
     source: TransactionId,

@@ -2,6 +2,43 @@ use super::*;
 use crate::{AliasCapture, CatalogAlias};
 
 impl NativeSession {
+    pub(super) fn inherited_source(&self, alias: &CatalogAlias) -> Option<&Arc<NativeReadView>> {
+        if self.alias_modes.contains_key(&alias.serial()) {
+            None
+        } else {
+            self.inherited_aliases.get(&alias.serial())
+        }
+    }
+    pub(super) fn inherit_alias(
+        &mut self,
+        scope: SqlScope,
+        source: Arc<dyn ReadView>,
+    ) -> Result<AliasCapture> {
+        let source = (source.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<NativeReadView>()
+            .ok_or_else(|| {
+                Error::invalid("alias read provider changed").with_transaction(self.id)
+            })?;
+        if !source.alias
+            || !Arc::ptr_eq(&self.shared, &source.shared)
+            || !matches!(&source.access, TableScope::Sql(scopes) if scopes.as_slice() == [scope.clone()])
+        {
+            return Err(Error::invalid("alias read source runtime or scope changed")
+                .with_transaction(self.id));
+        }
+        source.check()?;
+        let source = Arc::new(source.clone());
+        #[cfg(feature = "test-hooks")]
+        successor_pause::at(source.id, self.id, successor_pause::Point::BeforeAliasCapture);
+        let capture = self.capture_alias(scope)?;
+        if let AliasCapture::Ready(alias) = &capture {
+            let native = self.checked_alias(alias)?;
+            self.call(Command::BindAliasReadSource(native, source.inner.clone()))?;
+            self.inherited_aliases.insert(alias.serial(), source);
+        }
+        Ok(capture)
+    }
+
     pub(super) fn export_alias_membership(
         &mut self,
         alias: &CatalogAlias,
@@ -145,10 +182,35 @@ impl NativeSession {
         mode: WriteMode,
     ) -> Result<WriteAdmission> {
         let view = self.checked_alias(alias)?;
+        if let Some(source) = self.inherited_source(alias) {
+            source.check()?;
+            use sto_core::protocol::remote::SuccessorState;
+            match source
+                .inner
+                .successor_state()
+                .map_err(|e| convert(e).with_transaction(self.id))?
+            {
+                SuccessorState::Current => (),
+                SuccessorState::WriterPending => return Ok(WriteAdmission::WriterBusy),
+                SuccessorState::Changed => return Ok(WriteAdmission::SnapshotChanged),
+            }
+            // Capture follows known source completion. This unchanged source
+            // proves that captured base includes only its own committed effects.
+            // Native alias admission validates that same captured generation;
+            // publications after admission face ordinary native OCC validation.
+            #[cfg(feature = "test-hooks")]
+            successor_pause::at(source.id, self.id, successor_pause::Point::BeforeAliasAdmission);
+        }
+        let inherited = self.inherited_source(alias).is_some();
         let Response::Admission(admission) = self.call(Command::AdmitAlias(view, mode))? else {
             unreachable!()
         };
         if admission == WriteAdmission::Admitted {
+            if inherited {
+                if let Some(exported) = self.alias_exports.remove(&alias.serial()) {
+                    self.prior_views.push(exported);
+                }
+            }
             self.alias_modes
                 .entry(alias.serial())
                 .and_modify(|prior| {

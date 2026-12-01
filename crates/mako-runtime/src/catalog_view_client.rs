@@ -31,6 +31,38 @@ pub enum CatalogCapture {
 }
 
 impl Transaction<'_, '_> {
+    pub fn check_catalog_read_source(&mut self, alias: &CatalogReadView) -> Result<()> {
+        self.attempt(|this| {
+            this.check_catalog_view(alias)?;
+            this.maintain_read_view()?;
+            this.catalog_read_sources.get(&alias.serial())
+                .ok_or_else(|| Error::new(ErrorCode::Invalid, "alias has no inherited reader"))?
+                .0.check()
+        })
+    }
+    /// One exact completed reader supplies the exemption for this new alias.
+    /// Its membership and scope are fixed; other catalogs may already be writers.
+    pub fn bind_catalog_read_source(
+        &mut self, alias: &CatalogReadView,
+        source: Arc<crate::retained_client::RetainedReadView>,
+    ) -> Result<()> {
+        self.attempt(|this| {
+            this.check_catalog_view(alias)?;
+            this.maintain_read_view()?;
+            if let Some((prior, _)) = this.catalog_read_sources.get(&alias.serial()) {
+                return if Arc::ptr_eq(prior, &source) { Ok(()) } else {
+                    Err(Error::new(ErrorCode::Invalid, "alias reader source changed"))
+                };
+            }
+            if this.writer_claims.iter().any(|claim| claim.scope == *alias.scope()) {
+                return Err(Error::new(ErrorCode::Invalid, "alias reader binding must precede its writer admission"));
+            }
+            let owners = this.read_view.as_ref().ok_or_else(bad_reply)?;
+            let sources = source.exclusion_sources(&alias.scope().clone().into(), owners)?;
+            this.catalog_read_sources.insert(alias.serial(), (source, sources));
+            Ok(())
+        })
+    }
     /// Retain partial all-owner exclusion while siblings or foreign readers
     /// still hold this catalog. The caller must first admit this alias Reserved.
     pub fn exclude_catalog_alias_readers(
@@ -47,9 +79,10 @@ impl Transaction<'_, '_> {
                 return Err(Error::new(ErrorCode::Invalid, "alias exclusion requires Reserved ownership"));
             }
             let owners = this.read_view.as_ref().ok_or_else(bad_reply)?;
-            let sources = this.exclusion_source.as_ref()
+            let sources = this.catalog_read_sources.get(&alias.serial()).map(|(_, sources)| sources)
+                .or_else(|| this.exclusion_source.as_ref()
                 .filter(|(source, _)| source.contains_scope(alias.scope()))
-                .map(|(_, sources)| sources);
+                .map(|(_, sources)| sources));
             let admission = this.remotes.exclude_catalog_alias_readers(
                 owners, &alias.descriptor, sources,
             )?;

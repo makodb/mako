@@ -65,7 +65,29 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                    'tx.export_catalog_connection(&alias).map(Response::Connection)',
                                    'tx.bind_catalog_connection_source(&alias, source).map(|()| '
                                    'Response::Unit)',
-                                   'tx.exclude_catalog_alias_connections(&alias).map(Response::Exclusion)'],
+                                   'tx.exclude_catalog_alias_connections(&alias).map(Response::Exclusion)',
+                                   'let committing = matches!(command, Command::Commit);',
+                                   'view.confirm_inherited(outcome);',
+                                   'view.invalidate(w::Error::new(',
+                                   'self.call(Command::CheckAliasReadSource(native))?;',
+                                   '(source.inner.clone(), '
+                                   'Some(Arc::new(alias_completion::AliasCompletion::new(self.id))))',
+                                   'self.call(Command::CheckAliasReadSource(view))?;',
+                                   'return source.get(alias.scope().table(), key);',
+                                   'return source.scan(alias.scope().table(), lower, upper, reverse, 1);',
+                                   'tx.bind_catalog_read_source(&alias, source).map(|()| Response::Unit)',
+                                   'tx.check_catalog_read_source(&alias).map(|()| Response::Unit)'],
+ 'crates/mako-kv/src/runtime/alias_completion.rs': ['enum State { Pending, Ready(Outcome), Failed(Error), }',
+                                                    'State::Pending => Err(Error::new(ErrorKind::Busy, '
+                                                    '"inherited alias completion is '
+                                                    'pending",).with_transaction(self.id))',
+                                                    'State::Failed(error) => Err(error.clone())',
+                                                    'if !matches!(*state, State::Failed(_)) { *state = '
+                                                    'State::Failed(error); }',
+                                                    'State::Pending => *state = State::Ready(outcome)',
+                                                    'State::Ready(prior) if *prior != outcome',
+                                                    'State::Failed(Error::new(ErrorKind::IOError, "inherited '
+                                                    'alias outcome changed").with_transaction(self.id),)'],
  'crates/mako-kv/src/runtime/aliases.rs': ['alias.transaction_id() == self.id',
                                            'view.scope() == &alias.scope().claim(WriteMode::Shared).scope',
                                            'self.alias_modes.entry(alias.serial())',
@@ -81,7 +103,24 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                            'self.aliases[serial].scope() == native.scope())',
                                            'inner.check()?;',
                                            'self.call(Command::BindAliasConnection(native, '
-                                           'inner.inner.clone()))?;'],
+                                           'inner.inner.clone()))?;',
+                                           'if self.alias_modes.contains_key(&alias.serial()) { None }',
+                                           '(source.as_ref() as &dyn '
+                                           'std::any::Any).downcast_ref::<NativeReadView>()',
+                                           '!source.alias || !Arc::ptr_eq(&self.shared, &source.shared)',
+                                           'scopes.as_slice() == [scope.clone()]',
+                                           'source.check()?;',
+                                           'self.call(Command::BindAliasReadSource(native, '
+                                           'source.inner.clone()))?;',
+                                           'self.inherited_aliases.insert(alias.serial(), source);',
+                                           'SuccessorState::WriterPending => return '
+                                           'Ok(WriteAdmission::WriterBusy)',
+                                           'SuccessorState::Changed => return '
+                                           'Ok(WriteAdmission::SnapshotChanged)',
+                                           'let inherited = self.inherited_source(alias).is_some();',
+                                           'if let Some(exported) = '
+                                           'self.alias_exports.remove(&alias.serial()) { '
+                                           'self.prior_views.push(exported); }'],
  'crates/mako-kv/src/runtime/catalogs.rs': ['self.call(Command::AdmitCatalogs(modes.claims()))?',
                                             'modes.check_scopes(scopes)',
                                             'self.admitted.as_ref().and_then(|modes| modes.mode(&scope)) != '
@@ -109,7 +148,16 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                            'self.successor(|candidate| '
                                            'candidate.admit_catalog_writes(modes))',
                                            'candidate.capture_read_view().and_then(|()| admit(&mut '
-                                           'candidate))'],
+                                           'candidate))',
+                                           'fn begin_alias_session(&self) -> Result<Box<dyn Session>>',
+                                           'if let Some(completion) = &self.completion { '
+                                           'completion.outcome()?; }',
+                                           'if let Some(completion) = &self.completion { return '
+                                           'completion.outcome(); }',
+                                           'completion.invalidate(convert(error).with_transaction(self.id));',
+                                           'else { self.inner.invalidate(error); }',
+                                           'if let Some(completion) = &self.completion { '
+                                           'completion.confirm(outcome); }'],
  'crates/mako-kv/src/scope.rs': ['write_reservations::Scope::new(',
                                  'key.starts_with(self.prefix())',
                                  'self.end().as_ref() == Some(key)',
@@ -127,14 +175,24 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                   'self.admit_catalog_writes((scope.clone(), WriteMode::Reserved).into())?',
                                   'inner.exclude_catalog_readers(scope)',
                                   'Self::capture_scoped(source.begin_session()?, limits, Some(scopes))',
-                                  'inner.exclude_catalog_connections(scope)'],
+                                  'inner.exclude_catalog_connections(scope)',
+                                  'inherited_views: BTreeMap<u64, std::sync::Arc<dyn crate::ReadView>>',
+                                  'self.inherited_views.values().try_for_each(|view| view.check())',
+                                  'self.changes.get(&key_owned).or_else(|| self.inherited.get(&key_owned))',
+                                  'self.changes.len() + self.inherited.len() >= self.limits.keys',
+                                  'bytes.saturating_add(self.inherited_bytes) > self.limits.bytes',
+                                  'let staged = self.next_effect(target, &lower, &upper, reverse);',
+                                  'if matches!(target, Target::Table(_)) { self.legacy_reads.set(true); }',
+                                  'if let Err(error) = self.healthy() { return Err(self.abort_error(error)); '
+                                  '}'],
  'crates/mako-kv/src/staged/aliases.rs': ['self.alias_target(alias)?',
                                           'pub fn exclude_alias_readers(',
                                           'self.admit_alias_write(alias, WriteMode::Reserved)?',
                                           'self.call(|inner| inner.exclude_alias_readers(alias))',
                                           'self.call(|inner| inner.export_alias_connection(alias))',
                                           'self.call(|inner| inner.bind_alias_connection(alias, source))',
-                                          'self.call(|inner| inner.exclude_alias_connections(alias))'],
+                                          'self.call(|inner| inner.exclude_alias_connections(alias))',
+                                          'self.drop_inherited_alias(alias.serial());'],
  'crates/mako-kv/src/staged/retained.rs': ['export_read_view()',
                                            'inner.commit()',
                                            'inner.rollback()',
@@ -148,7 +206,35 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                            'ErrorKind::UnknownCommit => None',
                                            'ErrorKind::CommittedFailure => Some(Outcome::Commit)',
                                            'std::iter::once(&self.base).chain(self.alias_bases.values())',
-                                           '.try_for_each(|view| view.check())'],
+                                           '.try_for_each(|view| view.check())',
+                                           'self.legacy_access()?;',
+                                           'let alias_only = !self.aliases.is_empty() && '
+                                           '!self.legacy_reads.get();',
+                                           'let original = if alias_only { None }',
+                                           '(view.clone(), Some(alias.scope().clone().into()))',
+                                           'self.inherited_views.clear();'],
+ 'crates/mako-kv/src/staged/retained_aliases.rs': ['state.handle != *writer',
+                                                   'let inner = self.base.begin_alias_session()?;',
+                                                   'StagedSession::capture_scoped(inner, self.state.limits, '
+                                                   'self.base_scope.clone())?;',
+                                                   'candidate.extend_catalog_scopes(desired)? != '
+                                                   'crate::CatalogAdmission::Admitted',
+                                                   'inner.inherit_catalog_alias(old.scope().clone(), '
+                                                   'source.clone())',
+                                                   'alias.transaction_id() != id || alias.scope() != '
+                                                   'old.scope() || '
+                                                   'candidate.aliases.contains_key(&alias.serial())',
+                                                   'self.state.inherited.iter().chain(self.state.changes.iter())',
+                                                   'candidate.inherited.insert(',
+                                                   'predecessor: Some(old.clone())',
+                                                   'candidate.admit_alias_write(&selected, mode)',
+                                                   'Err(operation) => match candidate.rollback()',
+                                                   'state.predecessor.as_ref() == Some(source)',
+                                                   'self.inherited_views.remove(&serial);',
+                                                   'let inherited = next_in(&self.inherited, target, lower, '
+                                                   'upper, reverse);',
+                                                   'private.0 .1 >= inherited.0 .1',
+                                                   'private.0 .1 <= inherited.0 .1'],
  'crates/mako-rocksdb/src/runtime.rs': ['RuntimeBackend::open_config_checked_with_peers(',
                                         'self.0.begin()',
                                         'self.0.resolve(id)'],
@@ -217,7 +303,19 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                     'claim.scope == *alias.scope() && claim.mode == '
                                                     'sto_core::protocol::write_reservations::Mode::Reserved',
                                                     'this.remotes.exclude_catalog_alias_readers(',
-                                                    'deadline(started)?'],
+                                                    'deadline(started)?',
+                                                    'pub fn check_catalog_read_source(',
+                                                    'pub fn bind_catalog_read_source(',
+                                                    'this.catalog_read_sources.get(&alias.serial())',
+                                                    'Arc::ptr_eq(prior, &source)',
+                                                    'this.writer_claims.iter().any(|claim| claim.scope == '
+                                                    '*alias.scope())',
+                                                    'source.exclusion_sources(&alias.scope().clone().into(), '
+                                                    'owners)?;',
+                                                    'this.catalog_read_sources.insert(alias.serial(), '
+                                                    '(source, sources));',
+                                                    'this.catalog_read_sources.get(&alias.serial()).map(|(_, '
+                                                    'sources)| sources)'],
  'crates/mako-runtime/src/catalog_views.rs': ['reader: Arc<crate::writer_claims::Reader>',
                                               'self.catalog_views.slots.get(&serial).map(|slot| '
                                               'slot.reader.clone()).unwrap_or(reader)',

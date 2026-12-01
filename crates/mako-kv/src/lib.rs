@@ -32,10 +32,15 @@ pub use write_modes::SqlWriteModes;
 /// pending handle refuses reads; an uncertain completion permanently fails it.
 /// It excludes the exporting transaction's own writes. Drop the last Arc to
 /// release ownership. Runtime implementations maintain finite leases while idle.
-pub trait ReadView: Send + Sync {
+pub trait ReadView: std::any::Any + Send + Sync {
     fn check(&self) -> Result<()>;
     /// Confirmed outcome of the exporting transaction, while its view is live.
     fn outcome(&self) -> Result<Outcome>;
+    /// Open one fresh attempt in this completed view's runtime and exact scopes.
+    /// Alias sources must be inherited before exposure; no writer is admitted.
+    fn begin_alias_session(&self) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported("joint alias sessions are unsupported"))
+    }
     /// Open a new captured and write-admitted transaction in this view's runtime
     /// and table scope. Its base must equal this snapshot plus the exporting
     /// transaction's confirmed committed effects. Foreign publications refuse
@@ -183,6 +188,12 @@ pub trait Session: Send {
     /// not refresh existing aliases or replace the original transaction.
     fn capture_catalog_alias(&mut self, _scope: SqlScope) -> Result<AliasCapture> {
         Err(Error::unsupported("catalog aliases are unsupported"))
+    }
+    /// Retain a completed alias's immutable data under a new alias identity.
+    /// Only write admission requires equivalence with the current catalog.
+    /// Private committed overlays remain the staging layer's responsibility.
+    fn inherit_catalog_alias(&mut self, _scope: SqlScope, _source: std::sync::Arc<dyn ReadView>) -> Result<AliasCapture> {
+        Err(Error::unsupported("inherited catalog aliases are unsupported"))
     }
     /// Admit this alias against its own base. Typed refusal preserves the
     /// original attempt and all earlier private effects. One alias can write a

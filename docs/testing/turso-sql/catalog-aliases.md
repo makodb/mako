@@ -398,6 +398,49 @@ sites in 78 files. All 118 upper stages pass in 211.227 seconds. The report is
 is recorded in `/build/logs/sql-alias-connections-upper-qualified-01.json`.
 Joint retained aliases and Turso ATTACH remain required.
 
+Joint retained successors now open one original transaction, import every old
+alias under a distinct new handle and admit only the selected writer. A read-only
+sibling keeps its old base and committed overlay even after a foreign publication.
+Its later write admission requires equivalence with the current catalog. Typed
+refusal preserves the other catalogs' private writes and the old retained reader.
+Only current private changes enter redo; inherited committed values never flush
+again. Global savepoints keep the inherited inputs while undoing new effects.
+
+Inherited read exports reuse their existing physical reader. A local completion
+marker binds the new handle to its exporting attempt, becoming usable only after
+the original coordinator returns a known terminal result and its owner joins.
+Unknown completion or abandonment fails that new marker permanently without
+invalidating the earlier completed source. This marker is a trusted provider
+handoff, not a new distributed completion decision. Native leases and the original
+coordinator remain authoritative. Exporting before and after write admission
+preserves each handle's immutable base.
+
+Alias-only retention exports the actual aliases and uses one as the factory for
+the next attempt. It does not export the unused initial capture as an extra
+reader. Actual legacy reads or cursors still retain that initial base. The native
+provider checks source runtime, exact catalog scope, completed outcome and the
+original owner set before binding; read-only access also checks the new attempt
+has not failed. Source publication checks and native alias admission jointly
+refuse capture/admission races.
+
+The full 420-input gate passes 186 protocol tests, 31 reader-registry cases,
+57 staging models, 242 runtime histories and 144 KV histories per engine, plus
+strict core/runtime/KV Clippy. Its 13 new KV histories per engine cover three
+successive attempts, stale siblings, committed overlays and tombstones, global
+undo, exact reader exemptions, two publication races, pending exports, lost
+completion, abandonment, invalid sources and mixed legacy readers. Source,
+archive, binary and log hashes are recorded in
+`/build/logs/sql-alias-successors-integration-qualified-01.json`.
+
+The source audit retains all 838 previous checks and adds 72, covering 910 sites
+in 80 files. All 118 upper stages pass in 220.217 seconds. The report is
+`/build/mako-upper/upper/runs/20261201T222043-d03252_l/report.json`; its identity is
+recorded in `/build/logs/sql-alias-successors-upper-qualified-01.json`. Two audit
+mappings were corrected after rustfmt inserted trailing commas; all 419 native
+inputs remain identical to the combined gate. The first audit failure is retained.
+SQL ATTACH routing still requires all 32 pinned SQLite histories and the failure
+controls. Full SQL composition is a separate gate.
+
 Run these component gates inside the development container:
 
 ```sh

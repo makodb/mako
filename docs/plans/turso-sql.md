@@ -977,6 +977,17 @@ covers 838 sites in 78 files. All 118 upper stages pass in 211.227 seconds.
 The records are `sql-alias-connections-integration-qualified-01.json` and
 `sql-alias-connections-upper-qualified-01.json`. Joint retained successors and
 SQL ATTACH remain required; these results do not replace full SQL composition.
+Joint retained aliases now share one successor attempt. Read-only aliases retain
+their old data and prior committed overlay; only the selected writer must still
+match current publication facts. An inherited export becomes readable after its
+new attempt acknowledges completion, while unknown completion fails only that
+new handle. The full 420-input gate passes 186 protocol tests, 31 reader-registry
+cases, 57 staging models, 242 runtime histories and 144 KV histories per engine,
+plus strict core/runtime/KV Clippy. This includes 13 new successor histories per
+engine. All 118 upper stages pass in 220.217 seconds, with 910 checks across 80
+adapter files. The records are `sql-alias-successors-integration-qualified-01.json`
+and `sql-alias-successors-upper-qualified-01.json`. SQL ATTACH routing and full
+SQL composition remain required.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin
