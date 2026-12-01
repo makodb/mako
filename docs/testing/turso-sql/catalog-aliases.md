@@ -367,6 +367,37 @@ BEGIN, write and COMMIT to succeed. The pinned reference and exact result checks
 are `/build/sql-alias-connection-modes-probe-01/{reference,validated}.json`.
 These eight cases supplement the earlier 24; they are not Mako qualifications.
 
+Alias connection membership now has a separate claim for each confirmed alias.
+The claim retains no data snapshot or epoch pin. Export retries keep the exact
+lease; original physical completion activates it, while an uncertain completion
+permanently invalidates its client owner. Heartbeats renew pending exports and
+idle maintenance renews completed members. A completed binding checks the exact
+provider, catalog scope and original owner set before writer admission. Another
+catalog may already have private effects in the same transaction.
+
+Connection exclusion first obtains granted data-reader gates on every owner,
+then excludes idle members for that same writer alias. Its own member and one
+exact completed source remain exempt. Duplicate aliases and the last borrowed
+server reference keep exclusion pending. Global savepoint undo retains both
+sets of gates. Durable records save both exclusion flags per catalog; lost
+prepare or commit replies retain the original resolution identity and redo.
+
+The full 417-input gate passes 186 protocol tests, 31 reader-registry cases,
+57 staging models, 242 runtime histories and 131 KV histories per engine, plus
+strict core/runtime/KV Clippy. The new cases include 12 runtime histories per
+engine, with six lost or mismatched control replies and two durable completion
+histories, plus five KV histories per engine. The record is
+`/build/logs/sql-alias-connections-integration-qualified-01.json`. The first final
+runtime Clippy check reused stale protocol metadata. Refreshing core source
+timestamps rebuilt that metadata; all strict checks passed with the same 417
+source hashes. The original failure log remains available.
+
+The source audit preserves its previous 771 checks and adds 67, covering 838
+sites in 78 files. All 118 upper stages pass in 211.227 seconds. The report is
+`/build/mako-upper/upper/runs/20261201T214657-juavu7we/report.json`; its source identity
+is recorded in `/build/logs/sql-alias-connections-upper-qualified-01.json`.
+Joint retained aliases and Turso ATTACH remain required.
+
 Run these component gates inside the development container:
 
 ```sh

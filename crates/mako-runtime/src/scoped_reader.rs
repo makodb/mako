@@ -11,6 +11,7 @@ pub(crate) struct Reader {
     claims: Arc<Claims>,
     pub(super) id: ReaderId,
     pub(super) origin: Origin,
+    pub(super) alias: Option<u64>,
     scope: Scope,
 }
 impl Reader {
@@ -19,8 +20,14 @@ impl Reader {
             claims,
             id,
             origin,
+            alias: None,
             scope,
         }
+    }
+    pub(super) fn new_alias(claims: Arc<Claims>, id: ReaderId, origin: Origin, scope: Scope, alias: u64) -> Self {
+        let mut reader = Self::new(claims, id, origin, scope);
+        reader.alias = Some(alias);
+        reader
     }
     pub(crate) fn scope(&self) -> &Scope {
         &self.scope

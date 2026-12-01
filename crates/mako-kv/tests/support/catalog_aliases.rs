@@ -7,6 +7,8 @@ use mako_kv::{
 mod staging;
 #[path = "catalog_alias_retained.rs"]
 mod retained;
+#[path = "catalog_alias_connections.rs"]
+mod connections;
 
 fn main() -> SqlScope {
     SqlScope::new(1, b"a/".to_vec()).unwrap()

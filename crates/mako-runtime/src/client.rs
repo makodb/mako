@@ -20,6 +20,8 @@ mod connection_exclusion_client;
 mod catalog_extension_client;
 #[path = "catalog_view_client.rs"]
 mod catalog_view_client;
+#[path = "catalog_connection_client.rs"]
+mod catalog_connection_client;
 pub use catalog_view_client::{CatalogCapture, CatalogReadView};
 #[path = "catalog_writers.rs"]
 mod catalog_writers;
@@ -190,6 +192,8 @@ impl Client {
             catalog_writer_serial: 0,
             catalog_views: BTreeMap::new(),
             catalog_exports: BTreeMap::new(),
+            catalog_connections: BTreeMap::new(),
+            catalog_connection_sources: BTreeMap::new(),
             exclusion_source: None,
             connection_source: None,
             read_view_requested: false,
@@ -337,6 +341,8 @@ pub struct Transaction<'client, 'worker> {
     catalog_writer_serial: u64,
     catalog_views: BTreeMap<u64, sto_core::protocol::catalog_view::Descriptor>,
     catalog_exports: BTreeMap<u64, Arc<crate::retained_client::RetainedReadView>>,
+    catalog_connections: BTreeMap<u64, Arc<crate::retained_connection::RetainedConnection>>,
+    catalog_connection_sources: BTreeMap<u64, (Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
     connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
     read_view_requested: bool,

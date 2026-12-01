@@ -338,6 +338,7 @@ impl Action {
         match self {
             Self::CatalogView { owner, operation, .. } => operation.valid() && match operation {
                 super::catalog_view::Operation::ExcludeReaders { source } => source.is_none_or(|id| id.owner == *owner),
+                super::catalog_view::Operation::ExcludeConnections { source } => source.is_none_or(|id| id.owner == *owner),
                 _ => true,
             },
             Self::SnapshotGet { key, timestamp, .. } => {

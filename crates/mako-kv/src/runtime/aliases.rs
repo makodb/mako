@@ -2,6 +2,77 @@ use super::*;
 use crate::{AliasCapture, CatalogAlias};
 
 impl NativeSession {
+    pub(super) fn export_alias_membership(
+        &mut self,
+        alias: &CatalogAlias,
+    ) -> Result<Arc<dyn ConnectionLease>> {
+        let native = self.checked_alias(alias)?;
+        if let Some(connection) = self.alias_connections.get(&alias.serial()) {
+            return Ok(connection.clone());
+        }
+        let Response::Connection(inner) = self.call(Command::ExportAliasConnection(native))? else {
+            unreachable!()
+        };
+        self.readers.register_connection(&inner)?;
+        let connection = Arc::new(NativeConnection {
+            inner,
+            shared: self.shared.clone(),
+            access: TableScope::Sql(alias.scope().clone().into()),
+            _maintenance: self.readers.clone(),
+            _cleanup: self._cleanup.clone(),
+            id: self.id,
+        });
+        self.alias_connections
+            .insert(alias.serial(), connection.clone());
+        Ok(connection)
+    }
+
+    pub(super) fn bind_alias_membership(
+        &mut self,
+        alias: &CatalogAlias,
+        source: Arc<dyn ConnectionLease>,
+    ) -> Result<()> {
+        let native = self.checked_alias(alias)?;
+        if let Some(prior) = self.alias_connection_sources.get(&alias.serial()) {
+            return if Arc::ptr_eq(prior, &source) {
+                Ok(())
+            } else {
+                Err(Error::invalid("alias connection source changed").with_transaction(self.id))
+            };
+        }
+        let inner = (source.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<NativeConnection>()
+            .ok_or_else(|| {
+                Error::invalid("alias connection provider changed").with_transaction(self.id)
+            })?;
+        if !Arc::ptr_eq(&self.shared, &inner.shared)
+            || !matches!(&inner.access, TableScope::Sql(scopes) if scopes.as_slice() == [alias.scope().clone()])
+        {
+            return Err(Error::invalid("alias connection runtime or scope changed")
+                .with_transaction(self.id));
+        }
+        if self
+            .alias_modes
+            .keys()
+            .any(|serial| self.aliases[serial].scope() == native.scope())
+            || self.admitted.as_ref().is_some_and(|modes| {
+                modes
+                    .as_slice()
+                    .iter()
+                    .any(|(scope, _)| scope == alias.scope())
+            })
+        {
+            return Err(
+                Error::invalid("alias connection must precede catalog writer admission")
+                    .with_transaction(self.id),
+            );
+        }
+        inner.check()?;
+        self.call(Command::BindAliasConnection(native, inner.inner.clone()))?;
+        self.alias_connection_sources.insert(alias.serial(), source);
+        Ok(())
+    }
+
     pub(super) fn capture_alias(&mut self, scope: SqlScope) -> Result<AliasCapture> {
         let TableScope::Sql(scopes) = &self.access else {
             return Err(

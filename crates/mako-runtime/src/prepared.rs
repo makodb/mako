@@ -150,10 +150,11 @@ impl NativeEngine {
     fn confirm_exports(&self, outcome: Outcome) {
         if self.exported_read_view.is_none() && self.exported_connection.is_none()
             && self.prior_read_views.is_empty() && self.prior_connections.is_empty()
-            && self.catalog_views.exports().next().is_none() { return; }
+            && self.catalog_views.exports().next().is_none()
+            && self.catalog_views.connection_exports().next().is_none() { return; }
         if let Ok(store) = self.store() {
             let origin = self.writer_origin();
-            for connection in self.prior_connections.iter().copied().chain(self.exported_connection) {
+            for connection in self.prior_connections.iter().copied().chain(self.exported_connection).chain(self.catalog_views.connection_exports()) {
                 let _ = store.connections.complete(connection, origin, outcome);
             }
             for (view, scope, log_id, writable) in self.catalog_views.exports() {
@@ -901,7 +902,7 @@ impl ParticipantEngine for NativeEngine {
                         for (view, _, _, _) in self.catalog_views.exports() {
                             store.read_views.renew(view)?;
                         }
-                        for connection in self.prior_connections.iter().copied().chain(self.exported_connection) {
+                        for connection in self.prior_connections.iter().copied().chain(self.exported_connection).chain(self.catalog_views.connection_exports()) {
                             store.connections.renew(connection)?;
                         }
                     }

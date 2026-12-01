@@ -4,6 +4,9 @@ fn lost_completion(commit: bool) {
     lost_completion_with_exclusion(commit, false);
 }
 fn lost_completion_with_exclusion(commit: bool, exclude: bool) {
+    lost_completion_with_domains(commit, exclude, false);
+}
+fn lost_completion_with_domains(commit: bool, exclude: bool, connections: bool) {
     let disks = [Disk::new(), Disk::new()];
     let nodes = [open(&disks[0].0, 0), open(&disks[1].0, 1)];
     let unavailable = Arc::new(AtomicBool::new(!commit));
@@ -61,6 +64,10 @@ fn lost_completion_with_exclusion(commit: bool, exclude: bool) {
         assert_eq!(tx.exclude_catalog_alias_readers(&main).unwrap(),
             sto_core::protocol::reader_exclusion::Admission::Granted);
     }
+    if connections {
+        assert_eq!(tx.exclude_catalog_alias_connections(&main).unwrap(),
+            sto_core::protocol::reader_exclusion::Admission::Granted);
+    }
     let id = tx.id();
     assert_eq!(tx.commit().unwrap_err().code, ErrorCode::Unknown);
     assert!(!once.load(Ordering::Acquire));
@@ -85,10 +92,12 @@ fn lost_completion_with_exclusion(commit: bool, exclude: bool) {
         .all(|writer| writer.claim().mode == Mode::Reserved));
     for writer in writers.as_slice() {
         assert_eq!(writer.excludes_readers(), exclude && writer.claim().scope == scope());
-        assert!(!writer.excludes_connections());
+        assert_eq!(writer.excludes_connections(), connections && writer.claim().scope == scope());
     }
     assert_eq!(nodes[1].store.writer_claims.registry.lock().readers.gate_count(),
         usize::from(exclude && !commit));
+    assert_eq!(nodes[1].store.writer_claims.registry.lock().connections.gate_count(),
+        usize::from(connections && !commit));
     let rows = participant.rows.unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows
@@ -294,4 +303,13 @@ fn lost_alias_exclusive_prepare_retains_its_durable_gate_until_physical_abort() 
 #[test]
 fn lost_alias_exclusive_commit_resolves_saved_catalog_flags_without_replaying_rows() {
     lost_completion_with_exclusion(true, true);
+}
+
+#[test]
+fn lost_alias_connection_prepare_retains_both_durable_gates_until_physical_abort() {
+    lost_completion_with_domains(false, true, true);
+}
+#[test]
+fn lost_alias_connection_commit_resolves_both_saved_catalog_flags_without_replay() {
+    lost_completion_with_domains(true, true, true);
 }

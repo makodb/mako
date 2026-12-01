@@ -115,6 +115,29 @@ impl StagedSession {
         self.call(|inner| inner.exclude_alias_readers(alias))
     }
 
+    pub fn export_alias_connection(
+        &mut self,
+        alias: &CatalogAlias,
+    ) -> Result<std::sync::Arc<dyn crate::ConnectionLease>> {
+        self.alias_target(alias)?;
+        self.call(|inner| inner.export_alias_connection(alias))
+    }
+    pub fn bind_alias_connection(
+        &mut self,
+        alias: &CatalogAlias,
+        source: std::sync::Arc<dyn crate::ConnectionLease>,
+    ) -> Result<()> {
+        self.alias_target(alias)?;
+        self.call(|inner| inner.bind_alias_connection(alias, source))
+    }
+    pub fn exclude_alias_connections(
+        &mut self,
+        alias: &CatalogAlias,
+    ) -> Result<crate::ReaderExclusion> {
+        self.admit_alias_write(alias, WriteMode::Reserved)?;
+        self.call(|inner| inner.exclude_alias_connections(alias))
+    }
+
     pub fn get_alias(&mut self, alias: &CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let target = self.alias_target(alias)?;
         self.get_from(target, key)
