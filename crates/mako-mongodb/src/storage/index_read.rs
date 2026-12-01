@@ -117,3 +117,35 @@ impl DocumentTransaction<'_> {
         Ok(())
     }
 }
+
+impl DocumentTransaction<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn count_index_bounds(
+        &mut self,
+        database: &str,
+        collection: &str,
+        index: Option<&crate::secondary_scan::Index>,
+        bounds: &crate::index_bounds::Bounds,
+        skip: u64,
+        limit: Option<u64>,
+    ) -> Result<u64> {
+        let mut tree = match index {
+            Some(index) => {
+                Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+            }
+            None => {
+                let Some(namespace) = self.collection(database, collection, false)? else {
+                    return Ok(0);
+                };
+                Tree::new(&mut self.inner, self.table, namespace, true)
+            }
+        };
+        let deduplicate = index.is_some_and(|index| {
+            index
+                .paths
+                .as_ref()
+                .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()))
+        });
+        tree.count_bounds(bounds, skip, limit, deduplicate)
+    }
+}

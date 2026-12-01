@@ -20,6 +20,78 @@ pub(crate) struct FieldBounds {
 }
 
 impl Query {
+    pub fn count_secondary_exact(
+        &self,
+        plan: &crate::secondary_bounds::Plan,
+        index: &crate::secondary_scan::Index,
+    ) -> Result<bool> {
+        fn condition_exact(value: &Condition, multikey: bool) -> bool {
+            match value {
+                Condition::And(children) | Condition::In(children) => children
+                    .iter()
+                    .all(|value| condition_exact(value, multikey)),
+                Condition::Not(_) if multikey => false,
+                Condition::Compare(super::Comparison::Eq, bson::Bson::Null) => true,
+                Condition::Compare(operator, value @ (bson::Bson::MinKey | bson::Bson::MaxKey))
+                    if multikey =>
+                {
+                    matches!(
+                        (operator, value),
+                        (super::Comparison::Gte, bson::Bson::MinKey)
+                            | (super::Comparison::Lte, bson::Bson::MaxKey)
+                    )
+                }
+                _ => super::bounds::count_condition_exact(value),
+            }
+        }
+        fn exact(
+            value: &Expression,
+            plan: &crate::secondary_bounds::Plan,
+            index: &crate::secondary_scan::Index,
+        ) -> Result<bool> {
+            Ok(match value {
+                Expression::Always(true) => true,
+                Expression::And(children) => {
+                    for child in children {
+                        if !exact(child, plan, index)? {
+                            return Ok(false);
+                        }
+                    }
+                    true
+                }
+                Expression::Field(path, condition) => {
+                    if let (Some((i, field)), Some(bounds)) = (
+                        plan.components
+                            .iter()
+                            .enumerate()
+                            .find(|(_, field)| field.name == path.join(".")),
+                        super::bounds::secondary_condition(condition, false)?,
+                    ) {
+                        let multikey = index
+                            .paths
+                            .as_ref()
+                            .is_none_or(|paths| !paths[i].is_empty());
+                        condition_exact(condition, multikey)
+                            && field.logical.intersect(&bounds) == field.logical
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            })
+        }
+        if let Some(first) = plan.components.first() {
+            if self
+                .secondary_scoped_bounds(&first.name, index.paths.as_ref().map(|paths| &paths[0]))?
+                .bounds
+                .is_none()
+            {
+                return Ok(self.match_all());
+            }
+        }
+        exact(&self.root, plan, index)
+    }
+
     pub(crate) fn secondary_residual(&self, plan: &crate::secondary_bounds::Plan) -> Result<Query> {
         fn exact(value: &Condition) -> bool {
             match value {

@@ -11,6 +11,7 @@ mod codec;
 mod collation;
 pub mod command;
 mod compare;
+mod count;
 mod cursor_batch;
 pub mod document;
 pub mod error;

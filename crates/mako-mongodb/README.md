@@ -99,6 +99,15 @@ no logical session timeout. This negotiation does not claim full API support.
   and `killCursors`. Eligible `_id` equality keeps its direct lookup shortcut.
   Null, array, Symbol and DBPointer predicates use ordinary plan exhaustion and
   sort validation, even when a stored identifier can match at most one document.
+- `count` and driver `estimatedDocumentCount` support collection names and UUIDs,
+  numeric skip/limit conversions, simple collation, standalone local/available/
+  majority reads and explicit ordinary index hints. Exact single-interval counts
+  compare encoded keys without BSON key decoding; multikey entries count each
+  document once. Filtered scans preserve predicate failures, and eligible cold
+  trials run before the command's skip and limit. Unfiltered counts traverse
+  index nodes without fetching documents. Positive deadlines, automatic secondary
+  planning and remaining count options are still pending. Driver `countDocuments`
+  requires the pending general aggregation `$group` implementation.
 - Ascending and descending sorts use exact BSON comparisons, compound keys,
   shared-array correlation and numeric array positions. `skip` counts matching
   rows before projection; query limits apply after sorting and skipping.

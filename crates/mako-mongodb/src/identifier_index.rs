@@ -644,9 +644,41 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(found)
     }
 
-    /// Count nodes without materializing identifiers or documents. Used only
-    /// when a trial reaches its fixed work budget and needs the collection-size
-    /// allowance. A durable count can replace this traversal independently.
+    /// COUNT_SCAN compares encoded endpoints without reconstructing BSON keys.
+    /// Readiness remains mandatory even though decode-depth checks are skipped.
+    pub fn count_bounds(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        skip: u64,
+        limit: Option<u64>,
+        deduplicate: bool,
+    ) -> Result<u64> {
+        if !self.root()?.is_some_and(|root| root.ready) {
+            return Err(invalid());
+        }
+        let mut skipped = 0;
+        let mut count = 0u64;
+        let mut seen = deduplicate.then(crate::record_set::RecordSet::new);
+        self.visit_entries(bounds, None, false, false, |_, key, _, _| {
+            if let Some(seen) = &mut seen {
+                let start = key.len().checked_sub(12).ok_or_else(invalid)?;
+                if !seen.insert(key[start..].to_vec())? {
+                    return Ok(true);
+                }
+            }
+            if skipped < skip {
+                skipped += 1;
+            } else {
+                count = count.checked_add(1).ok_or_else(invalid)?;
+            }
+            Ok(limit != Some(count))
+        })?;
+        Ok(count)
+    }
+
+    /// Count nodes without materializing identifiers or documents. Used by
+    /// unfiltered counts and by plan trials' collection-size allowance.
+    /// A durable counter can replace this traversal independently.
     pub fn record_count(&mut self) -> Result<usize> {
         let Some(root) = self.root()? else {
             return Ok(0);

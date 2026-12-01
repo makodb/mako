@@ -315,7 +315,7 @@ impl Context {
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
             return command::execute(command, connection_id);
         }
-        let help = if name == "planCacheClear" {
+        let help = if matches!(name, "planCacheClear" | "count") {
             crate::plan_cache_clear::help_requested(command)
         } else {
             Ok(false)
@@ -323,11 +323,16 @@ impl Context {
         help.and_then(|help| {
             validate_api(command)?;
             if help {
-                return Ok(doc! { "ok": 1.0, "help": "help for: planCacheClear Drops one or all plan cache entries in a collection." });
+                let help = if name == "count" {
+                    "help for: count count objects in collection"
+                } else {
+                    "help for: planCacheClear Drops one or all plan cache entries in a collection."
+                };
+                return Ok(doc! { "ok": 1.0, "help": help });
             }
             self.dispatch(command, name)
         })
-            .unwrap_or_else(|error| error.response())
+        .unwrap_or_else(|error| error.response())
     }
 
     fn dispatch(&mut self, command: &Document, name: &str) -> Result<Document> {
@@ -345,6 +350,7 @@ impl Context {
             "insert" => self.insert(command),
             "update" => self.update(command),
             "find" => self.find(command),
+            "count" => self.count(command),
             "aggregate" => self.aggregate(command),
             "getMore" => self.get_more(command),
             "killCursors" => self.kill_cursors(command),
@@ -380,6 +386,23 @@ impl Context {
                 format!("no such command: '{name}'"),
             )),
         }
+    }
+
+    fn count(&mut self, command: &Document) -> Result<Document> {
+        let target = crate::count::target(command)?;
+        let database = string(command, "$db")?;
+        let context = self.engine.store.expression_context();
+        let count = self.engine.store.transaction(&mut self.worker, |tx| {
+            let collection = tx.resolve_collection_name(database, &target)?;
+            let request = crate::count::Request::parse(command, &context)?;
+            request.execute(tx, database, collection.as_deref())
+        })?;
+        let count = i64::try_from(count)
+            .map_err(|_| Error::new(15, "Overflow", "count exceeds signed 64-bit range"))?;
+        let count = i32::try_from(count)
+            .map(Bson::Int32)
+            .unwrap_or(Bson::Int64(count));
+        Ok(doc! {"n": count, "ok": 1.0})
     }
 
     fn clear_plan_cache(&mut self, command: &Document) -> Result<Document> {

@@ -20,10 +20,25 @@ pub(crate) struct IdentifierBranches {
 }
 
 impl Query {
+    pub fn count_identifier_exact(&self) -> bool {
+        filter_kind(&self.root) == FilterKind::Exact
+    }
+
     /// Competing access paths for a bounded OR beneath common identifier
     /// predicates. General Boolean factoring and multiple OR choices are
     /// handled separately from this initial enumeration path.
     pub fn identifier_trials(&self) -> Result<Option<[IdentifierBranches; 2]>> {
+        self.identifier_trials_with_simple(false)
+    }
+
+    pub fn count_identifier_trials(&self) -> Result<Option<[IdentifierBranches; 2]>> {
+        self.identifier_trials_with_simple(true)
+    }
+
+    fn identifier_trials_with_simple(
+        &self,
+        split_simple: bool,
+    ) -> Result<Option<[IdentifierBranches; 2]>> {
         fn flatten<'a>(node: &'a Expression, parts: &mut Vec<&'a Expression>) {
             if let Expression::And(children) = node {
                 for child in children {
@@ -68,7 +83,7 @@ impl Query {
             root: remove_common(union, &atoms)?,
             literal_id: false,
         };
-        let Some(mut branches) = query.identifier_branches()? else {
+        let Some(mut branches) = query.identifier_branches_inner(split_simple)? else {
             return Ok(None);
         };
         for branch in &mut branches.branches {
@@ -98,6 +113,10 @@ impl Query {
     }
 
     pub fn identifier_branches(&self) -> Result<Option<IdentifierBranches>> {
+        self.identifier_branches_inner(false)
+    }
+
+    fn identifier_branches_inner(&self, split_simple: bool) -> Result<Option<IdentifierBranches>> {
         fn unwrap(value: &Expression) -> &Expression {
             match value {
                 Expression::And(children) | Expression::Or(children) if children.len() == 1 => {
@@ -154,10 +173,11 @@ impl Query {
         let mut children = Vec::new();
         flatten(root, &mut children);
         if children.len() < 2
-            || children.iter().all(|child| {
-                matches!(unwrap(child), Expression::Field(path, condition)
+            || !split_simple
+                && children.iter().all(|child| {
+                    matches!(unwrap(child), Expression::Field(path, condition)
                 if path.as_ref() == ["_id"] && !matches!(single(condition), Condition::And(_)))
-            })
+                })
         {
             return Ok(None);
         }
@@ -455,6 +475,10 @@ enum FilterKind {
     Exact,
     Key,
     Fetch,
+}
+
+pub(super) fn count_condition_exact(value: &Condition) -> bool {
+    condition_filter(value) == FilterKind::Exact
 }
 
 fn condition_filter(value: &Condition) -> FilterKind {

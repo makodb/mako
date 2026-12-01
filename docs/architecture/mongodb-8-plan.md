@@ -46,7 +46,7 @@ or advertised wire version does not establish complete compatibility.
 | --- | --- | --- | --- |
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
-| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
@@ -1713,3 +1713,45 @@ Mako operation has actually completed.
   on verified completion. The subsequent full target is 193,621 Python checks,
   615 Rust tests/doctests and eight Node scenarios. It has not started, and these
   focused checks do not establish complete support.
+
+- Added native `count` command execution and PyMongo/Node estimated document
+  counts. Namespace lookup supports names and collection UUIDs, including UUID
+  survival across renames and rejection after removal. The parser follows the
+  tested numeric conversions, negative-limit magnitude, ignored `fields`, help,
+  Stable API, simple collation and standalone read-concern behavior. The
+  [count command](https://www.mongodb.com/docs/v8.0/reference/command/count/)
+  and pinned 8.0.38 raw probes provide the reference contract.
+- Unfiltered counts traverse index nodes without fetching documents. Exact
+  single-interval COUNT_SCAN paths compare encoded keys without BSON
+  reconstruction, while still requiring ready indexes and deduplicating multikey
+  entries. Inexact filters and multi-interval scans retain decode-depth checks,
+  including a physical key visited between disjoint identifier bounds. Sparse
+  hints count only indexed documents. Trailing predicates on a compound index
+  cannot turn a fallback scan into an exact count merely because their interval
+  happens to cover every key.
+- Count skip and limit apply after classic candidate selection. Count-specific
+  enumeration includes common identifier bounds with simple OR branches and
+  multikey candidates with residual expressions. Reference probes and error
+  positions around the 101-result trial threshold distinguish this behavior
+  from early limit termination. Existing find/aggregation eligibility remains
+  unchanged; their broader planner audits remain open.
+- Count validation passes 12,682 new Python comparisons: 559 parser cases,
+  8,400 query/hint/cardinality cases, 600 secondary-depth cases, 11 UUID/driver
+  observations, 1,270 trial cases, 1,344 trial error cases, 408 exact-bound depth
+  cases and 90 identifier-depth cases. The final candidate also passes 12,358
+  existing catalog, hint and index-depth cases, for 25,040 focused Python checks.
+  All 111 library tests, 21 native integration tests, nine Node scenarios,
+  formatting, all-target Clippy and inventory validation pass. A native test
+  verifies encoded counts over unreadable document bodies, multikey deduplication,
+  readiness checks, rollback, reopen and counts after committed mutations.
+- Count remains partial. Positive deadlines, automatic secondary planning,
+  general OR/intersection plans, remaining tightness and cache behavior, nonbinary
+  collation, causal reads, sessions, transactions and distributed counts remain
+  open. Driver `countDocuments` emits a general `$group` pipeline, which is still
+  pending. The inventory now records 19 partial and 141 pending commands, with
+  complete support explicitly false.
+- The full size run on `978424910` remains active and protected. Combined
+  registration now includes depth, aggregation and count checks, with a subsequent
+  full target of 206,303 Python checks, 616 Rust tests/doctests and nine Node
+  scenarios. The guarded registration and run scripts are prepared outside
+  frozen inputs. They have not been applied or started.

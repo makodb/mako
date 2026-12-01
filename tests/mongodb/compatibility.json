@@ -199,8 +199,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/converttocapped/"
     },
     "count": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/count/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/count/",
+      "gaps": [
+        "remaining query/expression and index-family compatibility, automatic secondary index selection and covered key filters",
+        "general OR/intersection plans, full index-tightness, plan caching and candidate/resource/concurrency audits",
+        "positive maxTimeMS cancellation, causal read concerns, nonbinary collation, sessions, transactions, authorization and distributed counts",
+        "queryable encryption and query-analysis sampling options",
+        "countDocuments driver aggregation uses a general $group stage, which remains pending"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/query_bounds.rs",
+        "crates/mako-mongodb/src/query_secondary.rs",
+        "crates/mako-mongodb/src/query_secondary_trials.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "tests/mongodb/count_cases.py",
+        "tests/mongodb/count_driver.mjs"
+      ]
     },
     "create": {
       "status": "partial",

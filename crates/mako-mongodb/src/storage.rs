@@ -712,21 +712,19 @@ impl DocumentTransaction<'_> {
         snapshot.finish()
     }
 
-    pub(crate) fn list_indexes(
+    fn resolve_collection_target(
         &mut self,
         database: &str,
         target: &crate::index_catalog::Target,
-        build_info: bool,
-    ) -> Result<(String, Snapshot)> {
+    ) -> Result<Option<(String, Collection)>> {
         use crate::index_catalog::Target;
         let prefix = catalog_prefix(database)?;
         let epoch = self.database_epoch(database)?;
-        let missing = || Error::new(26, "NamespaceNotFound", "collection does not exist");
         let (name, metadata) = match target {
             Target::Name(name) => {
-                let metadata = self
-                    .lookup_collection(database, name)?
-                    .ok_or_else(missing)?;
+                let Some(metadata) = self.lookup_collection(database, name)? else {
+                    return Ok(None);
+                };
                 (name.clone(), metadata)
             }
             Target::Uuid(uuid) => {
@@ -758,9 +756,33 @@ impl DocumentTransaction<'_> {
                 if let Some(error) = error {
                     return Err(error);
                 }
-                found.ok_or_else(missing)?
+                found.ok_or_else(|| {
+                    Error::new(26, "NamespaceNotFound", "collection does not exist")
+                })?
             }
         };
+        Ok(Some((name, metadata)))
+    }
+
+    pub(crate) fn resolve_collection_name(
+        &mut self,
+        database: &str,
+        target: &crate::index_catalog::Target,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .resolve_collection_target(database, target)?
+            .map(|(name, _)| name))
+    }
+
+    pub(crate) fn list_indexes(
+        &mut self,
+        database: &str,
+        target: &crate::index_catalog::Target,
+        build_info: bool,
+    ) -> Result<(String, Snapshot)> {
+        let (name, metadata) = self
+            .resolve_collection_target(database, target)?
+            .ok_or_else(|| Error::new(26, "NamespaceNotFound", "collection does not exist"))?;
         let root = Tree::new(&mut self.inner, self.table, metadata.id, true).root()?;
         if !root.is_some_and(|root| root.ready) {
             return Err(Error::new(
@@ -1734,6 +1756,150 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_counts_deduplicate_without_fetching_and_require_ready_indexes() {
+        use crate::index_bounds::Bounds;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let document = doc! {"_id": 1, "a": [1, 2, 1]};
+        store
+            .transaction(&mut worker, |tx| tx.insert("count", "rows", &document))
+            .unwrap();
+        let definition =
+            crate::index_spec::normalize(&doc! {"key": {"a": 1}, "name": "candidate"}).unwrap();
+        store
+            .create_indexes(&mut worker, "count", "rows", &[definition])
+            .unwrap();
+        let (index, record) = store
+            .transaction(&mut worker, |tx| {
+                let index = tx
+                    .resolve_secondary_hint("count", "rows", &Bson::String("candidate".into()))?
+                    .unwrap();
+                let namespace = tx.collection("count", "rows", false)?.unwrap();
+                let (key, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(1))?)?;
+                tx.inner.put(tx.table, &key, b"unreadable BSON")?;
+                Ok((index, key))
+            })
+            .unwrap();
+        let bounds =
+            crate::secondary_bounds::Plan::new(&index, &Query::parse(&Document::new()).unwrap())
+                .unwrap()
+                .scan;
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.count_index_bounds("count", "rows", None, &Bounds::all(), 0, None)?,
+                    1
+                );
+                assert_eq!(
+                    tx.count_index_bounds("count", "rows", Some(&index), &bounds, 0, None)?,
+                    1
+                );
+                assert_eq!(
+                    tx.count_index_bounds("count", "rows", Some(&index), &bounds, 1, None)?,
+                    0
+                );
+                assert!(tx.get("count", "rows", &Bson::Int32(1)).is_err());
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.inner
+                    .put(tx.table, &record, &crate::codec::encode(&document)?)?;
+                let mut tree =
+                    Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?;
+                let mut root = tree.root()?.unwrap();
+                root.ready = false;
+                tree.save_root(&root)
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.count_index_bounds(
+                    "count",
+                    "rows",
+                    Some(&index),
+                    &bounds,
+                    0,
+                    None
+                ))
+                .unwrap_err()
+                .code,
+            1
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                let mut tree =
+                    Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?;
+                let mut root = tree.root()?.unwrap();
+                root.ready = true;
+                tree.save_root(&root)
+            })
+            .unwrap();
+        let position = store.database.applied().unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            assert!(tx.delete("count", "rows", &Bson::Int32(1))?);
+            Err(Error::bad_value("abort count test deletion"))
+        });
+        assert_eq!(aborted.unwrap_err().code, 2);
+        assert_eq!(store.database.applied().unwrap(), position);
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.count_index_bounds(
+                    "count",
+                    "rows",
+                    Some(&index),
+                    &bounds,
+                    0,
+                    None
+                ))
+                .unwrap(),
+            1
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                tx.delete("count", "rows", &Bson::Int32(1))
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.count_index_bounds(
+                    "count",
+                    "rows",
+                    Some(&index),
+                    &bounds,
+                    0,
+                    None
+                ))
+                .unwrap(),
+            0
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("count", "rows", &doc! {"_id": 2, "a": [1, 2, 3]})
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.count_index_bounds(
+                    "count",
+                    "rows",
+                    Some(&index),
+                    &bounds,
+                    0,
+                    Some(1)
+                ))
+                .unwrap(),
+            1
+        );
+    }
 
     #[test]
     fn deep_secondary_keys_build_and_reopen_before_read_depth_validation() {

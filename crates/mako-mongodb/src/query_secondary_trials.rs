@@ -15,6 +15,21 @@ impl Query {
         &self,
         index: &Index,
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
+        self.secondary_trial_plans_inner(index, false)
+    }
+
+    pub(crate) fn count_secondary_trials(
+        &self,
+        index: &Index,
+    ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
+        self.secondary_trial_plans_inner(index, true)
+    }
+
+    fn secondary_trial_plans_inner(
+        &self,
+        index: &Index,
+        expressions: bool,
+    ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
         // Ordinary multikey indexes keep inexact covered predicates on FETCH:
         // testing one array key would otherwise discard matching documents.
         // Scalar index-key filters and other solution trees need their own stages.
@@ -22,7 +37,7 @@ impl Query {
             .paths
             .as_ref()
             .is_some_and(|paths| paths.iter().any(|path| !path.is_empty()))
-            || !eligible_expression(&self.root)
+            || !eligible_expression(&self.root, expressions)
         {
             return Ok(None);
         }
@@ -55,11 +70,14 @@ impl Query {
     }
 }
 
-fn eligible_expression(value: &Expression) -> bool {
+fn eligible_expression(value: &Expression, expressions: bool) -> bool {
     match value {
-        Expression::And(children) => children.iter().all(eligible_expression),
+        Expression::And(children) => children
+            .iter()
+            .all(|child| eligible_expression(child, expressions)),
         Expression::Field(_, value) => eligible_condition(value),
         Expression::Always(true) => true,
+        Expression::Computed(_) => expressions,
         _ => false,
     }
 }
@@ -71,7 +89,7 @@ fn eligible_condition(value: &Condition) -> bool {
             children.iter().all(eligible_condition)
         }
         Condition::ElemValue(child) | Condition::Not(child) => eligible_condition(child),
-        Condition::ElemObject(child) => eligible_expression(child),
+        Condition::ElemObject(child) => eligible_expression(child, false),
         Condition::Size(_)
         | Condition::Exists
         | Condition::Modulo(_)
