@@ -166,11 +166,15 @@ impl Pipeline {
         }
         let after = self.after.clone();
         let mut bytes = 0usize;
+        let bounds = self.source_bounds.clone();
         let exhausted = tx.visit_documents_after(
             database,
             collection,
             after.as_deref(),
-            self.source_order,
+            crate::storage::Scan {
+                order: self.source_order,
+                bounds: bounds.as_deref(),
+            },
             |key, document| {
                 let output =
                     self.apply_range(Value::from_document(document)?, 0, self.source_end)?;
@@ -243,11 +247,17 @@ impl Pipeline {
     ) -> Result<()> {
         let after = self.after.clone();
         let mut bytes = 0usize;
-        let exhausted = tx.visit_identifier_after(
+        let bounds = self.source_bounds.clone();
+        let mut merged = self.source_merge.take();
+        let result = tx.visit_identifier_plan(
             database,
             collection,
-            after.as_deref(),
-            reverse,
+            crate::storage::IdentifierScan {
+                after: after.as_deref(),
+                reverse,
+                bounds: bounds.as_deref(),
+                merged: merged.as_mut(),
+            },
             |key, document| {
                 self.after = Some(key.to_vec());
                 if let Some(row) = self.identifier_row(document, index)? {
@@ -261,7 +271,9 @@ impl Pipeline {
                     && (self.source_batch_count == 0
                         || self.source_batch.len() < self.source_batch_count))
             },
-        )?;
+        );
+        self.source_merge = if self.source_done { None } else { merged };
+        let exhausted = result?;
         if exhausted || self.cutoff.is_some() || self.source_done {
             self.close_source(self.source_end);
             self.cutoff = None;
@@ -286,11 +298,17 @@ impl Pipeline {
             return Ok(());
         }
         let after = self.after.clone();
-        let exhausted = tx.visit_identifier_after(
+        let bounds = self.source_bounds.clone();
+        let mut merged = self.source_merge.take();
+        let result = tx.visit_identifier_plan(
             database,
             collection,
-            after.as_deref(),
-            reverse,
+            crate::storage::IdentifierScan {
+                after: after.as_deref(),
+                reverse,
+                bounds: bounds.as_deref(),
+                merged: merged.as_mut(),
+            },
             |key, document| {
                 self.after = Some(key.to_vec());
                 if let Some(row) = self.identifier_row(document, index)? {
@@ -303,7 +321,9 @@ impl Pipeline {
                     && self.pending.is_none()
                     && self.cutoff.is_none())
             },
-        )?;
+        );
+        self.source_merge = if self.source_done { None } else { merged };
+        let exhausted = result?;
         if !batch.full()
             && self.pending.is_none()
             && (exhausted || self.cutoff.is_some() || self.source_done)
@@ -323,11 +343,15 @@ impl Pipeline {
         if self.source_sort_loaded {
             return Ok(());
         }
+        let bounds = self.source_bounds.clone();
         tx.visit_documents_after(
             database,
             collection,
             None,
-            self.source_order,
+            crate::storage::Scan {
+                order: self.source_order,
+                bounds: bounds.as_deref(),
+            },
             |_, document| {
                 if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {
                     let Stage::Sort(sort) = &self.stages[index] else {

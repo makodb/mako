@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal, hints and restart backfills implemented; ready identifier index listing implemented; secondary index commands and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal, typed ranges, sorted range branches, hints and restart backfills implemented; ready identifier index listing implemented; remaining plans, secondary index commands and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -895,6 +895,34 @@ Mako operation has actually completed.
   5,904 identifier-shortcut cases. All 114 native tests, formatting, Clippy and
   four extended Node driver scenarios pass. Fifteen commands are now partial,
   with the inventory still unaudited and the complete-support gate false.
+- Added typed identifier bounds to find and aggregation source scans. Interval
+  union, intersection and complement preserve open endpoints and BSON type
+  brackets. Regex prefixes use byte boundaries, including the reference's
+  non-ASCII optional-byte behavior; residual predicates still validate rows.
+- Added sorted identifier branch cursors with independent continuation positions,
+  prefetched record references and duplicate elimination before buffering.
+  Durable record incarnation tokens distinguish updates from delete/reinsert,
+  including identical replacement BSON. Legacy rows remain readable without a
+  migration, and rollback, restart and namespace cleanup preserve the tokens.
+  The pinned [merge executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/merge_sort.cpp)
+  and [match normalization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression.cpp)
+  explain the observed buffering and branch-order behavior.
+- Preserved the original predicate's EOF eligibility before constant expression
+  folding. Empty membership predicates and constant false expressions differ
+  in initial cursor creation and whether sort validation is reached.
+- New differential coverage includes typed bounds, regex prefixes, runtime errors,
+  empty-result rewrites, pagination, projections, overlapping and permuted
+  branches, updates, identical/different reinsertion, and identifiers beyond
+  index-prefix and storage-key limits. Unsorted OR execution, residual branch
+  filters, nested/common predicate rewrites and the full concurrency/resource
+  audit remain pending. The compatibility inventory remains partial.
+- Focused validation for this increment passes all 15,952 new range-plan cases
+  against MongoDB 8.0.38. The full run's native phase passes 117 tests, formatting
+  and Clippy; its Python and Node regression results remain pending. Separate
+  earlier runs also pass all 5,904 point-plan and 10,032 hint cases. A broader
+  360-case OR probe records 94 unresolved differences after normalizing
+  unspecified unsorted row order. These remain follow-up work, including branch
+  filter placement, nested OR flattening and candidate-plan trial buffering.
 - Current next work: add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

@@ -9,6 +9,13 @@ pub(crate) fn encode(value: &Bson) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+/// Index bounds may end inside a UTF-8 sequence, unlike stored BSON strings.
+pub(crate) fn string_boundary(bytes: &[u8]) -> Vec<u8> {
+    let mut key = vec![17];
+    string(bytes, &mut key);
+    key
+}
+
 fn tag(value: &Bson) -> u8 {
     // Zero terminates a container and cannot begin a value.
     (crate::compare::rank(value) + 2) as u8

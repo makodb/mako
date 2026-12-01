@@ -23,6 +23,7 @@ use sto_rocksdb::{
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
+const RECORD_GENERATION_KIND: u8 = 7;
 
 pub(crate) struct UpdateStep {
     pub continuation: Option<([u8; 12], Vec<u8>)>,
@@ -121,7 +122,11 @@ impl Store {
                     next
                 } else {
                     let mut next = None;
-                    for kind in [identifier_index::NODE_KIND, identifier_index::ENTRY_KIND] {
+                    for kind in [
+                        identifier_index::NODE_KIND,
+                        identifier_index::ENTRY_KIND,
+                        RECORD_GENERATION_KIND,
+                    ] {
                         let prefix = identifier_index::prefix(kind, &id);
                         next = tx
                             .inner
@@ -220,11 +225,43 @@ pub(crate) struct DeletedBatch {
 
 pub(crate) type BufferedRow = (Vec<u8>, Document);
 
-pub(crate) struct CursorScan {
+/// The physical key can be reused after deletion. The incarnation remains
+/// stable across updates, including for records written before this format.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct RecordRef {
+    key: Vec<u8>,
+    generation: Option<[u8; 12]>,
+}
+
+pub(crate) struct CursorScan<'a> {
     pub limit: usize,
     pub budget: crate::cursor_batch::Budget,
     pub pending: Option<BufferedRow>,
     pub identifier: bool,
+    pub bounds: Option<Arc<crate::index_bounds::Bounds>>,
+    pub merged: Option<&'a mut crate::index_merge::Merge>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Scan<'a> {
+    pub order: ScanOrder,
+    pub bounds: Option<&'a crate::index_bounds::Bounds>,
+}
+
+pub(crate) struct IdentifierScan<'a> {
+    pub after: Option<&'a [u8]>,
+    pub reverse: bool,
+    pub bounds: Option<&'a crate::index_bounds::Bounds>,
+    pub merged: Option<&'a mut crate::index_merge::Merge>,
+}
+
+impl From<ScanOrder> for Scan<'_> {
+    fn from(order: ScanOrder) -> Self {
+        Self {
+            order,
+            bounds: None,
+        }
+    }
 }
 
 struct BatchCollector<F> {
@@ -655,6 +692,11 @@ impl DocumentTransaction<'_> {
             Tree::new(&mut self.inner, self.table, namespace, false).initialize(true)?;
         }
         self.inner.insert(self.table, &key, &value)?;
+        self.inner.put(
+            self.table,
+            &record_generation_key(&key)?,
+            &ObjectId::new().bytes(),
+        )?;
         Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
         Ok(id)
     }
@@ -682,7 +724,50 @@ impl DocumentTransaction<'_> {
         Tree::new(&mut self.inner, self.table, namespace, false)
             .remove(&decode_document(existing)?)?;
         self.inner.delete(self.table, &key)?;
+        self.inner
+            .delete(self.table, &record_generation_key(&key)?)?;
         Ok(true)
+    }
+
+    fn record_reference(&mut self, key: Vec<u8>) -> Result<RecordRef> {
+        let generation = self
+            .inner
+            .get_read_only(self.table, &record_generation_key(&key)?)?
+            .map(|value| {
+                value
+                    .try_into()
+                    .map_err(|_| Error::new(1, "InternalError", "invalid document incarnation"))
+            })
+            .transpose()?;
+        Ok(RecordRef { key, generation })
+    }
+
+    pub(crate) fn fetch_reference(&mut self, reference: &RecordRef) -> Result<Option<Document>> {
+        if self.record_reference(reference.key.clone())?.generation != reference.generation {
+            return Ok(None);
+        }
+        self.inner
+            .get_read_only(self.table, &reference.key)?
+            .map(decode_document)
+            .transpose()
+    }
+
+    pub(crate) fn first_identifier_reference(
+        &mut self,
+        database: &str,
+        collection: &str,
+        bounds: &crate::index_bounds::Bounds,
+        after: Option<&[u8]>,
+        reverse: bool,
+    ) -> Result<Option<(Vec<u8>, RecordRef)>> {
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(None);
+        };
+        let candidate = Tree::new(&mut self.inner, self.table, namespace, true)
+            .first_reference(bounds, after, reverse)?;
+        candidate
+            .map(|(key, record)| self.record_reference(record).map(|record| (key, record)))
+            .transpose()
     }
 
     /// Inline keys retain the original storage format. Larger identifiers use
@@ -783,10 +868,10 @@ impl DocumentTransaction<'_> {
         collection: &str,
         query: &Query,
         projection: &Projection,
-        order: ScanOrder,
+        scan: Scan<'_>,
         sorter: &mut crate::sort::Sorter,
     ) -> Result<()> {
-        self.visit_documents_after(database, collection, None, order, |_, document| {
+        self.visit_documents_after(database, collection, None, scan, |_, document| {
             if query.matches(&document)? {
                 sorter.push(document, projection)?;
             }
@@ -802,11 +887,19 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
         after: Option<&[u8]>,
-        order: ScanOrder,
+        scan: Scan<'_>,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
+        let order = scan.order;
         if let ScanOrder::Identifier(reverse) = order {
-            return self.visit_identifier_after(database, collection, after, reverse, visitor);
+            return self.visit_identifier_bounds(
+                database,
+                collection,
+                after,
+                reverse,
+                scan.bounds,
+                visitor,
+            );
         }
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(true);
@@ -853,10 +946,29 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
         after: Option<&[u8]>,
-        request: CursorScan,
+        mut request: CursorScan<'_>,
         reverse: bool,
         transform: impl FnMut(Document) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
+        if let Some(merge) = request.merged.take() {
+            let mut collector = BatchCollector::new(request.limit, request.budget, transform);
+            if let Some((key, document)) = request.pending {
+                collector.append(&key, document)?;
+            }
+            while collector.batch.rows.len() < collector.limit {
+                let Some((key, document)) = merge.next(self, database, collection)? else {
+                    break;
+                };
+                let Some(document) = (collector.transform)(document)? else {
+                    continue;
+                };
+                if !collector.append(&key, document)? {
+                    break;
+                }
+            }
+            collector.batch.has_more |= collector.batch.rows.len() == collector.limit;
+            return Ok((collector.batch, collector.pending));
+        }
         if request.identifier {
             return self
                 .scan_identifier_batch(database, collection, after, request, reverse, transform);
@@ -901,6 +1013,7 @@ impl DocumentTransaction<'_> {
         Ok((collector.batch, collector.pending))
     }
 
+    #[cfg(test)]
     pub(crate) fn visit_identifier_after(
         &mut self,
         database: &str,
@@ -909,10 +1022,51 @@ impl DocumentTransaction<'_> {
         reverse: bool,
         visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
+        self.visit_identifier_bounds(database, collection, after, reverse, None, visitor)
+    }
+
+    pub(crate) fn visit_identifier_plan(
+        &mut self,
+        database: &str,
+        collection: &str,
+        scan: IdentifierScan<'_>,
+        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        if let Some(merge) = scan.merged {
+            while let Some((key, document)) = merge.next(self, database, collection)? {
+                if !visitor(&key, document)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        self.visit_identifier_bounds(
+            database,
+            collection,
+            scan.after,
+            scan.reverse,
+            scan.bounds,
+            visitor,
+        )
+    }
+
+    pub(crate) fn visit_identifier_bounds(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        reverse: bool,
+        bounds: Option<&crate::index_bounds::Bounds>,
+        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(true);
         };
-        Tree::new(&mut self.inner, self.table, namespace, true).visit(after, reverse, visitor)
+        let mut tree = Tree::new(&mut self.inner, self.table, namespace, true);
+        match bounds {
+            Some(bounds) => tree.visit_bounds(bounds, after, reverse, visitor),
+            None => tree.visit(after, reverse, visitor),
+        }
     }
 
     pub(crate) fn scan_identifier_batch(
@@ -920,7 +1074,7 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
         after: Option<&[u8]>,
-        request: CursorScan,
+        request: CursorScan<'_>,
         reverse: bool,
         transform: impl FnMut(Document) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
@@ -934,11 +1088,12 @@ impl DocumentTransaction<'_> {
             collector.append(&key, document)?;
         }
         if collector.batch.rows.len() < collector.limit {
-            self.visit_identifier_after(
+            self.visit_identifier_bounds(
                 database,
                 collection,
                 after.as_deref(),
                 reverse,
+                request.bounds.as_deref(),
                 |key, document| {
                     let Some(document) = (collector.transform)(document)? else {
                         return Ok(true);
@@ -1114,6 +1269,8 @@ impl DocumentTransaction<'_> {
             Tree::new(&mut self.inner, self.table, metadata.id, false)
                 .remove(&decode_document(&value)?)?;
             self.inner.delete(self.table, &key)?;
+            self.inner
+                .delete(self.table, &record_generation_key(&key)?)?;
             return Ok(Some((key, value.len())));
         }
         let (mut start, upper) = scan_range(&metadata.id, after)?;
@@ -1124,12 +1281,27 @@ impl DocumentTransaction<'_> {
                 Tree::new(&mut self.inner, self.table, metadata.id, false)
                     .remove(&decode_document(document)?)?;
                 self.inner.delete(self.table, &key)?;
+                self.inner
+                    .delete(self.table, &record_generation_key(&key)?)?;
                 return Ok(Some((key, size)));
             }
             start = exclusive_after(&key);
         }
         Ok(None)
     }
+}
+
+fn record_generation_key(record: &[u8]) -> Result<Vec<u8>> {
+    if record.len() < 13 || record[0] != 1 {
+        return Err(Error::new(
+            1,
+            "InternalError",
+            "invalid document record key",
+        ));
+    }
+    let mut key = record.to_vec();
+    key[0] = RECORD_GENERATION_KIND;
+    Ok(key)
 }
 
 fn scan_range(namespace: &[u8; 12], after: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -1269,7 +1441,7 @@ mod tests {
                     "test",
                     "rows",
                     None,
-                    ScanOrder::Natural(false),
+                    ScanOrder::Natural(false).into(),
                     |key, document| {
                         continuation = Some(key.to_vec());
                         seen.push(document.get_i32("_id").unwrap());
@@ -1285,7 +1457,7 @@ mod tests {
                 "test",
                 "rows",
                 continuation.as_deref(),
-                ScanOrder::Natural(false),
+                ScanOrder::Natural(false).into(),
                 |_, _| Err(Error::bad_value("consumer failed")),
             )
         });
@@ -1296,7 +1468,7 @@ mod tests {
                     "test",
                     "rows",
                     continuation.as_deref(),
-                    ScanOrder::Natural(false),
+                    ScanOrder::Natural(false).into(),
                     |_, document| {
                         seen.push(document.get_i32("_id").unwrap());
                         Ok(true)
@@ -2456,6 +2628,211 @@ mod tests {
             1
         );
         assert_eq!(store.database.applied().unwrap(), position);
+    }
+
+    #[test]
+    fn bounded_identifier_scans_seek_without_fetching_excluded_records() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 0..32 {
+                    tx.insert("bounded", "rows", &doc! {"_id": id})?;
+                }
+                // An excluded document is deliberately unreadable. Bounds must
+                // seek past it using index keys, before attempting BSON decoding.
+                let namespace = tx.collection("bounded", "rows", false)?.unwrap();
+                let (key, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(0))?)?;
+                tx.inner.put(tx.table, &key, b"bad BSON")?;
+                Ok(())
+            })
+            .unwrap();
+        let query = Query::parse(
+            &doc! {"$or": [{"_id": {"$gte": 5, "$lt": 9}}, {"_id": {"$in": [11, 17, 23]}}]},
+        )
+        .unwrap();
+        let bounds = query.identifier_bounds().unwrap().unwrap();
+        let position = store.database.applied().unwrap();
+        for reverse in [false, true] {
+            for after in [None, Some(5), Some(7), Some(10), Some(17), Some(31)] {
+                let after_key =
+                    after.map(|id| crate::ordered_key::encode(&Bson::Int32(id)).unwrap());
+                let actual = store
+                    .transaction(&mut worker, |tx| {
+                        let mut rows = Vec::new();
+                        assert!(tx.visit_identifier_bounds(
+                            "bounded",
+                            "rows",
+                            after_key.as_deref(),
+                            reverse,
+                            Some(&bounds),
+                            |_, row| {
+                                rows.push(row.get_i32("_id").unwrap());
+                                Ok(true)
+                            }
+                        )?);
+                        Ok(rows)
+                    })
+                    .unwrap();
+                let mut expected = vec![5, 6, 7, 8, 11, 17, 23];
+                expected.retain(|id| {
+                    after.is_none_or(|after| if reverse { *id < after } else { *id > after })
+                });
+                if reverse {
+                    expected.reverse();
+                }
+                assert_eq!(actual, expected);
+            }
+        }
+        assert_eq!(store.database.applied().unwrap(), position);
+        let point = Query::parse(&doc! {"_id": {"$in": [8, 17]}})
+            .unwrap()
+            .identifier_bounds()
+            .unwrap()
+            .unwrap();
+        let mut after = None;
+        let mut seen = Vec::new();
+        for expected in [8, 17] {
+            let previous = after.clone();
+            store
+                .transaction(&mut worker, |tx| {
+                    assert!(!tx.visit_identifier_bounds(
+                        "bounded",
+                        "rows",
+                        previous.as_deref(),
+                        false,
+                        Some(&point),
+                        |key, row| {
+                            seen.push(row.get_i32("_id").unwrap());
+                            after = Some(key.to_vec());
+                            Ok(false)
+                        }
+                    )?);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(seen.last(), Some(&expected));
+        }
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.visit_identifier_bounds(
+                    "bounded",
+                    "rows",
+                    after.as_deref(),
+                    false,
+                    Some(&point),
+                    |_, _| { panic!("exclusive continuation must not replay a point interval") }
+                )?);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn record_incarnations_survive_updates_rollback_and_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        for legacy in [false, true] {
+            let collection = if legacy { "legacy" } else { "current" };
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("identity", collection, &doc! {"_id": 1, "value": "before"})?;
+                    if legacy {
+                        let id = tx.collection("identity", collection, false)?.unwrap();
+                        let (key, _) = tx.locate(&id, &encode_id(&Bson::Int32(1))?)?;
+                        tx.inner.delete(tx.table, &record_generation_key(&key)?)?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let bounds = crate::index_bounds::Bounds::all();
+            let original = store
+                .transaction(&mut worker, |tx| {
+                    Ok(tx
+                        .first_identifier_reference("identity", collection, &bounds, None, false)?
+                        .unwrap()
+                        .1)
+                })
+                .unwrap();
+            assert_eq!(original.generation.is_none(), legacy);
+            let query = Query::parse(&doc! {"_id": 1}).unwrap();
+            let update = Update::parse(
+                &Bson::Document(doc! {"$set": {"value": "after"}}),
+                false,
+                &[],
+            )
+            .unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.update_next("identity", collection, None, &query, &update, false)?;
+                    Ok(())
+                })
+                .unwrap();
+            let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+                tx.delete("identity", collection, &Bson::Int32(1))?;
+                tx.insert("identity", collection, &doc! {"_id": 1, "value": "aborted"})?;
+                Err(Error::bad_value("abort replacement"))
+            });
+            assert!(aborted.is_err());
+            drop(worker);
+            drop(store);
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            let position = store.database.applied().unwrap();
+            let updated = store
+                .transaction(&mut worker, |tx| tx.fetch_reference(&original))
+                .unwrap()
+                .unwrap();
+            assert_eq!(updated, doc! {"_id": 1, "value": "after"});
+            assert_eq!(store.database.applied().unwrap(), position);
+            store
+                .transaction(&mut worker, |tx| {
+                    let generation = tx.collection_generation("identity", collection)?;
+                    tx.delete_next("identity", collection, generation, None, &query)?;
+                    tx.insert("identity", collection, &updated)?;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(store
+                .transaction(&mut worker, |tx| tx.fetch_reference(&original))
+                .unwrap()
+                .is_none());
+            let current = store
+                .transaction(&mut worker, |tx| {
+                    Ok(tx
+                        .first_identifier_reference("identity", collection, &bounds, None, false)?
+                        .unwrap()
+                        .1)
+                })
+                .unwrap();
+            assert_ne!(current, original);
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx.fetch_reference(&current))
+                    .unwrap(),
+                Some(updated)
+            );
+            store
+                .transaction(&mut worker, |tx| tx.drop_collection("identity", collection))
+                .unwrap();
+            while store.reclaim_batch(&mut worker).unwrap() {}
+            store
+                .transaction(&mut worker, |tx| {
+                    assert!(tx
+                        .inner
+                        .scan(
+                            tx.table,
+                            &[RECORD_GENERATION_KIND],
+                            Some(&[RECORD_GENERATION_KIND + 1]),
+                            1
+                        )?
+                        .is_empty());
+                    Ok(())
+                })
+                .unwrap();
+        }
     }
 
     fn indexed_ids(

@@ -350,7 +350,82 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         &mut self,
         after: Option<&[u8]>,
         reverse: bool,
+        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        self.visit_bounds(&crate::index_bounds::Bounds::all(), after, reverse, visitor)
+    }
+
+    pub fn visit_bounds(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        after: Option<&[u8]>,
+        reverse: bool,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        self.visit_entries(bounds, after, reverse, |tree, key, entry, document| {
+            let document = match document {
+                Some(document) => document,
+                None => tree.document(entry)?,
+            };
+            visitor(key, document)
+        })
+    }
+
+    pub fn first_reference(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        after: Option<&[u8]>,
+        reverse: bool,
+    ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+        let mut found = None;
+        self.visit_entries(bounds, after, reverse, |_, key, entry, _| {
+            found = Some((key.to_vec(), entry.record.clone()));
+            Ok(false)
+        })?;
+        Ok(found)
+    }
+
+    fn visit_entries(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        after: Option<&[u8]>,
+        reverse: bool,
+        mut visitor: impl FnMut(&mut Self, &[u8], &Entry, Option<Document>) -> Result<bool>,
+    ) -> Result<bool> {
+        for offset in 0..bounds.intervals.len() {
+            let index = if reverse {
+                bounds.intervals.len() - offset - 1
+            } else {
+                offset
+            };
+            let interval = &bounds.intervals[index];
+            let end = if reverse {
+                &interval.lower
+            } else {
+                &interval.upper
+            };
+            if after.is_some_and(|after| {
+                if reverse {
+                    after <= end.key.as_ref()
+                } else {
+                    after >= end.key.as_ref()
+                }
+            }) {
+                continue;
+            }
+            if !self.visit_interval(interval, after, reverse, &mut visitor)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn visit_interval(
+        &mut self,
+        interval: &crate::index_bounds::Interval,
+        after: Option<&[u8]>,
+        reverse: bool,
+        visitor: &mut impl FnMut(&mut Self, &[u8], &Entry, Option<Document>) -> Result<bool>,
     ) -> Result<bool> {
         let root = self.root()?.ok_or_else(invalid)?;
         if !root.ready {
@@ -365,7 +440,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                 return Err(invalid());
             }
             let node = self.node(id)?;
-            let include = match after {
+            let continuation = match after {
                 Some(after) => {
                     self.compare(id, after)?
                         == if reverse {
@@ -376,6 +451,20 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                 }
                 None => true,
             };
+            let start = if reverse {
+                &interval.upper
+            } else {
+                &interval.lower
+            };
+            let comparison = self.compare(id, &start.key)?;
+            let include = continuation
+                && (comparison
+                    == if reverse {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    }
+                    || comparison == Ordering::Equal && start.inclusive);
             if include {
                 stack.push((id, node));
                 id = if reverse { node.right } else { node.left };
@@ -384,14 +473,35 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             }
         }
         while let Some((id, node)) = stack.pop() {
-            let entry = self.entry(id)?;
-            let document = self.document(&entry)?;
-            let key = if entry.complete {
-                entry.prefix
+            let end = if reverse {
+                &interval.lower
             } else {
-                ordered_key::encode(document.get("_id").ok_or_else(invalid)?)?
+                &interval.upper
             };
-            if !visitor(&key, document)? {
+            let comparison = self.compare(id, &end.key)?;
+            if comparison
+                == if reverse {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+                || comparison == Ordering::Equal && !end.inclusive
+            {
+                return Ok(true);
+            }
+            let entry = self.entry(id)?;
+            let document = if entry.complete {
+                None
+            } else {
+                Some(self.document(&entry)?)
+            };
+            let key = match &document {
+                Some(document) => std::borrow::Cow::Owned(ordered_key::encode(
+                    document.get("_id").ok_or_else(invalid)?,
+                )?),
+                None => std::borrow::Cow::Borrowed(entry.prefix.as_slice()),
+            };
+            if !visitor(self, &key, &entry, document)? {
                 return Ok(false);
             }
             let mut id = if reverse { node.left } else { node.right };

@@ -48,6 +48,9 @@ enum CursorSource {
         sort: Option<Box<Sort>>,
         allow_disk: bool,
         order: ScanOrder,
+        bounds: Option<Arc<crate::index_bounds::Bounds>>,
+        merged: Option<crate::index_merge::Merge>,
+        plan_eof: bool,
         disable_point: bool,
     },
     Sorted {
@@ -88,6 +91,9 @@ impl Cursor {
         if self.generation.is_none() {
             return Ok((Vec::new(), false));
         }
+        if matches!(&self.source, CursorSource::Data { plan_eof: true, .. }) {
+            return Ok((Vec::new(), false));
+        }
         if let CursorSource::Data {
             sort: Some(sort), ..
         } = &self.source
@@ -106,6 +112,7 @@ impl Cursor {
             projection,
             allow_disk,
             order,
+            bounds,
             disable_point,
             ..
         } = &mut self.source
@@ -127,7 +134,10 @@ impl Cursor {
                     &self.collection,
                     if filter { &all } else { query },
                     if filter { &full } else { projection },
-                    *order,
+                    crate::storage::Scan {
+                        order: *order,
+                        bounds: bounds.as_deref(),
+                    },
                     &mut sorter,
                 )?;
                 let rows = sorter.finish()?;
@@ -175,6 +185,8 @@ impl Cursor {
             after,
             pending,
             order,
+            bounds,
+            merged,
             disable_point,
             ..
         } = &mut self.source
@@ -207,6 +219,8 @@ impl Cursor {
                 budget: crate::cursor_batch::Budget::find(first),
                 pending: pending.take(),
                 identifier: order.identifier(),
+                bounds: bounds.clone(),
+                merged: merged.as_mut(),
             },
             order.reverse(),
             |document| {
@@ -886,6 +900,10 @@ impl Context {
         let single_batch = boolean(command, "singleBatch", false)?;
         let context = self.engine.store.expression_context();
         let mut query = Query::parse_unoptimized(filter, &context)?;
+        // Empty membership selects EOF before sort validation. Folding a
+        // constant $expr has different plan behavior, so inspect the original
+        // predicate tree before optimization removes or creates this shape.
+        let plan_eof = query.trivially_false();
         let mut projection = match command.get("projection") {
             None => Projection::parse_unoptimized(&empty, &context)?,
             Some(Bson::Document(document)) => Projection::parse_unoptimized(document, &context)?,
@@ -919,9 +937,21 @@ impl Context {
             sort
         };
         let index_sort = direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
+        let merged = if index_sort {
+            query.identifier_branches()?.map(|branches| {
+                crate::index_merge::Merge::new(branches, !sort.as_ref().unwrap().fields[0].1)
+            })
+        } else {
+            None
+        };
+        let bounds = if direction.is_none() {
+            query.identifier_bounds()?.map(Arc::new)
+        } else {
+            None
+        };
         let order = if index_sort {
             ScanOrder::Identifier(!sort.as_ref().unwrap().fields[0].1)
-        } else if hint.index() {
+        } else if hint.index() || bounds.is_some() {
             ScanOrder::Identifier(false)
         } else {
             ScanOrder::Natural(reverse)
@@ -939,6 +969,9 @@ impl Context {
                 sort: sort.map(Box::new),
                 allow_disk,
                 order,
+                bounds,
+                merged,
+                plan_eof,
                 disable_point,
             },
             remaining: (limit > 0).then_some(limit),

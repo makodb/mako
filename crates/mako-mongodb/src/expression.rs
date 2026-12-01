@@ -60,6 +60,40 @@ pub(crate) enum Expression {
 }
 
 impl Expression {
+    pub fn identifier_bounds(&self) -> Result<Option<crate::index_bounds::Bounds>> {
+        use comparison::Operator;
+        let Self::Compare(operator, parts) = self else {
+            return Ok(None);
+        };
+        let (value, reversed) = match parts.as_ref() {
+            [Self::Field(path), Self::Constant(value)] if path.as_slice() == ["_id"] => {
+                (value, false)
+            }
+            [Self::Constant(value), Self::Field(path)] if path.as_slice() == ["_id"] => {
+                (value, true)
+            }
+            _ => return Ok(None),
+        };
+        if matches!(value.data(), Data::Array(_) | Data::Scalar(Bson::Undefined)) {
+            return Ok(None);
+        }
+        let code = match operator {
+            Operator::Eq => 0,
+            Operator::Gt => 2,
+            Operator::Gte => 1,
+            Operator::Lt => -2,
+            Operator::Lte => -1,
+            _ => return Ok(None),
+        };
+        // Large shared constants remain legal expression inputs. Declining an
+        // index rewrite must not materialize them or add a query-size error.
+        let Ok(value) = value.materialize(crate::MAX_BSON_BYTES) else {
+            return Ok(None);
+        };
+        crate::query::bounds::computed_comparison(if reversed { -code } else { code }, &value)
+            .map(Some)
+    }
+
     pub fn optimize(self) -> Result<Self> {
         let expression = match self {
             Self::ArrayFunction(function) => Self::ArrayFunction(function.optimize()?),

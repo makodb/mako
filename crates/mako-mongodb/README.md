@@ -354,9 +354,21 @@ Find and aggregate accept `_id_` and `{_id: 1}` hints, and natural hints in
 either direction. Index hints select the actual ordered index and disable point
 lookup shortcuts. Natural hints force a collection scan and a blocking sort
 when one is needed. Missing collections bypass unknown-index resolution while
-still validating hint syntax and natural directions. Predicate range planning,
-secondary index commands, collation and the full index concurrency/resource
-audit remain pending. Snapshot point reads
+still validating hint syntax and natural directions. Candidate identifier ranges
+cover typed comparisons, membership, selected negations, type tests, modulo,
+regex prefixes and simple computed comparisons. Residual predicates validate
+each candidate. Interval unions and intersections seek only the relevant parts
+of the tree in either direction.
+
+Sorted compound OR branches over `_id` retain separate positions and prefetched
+record references. Duplicate references are discarded before buffering. A
+durable incarnation token distinguishes deletion and reinsertion from updates;
+updates remain visible when the selected reference is fetched. Legacy records
+without tokens retain a distinct identity until they are replaced. Tokens are
+written and reclaimed with their documents. Buffered references and continuation
+keys grow with the branch count; the complete memory and concurrency audit is
+still pending. Unsorted OR plans, branch residuals, nested/common predicate
+rewrites, secondary indexes and collation remain separate work. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.
 
 Each accepted connection owns its STO worker. Connection threads reserve

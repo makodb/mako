@@ -10,6 +10,7 @@ use crate::{
     storage::DocumentTransaction,
 };
 use bson::{Bson, Document};
+use std::sync::Arc;
 
 #[path = "aggregate_plan.rs"]
 mod plan;
@@ -34,6 +35,8 @@ pub(crate) struct Pipeline {
     source_sort: Option<usize>,
     source_sort_loaded: bool,
     source_order: ScanOrder,
+    source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
+    source_merge: Option<crate::index_merge::Merge>,
     hinted: bool,
     natural_hint: bool,
     source_projection: Option<Box<crate::projection::Projection>>,
@@ -369,11 +372,50 @@ impl Pipeline {
                 sort.validate()?;
             }
         }
-        let source_order = hint.order()?;
+        let mut source_order = hint.order()?;
         let natural_hint = hint.natural_direction()?.is_some();
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
+        let mut source_bounds: Option<crate::index_bounds::Bounds> = None;
+        if !natural_hint {
+            for stage in &stages[..source_end] {
+                let Stage::Match(query) = stage else {
+                    break;
+                };
+                if let Some(next) = query.identifier_bounds()? {
+                    source_bounds = Some(
+                        source_bounds.map_or_else(|| next.clone(), |old| old.intersect(&next)),
+                    );
+                }
+            }
+            if source_bounds.is_some() {
+                source_order = ScanOrder::Identifier(false);
+            }
+        }
         let query_plan = source_end == stages.len();
+        let source_merge = match (natural_hint, source_plan.sort, stages.first()) {
+            (false, Some(index), Some(Stage::Match(query))) => {
+                let Stage::Sort(sort) = &stages[index] else {
+                    unreachable!();
+                };
+                match sort.identifier_direction() {
+                    Some(reverse) => query.identifier_branches()?.map(|branches| {
+                        let branches = branches
+                            .into_iter()
+                            .map(|branch| {
+                                source_bounds.as_ref().map_or_else(
+                                    || branch.clone(),
+                                    |bounds| branch.intersect(bounds),
+                                )
+                            })
+                            .collect();
+                        crate::index_merge::Merge::new(branches, reverse)
+                    }),
+                    None => None,
+                }
+            }
+            _ => None,
+        };
         let source_batch_count = if stages[..source_end].iter().any(|stage| {
             matches!(stage, Stage::Limit(_))
                 || matches!(stage, Stage::Sort(sort) if sort.top.is_some())
@@ -396,6 +438,8 @@ impl Pipeline {
             source_sort: source_plan.sort,
             source_sort_loaded: false,
             source_order,
+            source_bounds: source_bounds.map(Arc::new),
+            source_merge,
             hinted: hint.explicit(),
             natural_hint,
             source_projection: source_plan.projection,
@@ -518,6 +562,7 @@ impl Pipeline {
     }
 
     fn close_source(&mut self, finish: usize) {
+        self.source_merge = None;
         self.source_done = true;
         self.finish = self.finish.max(finish);
         self.after = None;
@@ -599,11 +644,15 @@ impl Pipeline {
                 self.close_source(0);
             } else {
                 let after = self.after.clone();
+                let bounds = self.source_bounds.clone();
                 let exhausted = tx.visit_documents_after(
                     database,
                     collection,
                     after.as_deref(),
-                    self.source_order,
+                    crate::storage::Scan {
+                        order: self.source_order,
+                        bounds: bounds.as_deref(),
+                    },
                     |key, document| {
                         let output = self.apply(Value::from_document(document)?, 0)?;
                         self.after = Some(key.to_vec());

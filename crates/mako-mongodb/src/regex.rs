@@ -11,6 +11,32 @@ pub(crate) struct Regex {
 }
 
 impl Regex {
+    pub fn identifier_bounds(&self) -> Result<crate::index_bounds::Bounds> {
+        use crate::index_bounds::{Bounds, Endpoint};
+        let literal = Bson::RegularExpression(bson::Regex {
+            pattern: self.compiled.as_str().to_owned(),
+            options: self.options.clone(),
+        });
+        let prefix = index_prefix(self.compiled.as_str().as_bytes(), &self.options);
+        let strings = if prefix.is_empty() {
+            crate::query::bounds::type_bounds(15)
+        } else {
+            let lower = crate::ordered_key::string_boundary(&prefix);
+            let mut successor = prefix;
+            while successor.last() == Some(&255) {
+                successor.pop();
+            }
+            let upper = if let Some(last) = successor.last_mut() {
+                *last += 1;
+                crate::ordered_key::string_boundary(&successor)
+            } else {
+                vec![18]
+            };
+            Bounds::range(Endpoint::new(lower, true), Endpoint::new(upper, false))
+        };
+        Ok(strings.union(Bounds::point(crate::ordered_key::encode(&literal)?)))
+    }
+
     pub fn new(pattern: &str, options: &str) -> Result<Self> {
         let mut builder = RegexBuilder::new();
         builder.utf(true);
@@ -116,6 +142,63 @@ impl Regex {
         }
         Ok(true)
     }
+}
+
+/// The 8.0 prefix analysis operates on bytes, including optional trailing UTF-8
+/// bytes. Keep those index candidates separate from PCRE2 match evaluation.
+fn index_prefix(pattern: &[u8], options: &str) -> Vec<u8> {
+    let (mut tail, absolute) = if let Some(tail) = pattern.strip_prefix(b"\\A") {
+        (tail, true)
+    } else if let Some(tail) = pattern.strip_prefix(b"^") {
+        (tail, false)
+    } else {
+        return Vec::new();
+    };
+    if options
+        .bytes()
+        .any(|flag| !matches!(flag, b's' | b'x') && !(flag == b'm' && absolute))
+        || tail.iter().enumerate().any(|(i, byte)| {
+            *byte == b'|' && (i == 0 || tail[i - 1] != b'\\' || i >= 2 && tail[i - 2] == b'\\')
+        })
+    {
+        return Vec::new();
+    }
+    let extended = options.contains('x');
+    let mut prefix = Vec::new();
+    while let Some((&byte, rest)) = tail.split_first() {
+        tail = rest;
+        match byte {
+            b'*' | b'?' => {
+                prefix.pop();
+                break;
+            }
+            b'\\' => {
+                let Some((&escaped, rest)) = tail.split_first() else {
+                    break;
+                };
+                tail = rest;
+                if escaped == b'Q' {
+                    while !tail.is_empty() {
+                        if let Some(rest) = tail.strip_prefix(b"\\E") {
+                            tail = rest;
+                            break;
+                        }
+                        prefix.push(tail[0]);
+                        tail = &tail[1..];
+                    }
+                } else if escaped.is_ascii_alphanumeric() {
+                    break;
+                } else {
+                    prefix.push(escaped);
+                }
+            }
+            b'^' | b'$' | b'.' | b'[' | b'(' | b')' | b'+' | b'{' => break,
+            b'#' if extended => break,
+            byte if extended && b" \t\n\r\x0b\x0c".contains(&byte) => (),
+            byte => prefix.push(byte),
+        }
+    }
+    prefix
 }
 
 #[cfg(test)]
