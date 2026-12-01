@@ -41,6 +41,9 @@ pub struct OwnedReadView {
 }
 
 impl OwnedReadView {
+    pub(crate) fn snapshot(&self) -> &Arc<Snapshot> {
+        &self.snapshot
+    }
     pub(crate) fn new(
         db: Arc<Database>,
         snapshot: Arc<Snapshot>,

@@ -141,6 +141,9 @@ impl Database {
     }
 }
 impl CatalogReadView {
+    pub(crate) fn base(&self) -> &Arc<crate::OwnedReadView> {
+        &self.base
+    }
     pub fn table(&self) -> u64 {
         self.pin.table()
     }
