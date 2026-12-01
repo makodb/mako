@@ -22,7 +22,6 @@ pub(crate) struct Projection {
     root: Node,
     include: bool,
     positional: Option<Vec<String>>,
-    pub bytes: usize,
 }
 
 #[derive(Default)]
@@ -47,7 +46,6 @@ struct Parser {
     id: Option<bool>,
     slices: bool,
     elements: bool,
-    regex_bytes: usize,
     positional: Option<Vec<String>>,
 }
 
@@ -98,10 +96,6 @@ impl Projection {
             root: parser.root,
             include,
             positional: parser.positional,
-            bytes: bson::to_vec(document)
-                .map_err(|error| Error::bad_value(error.to_string()))?
-                .len()
-                .saturating_add(parser.regex_bytes),
         })
     }
 
@@ -293,7 +287,6 @@ impl Parser {
                         projection_error!(31274, "$elemMatch projection needs an object")
                     })?;
                     let matcher = ElementMatcher::parse(condition)?;
-                    self.regex_bytes = self.regex_bytes.saturating_add(matcher.regex_bytes());
                     Action::Element(matcher)
                 }
                 Bson::Document(document) if document.contains_key("$meta") => {

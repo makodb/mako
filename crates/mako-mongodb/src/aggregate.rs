@@ -37,7 +37,6 @@ pub(crate) struct Pipeline {
     source_materialized: bool,
     source_batch: source::SourceBatch,
     source_batch_count: usize,
-    pub bytes: usize,
 }
 
 enum Stage {
@@ -240,29 +239,20 @@ impl Pipeline {
             ));
         }
         let mut stages = Vec::new();
-        let mut bytes = 0;
         for value in values {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
             if let Some(transform) = Transform::parse(name, operand, context)? {
-                bytes += crate::codec::encode(value.as_document().unwrap())?.len();
                 stages.push(Stage::Transform(Box::new(transform)));
                 continue;
             }
             let stage = match name.as_str() {
-                "$sort" => {
-                    bytes += crate::codec::encode(value.as_document().unwrap())?.len();
-                    Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?))
-                }
-                "$unwind" => {
-                    bytes += crate::codec::encode(value.as_document().unwrap())?.len();
-                    Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?))
-                }
+                "$sort" => Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?)),
+                "$unwind" => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 "$match" => {
                     let document = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
                     let query = Query::parse_unoptimized(document, context)?;
-                    bytes += query.bytes;
                     Stage::Match(query)
                 }
                 "$skip" | "$limit" => {
@@ -335,7 +325,6 @@ impl Pipeline {
                             "$count field must not be '_id'",
                         ));
                     }
-                    bytes += field.len();
                     Stage::Count {
                         field: field.into(),
                         count: 0,
@@ -384,11 +373,6 @@ impl Pipeline {
         } else {
             32
         };
-        bytes += stages.capacity() * std::mem::size_of::<Stage>();
-        bytes += source_plan
-            .projection
-            .as_ref()
-            .map_or(0, |projection| projection.bytes);
         Ok(Self {
             stages,
             after: None,
@@ -406,26 +390,7 @@ impl Pipeline {
             source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
-            bytes,
         })
-    }
-
-    pub fn retained_bytes(&self) -> usize {
-        self.after
-            .as_ref()
-            .map_or(0, Vec::len)
-            .saturating_add(self.pending.as_ref().map_or(0, Value::memory))
-            .saturating_add(self.source_batch.memory())
-            .saturating_add(
-                self.stages
-                    .iter()
-                    .map(|stage| match stage {
-                        Stage::Unwind(unwind) => unwind.retained_bytes(),
-                        Stage::Sort(sort) => sort.retained_bytes(),
-                        _ => 0,
-                    })
-                    .fold(0usize, usize::saturating_add),
-            )
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {

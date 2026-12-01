@@ -115,7 +115,6 @@ impl Sorting {
         let pattern = Sort {
             fields,
             natural_reverse: None,
-            bytes: crate::codec::encode(document)?.len(),
         };
         pattern.validate_collection()?;
         Ok(Self {
@@ -373,6 +372,7 @@ impl Sorting {
         self.bytes = 0;
     }
 
+    #[cfg(test)]
     pub fn retained_bytes(&self) -> usize {
         self.bytes
             .saturating_add(self.runs.len() * 8192)

@@ -18,7 +18,6 @@ pub(crate) struct Sort {
     pub(crate) fields: Vec<(Vec<String>, bool)>,
     /// A natural sort selects the collection scan direction instead of a sorter.
     pub natural_reverse: Option<bool>,
-    pub bytes: usize,
 }
 
 pub(crate) fn natural_direction(document: &Document) -> Result<Option<bool>> {
@@ -50,7 +49,6 @@ impl Sort {
             return Ok(Some(Self {
                 fields: Vec::new(),
                 natural_reverse: Some(reverse),
-                bytes: bson::to_vec(document).map_err(bson_error)?.len(),
             }));
         }
         let mut fields = Vec::new();
@@ -81,7 +79,6 @@ impl Sort {
         Ok(Some(Self {
             fields,
             natural_reverse: None,
-            bytes: bson::to_vec(document).map_err(bson_error)?.len(),
         }))
     }
 
@@ -244,7 +241,7 @@ fn array_position(path: &[String], array: &[Bson]) -> Option<usize> {
 
 struct Record {
     key: Vec<Bson>,
-    document: Vec<u8>,
+    document: Box<[u8]>,
     bytes: usize,
 }
 
@@ -264,8 +261,10 @@ impl Record {
         } else {
             document
         };
-        let document = crate::codec::encode(&document)?;
-        let bytes = document.capacity()
+        // The BSON encoder grows geometrically. Compact the retained buffer
+        // so spare capacity cannot make a valid sort exceed its memory budget.
+        let document = crate::codec::encode(&document)?.into_boxed_slice();
+        let bytes = document.len()
             + key.capacity() * std::mem::size_of::<Bson>()
             + key.iter().map(heap_size).sum::<usize>()
             + std::mem::size_of::<Self>();
@@ -439,10 +438,8 @@ impl Sorter {
                 .into_iter()
                 .map(|record| record.document)
                 .collect();
-            let bytes = documents.iter().map(Vec::capacity).sum::<usize>()
-                + documents.capacity() * std::mem::size_of::<Vec<u8>>();
             return Ok(Sorted {
-                source: Source::Memory { documents, bytes },
+                source: Source::Memory(documents),
                 pending: None,
             });
         }
@@ -511,7 +508,7 @@ impl Run {
         let Some(Bson::Array(key)) = key.remove("k") else {
             return Err(Error::new(1, "InternalError", "invalid sort run key"));
         };
-        let document = read_bson(&mut self.reader, crate::MAX_BSON_BYTES)?;
+        let document = read_bson(&mut self.reader, crate::MAX_BSON_BYTES)?.into_boxed_slice();
         self.remaining -= 1;
         Ok(Some(Record {
             key,
@@ -539,32 +536,14 @@ pub(crate) struct Sorted {
     pending: Option<Document>,
 }
 enum Source {
-    Memory {
-        documents: VecDeque<Vec<u8>>,
-        bytes: usize,
-    },
+    Memory(VecDeque<Box<[u8]>>),
     Disk(Run),
 }
 
 impl Sorted {
-    pub fn retained_bytes(&self) -> usize {
-        let source = match &self.source {
-            Source::Memory { bytes, .. } => *bytes,
-            Source::Disk(run) => run.reader.capacity(),
-        };
-        source
-            + self.pending.as_ref().map_or(0, |document| {
-                document
-                    .iter()
-                    .map(|(key, value)| key.capacity() + heap_size(value) + 128)
-                    .sum()
-            })
-    }
     fn next(&mut self) -> Result<Option<Document>> {
         let encoded = match &mut self.source {
-            Source::Memory { documents, bytes } => documents
-                .pop_front()
-                .inspect(|document| *bytes -= document.capacity()),
+            Source::Memory(documents) => documents.pop_front(),
             Source::Disk(run) => run.next()?.map(|record| record.document),
         };
         encoded
@@ -574,7 +553,7 @@ impl Sorted {
     fn has_more(&self) -> bool {
         self.pending.is_some()
             || match &self.source {
-                Source::Memory { documents, .. } => !documents.is_empty(),
+                Source::Memory(documents) => !documents.is_empty(),
                 Source::Disk(run) => run.remaining != 0,
             }
     }
@@ -623,7 +602,10 @@ impl Sorted {
             bytes += length;
             batch.push(document);
         }
-        Ok((batch, self.has_more()))
+        // A full batch stops execution before asking the sorter for EOF.
+        // The command layer handles the plan's explicit limit behavior.
+        let more = batch.len() == size || self.has_more();
+        Ok((batch, more))
     }
 }
 
@@ -638,6 +620,31 @@ fn io_error(error: std::io::Error) -> Error {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn retained_bson_buffers_fit_the_sort_budget() {
+        let sort = Sort::parse(&doc! {"rank": 1}).unwrap().unwrap();
+        let projection = crate::projection::Projection::parse(&doc! {}).unwrap();
+        let query = crate::query::Query::parse(&doc! {}).unwrap();
+        let mut sorter = Sorter::new(sort, false, None);
+        sorter.memory_limit = 100 * 1024;
+        for id in 0..10 {
+            sorter
+                .push(
+                    doc! {"_id": id, "rank": 10-id, "payload": "x".repeat(9 * 1024)},
+                    &projection,
+                )
+                .unwrap();
+        }
+        let mut sorted = sorter.finish().unwrap();
+        assert!(matches!(sorted.source, Source::Memory(_)));
+        for id in (0..10).rev() {
+            let (batch, _) = sorted.page(1, &mut 0, &projection, &query).unwrap();
+            assert_eq!(batch[0].get_i32("_id").unwrap(), id);
+            assert_eq!(batch[0].get_str("payload").unwrap().len(), 9 * 1024);
+        }
+        assert!(!sorted.has_more());
+    }
 
     #[test]
     fn multikey_correlation_and_parallel_arrays() {

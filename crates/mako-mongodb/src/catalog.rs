@@ -61,6 +61,7 @@ impl SnapshotWriter {
 }
 
 impl Snapshot {
+    #[cfg(test)]
     pub fn retained_bytes(&self) -> usize {
         self.reader.capacity()
     }

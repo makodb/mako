@@ -21,7 +21,6 @@ mod tests;
 
 pub(crate) struct Query {
     root: Expression,
-    pub bytes: usize,
     // Aggregation's legacy identifier shortcut also depends on the original
     // filter shape. Split or renamed matches use a serialized predicate.
     pub literal_id: bool,
@@ -159,10 +158,6 @@ impl PullMatcher {
 }
 
 impl ElementMatcher {
-    pub fn regex_bytes(&self) -> usize {
-        self.condition.regex_bytes()
-    }
-
     pub fn parse(document: &Document) -> Result<Self> {
         let expression = bson::doc! { "$elemMatch": document.clone() };
         let Condition::And(mut conditions) = parse_operators(&expression, 0, ParseMode::Nested)?
@@ -252,18 +247,10 @@ impl Query {
     }
 
     fn from_root(document: &Document, root: Expression) -> Result<Self> {
-        let bytes = bson::to_vec(document)
-            .map_err(|error| Error::bad_value(error.to_string()))?
-            .len()
-            .saturating_add(root.regex_bytes());
         let literal_id = document.len() == 1 && document.get("_id").is_some_and(|value| {
             !matches!(value, Bson::Document(fields) if fields.keys().any(|key| key.starts_with('$')))
         });
-        Ok(Self {
-            root,
-            bytes,
-            literal_id,
-        })
+        Ok(Self { root, literal_id })
     }
 
     pub fn optimize(&mut self) -> Result<()> {
@@ -805,18 +792,6 @@ impl Expression {
         Ok(())
     }
 
-    fn regex_bytes(&self) -> usize {
-        match self {
-            Self::And(children) | Self::Or(children) | Self::Nor(children) => {
-                children.iter().fold(0usize, |total, child| {
-                    total.saturating_add(child.regex_bytes())
-                })
-            }
-            Self::Field(_, condition) => condition.regex_bytes(),
-            Self::Computed(_) | Self::Always(_) => 0,
-        }
-    }
-
     fn matches(&self, document: DocumentView<'_>) -> Result<bool> {
         self.matches_cached(document, &mut None)
     }
@@ -950,20 +925,6 @@ impl Condition {
         }
         Ok(self.matches_single(value)?.then_some(None))
     }
-    fn regex_bytes(&self) -> usize {
-        match self {
-            Self::Regex(regex) => regex.extra_bytes(),
-            Self::In(children) | Self::And(children) => {
-                children.iter().fold(0usize, |total, child| {
-                    total.saturating_add(child.regex_bytes())
-                })
-            }
-            Self::Not(condition) | Self::ElemValue(condition) => condition.regex_bytes(),
-            Self::ElemObject(expression) => expression.regex_bytes(),
-            _ => 0,
-        }
-    }
-
     fn matches_path(&self, document: DocumentView<'_>, path: &[String]) -> Result<bool> {
         match self {
             Self::And(conditions) => {

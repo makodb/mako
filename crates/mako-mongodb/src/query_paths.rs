@@ -18,7 +18,6 @@ impl Query {
         }
         Self {
             root: Expression::And(children),
-            bytes: self.bytes.saturating_add(other.bytes),
             literal_id: false,
         }
     }
@@ -35,19 +34,9 @@ impl Query {
     ) -> (Option<Self>, Option<Self>) {
         let (before, after) = self.root.split(translate);
         let literal_id = self.literal_id && !(before.is_some() && (renames || after.is_some()));
-        // Retain a conservative original-plan allowance for each split clause.
-        // No BSON literals or compiled regexes are copied by the split itself.
         (
-            before.map(|root| Self {
-                root,
-                bytes: self.bytes,
-                literal_id,
-            }),
-            after.map(|root| Self {
-                root,
-                bytes: self.bytes,
-                literal_id,
-            }),
+            before.map(|root| Self { root, literal_id }),
+            after.map(|root| Self { root, literal_id }),
         )
     }
 }

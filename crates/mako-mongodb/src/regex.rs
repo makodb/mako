@@ -11,13 +11,6 @@ pub(crate) struct Regex {
 }
 
 impl Regex {
-    pub fn extra_bytes(&self) -> usize {
-        // The pinned two-byte PCRE2 link format caps compiled code at 64 KiB.
-        // Include a conservative allowance for capture names, lookups and
-        // cached match buffers beyond the source pattern's BSON byte count.
-        65_536 + self.compiled.captures_len() * 256
-    }
-
     pub fn new(pattern: &str, options: &str) -> Result<Self> {
         let mut builder = RegexBuilder::new();
         builder.utf(true);

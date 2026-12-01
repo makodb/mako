@@ -176,8 +176,8 @@ Mako operation has actually completed.
 - Catalog snapshots now stream into anonymous temporary files, with bounded
   read buffers and batches. A 45,000-collection test exceeds 16 MiB and verifies
   filtering, continuation and snapshot preservation after a database drop.
-  The cursor registry retains its 64 MiB memory cap; maintenance expires idle
-  cursors even without new requests. Temporary disk capacity and the local
+  Maintenance expires idle cursors even without new requests. The later cursor
+  admission audit removed the shared registry memory cap. Temporary disk capacity and the local
   storage gate still limit large listings. General filters and options remain.
 - Added database-drop comparisons through both Python and Node drivers, including
   Stable API v1, cursor invalidation, catalog snapshot preservation and numeric
@@ -281,11 +281,11 @@ Mako operation has actually completed.
   `pkg-config`. Matching checks UTF-8 boundaries for every capture and returns
   the reference error when a capture splits a character. Execution errors
   invalidate the cursor; match/depth-limit failures are nonmatches.
-- Regex compilation and capture storage now contribute to cursor retention
-  estimates, including regexes inside `$elemMatch` projections. Local tests
-  verify the registry rejects excess retention and recovers after cancellation.
-  These are conservative estimates; complete resource accounting and query
-  cancellation remain open.
+- Initially added conservative cursor retention estimates for compiled regexes
+  and `$elemMatch` projections. The later cursor admission audit removed the
+  shared registry cap because it rejected plans accepted by MongoDB. Differential
+  tests now cover concurrent regex cursors and their cancellation. Complete
+  resource accounting and query cancellation remain open.
 - The regex matrix covers 1,123 reference comparisons. Added `$options` to the
   inventory as a regex modifier, bringing the inventory to 31 entries with
   24 partial and seven pending. Parser/BSON auditing and query optimizer error
@@ -783,12 +783,26 @@ Mako operation has actually completed.
   connections. Formatting and Clippy pass. Twelve aggregation stages have
   partial support; the inventory remains unaudited and the complete-support
   gate remains false.
-- Current next work: extend sort/index plans, aggregation grouping and the
-  remaining expressions and stages. Keep
-  the remaining source cache layouts, deprecated BSON memory accounting and
-  source plan rewrites in the conformance audit. Continue
-  native identifier ordering and broader index support.
-  Cover metadata sorts and index-backed plans with their metadata/index dependencies.
-  Continue the protected namespace and command-option audits. Keep BSON validation and
-  deprecated wire types in the conformance audit.
-  Keep extending differential cases alongside each change.
+- Removed the shared 1,024-cursor and 64 MiB registry limits after reference
+  comparisons showed that they reject valid query plans. Sort executors retain
+  their individual memory budgets. Find sort buffers now discard unused encoding
+  capacity before storage, allowing the tested 90 MiB sort without disk use.
+- Find sort and scan cursors defer EOF after a full batch. Blocking-sort limits,
+  identifier-plan limits and literal versus explicit identifier equality follow
+  their tested exhaustion behavior. Cursor tests include concurrent large plans,
+  more than 1,024 open cursors, regex plans, cross-connection continuation without
+  sessions, cancellation, memory failures and reuse after cleanup. The reference
+  [cursor manager](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/cursor_manager.cpp)
+  also has no shared cursor-count or retained-memory admission cap.
+- The full container suite passes 63 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, all 286 new cursor resource and exhaustion comparisons,
+  every earlier differential matrix and four Node driver scenarios. Formatting
+  and Clippy pass. The compatibility inventory remains unaudited and the
+  complete-support gate remains false.
+- Current next work: remove the remaining 1,000-document batch cap and correct
+  getMore/listCollections batch defaults and numeric parsing. Extend native
+  identifier ordering, index plans, grouping and the remaining expressions and
+  stages. Keep source cache layouts, deprecated BSON memory accounting, source
+  plan rewrites and metadata sorts in the conformance audit. Continue the
+  protected namespace, command-option, BSON and deprecated-wire-type audits.
+  Extend differential cases alongside each change.

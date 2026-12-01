@@ -313,7 +313,8 @@ preserve every sort field. Other projections keep the original row and execute
 only as results are requested. Dotted/computed projection planning, index-backed
 sorts and sort memory/error behavior still need an audit. Individual large
 records, key generation and merge inputs add working memory beyond the run
-budget, and the shared cursor registry has its own limit.
+budget. Retained find-sort BSON buffers are compacted so spare encoding capacity
+does not prematurely exhaust that budget.
 Sorted cursors validate collection generations and release their files on
 exhaustion, cancellation, expiry or shutdown. Sorting currently holds the local
 storage gate while scanning and merging; query cancellation and distributed
@@ -333,8 +334,11 @@ can use a different pooled connection for `getMore`. Data cursors check their
 collection incarnation before continuing; catalog cursors retain a snapshot.
 If a collection returns to its original namespace before `getMore`, a rename
 within the same database can preserve the cursor, matching the reference server.
-Cursors expire after ten minutes of inactivity. The registry permits 1,024
-cursors and 64 MiB of accounted retained data. Catalog snapshots stream into
+Cursors expire after ten minutes of inactivity. The registry imposes no shared
+cursor-count or memory cap; each blocking executor enforces its own budget.
+The remaining 1,000-document batch cap, getMore/listCollections batch defaults
+and numeric option parsing still need correction.
+Catalog snapshots stream into
 anonymous temporary files and retain only a small read buffer between batches.
 They can exceed 16 MiB while each batch remains bounded. Cursor exhaustion,
 explicit cancellation, expiry and process exit release the temporary file.

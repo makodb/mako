@@ -135,6 +135,7 @@ impl Unwind {
         }
     }
 
+    #[cfg(test)]
     pub fn retained_bytes(&self) -> usize {
         self.pending
             .as_ref()

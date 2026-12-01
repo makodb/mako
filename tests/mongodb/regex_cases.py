@@ -166,25 +166,4 @@ def regex_cases(addresses, client):
                     assert result == expected[len(actual)], (pattern, result, expected[len(actual)])
                 actual.append(result)
             expected = actual
-    with client(addresses[0]) as connection:
-        database = connection.regex_retention
-        database.rows.insert_one({'_id': 1, 'a': ['a1']})
-        condition = {'$in': [Regex(f'a{index}') for index in range(400)]}
-        for options in [{'filter': {'a': condition}}, {'projection': {'a': {'$elemMatch': condition}}}]:
-            cursors = []
-            try:
-                for _ in range(20):
-                    try:
-                        response = database.command({'find': 'rows', 'batchSize': 0, **options})
-                    except OperationFailure as error:
-                        assert error.code == 125
-                        break
-                    cursors.append(response['cursor']['id'])
-                else:
-                    raise AssertionError('compiled regex storage escaped cursor accounting')
-                assert cursors
-            finally:
-                database.command({'killCursors': 'rows', 'cursors': cursors})
-            cursor = database.command({'find': 'rows', 'batchSize': 0, **options})['cursor']['id']
-            database.command({'killCursors': 'rows', 'cursors': [cursor]})
     return len(expected)

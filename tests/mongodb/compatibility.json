@@ -37,7 +37,8 @@
         "collectionless sources, views, time series, collation and full namespace validation",
         "explain, hint, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
-        "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior"
+        "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
+        "remaining batch-count cap, batch defaults and numeric option validation"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -51,7 +52,8 @@
         "tests/mongodb/aggregate_unwind_cases.py",
         "crates/mako-mongodb/src/aggregate_unwind.rs",
         "crates/mako-mongodb/src/aggregate_sort.rs",
-        "tests/mongodb/aggregate_sort_cases.py"
+        "tests/mongodb/aggregate_sort_cases.py",
+        "tests/mongodb/cursor_resource_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -320,7 +322,8 @@
         "collation and remaining sort planner/error cases",
         "exact sort memory accounting, index-backed sorts and dotted/computed projection planning",
         "remaining find options and validation",
-        "read concern"
+        "read concern",
+        "remaining batch-count cap, batch defaults and numeric option validation"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -329,7 +332,8 @@
         "tests/mongodb/driver.mjs",
         "tests/mongodb/positional_cases.py",
         "tests/mongodb/array_update_cases.py",
-        "tests/mongodb/query_expression_cases.py"
+        "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/cursor_resource_cases.py"
       ]
     },
     "findAndModify": {
@@ -446,7 +450,8 @@
       ],
       "evidence": [
         "tests/mongodb/integration.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/cursor_resource_cases.py"
       ]
     },
     "killOp": {
@@ -464,7 +469,8 @@
         "remaining query operators and filter validation",
         "views and time series metadata",
         "privilege filtering when authentication is enabled",
-        "remaining command options"
+        "remaining command options",
+        "remaining batch-count cap, batch defaults and numeric option validation"
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -817,11 +823,13 @@
         "awaitData",
         "tailable cursors",
         "session ownership",
-        "deadline and cancellation"
+        "deadline and cancellation",
+        "remaining batch-count cap, batch defaults and numeric option validation"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/cursor_resource_cases.py"
       ]
     }
   },
@@ -2690,7 +2698,8 @@
         "crates/mako-mongodb/src/aggregate_source.rs",
         "crates/mako-mongodb/src/aggregate.rs",
         "tests/mongodb/aggregate_sort_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/cursor_resource_cases.py"
       ]
     },
     "$sortByCount": {

@@ -73,6 +73,7 @@ impl SourceBatch {
         }
     }
 
+    #[cfg(test)]
     pub fn memory(&self) -> usize {
         match self {
             Self::Rows(rows) => rows.iter().map(Value::memory).sum(),

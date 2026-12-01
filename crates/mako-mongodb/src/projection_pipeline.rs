@@ -12,17 +12,14 @@ impl Projection {
     /// paths and must not add an implicit identifier dependency.
     pub fn from_dependencies(dependencies: Dependencies) -> Result<Self> {
         let mut root = Node::default();
-        let mut bytes = 0usize;
         for path in dependencies.paths {
             field_path(&path.join("."))?;
-            bytes += path.iter().map(|part| part.len() + 32).sum::<usize>();
             root.insert(&path, Action::Include)?;
         }
         Ok(Self {
             root,
             include: true,
             positional: None,
-            bytes,
         })
     }
 
@@ -117,7 +114,6 @@ impl Projection {
             root: parser.root,
             include,
             positional: None,
-            bytes: 0,
         })
     }
 
@@ -143,7 +139,6 @@ impl Projection {
             root,
             include: false,
             positional: None,
-            bytes: 0,
         })
     }
 

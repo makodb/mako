@@ -17,9 +17,7 @@ use std::time::{Duration, Instant};
 use sto_rocksdb::Worker;
 
 const CURSOR_TTL: Duration = Duration::from_secs(600);
-const MAX_CURSORS: usize = 1024;
 const MAX_BATCH: usize = 1000;
-const MAX_CURSOR_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct Engine {
     store: Arc<Store>,
@@ -35,7 +33,6 @@ struct Cursor {
     collection: String,
     generation: Option<[u8; 12]>,
     source: CursorSource,
-    bytes: usize,
     remaining: Option<usize>,
     skip: usize,
     touched: Instant,
@@ -57,6 +54,7 @@ enum CursorSource {
         projection: Box<Projection>,
         query: Query,
         filter: bool,
+        defer_limit_eof: bool,
     },
     Catalog {
         snapshot: Snapshot,
@@ -64,16 +62,6 @@ enum CursorSource {
 }
 
 impl Cursor {
-    fn retained_bytes(&self) -> usize {
-        self.bytes
-            + match &self.source {
-                CursorSource::Aggregate(pipeline) => pipeline.retained_bytes(),
-                CursorSource::Data { after, .. } => after.as_ref().map_or(0, Vec::len),
-                CursorSource::Catalog { snapshot } => snapshot.retained_bytes(),
-                CursorSource::Sorted { rows, .. } => rows.retained_bytes(),
-            }
-    }
-
     fn data_page(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -124,6 +112,7 @@ impl Cursor {
                 // An identifier-ordered plan evaluates expressions as rows
                 // are consumed. Retain full rows until that deferred filter.
                 let filter = sort.sorts_identifier() && query.uses_expression() && !*force_scan;
+                let defer_limit_eof = !sort.sorts_identifier() || *force_scan;
                 let top = self
                     .remaining
                     .and_then(|limit| limit.checked_add(self.skip))
@@ -148,6 +137,7 @@ impl Cursor {
                     projection,
                     query,
                     filter,
+                    defer_limit_eof,
                 };
             }
         }
@@ -156,6 +146,7 @@ impl Cursor {
             projection,
             query,
             filter,
+            defer_limit_eof,
         } = &mut self.source
         {
             let (batch, more) = if *filter {
@@ -166,7 +157,12 @@ impl Cursor {
             if let Some(remaining) = &mut self.remaining {
                 *remaining -= batch.len();
             }
-            return Ok((batch, more && self.remaining != Some(0)));
+            // A blocking sort absorbs the limit and discovers exhaustion on
+            // the next pull. Identifier index plans retain a separate limit
+            // stage that can report EOF immediately after the last result.
+            let more = more
+                && (self.remaining != Some(0) || (*defer_limit_eof && batch.len() == batch_size));
+            return Ok((batch, more));
         }
         let CursorSource::Data {
             query,
@@ -183,13 +179,17 @@ impl Cursor {
             if self.skip != 0 {
                 return Ok((Vec::new(), false));
             }
-            return Ok((
-                tx.get(&self.database, &self.collection, id)?
-                    .into_iter()
-                    .map(|document| projection.apply(document, query))
-                    .collect::<Result<Vec<_>>>()?,
-                false,
-            ));
+            let batch = tx
+                .get(&self.database, &self.collection, id)?
+                .into_iter()
+                .map(|document| projection.apply(document, query))
+                .collect::<Result<Vec<_>>>()?;
+            let more =
+                !query.literal_id && batch.len() == size && self.remaining != Some(batch.len());
+            // The unique point lookup is consumed. Explicit equality uses an
+            // ordinary plan that may need one more pull to report this EOF.
+            self.remaining = Some(0);
+            return Ok((batch, more));
         }
         let scanned = tx.scan_batch_with(
             &self.database,
@@ -216,7 +216,8 @@ impl Cursor {
         if let Some(remaining) = &mut self.remaining {
             *remaining -= batch.len();
         }
-        Ok((batch, scanned.has_more && self.remaining != Some(0)))
+        let more = (batch.len() == size || scanned.has_more) && self.remaining != Some(0);
+        Ok((batch, more))
     }
 }
 
@@ -390,7 +391,6 @@ impl Context {
             collection: "$cmd.listCollections".into(),
             generation: None,
             source: CursorSource::Catalog { snapshot },
-            bytes: 0,
             remaining: None,
             skip: 0,
             touched: Instant::now(),
@@ -783,13 +783,11 @@ impl Context {
                 "collectionless aggregation requires a source stage",
             )
         })?;
-        let bytes = pipeline.bytes;
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
             generation: None,
             source: CursorSource::Aggregate(Box::new(pipeline)),
-            bytes,
             remaining: None,
             skip: 0,
             touched: Instant::now(),
@@ -902,7 +900,6 @@ impl Context {
         } else {
             sort
         };
-        let bytes = query.bytes + projection.bytes + sort.as_ref().map_or(0, |sort| sort.bytes);
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
@@ -916,7 +913,6 @@ impl Context {
                 reverse,
                 force_scan,
             },
-            bytes,
             remaining: (limit > 0).then_some(limit),
             skip,
             touched: Instant::now(),
@@ -945,16 +941,8 @@ impl Context {
             cursors
                 .active
                 .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
-            let bytes: usize = cursors.active.values().map(Cursor::retained_bytes).sum();
-            if cursors.active.len() >= MAX_CURSORS
-                || bytes + cursor.retained_bytes() > MAX_CURSOR_BYTES
-            {
-                return Err(Error::new(
-                    125,
-                    "ExceededMemoryLimit",
-                    "cursor registry limit exceeded",
-                ));
-            }
+            // Sort executors enforce their own memory budgets. An aggregate
+            // registry cap would reject valid cursors based on unrelated work.
             let id = loop {
                 let bytes = bson::Uuid::new().bytes();
                 let candidate = i64::from_le_bytes(bytes[..8].try_into().unwrap()) & i64::MAX;
@@ -1017,20 +1005,6 @@ impl Context {
         };
         if !more {
             cursors.active.remove(&id);
-        }
-        if cursors
-            .active
-            .values()
-            .map(Cursor::retained_bytes)
-            .sum::<usize>()
-            > MAX_CURSOR_BYTES
-        {
-            cursors.active.remove(&id);
-            return Err(Error::new(
-                125,
-                "ExceededMemoryLimit",
-                "cursor registry limit exceeded",
-            ));
         }
         Ok(cursor_response(
             database,
