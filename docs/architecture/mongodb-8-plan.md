@@ -1112,7 +1112,7 @@ Mako operation has actually completed.
   comparisons pass, as do all 488 saved lifetime, limit/selectivity and work-budget cases.
   The new matrix is registered after the preceding full regression passed. The
   expanded full suite contains 129,414 Python checks and scenarios, 137 native
-  tests and four Node driver scenarios; its cache-enabled run is pending.
+  tests and four Node driver scenarios; its cache-enabled run passed.
 - The initial cursor audit found 120 API-parameter differences across find,
   aggregation and both catalog cursors. Cursors now retain `apiVersion` and the
   optional strict/deprecation flags. getMore compares their presence and values
@@ -1160,7 +1160,21 @@ Mako operation has actually completed.
   full generic/namespace validation, broader canonical keys, secondary plans,
   sessions, authorization and distributed behavior. The command inventory typo
   `NextplanCacheClear` is corrected to `planCacheClear`; its status is partial.
-- Current next work: add durable secondary index catalog records, key maintenance
+- The cache-enabled full regression passed 129,414 Python checks and scenarios,
+  137 native tests and four Node driver scenarios. The 888 cursor API cases and
+  905 cache-clear cases are now registered, bringing the next full Python run
+  to 131,207 checks and scenarios.
+- Secondary index definitions now have a versioned durable representation with
+  independent storage identities and resumable build positions. Legacy collection
+  records retain their encoding when no secondary definitions are present. Native
+  tests verify identity, UUID and progress round trips and reject malformed or
+  conflicting entries. Specification normalization matches 192 reference results,
+  including BSON type and field order, numeric directions, legacy option coercion
+  and binary collation. Shared collation validation preserves cache-clear behavior.
+  Validation passes 77 library tests and all-target Clippy. This is an internal
+  foundation: createIndexes/dropIndexes, secondary key storage, maintenance and
+  query access remain pending.
+- Current next work: add durable secondary index key storage and maintenance
   and create/drop commands, then connect indexed query access. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

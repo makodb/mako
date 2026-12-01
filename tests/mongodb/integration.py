@@ -38,6 +38,10 @@ from aggregate_unwind_cases import aggregate_unwind_cases
 from aggregate_sort_cases import aggregate_sort_cases
 from cursor_resource_cases import cursor_resource_cases
 from cursor_batch_cases import cursor_batch_cases
+from cursor_api_cases import cursor_api_cases, cursor_api_precedence_cases
+from cursor_api_lifetime_cases import cursor_api_lifetime_cases
+from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
+from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from identifier_index_cases import identifier_index_cases
 from index_hint_cases import index_hint_cases
 from point_plan_cases import point_plan_cases
@@ -435,6 +439,12 @@ def main():
                     aggregate_sorts = aggregate_sort_cases(addresses, client)
                     cursor_resources = cursor_resource_cases(addresses, client)
                     cursor_batches = cursor_batch_cases(addresses, client)
+                    cursor_apis = cursor_api_cases(addresses, client)
+                    cursor_apis += cursor_api_precedence_cases(addresses, client)
+                    cursor_apis += cursor_api_lifetime_cases(addresses, client)
+                    cache_clears = plan_cache_clear_cases(addresses, client)
+                    cache_clears += plan_cache_clear_raw_cases(addresses, client)
+                    cache_clears += plan_cache_clear_lifetime_cases(addresses, client)
                     identifier_indexes = identifier_index_cases(addresses, client)
                     index_hints = index_hint_cases(addresses, client)
                     point_plans = point_plan_cases(addresses, client)
@@ -484,6 +494,8 @@ def main():
                               "python_aggregate_sort_cases": aggregate_sorts,
                               "python_cursor_resource_cases": cursor_resources,
                               "python_cursor_batch_cases": cursor_batches,
+                              "python_cursor_api_cases": cursor_apis,
+                              "python_plan_cache_clear_cases": cache_clears,
                               "python_identifier_index_cases": identifier_indexes,
                               "python_index_hint_cases": index_hints,
                               "python_point_plan_cases": point_plans,

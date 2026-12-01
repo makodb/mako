@@ -1,0 +1,280 @@
+//! Validation and catalog normalization for ordinary ordered index definitions.
+//! Index construction and key maintenance are separate from this representation.
+use crate::error::{Error, Result};
+use bson::{doc, Bson, Document};
+use std::cmp::Ordering;
+
+fn cannot_create(message: impl Into<String>) -> Error {
+    Error::new(67, "CannotCreateIndex", message)
+}
+
+fn wrong_type(field: &str, kind: &str) -> Error {
+    Error::new(14, "TypeMismatch", format!("index {field} must be {kind}"))
+}
+
+fn numeric(value: &Bson) -> bool {
+    matches!(
+        value,
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+    )
+}
+
+fn number_double(value: &Bson) -> f64 {
+    match value {
+        Bson::Int32(value) => f64::from(*value),
+        Bson::Int64(value) => *value as f64,
+        Bson::Double(value) => *value,
+        Bson::Decimal128(value) => value.to_string().parse::<f64>().unwrap_or(f64::NAN),
+        _ => unreachable!(),
+    }
+}
+
+fn flag(value: &Bson, field: &str) -> Result<bool> {
+    match value {
+        Bson::Boolean(value) => Ok(*value),
+        value if numeric(value) => {
+            Ok(crate::compare::compare(value, &Bson::Int32(0))? != Ordering::Equal)
+        }
+        _ => Err(wrong_type(field, "boolean or numeric")),
+    }
+}
+
+fn key_pattern(pattern: &Document) -> Result<()> {
+    if pattern.is_empty() || crate::codec::encode(pattern)?.len() > 2048 {
+        return Err(cannot_create(
+            "index key pattern is empty or exceeds 2048 bytes",
+        ));
+    }
+    for (name, direction) in pattern {
+        if let Bson::String(plugin) = direction {
+            return Err(
+                if matches!(
+                    plugin.as_str(),
+                    "text" | "2d" | "2dsphere" | "hashed" | "columnstore" | "2dsphere_bucket"
+                ) {
+                    Error::unsupported(format!("{plugin} indexes are not implemented"))
+                } else {
+                    cannot_create(format!("unknown index plugin {plugin}"))
+                },
+            );
+        }
+        if !numeric(direction) {
+            return Err(cannot_create("index direction must be nonzero numeric"));
+        }
+        // The reference validates directions through BSON numberDouble(),
+        // including underflowing Decimal128 values and signed zero.
+        let as_double = number_double(direction);
+        if as_double.is_nan() || as_double == 0.0 {
+            return Err(cannot_create("index direction cannot be zero or NaN"));
+        }
+        if name == "$**" || name.ends_with(".$**") {
+            return Err(Error::unsupported("wildcard indexes are not implemented"));
+        }
+        if name == "_fts" || name.contains('\0') {
+            return Err(cannot_create("invalid index field name"));
+        }
+        for (offset, part) in name.split('.').enumerate() {
+            if part.is_empty()
+                || (part.starts_with('$')
+                    && !(offset != 0 && matches!(part, "$db" | "$id" | "$ref")))
+            {
+                return Err(cannot_create("invalid index field path"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn normalize(input: &Document) -> Result<Document> {
+    const FIELDS: &[&str] = &[
+        "key",
+        "name",
+        "v",
+        "unique",
+        "sparse",
+        "hidden",
+        "background",
+        "ns",
+        "_id",
+        "collation",
+        "partialFilterExpression",
+        "expireAfterSeconds",
+        "storageEngine",
+        "weights",
+        "default_language",
+        "language_override",
+        "textIndexVersion",
+        "2dsphereIndexVersion",
+        "bits",
+        "min",
+        "max",
+        "bucketSize",
+        "wildcardProjection",
+        "columnstoreProjection",
+        "prepareUnique",
+        "clustered",
+        "originalSpec",
+        "dropDups",
+    ];
+    for field in input.keys() {
+        if !FIELDS.contains(&field.as_str()) {
+            return Err(Error::new(
+                197,
+                "InvalidIndexSpecificationOption",
+                format!("unknown index option {field}"),
+            ));
+        }
+    }
+    let mut pattern = None;
+    let mut name = None;
+    let mut version = 2;
+    let mut options = Document::new();
+    for (field, value) in input {
+        match field.as_str() {
+            "key" => {
+                let value = value
+                    .as_document()
+                    .ok_or_else(|| wrong_type(field, "an object"))?;
+                key_pattern(value)?;
+                pattern = Some(value);
+                options.insert(field, value.clone());
+            }
+            "name" => {
+                let value = value
+                    .as_str()
+                    .ok_or_else(|| wrong_type(field, "a string"))?;
+                name = Some(value);
+                options.insert(field, value);
+            }
+            "v" => {
+                if !numeric(value) {
+                    return Err(wrong_type(field, "numeric"));
+                }
+                let value = number_double(value);
+                if !value.is_finite()
+                    || value.fract() != 0.0
+                    || value < f64::from(i32::MIN)
+                    || value > f64::from(i32::MAX)
+                {
+                    return Err(Error::bad_value("index version must be a 32-bit integer"));
+                }
+                let integer = value as i32;
+                if !matches!(integer, 1 | 2) {
+                    return Err(cannot_create("index version must be 1 or 2"));
+                }
+                version = integer;
+            }
+            "unique" | "sparse" | "background" => {
+                let value = flag(value, field)?;
+                if field != "unique" || value {
+                    options.insert(field, value);
+                }
+            }
+            "hidden" => {
+                let value = value
+                    .as_bool()
+                    .ok_or_else(|| wrong_type(field, "a boolean"))?;
+                if value {
+                    options.insert(field, value);
+                }
+            }
+            "ns" | "_id" => (),
+            "collation" => {
+                let value = value
+                    .as_document()
+                    .ok_or_else(|| wrong_type(field, "an object"))?;
+                if value.is_empty() {
+                    return Err(Error::bad_value("collation cannot be empty"));
+                }
+                crate::collation::binary(value)?;
+            }
+            // These require their index-specific execution or validation before
+            // a definition using them can enter the supported catalog.
+            _ => {
+                return Err(Error::unsupported(format!(
+                    "index option {field} is not implemented"
+                )))
+            }
+        }
+    }
+    let pattern = pattern.ok_or_else(|| Error::new(9, "FailedToParse", "index key is required"))?;
+    let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
+    if pattern.len() == 1 && pattern.contains_key("_id") {
+        for field in input.keys() {
+            if !["key", "name", "v", "ns", "_id", "collation"].contains(&field.as_str()) {
+                return Err(Error::new(
+                    197,
+                    "InvalidIndexSpecificationOption",
+                    "unsupported option for _id index",
+                ));
+            }
+        }
+        if crate::compare::compare(pattern.get("_id").unwrap(), &Bson::Int32(1))? != Ordering::Equal
+        {
+            return Err(Error::bad_value("_id index must have key {_id: 1}"));
+        }
+        return Ok(doc! {"v": version, "key": {"_id":1}, "name":"_id_"});
+    }
+    if matches!(name, "_id_" | "*") {
+        return Err(Error::bad_value("reserved index name"));
+    }
+    if name.is_empty() || name.contains('\0') {
+        return Err(cannot_create("index name cannot be empty or contain NUL"));
+    }
+    let mut output = doc! {"v": version, "key": pattern.clone(), "name": name};
+    for field in ["background", "unique", "hidden", "sparse"] {
+        if let Some(value) = options.remove(field) {
+            output.insert(field, value);
+        }
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unhex(text: &str) -> Vec<u8> {
+        text.as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn normalized_definitions_match_reference_bson_and_error_codes() {
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/index_specs.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let columns: Vec<_> = line.split('\t').collect();
+            let input = crate::codec::decode(&unhex(columns[1])).unwrap();
+            let expected = crate::codec::decode(&unhex(columns[2])).unwrap();
+            match normalize(&input) {
+                Ok(spec) => assert_eq!(
+                    crate::codec::encode(&doc! {"spec":spec}).unwrap(),
+                    unhex(columns[2]),
+                    "case {}: {input:?}",
+                    columns[0]
+                ),
+                Err(error) => {
+                    assert_eq!(
+                        Some(error.code),
+                        expected.get_i32("code").ok(),
+                        "case {}: {input:?}, {error:?}",
+                        columns[0]
+                    );
+                    assert_eq!(
+                        Some(error.name),
+                        expected.get_str("codeName").ok(),
+                        "case {}: {input:?}",
+                        columns[0]
+                    );
+                }
+            }
+            count += 1;
+        }
+        assert_eq!(count, 192);
+    }
+}

@@ -1,6 +1,6 @@
 //! Persistent collection identity, independent of its current namespace.
 use crate::error::{Error, Result};
-use bson::{doc, oid::ObjectId, Document, Uuid};
+use bson::{doc, oid::ObjectId, spec::BinarySubtype, Binary, Bson, Document, Uuid};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -10,6 +10,64 @@ pub(crate) struct Collection {
     pub generation: [u8; 12],
     pub database_epoch: [u8; 12],
     pub uuid: Uuid,
+    pub indexes: Vec<Index>,
+}
+
+/// Each secondary index owns a storage identity independent of its name. Build
+/// progress is committed with key batches so reopening can resume safely.
+pub(crate) struct Index {
+    pub id: [u8; 12],
+    pub spec: Document,
+    pub build: Option<IndexBuild>,
+}
+
+pub(crate) struct IndexBuild {
+    pub uuid: Uuid,
+    pub after: Option<Vec<u8>>,
+}
+
+impl Index {
+    fn encode(&self) -> Document {
+        let mut value = doc! {"id": ObjectId::from_bytes(self.id), "spec": &self.spec};
+        if let Some(build) = &self.build {
+            let mut progress = doc! {"uuid": build.uuid};
+            if let Some(after) = &build.after {
+                progress.insert(
+                    "after",
+                    Binary {
+                        subtype: BinarySubtype::Generic,
+                        bytes: after.clone(),
+                    },
+                );
+            }
+            value.insert("build", progress);
+        }
+        value
+    }
+
+    fn decode(value: &Document) -> Option<Self> {
+        let id = value.get_object_id("id").ok()?.bytes();
+        let spec = crate::index_spec::normalize(value.get_document("spec").ok()?).ok()?;
+        if spec.get_str("name").ok()? == "_id_" {
+            return None;
+        }
+        let build = match value.get("build") {
+            None => None,
+            Some(Bson::Document(progress)) => {
+                let uuid = bson::from_bson(progress.get("uuid")?.clone()).ok()?;
+                let after = match progress.get("after") {
+                    None => None,
+                    Some(Bson::Binary(value)) if value.subtype == BinarySubtype::Generic => {
+                        Some(value.bytes.clone())
+                    }
+                    _ => return None,
+                };
+                Some(IndexBuild { uuid, after })
+            }
+            _ => return None,
+        };
+        Some(Self { id, spec, build })
+    }
 }
 
 /// A catalog cursor owns an anonymous file. Retaining a snapshot costs bounded
@@ -117,6 +175,7 @@ impl Collection {
             generation: ObjectId::new().bytes(),
             database_epoch: [0; 12],
             uuid: Uuid::new(),
+            indexes: Vec::new(),
         }
     }
 
@@ -133,11 +192,13 @@ impl Collection {
                 generation: id,
                 database_epoch: [0; 12],
                 uuid: Uuid::from_bytes(uuid),
+                indexes: Vec::new(),
             });
         }
         let invalid = || Error::new(1, "InternalError", "invalid collection catalog record");
         let document: Document = bson::from_slice(value).map_err(|_| invalid())?;
-        if document.get_i32("version") != Ok(1) {
+        let version = document.get_i32("version").map_err(|_| invalid())?;
+        if !matches!(version, 1 | 2) {
             return Err(invalid());
         }
         let id = document.get_object_id("id").map_err(|_| invalid())?.bytes();
@@ -152,19 +213,51 @@ impl Collection {
             Some(bson::Bson::ObjectId(value)) => value.bytes(),
             _ => return Err(invalid()),
         };
+        let indexes = if version == 1 {
+            if document.contains_key("indexes") {
+                return Err(invalid());
+            }
+            Vec::new()
+        } else {
+            let values = document.get_array("indexes").map_err(|_| invalid())?;
+            if values.len() > 63 {
+                return Err(invalid());
+            }
+            let mut indexes = Vec::<Index>::new();
+            for value in values {
+                let index =
+                    Index::decode(value.as_document().ok_or_else(invalid)?).ok_or_else(invalid)?;
+                if index.id == id
+                    || indexes.iter().any(|other| {
+                        other.id == index.id || other.spec.get("name") == index.spec.get("name")
+                    })
+                {
+                    return Err(invalid());
+                }
+                indexes.push(index);
+            }
+            indexes
+        };
         Ok(Self {
             id,
             generation,
             database_epoch,
             uuid,
+            indexes,
         })
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        bson::to_vec(&doc! { "version": 1, "id": ObjectId::from_bytes(self.id),
+        let mut value = doc! { "version": if self.indexes.is_empty() {1} else {2}, "id": ObjectId::from_bytes(self.id),
         "generation": ObjectId::from_bytes(self.generation), "uuid": self.uuid,
-        "databaseEpoch": ObjectId::from_bytes(self.database_epoch) })
-        .map_err(|error| Error::new(1, "InternalError", error.to_string()))
+        "databaseEpoch": ObjectId::from_bytes(self.database_epoch) };
+        if !self.indexes.is_empty() {
+            value.insert(
+                "indexes",
+                self.indexes.iter().map(Index::encode).collect::<Vec<_>>(),
+            );
+        }
+        bson::to_vec(&value).map_err(|error| Error::new(1, "InternalError", error.to_string()))
     }
 
     pub fn information(&self, name: &str) -> Document {
@@ -181,6 +274,118 @@ impl Collection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versioned_index_catalog_preserves_identity_specs_and_build_progress() {
+        let mut collection = Collection::new();
+        let old = collection.encode().unwrap();
+        assert_eq!(
+            bson::from_slice::<Document>(&old)
+                .unwrap()
+                .get_i32("version"),
+            Ok(1)
+        );
+        assert!(Collection::decode(&old).unwrap().indexes.is_empty());
+        let legacy = Collection::decode(&collection.id).unwrap();
+        assert_eq!(legacy.id, collection.id);
+        assert!(legacy.indexes.is_empty());
+
+        let ready_spec = crate::index_spec::normalize(
+            &doc! {"key": {"a": 1, "b": -1}, "name": "compound", "unique": true},
+        )
+        .unwrap();
+        let pending_spec =
+            crate::index_spec::normalize(&doc! {"key": {"c": -1}, "name": "pending"}).unwrap();
+        let mut after = vec![1];
+        after.extend(collection.id);
+        after.extend([1, 2, 3]);
+        collection.indexes = vec![
+            Index {
+                id: ObjectId::new().bytes(),
+                spec: ready_spec.clone(),
+                build: None,
+            },
+            Index {
+                id: ObjectId::new().bytes(),
+                spec: pending_spec.clone(),
+                build: Some(IndexBuild {
+                    uuid: Uuid::new(),
+                    after: Some(after.clone()),
+                }),
+            },
+        ];
+        let bytes = collection.encode().unwrap();
+        assert_eq!(
+            bson::from_slice::<Document>(&bytes)
+                .unwrap()
+                .get_i32("version"),
+            Ok(2)
+        );
+        let restored = Collection::decode(&bytes).unwrap();
+        assert_eq!(restored.id, collection.id);
+        assert_eq!(restored.generation, collection.generation);
+        assert_eq!(restored.uuid, collection.uuid);
+        assert_eq!(restored.database_epoch, collection.database_epoch);
+        assert_eq!(restored.indexes.len(), 2);
+        assert_eq!(restored.indexes[0].id, collection.indexes[0].id);
+        assert_eq!(
+            crate::codec::encode(&restored.indexes[0].spec).unwrap(),
+            crate::codec::encode(&ready_spec).unwrap()
+        );
+        assert!(restored.indexes[0].build.is_none());
+        assert_eq!(restored.indexes[1].spec, pending_spec);
+        let progress = restored.indexes[1].build.as_ref().unwrap();
+        assert_eq!(
+            progress.uuid,
+            collection.indexes[1].build.as_ref().unwrap().uuid
+        );
+        assert_eq!(progress.after, Some(after));
+        assert_eq!(restored.encode().unwrap(), bytes);
+    }
+
+    #[test]
+    fn index_catalog_rejects_conflicting_identities_and_malformed_build_state() {
+        let collection = Collection::new();
+        let mut base = bson::from_slice::<Document>(&collection.encode().unwrap()).unwrap();
+        base.insert("version", 2);
+        let id = ObjectId::new();
+        let valid = doc! {"id":id,"spec":{"v":2,"key":{"a":1},"name":"a_1"}};
+        let mut invalid = vec![doc! {}, doc! {"id":id,"spec":{"key":{},"name":"bad"}}];
+        for value in [
+            Bson::Null,
+            Bson::Boolean(true),
+            doc! {"uuid":1}.into(),
+            doc! {"uuid":Uuid::new(),"after":1}.into(),
+        ] {
+            let mut entry = valid.clone();
+            entry.insert("build", value);
+            invalid.push(entry);
+        }
+        let mut same_collection = valid.clone();
+        same_collection.insert("id", ObjectId::from_bytes(collection.id));
+        invalid.push(same_collection);
+        for entry in invalid {
+            let mut row = base.clone();
+            row.insert("indexes", vec![entry]);
+            assert!(
+                Collection::decode(&bson::to_vec(&row).unwrap()).is_err(),
+                "{row:?}"
+            );
+        }
+        for same_name in [false, true] {
+            let mut other = valid.clone();
+            if same_name {
+                other.insert("id", ObjectId::new());
+            } else {
+                other.insert("spec", doc! {"key":{"b":1},"name":"b_1"});
+            }
+            let mut row = base.clone();
+            row.insert("indexes", vec![valid.clone(), other]);
+            assert!(Collection::decode(&bson::to_vec(&row).unwrap()).is_err());
+        }
+        base.insert("indexes", vec![valid]);
+        assert!(Collection::decode(&bson::to_vec(&base).unwrap()).is_ok());
+    }
 
     #[test]
     fn catalog_batches_follow_reference_response_overhead() {
