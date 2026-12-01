@@ -840,6 +840,9 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                 }
                 None => std::borrow::Cow::Borrowed(entry.prefix.as_slice()),
             };
+            if self.pattern.is_none() {
+                ordered_key::validate_decoded_depth(&key)?;
+            }
             if !visitor(self, &key, &entry, document)? {
                 return Ok(false);
             }

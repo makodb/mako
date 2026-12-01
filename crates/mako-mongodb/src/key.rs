@@ -183,7 +183,7 @@ pub(crate) fn ordered_number(value: &Bson, output: &mut Vec<u8>) -> Result<()> {
 }
 
 fn encode_value(id: &Bson, depth: usize) -> Result<Vec<u8>> {
-    if depth > 128 {
+    if depth > 200 {
         return Err(Error::bad_value(
             "identifier nesting exceeds the decoder limit",
         ));
@@ -250,7 +250,7 @@ pub(crate) fn validate_id(id: &Bson) -> Result<()> {
 }
 
 fn validate_fields(value: &Bson, depth: usize) -> Result<()> {
-    if depth > 128 {
+    if depth > 200 {
         return Err(Error::bad_value(
             "identifier nesting exceeds the decoder limit",
         ));

@@ -6,10 +6,29 @@ pub(crate) fn component_len(key: &[u8], descending: bool) -> Result<usize> {
         key,
         position: 0,
         mask: if descending { 255 } else { 0 },
+        decode_depth: false,
     };
     let tag = reader.byte()?;
     reader.payload(tag, 0)?;
     Ok(reader.position)
+}
+
+/// BSON decoding of an index key adds its result document's enclosing level.
+/// Encoding and byte comparisons can still use a key at this boundary.
+pub(crate) fn validate_decoded_depth(key: &[u8]) -> Result<()> {
+    // Scalar keys cannot exhaust a nesting budget. In particular, avoid
+    // walking a multi-megabyte string when a scan only needs its depth.
+    if !matches!(key.first(), Some(22 | 27 | 67)) {
+        return Ok(());
+    }
+    let mut reader = Reader {
+        key,
+        position: 0,
+        mask: 0,
+        decode_depth: true,
+    };
+    let tag = reader.byte()?;
+    reader.payload(tag, 1)
 }
 
 fn invalid() -> Error {
@@ -20,6 +39,7 @@ struct Reader<'a> {
     key: &'a [u8],
     position: usize,
     mask: u8,
+    decode_depth: bool,
 }
 
 impl Reader<'_> {
@@ -67,7 +87,15 @@ impl Reader<'_> {
 
     fn payload(&mut self, tag: u8, depth: usize) -> Result<()> {
         if depth > 200 {
-            return Err(invalid());
+            return Err(if self.decode_depth {
+                Error::new(
+                    15,
+                    "Overflow",
+                    "index key exceeds maximum BSON nesting depth",
+                )
+            } else {
+                invalid()
+            });
         }
         match tag {
             1 | 2 | 7 | 129 => Ok(()),
@@ -124,7 +152,7 @@ impl Reader<'_> {
             }
             67 => {
                 self.string()?;
-                self.object(depth)
+                self.object(depth + usize::from(self.decode_depth))
             }
             _ => Err(invalid()),
         }

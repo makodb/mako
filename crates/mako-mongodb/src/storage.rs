@@ -1736,6 +1736,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deep_identifier_numeric_aliases_survive_reopen_without_reference_crashes() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let nested = |kind, mut value| {
+                    let levels = match kind {
+                        0 => 179,
+                        1 => 178,
+                        _ => 100,
+                    };
+                    for _ in 0..levels {
+                        value = match kind {
+                            0 => Bson::Document(doc! { "x": value }),
+                            1 => Bson::Array(vec![value]),
+                            _ => Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
+                                code: "x".into(),
+                                scope: doc! { "x": value },
+                            }),
+                        };
+                    }
+                    if kind == 1 {
+                        Bson::Document(doc! { "a": value })
+                    } else {
+                        value
+                    }
+                };
+                let directory = tempfile::tempdir().unwrap();
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                for kind in 0..3 {
+                    store
+                        .transaction(&mut worker, |tx| {
+                            tx.insert(
+                                "depth",
+                                "rows",
+                                &doc! {
+                                    "_id": nested(kind, Bson::Int32(1)), "kind": kind
+                                },
+                            )
+                        })
+                        .unwrap();
+                }
+                drop(worker);
+                drop(store);
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                for kind in 0..3 {
+                    let alias = nested(kind, Bson::Int64(1));
+                    let found = store
+                        .transaction(&mut worker, |tx| tx.get("depth", "rows", &alias))
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(found.get("_id"), Some(&nested(kind, Bson::Int32(1))));
+                    let error = store
+                        .transaction(&mut worker, |tx| {
+                            tx.insert("depth", "rows", &doc! { "_id": &alias })
+                        })
+                        .unwrap_err();
+                    assert_eq!(error.code, 11000);
+                }
+                assert_eq!(
+                    store
+                        .transaction(&mut worker, |tx| { tx.scan("depth", "rows", None, 10) })
+                        .unwrap()
+                        .len(),
+                    3
+                );
+                let indexed = store
+                    .transaction(&mut worker, |tx| {
+                        tx.visit_identifier_after("depth", "rows", None, false, |_, _| Ok(true))
+                    })
+                    .unwrap_err();
+                assert_eq!(indexed.code, 15);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
     fn generated_identifier_size_allowance_rolls_back_and_survives_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let mut source = doc! { "value": 1, "payload": "" };

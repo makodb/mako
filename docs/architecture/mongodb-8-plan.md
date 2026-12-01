@@ -1605,3 +1605,33 @@ Mako operation has actually completed.
   of the 343 wire-depth checks is prepared outside its frozen files and guarded
   on verified completion. That next full target is 183,935 Python checks,
   612 Rust tests/doctests and seven Node scenarios.
+- Identifier validation and canonical equality keys now accept values beyond
+  the old 128-level guard, up to the wire boundary. Nested Int32/Int64 aliases
+  retain numeric equality. Primary index scans separately enforce the enclosing
+  BSON level added during key reconstruction, including two levels per
+  JavaScript scope. The check runs when visiting a selected index entry and
+  leaves writes and direct equality-key lookup usable at the boundary. Scalar
+  keys avoid an unnecessary traversal of their encoded payload.
+- Reference probes found a pinned-server defect: inserting an exact duplicate
+  of a 100-scope scalar identifier through an OP_MSG sequence terminates MongoDB
+  8.0.38 while it decodes the key to construct its duplicate error. Its fatal
+  log reports KeyString nesting Overflow. Mako deliberately returns DuplicateKey
+  and preserves the record. The driver matrix skips only that fatal reference
+  operation and checks Mako's result separately; the known defect is recorded
+  in the inventory. Ordinary duplicate comparisons still run on both servers.
+- The [reference key decoder](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/storage/key_string.cpp)
+  and raw probes establish the recoverable primary index overflow. Secondary
+  index reconstruction at this boundary, remaining query/update depth limits
+  and parser/error-order audits remain open.
+- Identifier-depth validation passes 112 new scenarios, 681 existing identifier
+  index comparisons, 5,904 point-plan comparisons and 100 protocol/document/BSON
+  checks: 6,797 focused Python checks. All 108 library tests, 21 native integration
+  tests, seven Node scenarios, formatting, all-target Clippy and inventory
+  validation pass. The new native test reopens deep object, nested-array and
+  scoped-code identifiers, verifies numeric aliases and duplicate handling, and
+  checks the distinction between physical reads and primary index overflow.
+- The full size run remains protected on `978424910`. Combined registration of
+  343 wire-depth and 112 identifier-depth scenarios is prepared outside its
+  frozen inputs and guarded on verified success. The subsequent full target is
+  184,047 Python checks, 613 Rust tests/doctests and seven Node scenarios; it has
+  not started. The current focused evidence does not replace that full result.

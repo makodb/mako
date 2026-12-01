@@ -83,6 +83,12 @@ no logical session timeout. This negotiation does not claim full API support.
 - Object and JavaScript identifiers with scope, nested arrays, and DBRef field
   validation. Object field order participates in equality; nested numeric values
   use the same exact comparison as top-level identifiers.
+  Identifier validation and canonical keys accept nesting through the wire
+  boundary. Index scans enforce their own BSON reconstruction depth; a value
+  containing 100 nested JavaScript scopes can be stored and read naturally,
+  while an `_id` index scan returns overflow. A duplicate of that value returns
+  `DuplicateKey`; MongoDB 8.0.38 crashes while constructing that error. That
+  reference defect is recorded in the compatibility inventory.
 - `find` with field equality, comparison and membership predicates, logical
   operators, `$exists`, `$size`, `$all`, `$elemMatch`, `$type`, `$mod` and the four
   bitwise predicates. Regex matching accepts BSON regex values, `$regex` and

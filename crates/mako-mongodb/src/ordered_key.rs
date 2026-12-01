@@ -6,6 +6,7 @@ use bson::{Bson, Document};
 #[path = "ordered_key_parse.rs"]
 mod parse;
 pub(crate) use parse::component_len;
+pub(crate) use parse::validate_decoded_depth;
 
 pub(crate) fn encode(value: &Bson) -> Result<Vec<u8>> {
     let mut output = Vec::new();

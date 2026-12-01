@@ -277,7 +277,8 @@
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/query_expression_cases.py",
-        "tests/mongodb/identifier_index_cases.py"
+        "tests/mongodb/identifier_index_cases.py",
+        "tests/mongodb/identifier_depth_cases.py"
       ]
     },
     "distinct": {
@@ -467,7 +468,8 @@
         "tests/mongodb/secondary_predicate_cases.py",
         "tests/mongodb/secondary_type_boundary_cases.py",
         "tests/mongodb/secondary_predicate_error_cases.py",
-        "tests/mongodb/insert_growth_read_cases.py"
+        "tests/mongodb/insert_growth_read_cases.py",
+        "tests/mongodb/identifier_depth_cases.py"
       ]
     },
     "findAndModify": {
@@ -553,7 +555,7 @@
         "write concern variants",
         "validation bypass",
         "document validation rules",
-        "remaining BSON nesting audit; identifier validation and equality-key encoding still cap nesting at 128"
+        "remaining BSON nesting, identifier error-order and deprecated-type audit"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -563,7 +565,8 @@
         "tests/mongodb/timestamp_write_cases.py",
         "tests/mongodb/timestamp_context_cases.py",
         "tests/mongodb/insert_growth_cases.py",
-        "tests/mongodb/wire_depth_cases.py"
+        "tests/mongodb/wire_depth_cases.py",
+        "tests/mongodb/identifier_depth_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -962,7 +965,8 @@
         "crates/mako-mongodb/src/update_value.rs",
         "tests/mongodb/timestamp_write_cases.py",
         "tests/mongodb/timestamp_context_cases.py",
-        "tests/mongodb/insert_growth_cases.py"
+        "tests/mongodb/insert_growth_cases.py",
+        "tests/mongodb/identifier_depth_cases.py"
       ]
     },
     "updateRole": {
@@ -2974,5 +2978,17 @@
       "status": "pending",
       "reference": "https://www.mongodb.com/docs/vector-search/query/aggregation-stages/vector-search-stage/"
     }
-  }
+  },
+  "known_reference_defects": [
+    {
+      "reference_version": "8.0.38",
+      "case": "Duplicate insertion of an identifier containing 100 nested JavaScript code-with-scope values with a scalar leaf, sent as an OP_MSG document sequence.",
+      "reference_behavior": "The server terminates while decoding the key for its duplicate-key error; its fatal log reports KeyString nesting Overflow.",
+      "mako_behavior": "Return DuplicateKey (11000), preserve the existing record and keep serving requests.",
+      "evidence": [
+        "tests/mongodb/identifier_depth_cases.py",
+        "crates/mako-mongodb/src/storage.rs"
+      ]
+    }
+  ]
 }
