@@ -213,8 +213,26 @@
       ]
     },
     "createIndexes": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/",
+      "gaps": [
+        "secondary query access, hints, multikey path metadata and numeric array positions",
+        "nonbinary collation, partial, TTL, hashed, text, geo, wildcard and remaining index options",
+        "large multikey build/write budgets, memory accounting and full resource limits",
+        "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
+        "remaining concurrent-build joins, cancellation and failure behavior",
+        "authorization, sessions, transactions, replication, quorum and distributed index construction"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/index_command.rs",
+        "crates/mako-mongodb/src/index_spec.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "tests/mongodb/create_index_cases.py",
+        "tests/mongodb/create_index_driver.mjs"
+      ]
     },
     "createRole": {
       "status": "pending",
@@ -279,7 +297,8 @@
         "tests/mongodb/catalog_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/storage.rs",
-        "tests/mongodb/identifier_index_cases.py"
+        "tests/mongodb/identifier_index_cases.py",
+        "tests/mongodb/create_index_cases.py"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -554,7 +573,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listindexes/",
       "gaps": [
-        "secondary index catalog and in-progress builds",
+        "replicated build UUID/state metadata and remaining concurrent build-visibility audits",
         "views, time-series and specialized namespaces",
         "positive maxTimeMS deadlines, causal concerns and remaining generic options",
         "authorization, sessions, topology and full validation/error-order audit"
@@ -565,7 +584,9 @@
         "tests/mongodb/index_catalog_cases.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/cursor_api_cases.py",
-        "tests/mongodb/cursor_api_lifetime_cases.py"
+        "tests/mongodb/cursor_api_lifetime_cases.py",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "tests/mongodb/create_index_cases.py"
       ]
     },
     "listShards": {

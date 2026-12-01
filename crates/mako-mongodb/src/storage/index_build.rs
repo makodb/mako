@@ -1,0 +1,804 @@
+//! Atomic index groups with durable progress and final uniqueness validation.
+use super::*;
+use crate::catalog::{Index, IndexBuild};
+use bson::Uuid;
+
+#[derive(Clone)]
+struct Build {
+    collection: [u8; 12],
+    uuid: Uuid,
+    indexes: Vec<[u8; 12]>,
+}
+
+struct Started {
+    response: Document,
+    builds: Vec<Build>,
+}
+
+fn aborted() -> Error {
+    Error::new(276, "IndexBuildAborted", "index build was aborted")
+}
+
+fn group(metadata: &Collection, uuid: Uuid) -> Build {
+    Build {
+        collection: metadata.id,
+        uuid,
+        indexes: metadata
+            .indexes
+            .iter()
+            .filter(|index| index.build.as_ref().is_some_and(|build| build.uuid == uuid))
+            .map(|index| index.id)
+            .collect(),
+    }
+}
+
+fn same_signature(left: &Document, right: &Document) -> Result<bool> {
+    Ok(crate::compare::compare(
+        left.get("key").expect("normalized index"),
+        right.get("key").expect("normalized index"),
+    )? == std::cmp::Ordering::Equal
+        && ["unique", "sparse"].iter().all(|field| {
+            left.get_bool(field).unwrap_or(false) == right.get_bool(field).unwrap_or(false)
+        }))
+}
+
+impl Store {
+    pub(crate) fn create_indexes(
+        &self,
+        worker: &mut Worker,
+        database: &str,
+        collection: &str,
+        specs: &[Document],
+    ) -> Result<Document> {
+        let started =
+            self.transaction(worker, |tx| tx.start_indexes(database, collection, specs))?;
+        for build in started.builds {
+            self.finish_index_build(worker, database, collection, &build)?;
+        }
+        Ok(started.response)
+    }
+
+    fn finish_index_build(
+        &self,
+        worker: &mut Worker,
+        database: &str,
+        collection: &str,
+        build: &Build,
+    ) -> Result<()> {
+        loop {
+            match self.transaction(worker, |tx| {
+                tx.build_secondary_batch(database, collection, build)
+            }) {
+                Ok(true) => return Ok(()),
+                Ok(false) => std::thread::yield_now(),
+                Err(error) => {
+                    self.transaction(worker, |tx| {
+                        tx.abort_index_build(database, collection, build)
+                    })?;
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    pub(super) fn prepare_secondary_indexes(&self) -> Result<()> {
+        let mut worker = self.attach_worker()?;
+        let mut start = vec![0];
+        loop {
+            let next = self.transaction(&mut worker, |tx| {
+                let Some((key, value)) = tx.inner.scan(tx.table, &start, Some(&[1]), 1)?.pop()
+                else {
+                    return Ok(None);
+                };
+                let metadata = Collection::decode(&value)?;
+                let split =
+                    key[1..].iter().position(|byte| *byte == 0).ok_or_else(|| {
+                        Error::new(1, "InternalError", "invalid catalog namespace")
+                    })? + 1;
+                let database = std::str::from_utf8(&key[1..split])
+                    .map_err(|_| Error::new(1, "InternalError", "invalid catalog database"))?
+                    .to_owned();
+                let collection = std::str::from_utf8(&key[split + 1..])
+                    .map_err(|_| Error::new(1, "InternalError", "invalid catalog collection"))?
+                    .to_owned();
+                let mut builds = Vec::<Build>::new();
+                if metadata.database_epoch == tx.database_epoch(&database)? {
+                    for index in &metadata.indexes {
+                        if let Some(build) = &index.build {
+                            if !builds.iter().any(|other| other.uuid == build.uuid) {
+                                builds.push(group(&metadata, build.uuid));
+                            }
+                        }
+                    }
+                }
+                Ok(Some((key, database, collection, builds)))
+            })?;
+            let Some((key, database, collection, builds)) = next else {
+                break;
+            };
+            start = exclusive_after(&key);
+            for build in builds {
+                if let Err(error) =
+                    self.finish_index_build(&mut worker, &database, &collection, &build)
+                {
+                    // A failed constraint must remove its pending group without
+                    // preventing the rest of the database from reopening.
+                    if !matches!(error.code, 11000 | 171 | 115 | 10334 | 276) {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DocumentTransaction<'_> {
+    fn start_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+        specs: &[Document],
+    ) -> Result<Started> {
+        let metadata = self.metadata(database, collection, false)?;
+        let created = metadata.is_none();
+        let populated = if let Some(metadata) = &metadata {
+            let (start, upper) = scan_range(&metadata.id, None)?;
+            !self
+                .inner
+                .scan(self.table, &start, Some(&upper), 1)?
+                .is_empty()
+        } else {
+            false
+        };
+        let mut existing = vec![Collection::identifier_index_spec()];
+        if let Some(metadata) = &metadata {
+            existing.extend(metadata.indexes.iter().map(|index| index.spec.clone()));
+        }
+        let before = existing.len();
+        let mut reused = 0;
+        let mut joining = Vec::new();
+        for spec in specs {
+            let name = spec.get_str("name").expect("normalized index");
+            let mut equivalent = None;
+            for (position, other) in existing.iter().enumerate() {
+                let same = same_signature(spec, other)?;
+                if other.get_str("name") == Ok(name) && !same {
+                    return Err(Error::new(
+                        86,
+                        "IndexKeySpecsConflict",
+                        "index name has a different key specification",
+                    ));
+                }
+                if same {
+                    equivalent = Some(position);
+                }
+            }
+            if let Some(position) = equivalent {
+                let other = &existing[position];
+                if other.get_str("name") != Ok(name)
+                    || other.get_bool("hidden").unwrap_or(false)
+                        != spec.get_bool("hidden").unwrap_or(false)
+                {
+                    return Err(Error::new(
+                        85,
+                        "IndexOptionsConflict",
+                        "equivalent index has a different name or options",
+                    ));
+                }
+                if position >= before {
+                    return Err(if populated {
+                        Error::new(96, "OperationFailed", "cannot build two identical indexes")
+                    } else {
+                        Error::new(68, "IndexAlreadyExists", "identical index already exists")
+                    });
+                }
+                reused += 1;
+                if position != 0 {
+                    if let Some(build) = &metadata.as_ref().unwrap().indexes[position - 1].build {
+                        if !joining.contains(&build.uuid) {
+                            joining.push(build.uuid);
+                        }
+                    }
+                }
+            } else {
+                existing.push(spec.clone());
+            }
+        }
+        if existing.len() > 64 {
+            return Err(Error::new(
+                67,
+                "CannotCreateIndex",
+                "too many indexes for collection",
+            ));
+        }
+        let mut metadata = match metadata {
+            Some(metadata) => metadata,
+            None => self.metadata(database, collection, true)?.unwrap(),
+        };
+        let mut builds: Vec<_> = joining
+            .into_iter()
+            .map(|uuid| group(&metadata, uuid))
+            .collect();
+        if existing.len() > before {
+            let uuid = Uuid::new();
+            for spec in &existing[before..] {
+                let index = Index {
+                    id: ObjectId::new().bytes(),
+                    spec: spec.clone(),
+                    build: populated.then_some(IndexBuild { uuid, after: None }),
+                };
+                Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
+                    .initialize(!populated)?;
+                metadata.indexes.push(index);
+            }
+            self.inner.put(
+                self.table,
+                &catalog_key(database, collection)?,
+                &metadata.encode()?,
+            )?;
+            self.cache_invalidations
+                .push(crate::plan_cache::Invalidation::Collection(
+                    database.into(),
+                    collection.into(),
+                ));
+            if populated {
+                builds.push(group(&metadata, uuid));
+            }
+        }
+        let mut response =
+            doc! {"numIndexesBefore":before as i32,"numIndexesAfter":existing.len() as i32};
+        if created || existing.len() > before {
+            response.insert("createdCollectionAutomatically", created);
+        }
+        if reused != 0 {
+            response.insert(
+                "note",
+                if existing.len() == before {
+                    "all indexes already exist"
+                } else {
+                    "index already exists"
+                },
+            );
+        }
+        response.insert("ok", 1.0);
+        Ok(Started { response, builds })
+    }
+
+    fn build_secondary_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        build: &Build,
+    ) -> Result<bool> {
+        let mut metadata = self
+            .metadata(database, collection, false)?
+            .filter(|metadata| metadata.id == build.collection)
+            .ok_or_else(aborted)?;
+        let positions = build
+            .indexes
+            .iter()
+            .map(|id| {
+                metadata
+                    .indexes
+                    .iter()
+                    .position(|index| index.id == *id)
+                    .ok_or_else(aborted)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if positions
+            .iter()
+            .all(|position| metadata.indexes[*position].build.is_none())
+        {
+            return Ok(true);
+        }
+        let progress = metadata.indexes[positions[0]]
+            .build
+            .as_ref()
+            .ok_or_else(aborted)?;
+        let mut after = progress.after.clone();
+        for position in &positions {
+            let progress = metadata.indexes[*position]
+                .build
+                .as_ref()
+                .ok_or_else(aborted)?;
+            if progress.uuid != build.uuid || progress.after != after {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "inconsistent index build progress",
+                ));
+            }
+        }
+        let (mut start, upper) = scan_range(&metadata.id, after.as_deref())?;
+        for count in 0..4 {
+            let next = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop();
+            let Some((record, value)) = next else {
+                if count != 0 {
+                    break;
+                }
+                // Check all unique members before publishing any ready member.
+                // No keys have been written in this transaction, so snapshot
+                // reads can stream the whole group with bounded observations.
+                for position in &positions {
+                    let index = &metadata.indexes[*position];
+                    if index.spec.get_bool("unique").unwrap_or(false) {
+                        Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+                            .validate_unique()?;
+                    }
+                }
+                for position in &positions {
+                    let index = &mut metadata.indexes[*position];
+                    let mut tree =
+                        Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?;
+                    let mut root = tree.root()?.ok_or_else(|| {
+                        Error::new(1, "InternalError", "missing pending index root")
+                    })?;
+                    root.ready = true;
+                    tree.save_root(&root)?;
+                    index.build = None;
+                }
+                self.inner.put(
+                    self.table,
+                    &catalog_key(database, collection)?,
+                    &metadata.encode()?,
+                )?;
+                self.cache_invalidations
+                    .push(crate::plan_cache::Invalidation::Collection(
+                        database.into(),
+                        collection.into(),
+                    ));
+                return Ok(true);
+            };
+            let document = decode_document(value)?;
+            let locator = self.record_locator(&record, true)?.unwrap();
+            for position in &positions {
+                let index = &metadata.indexes[*position];
+                Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
+                    .insert_secondary(&document, &locator, false)?;
+            }
+            start = exclusive_after(&record);
+            after = Some(record);
+        }
+        for position in positions {
+            metadata.indexes[position].build.as_mut().unwrap().after = after.clone();
+        }
+        self.inner.put(
+            self.table,
+            &catalog_key(database, collection)?,
+            &metadata.encode()?,
+        )?;
+        Ok(false)
+    }
+
+    fn abort_index_build(&mut self, database: &str, collection: &str, build: &Build) -> Result<()> {
+        let Some(mut metadata) = self
+            .metadata(database, collection, false)?
+            .filter(|metadata| metadata.id == build.collection)
+        else {
+            return Ok(());
+        };
+        let mut retained = Vec::new();
+        for index in metadata.indexes.drain(..) {
+            if index
+                .build
+                .as_ref()
+                .is_some_and(|pending| pending.uuid == build.uuid)
+            {
+                self.queue_cleanup(&index.id)?;
+            } else {
+                retained.push(index);
+            }
+        }
+        metadata.indexes = retained;
+        self.inner.put(
+            self.table,
+            &catalog_key(database, collection)?,
+            &metadata.encode()?,
+        )?;
+        self.cache_invalidations
+            .push(crate::plan_cache::Invalidation::Collection(
+                database.into(),
+                collection.into(),
+            ));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn specs(values: Vec<Document>) -> Vec<Document> {
+        values
+            .iter()
+            .map(|spec| crate::index_spec::normalize(spec).unwrap())
+            .collect()
+    }
+
+    fn rows(tx: &mut DocumentTransaction<'_>, name: &str) -> Result<Vec<Document>> {
+        let metadata = tx.metadata("build", "rows", false)?.unwrap();
+        let index = metadata
+            .indexes
+            .iter()
+            .find(|index| index.spec.get_str("name") == Ok(name))
+            .unwrap();
+        let mut rows = Vec::new();
+        Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, true)?.visit(
+            None,
+            false,
+            |_, document| {
+                rows.push(document);
+                Ok(true)
+            },
+        )?;
+        Ok(rows)
+    }
+
+    #[test]
+    fn index_groups_commit_progress_atomically_and_resume_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for id in 0..21 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("build", "rows", &doc! {"_id":id,"a":id,"b":id%3})
+                })
+                .unwrap();
+        }
+        let specs = specs(vec![
+            doc! {"key":{"a":1},"name":"a","unique":true},
+            doc! {"key":{"b":-1},"name":"b"},
+        ]);
+        let build = store
+            .transaction(&mut worker, |tx| tx.start_indexes("build", "rows", &specs))
+            .unwrap()
+            .builds
+            .remove(0);
+        assert_eq!(build.indexes.len(), 2);
+        store
+            .transaction(&mut worker, |tx| {
+                for info in [false, true] {
+                    let (_, mut snapshot) = tx.list_indexes(
+                        "build",
+                        &crate::index_catalog::Target::Name("rows".into()),
+                        info,
+                    )?;
+                    assert_eq!(snapshot.page(100)?.0.len(), 3);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(!store
+            .transaction(&mut worker, |tx| tx
+                .build_secondary_batch("build", "rows", &build))
+            .unwrap());
+        let checkpoint = store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("build", "rows", false)?.unwrap();
+                for index in &metadata.indexes {
+                    assert_eq!(
+                        Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, true)?
+                            .record_count()?,
+                        4
+                    );
+                }
+                metadata.encode()
+            })
+            .unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.build_secondary_batch("build", "rows", &build)?;
+            Err(Error::bad_value("roll back build progress"))
+        });
+        assert!(aborted.is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.metadata("build", "rows", false)?.unwrap().encode()?,
+                    checkpoint
+                );
+                let update =
+                    Update::parse(&Bson::Document(doc! {"$set":{"a":1001,"b":3}}), false, &[])?;
+                tx.update_next(
+                    "build",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":1})?,
+                    &update,
+                    false,
+                )?;
+                tx.delete("build", "rows", &Bson::Int32(18))?;
+                tx.insert("build", "rows", &doc! {"_id":99,"a":99,"b":5})?;
+                Ok(())
+            })
+            .unwrap();
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("build", "rows", false)?.unwrap();
+                assert!(metadata.indexes.iter().all(|index| index.build.is_none()));
+                for name in ["a", "b"] {
+                    let rows = rows(tx, name)?;
+                    assert_eq!(rows.len(), 21);
+                    assert!(!rows.iter().any(|row| row.get_i32("_id") == Ok(18)));
+                    assert_eq!(
+                        rows.iter()
+                            .filter(|row| row.get_i32("_id") == Ok(1))
+                            .count(),
+                        1
+                    );
+                }
+                assert_eq!(rows(tx, "a")?.last().unwrap().get_i32("a"), Ok(1001));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.insert(
+                    "build",
+                    "rows",
+                    &doc! {"_id":100,"a":1001}
+                ))
+                .unwrap_err()
+                .code,
+            11000
+        );
+    }
+
+    #[test]
+    fn temporary_duplicates_are_checked_only_when_the_group_commits() {
+        for repair in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            for id in 1..=2 {
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.insert("build", "rows", &doc! {"_id":id,"a":id,"b":id,"c":id})
+                    })
+                    .unwrap();
+            }
+            let specs = specs(vec![
+                doc! {"key":{"a":1},"name":"a","unique":true},
+                doc! {"key":{"b":1,"c":1},"name":"bc"},
+            ]);
+            let build = store
+                .transaction(&mut worker, |tx| tx.start_indexes("build", "rows", &specs))
+                .unwrap()
+                .builds
+                .remove(0);
+            assert!(!store
+                .transaction(&mut worker, |tx| tx
+                    .build_secondary_batch("build", "rows", &build))
+                .unwrap());
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("build", "rows", &doc! {"_id":3,"a":1})
+                })
+                .unwrap();
+            assert_eq!(
+                store
+                    .transaction(&mut worker, |tx| tx.insert(
+                        "build",
+                        "rows",
+                        &doc! {"_id":4,"a":4,"b":[1,2],"c":[3,4]}
+                    ))
+                    .unwrap_err()
+                    .code,
+                171
+            );
+            if repair {
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.delete("build", "rows", &Bson::Int32(3))
+                    })
+                    .unwrap();
+                for a in [1, 2] {
+                    let update =
+                        Update::parse(&Bson::Document(doc! {"$set":{"a":a}}), false, &[]).unwrap();
+                    store
+                        .transaction(&mut worker, |tx| {
+                            tx.update_next(
+                                "build",
+                                "rows",
+                                None,
+                                &Query::parse(&doc! {"_id":2})?,
+                                &update,
+                                false,
+                            )
+                        })
+                        .unwrap();
+                }
+            }
+            let result = store.finish_index_build(&mut worker, "build", "rows", &build);
+            if repair {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().code, 11000);
+            }
+            store
+                .transaction(&mut worker, |tx| {
+                    let metadata = tx.metadata("build", "rows", false)?.unwrap();
+                    assert_eq!(metadata.indexes.len(), if repair { 2 } else { 0 });
+                    assert!(metadata.indexes.iter().all(|index| index.build.is_none()));
+                    assert!(tx.get("build", "rows", &Bson::Int32(4))?.is_none());
+                    if repair {
+                        assert_eq!(rows(tx, "a")?.len(), 2);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn failing_group_is_reclaimed_and_startup_preserves_existing_indexes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for id in 0..9 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("build", "rows", &doc! {"_id":id,"a":id%2,"b":id})
+                })
+                .unwrap();
+        }
+        store
+            .create_indexes(
+                &mut worker,
+                "build",
+                "rows",
+                &specs(vec![doc! {"key":{"b":1},"name":"existing"}]),
+            )
+            .unwrap();
+        let building = specs(vec![
+            doc! {"key":{"a":1},"name":"unique","unique":true},
+            doc! {"key":{"c":1},"name":"other"},
+        ]);
+        let build = store
+            .transaction(&mut worker, |tx| {
+                tx.start_indexes("build", "rows", &building)
+            })
+            .unwrap()
+            .builds
+            .remove(0);
+        assert!(!store
+            .transaction(&mut worker, |tx| tx
+                .build_secondary_batch("build", "rows", &build))
+            .unwrap());
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("build", "rows", false)?.unwrap();
+                assert_eq!(metadata.indexes.len(), 1);
+                assert_eq!(metadata.indexes[0].spec.get_str("name"), Ok("existing"));
+                assert_eq!(rows(tx, "existing")?.len(), 9);
+                Ok(())
+            })
+            .unwrap();
+        while store.reclaim_batch(&mut worker).unwrap() {}
+        store
+            .transaction(&mut worker, |tx| {
+                for id in &build.indexes {
+                    for kind in [identifier_index::NODE_KIND, identifier_index::ENTRY_KIND] {
+                        let prefix = identifier_index::prefix(kind, id);
+                        assert!(tx
+                            .inner
+                            .scan(tx.table, &prefix, Some(&prefix_successor(&prefix)), 1)?
+                            .is_empty());
+                    }
+                }
+                tx.insert("build", "rows", &doc! {"_id":99,"a":1,"b":99})?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    #[test]
+    fn catalog_changes_reject_rename_or_abort_only_the_dropped_build() {
+        for operation in [
+            "source",
+            "source_existing",
+            "target",
+            "target_exists",
+            "cross",
+            "drop",
+            "database",
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("build", "rows", &doc! {"_id":1,"a":1})?;
+                    tx.insert("build", "other", &doc! {"_id":2,"a":2})?;
+                    Ok(())
+                })
+                .unwrap();
+            let definitions = specs(vec![
+                doc! {"key":{"a":1},"name":"a"},
+                doc! {"key":{"b":1},"name":"b"},
+            ]);
+            let build = store
+                .transaction(&mut worker, |tx| {
+                    tx.start_indexes("build", "rows", &definitions)
+                })
+                .unwrap()
+                .builds
+                .remove(0);
+            if matches!(
+                operation,
+                "source" | "source_existing" | "target" | "target_exists" | "cross"
+            ) {
+                let result = store.transaction(&mut worker, |tx| match operation {
+                    "source" => tx.rename_collection(("build", "rows"), ("build", "next"), false),
+                    "source_existing" => {
+                        tx.rename_collection(("build", "rows"), ("build", "other"), false)
+                    }
+                    "target_exists" => {
+                        tx.rename_collection(("build", "other"), ("build", "rows"), false)
+                    }
+                    "target" => tx.rename_collection(("build", "other"), ("build", "rows"), true),
+                    _ => tx.rename_collection(("build", "rows"), ("other", "next"), false),
+                });
+                assert_eq!(
+                    result.unwrap_err().code,
+                    if operation == "target_exists" {
+                        48
+                    } else {
+                        12587
+                    }
+                );
+                store
+                    .finish_index_build(&mut worker, "build", "rows", &build)
+                    .unwrap();
+                store
+                    .transaction(&mut worker, |tx| {
+                        assert_eq!(rows(tx, "a")?.len(), 1);
+                        tx.rename_collection(("build", "rows"), ("build", "next"), false)
+                    })
+                    .unwrap();
+            } else {
+                store
+                    .transaction(&mut worker, |tx| {
+                        if operation == "drop" {
+                            assert_eq!(tx.drop_collection_index_count("build", "rows")?, Some(3));
+                        } else {
+                            tx.drop_database("build")?;
+                        }
+                        tx.insert("build", "rows", &doc! {"_id":99,"a":99})?;
+                        Ok(())
+                    })
+                    .unwrap();
+                store
+                    .create_indexes(
+                        &mut worker,
+                        "build",
+                        "rows",
+                        &specs(vec![doc! {"key":{"a":1},"name":"survivor"}]),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    store
+                        .finish_index_build(&mut worker, "build", "rows", &build)
+                        .unwrap_err()
+                        .code,
+                    276
+                );
+                while store.reclaim_batch(&mut worker).unwrap() {}
+                store
+                    .transaction(&mut worker, |tx| {
+                        assert_eq!(rows(tx, "survivor")?[0].get_i32("_id"), Ok(99));
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+        }
+    }
+}

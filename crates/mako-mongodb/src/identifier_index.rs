@@ -543,13 +543,19 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         reverse: bool,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
-        self.visit_entries(bounds, after, reverse, |tree, key, entry, document| {
-            let document = match document {
-                Some(document) => document,
-                None => tree.document(entry)?,
-            };
-            visitor(key, document)
-        })
+        self.visit_entries(
+            bounds,
+            after,
+            reverse,
+            true,
+            |tree, key, entry, document| {
+                let document = match document {
+                    Some(document) => document,
+                    None => tree.document(entry)?,
+                };
+                visitor(key, document)
+            },
+        )
     }
 
     pub fn first_reference(
@@ -559,7 +565,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         reverse: bool,
     ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
         let mut found = None;
-        self.visit_entries(bounds, after, reverse, |tree, key, entry, _| {
+        self.visit_entries(bounds, after, reverse, true, |tree, key, entry, _| {
             found = Some((key.to_vec(), tree.record(entry)?));
             Ok(false)
         })?;
@@ -590,11 +596,41 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(count)
     }
 
+    /// Pending unique indexes accept duplicates until the final validation.
+    /// This read can stream without registering one transaction item per key;
+    /// callers hold the store gate and publish readiness only after it succeeds.
+    pub fn validate_unique(&mut self) -> Result<()> {
+        if self.pattern.is_none() {
+            return Err(invalid());
+        }
+        let bounds = crate::index_bounds::Bounds::range(
+            crate::index_bounds::Endpoint::new(Vec::<u8>::new(), true),
+            crate::index_bounds::Endpoint::new(vec![255], true),
+        );
+        let mut previous: Option<Vec<u8>> = None;
+        self.visit_entries(&bounds, None, false, false, |_, key, _, _| {
+            let key = key
+                .get(..key.len().checked_sub(12).ok_or_else(invalid)?)
+                .ok_or_else(invalid)?;
+            if previous.as_deref() == Some(key) {
+                return Err(Error::new(
+                    11000,
+                    "DuplicateKey",
+                    "duplicate secondary index key",
+                ));
+            }
+            previous = Some(key.to_vec());
+            Ok(true)
+        })?;
+        Ok(())
+    }
+
     fn visit_entries(
         &mut self,
         bounds: &crate::index_bounds::Bounds,
         after: Option<&[u8]>,
         reverse: bool,
+        require_ready: bool,
         mut visitor: impl FnMut(&mut Self, &[u8], &Entry, Option<Document>) -> Result<bool>,
     ) -> Result<bool> {
         for offset in 0..bounds.intervals.len() {
@@ -618,7 +654,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             }) {
                 continue;
             }
-            if !self.visit_interval(interval, after, reverse, &mut visitor)? {
+            if !self.visit_interval(interval, after, reverse, require_ready, &mut visitor)? {
                 return Ok(false);
             }
         }
@@ -630,10 +666,11 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         interval: &crate::index_bounds::Interval,
         after: Option<&[u8]>,
         reverse: bool,
+        require_ready: bool,
         visitor: &mut impl FnMut(&mut Self, &[u8], &Entry, Option<Document>) -> Result<bool>,
     ) -> Result<bool> {
         let root = self.root()?.ok_or_else(invalid)?;
-        if !root.ready {
+        if require_ready && !root.ready {
             return Err(invalid());
         }
         let mut id = root.id;

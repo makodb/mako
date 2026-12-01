@@ -21,6 +21,7 @@ mod identifier_index;
 mod index_bounds;
 mod index_branches;
 mod index_catalog;
+mod index_command;
 mod index_key;
 mod index_scan;
 mod index_spec;

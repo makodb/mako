@@ -339,6 +339,15 @@ impl Context {
             "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
             "listIndexes" => self.list_indexes(command),
+            "createIndexes" => {
+                let request = crate::index_command::Create::parse(command)?;
+                self.engine.store.create_indexes(
+                    &mut self.worker,
+                    string(command, "$db")?,
+                    &request.collection,
+                    &request.specs,
+                )
+            }
             "planCacheClear" => self.clear_plan_cache(command),
             "drop" => self.drop_collection(command),
             "dropDatabase" => self.drop_database(command),
@@ -395,11 +404,11 @@ impl Context {
         write_concern(command)?;
         let database = string(command, "$db")?;
         let collection = string(command, "drop")?;
-        let existed = self.engine.store.transaction(&mut self.worker, |tx| {
-            tx.drop_collection(database, collection)
+        let indexes = self.engine.store.transaction(&mut self.worker, |tx| {
+            tx.drop_collection_index_count(database, collection)
         })?;
-        Ok(if existed {
-            doc! { "ok": 1.0, "nIndexesWas": 1, "ns": format!("{database}.{collection}") }
+        Ok(if let Some(indexes) = indexes {
+            doc! { "ok": 1.0, "nIndexesWas": indexes as i32, "ns": format!("{database}.{collection}") }
         } else {
             doc! { "ok": 1.0 }
         })
@@ -1355,7 +1364,7 @@ fn document_batch<'a>(document: &'a Document, field: &str) -> Result<Vec<&'a Doc
         .collect()
 }
 
-fn write_concern(command: &Document) -> Result<()> {
+pub(crate) fn write_concern(command: &Document) -> Result<()> {
     let Some(value) = command.get("writeConcern") else {
         return Ok(());
     };

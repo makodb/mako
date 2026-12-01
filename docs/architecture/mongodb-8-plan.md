@@ -1199,8 +1199,43 @@ Mako operation has actually completed.
   large-array checks passed separately on the unchanged binary with the original
   timeout. The full 131,207-check run needs a successful completion; the earlier
   129,414-check full result remains verified.
-- Current next work: connect resumable secondary index construction and atomic
-  create/drop commands, then indexed query access. Continue remaining
+- `createIndexes` now builds ordinary ordered indexes on empty and populated
+  collections. It validates requested definitions as a group, handles repeated
+  indexes and name/key/option conflicts, enforces the 64-index and 32-field limits and reports
+  reference counts. New indexes on empty collections become ready atomically;
+  populated collections commit bounded row batches and durable shared progress.
+  Startup resumes pending groups. A failed group queues all its trees for cleanup
+  and preserves existing indexes and documents.
+- Unique indexes accept temporary duplicates during construction and validate
+  the whole group before publishing readiness. Native tests follow independent
+  paused-reference observations for duplicate insertion/removal, duplicate
+  updates and repair, and immediate parallel-array write errors. Tests verify
+  rollback of keys with build progress, writes between batches, reopening,
+  failed-build recovery and cleanup. Ordinary standalone catalog cursors include
+  pending definitions; their optional build flags match the observed standalone
+  shapes. Rename rejects active builds on source or target. Collection/database
+  drop aborts the affected group without touching a recreated collection.
+- The new command passes 466 Python comparisons: 146 request cases, 77 conflict
+  and count cases, 30 atomicity scenarios, 208 driver/write observations and five
+  index-limit checks. Catalog specifications are compared as BSON, preserving
+  type and field order. All 87 library tests, 20 native integration tests,
+  formatting and all-target Clippy pass. The four existing Node driver scenarios
+  and a new index-creation/uniqueness/catalog/drop workflow pass. New test modules
+  await registration until the preceding full run ends. The 1,662 existing
+  catalog comparisons also pass on this implementation.
+- `drop` now reports the actual number of indexes, including pending builds.
+  Secondary query plans, hints, full build-resource budgets, additional index
+  families/options and the remaining command/namespace/error audits are still
+  required. The command status is partial; this does not close full API support.
+- Repeated full-run client timeouts moved across maximum-size array operations
+  and bulk arithmetic inserts under shared debug-build load. All 15 focused
+  array boundary checks pass; measured commands on a fresh database took up to
+  2.384 seconds. The conformance client now uses a finite 30-second default,
+  preserving explicit overrides and all semantic assertions. The current full
+  run still targets the preceding storage implementation and 131,207 Python
+  checks; the new createIndexes comparisons have not been added to that run.
+- Current next work: implement atomic `dropIndexes` and connect secondary query
+  hints, bounds and access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

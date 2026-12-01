@@ -21,6 +21,8 @@ use sto_rocksdb::{
     BlockLayout, Command, Database, Position, RequestId, Transaction, Worker, MAX_KEY_BYTES,
 };
 
+mod index_build;
+
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
 const RECORD_GENERATION_KIND: u8 = 7;
@@ -61,6 +63,7 @@ impl Store {
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
         });
         store.prepare_identifier_indexes()?;
+        store.prepare_secondary_indexes()?;
         Ok(store)
     }
 
@@ -549,8 +552,18 @@ impl DocumentTransaction<'_> {
     }
 
     pub fn drop_collection(&mut self, database: &str, collection: &str) -> Result<bool> {
+        Ok(self
+            .drop_collection_index_count(database, collection)?
+            .is_some())
+    }
+
+    pub(crate) fn drop_collection_index_count(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<usize>> {
         let Some(metadata) = self.metadata(database, collection, false)? else {
-            return Ok(false);
+            return Ok(None);
         };
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
@@ -560,7 +573,7 @@ impl DocumentTransaction<'_> {
                 database.into(),
                 collection.into(),
             ));
-        Ok(true)
+        Ok(Some(metadata.indexes.len() + 1))
     }
 
     pub fn rename_collection(
@@ -581,12 +594,29 @@ impl DocumentTransaction<'_> {
         let mut metadata = self.metadata(source.0, source.1, false)?.ok_or_else(|| {
             Error::new(26, "NamespaceNotFound", "source collection does not exist")
         })?;
-        if self.metadata(target.0, target.1, false)?.is_some() && !drop_target {
+        let building = || {
+            Error::new(
+                12587,
+                "BackgroundOperationInProgressForNamespace",
+                "an index build is currently running for the collection",
+            )
+        };
+        if metadata.indexes.iter().any(|index| index.build.is_some()) {
+            return Err(building());
+        }
+        let target_metadata = self.metadata(target.0, target.1, false)?;
+        if target_metadata.is_some() && !drop_target {
             return Err(Error::new(
                 48,
                 "NamespaceExists",
                 "target collection already exists",
             ));
+        }
+        if target_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.indexes.iter().any(|index| index.build.is_some()))
+        {
+            return Err(building());
         }
         // A target from a dropped database is invisible but still needs its
         // data reclaimed when this rename replaces its catalog slot.
@@ -719,16 +749,13 @@ impl DocumentTransaction<'_> {
             spec
         })?;
         for index in &metadata.indexes {
-            if index.build.is_some() {
-                continue;
-            }
             let root = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
                 .root()?;
-            if !root.is_some_and(|root| root.ready) {
+            if !root.is_some_and(|root| root.ready == index.build.is_none()) {
                 return Err(Error::new(
                     1,
                     "InternalError",
-                    "secondary index is not ready",
+                    "inconsistent secondary index readiness",
                 ));
             }
             snapshot.push(&if build_info {
@@ -807,7 +834,7 @@ impl DocumentTransaction<'_> {
         }
         let locator = self.record_locator(record, true)?.expect("created locator");
         for index in &metadata.indexes {
-            let unique = index.spec.get_bool("unique").unwrap_or(false);
+            let unique = index.build.is_none() && index.spec.get_bool("unique").unwrap_or(false);
             Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
                 .insert_secondary(document, &locator, unique)?;
         }

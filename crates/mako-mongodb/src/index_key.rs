@@ -21,6 +21,9 @@ impl Pattern {
         let key = spec
             .get_document("key")
             .map_err(|_| Error::new(1, "InternalError", "missing ordered index key pattern"))?;
+        if key.len() > 32 {
+            return Err(Error::new(13103, "Location13103", "too many compound keys"));
+        }
         let fields = key
             .iter()
             .map(|(path, direction)| {
