@@ -1,0 +1,4015 @@
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 6f4b1543a..66082a52b 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -148,6 +148,11 @@ pub trait Dialect: Send + Sync + 'static {
+         error.into_sqlite_error()
+     }
+
++    /// Report an unresolved column qualifier as a missing column, as SQLite does.
++    fn unknown_qualifier_is_column_error(&self) -> bool {
++        true
++    }
++
+     /// Parse the first statement in `sql` into the engine AST.
+     ///
+     /// Returns the parsed command, if any, and the number of input bytes
+diff --git a/core/schema.rs b/core/schema.rs
+index e3a86ec95..c8b663a44 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -40,6 +40,21 @@ pub struct View {
+ }
+
+ impl View {
++    /// Record layout for OLD and NEW. A view never opens this as a durable tree.
++    pub(crate) fn trigger_table(&self) -> crate::Result<Arc<BTreeTable>> {
++        Ok(Arc::new(BTreeTable::new(
++            0,
++            self.name.clone(),
++            vec![],
++            self.columns.try_clone()?,
++            BTreeCharacteristics::HAS_ROWID,
++            vec![],
++            vec![],
++            vec![],
++            None,
++        )))
++    }
++
+     fn new(
+         name: String,
+         sql: String,
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 6b33149a7..072b60d82 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -1854,6 +1854,12 @@ pub fn translate_alter_table(
+                             from,
+                             col_name,
+                         )? {
++                            validate_renamed_view_trigger_columns(
++                                resolver,
++                                namespace,
++                                view,
++                                &rewritten.columns,
++                            )?;
+                             rewrites.push(RewrittenView {
+                                 namespace,
+                                 name: view_name.to_string(),
+@@ -1880,6 +1886,12 @@ pub fn translate_alter_table(
+                                     from,
+                                     col_name,
+                                 )? {
++                                    validate_renamed_view_trigger_columns(
++                                        resolver,
++                                        NamespaceRef::root_of(crate::TEMP_DB_ID),
++                                        view,
++                                        &rewritten.columns,
++                                    )?;
+                                     rewrites.push(RewrittenView {
+                                         namespace: NamespaceRef::root_of(crate::TEMP_DB_ID),
+                                         name: view_name.to_string(),
+@@ -2898,10 +2910,21 @@ fn rewrite_trigger_sql_for_column_rename(
+     // Get the trigger's owning table to check unqualified column references
+     let trigger_table_name_raw = tbl_name.name.as_str();
+     let trigger_table_name = normalize_ident(trigger_table_name_raw);
++    let trigger_target = if trigger_database_id == crate::TEMP_DB_ID {
++        resolver.resolve_existing_table(&tbl_name)?
++    } else {
++        NamespaceRef::root_of(trigger_database_id)
++    };
+     let trigger_table = resolver
+-        .with_schema(trigger_database_id, |schema| {
+-            schema.get_btree_table(NamespaceId::ROOT, &trigger_table_name)
+-        })
++        .with_schema(trigger_target.database_id, |schema| -> Result<_> {
++            if let Some(table) = schema.get_btree_table(trigger_target.id, &trigger_table_name) {
++                return Ok(Some(table));
++            }
++            schema
++                .get_view(trigger_target.id, &trigger_table_name)
++                .map(|view| view.trigger_table())
++                .transpose()
++        })?
+         .ok_or_else(|| {
+             LimboError::ParseError(format!("trigger table not found: {trigger_table_name}"))
+         })?;
+@@ -2921,7 +2944,8 @@ fn rewrite_trigger_sql_for_column_rename(
+     }
+
+     // Rewrite UPDATE OF column list if renaming a column in the trigger's owning table
+-    let is_renaming_trigger_table = trigger_table_name == target_table_name;
++    let is_renaming_trigger_table =
++        trigger_table_name == target_table_name && trigger_target.database_id == target_database_id;
+     let new_event = if is_renaming_trigger_table {
+         match event {
+             ast::TriggerEvent::UpdateOf(mut cols) => {
+@@ -5630,3 +5654,56 @@ fn merge_column_lists(left: &[String], right: &[String]) -> Vec<String> {
+     }
+     result
+ }
++
++/// Reject a rename that removes a column used by an INSTEAD OF trigger's row images.
++/// Explicit view column lists and result aliases keep their declared names.
++fn validate_renamed_view_trigger_columns(
++    resolver: &Resolver,
++    namespace: NamespaceRef,
++    view: &crate::schema::View,
++    columns: &[Column],
++) -> Result<()> {
++    let mut updated = view.clone();
++    updated.columns = columns.iter().cloned().collect();
++    let layout = updated.trigger_table()?;
++    let mut triggers: Vec<_> = resolver.with_schema(namespace.database_id, |schema| {
++        schema
++            .get_triggers_for_table(namespace.id, &view.name)
++            .filter(|trigger| {
++                trigger
++                    .target_database_id
++                    .is_none_or(|target| target == namespace.database_id)
++            })
++            .cloned()
++            .collect()
++    });
++    if namespace.database_id != crate::TEMP_DB_ID && resolver.has_temp_database() {
++        resolver.with_schema(crate::TEMP_DB_ID, |schema| {
++            let shadow = schema.get_table(NamespaceId::ROOT, &view.name).is_some()
++                || schema.get_view(NamespaceId::ROOT, &view.name).is_some();
++            triggers.extend(
++                schema
++                    .get_triggers_for_table(NamespaceId::ROOT, &view.name)
++                    .filter(|trigger| match trigger.target_database_id {
++                        Some(target) => target == namespace.database_id,
++                        None => !shadow && namespace.database_id == crate::MAIN_DB_ID,
++                    })
++                    .cloned(),
++            );
++        });
++    }
++    for trigger in triggers {
++        if let Err(error) =
++            super::trigger_exec::validate_view_trigger_columns(&trigger, &layout, resolver)
++        {
++            return match error {
++                LimboError::ParseError(message) => Err(LimboError::ParseError(format!(
++                    "error in trigger {} after rename: {}",
++                    trigger.name, message,
++                ))),
++                other => Err(other),
++            };
++        }
++    }
++    Ok(())
++}
+diff --git a/core/translate/delete.rs b/core/translate/delete.rs
+index 6465dad3f..62142a345 100644
+--- a/core/translate/delete.rs
++++ b/core/translate/delete.rs
+@@ -120,6 +120,25 @@ pub fn translate_delete(
+     let namespace = resolver.resolve_queried_table(tbl_name)?;
+     let database_id = namespace.database_id;
+     let normalized_table_name = normalize_ident(tbl_name.name.as_str());
++    if let Some(view) = resolver
++        .with_schema(database_id, |s| {
++            s.get_view(namespace.id, &normalized_table_name)
++        })
++        .filter(|_| !truncate)
++    {
++        return super::view_dml::translate_delete(
++            program,
++            resolver,
++            connection,
++            namespace,
++            view,
++            tbl_name,
++            where_clause,
++            returning,
++            indexed,
++            with,
++        );
++    }
+     let table = validate_delete(
+         resolver,
+         &normalized_table_name,
+diff --git a/core/translate/expr/binding.rs b/core/translate/expr/binding.rs
+index c81669d00..6824fbeb7 100644
+--- a/core/translate/expr/binding.rs
++++ b/core/translate/expr/binding.rs
+@@ -335,7 +335,14 @@ pub fn bind_and_rewrite_expr_except<'a>(
+                             referenced_tables.mark_column_used(m.table_id, m.col_idx);
+                             return Ok(WalkControl::Continue);
+                         }
+-                        crate::bail_parse_error!("no such table: {}", normalized_table_name);
++                        if !resolver.catalog.dialect.unknown_qualifier_is_column_error() {
++                            crate::bail_parse_error!("no such table: {}", normalized_table_name);
++                        }
++                        crate::bail_parse_error!(
++                            "no such column: {}.{}",
++                            tbl.as_str(),
++                            id.as_str()
++                        );
+                     }
+                     match qualified_match {
+                         QualifiedNameMatch::Found(table_id, column) => {
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 7647009a5..8976461cd 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -147,6 +147,8 @@ pub struct InsertKeyLabels {
+ pub struct InsertEmitCtx<'a> {
+     /// Parent table being inserted into
+     pub table: &'a Arc<BTreeTable>,
++    /// INSTEAD OF triggers write the rows; the target has no persistent cursor.
++    pub is_view: bool,
+
+     /// Index cursors we need to populate for this table
+     /// (idx name, root_page, idx cursor id)
+@@ -233,6 +235,7 @@ impl<'a> InsertEmitCtx<'a> {
+         };
+         Ok(Self {
+             table,
++            is_view: false,
+             idx_cursors,
+             temp_table_ctx,
+             on_conflict: on_conflict.unwrap_or(ResolveType::Abort),
+@@ -303,9 +306,17 @@ pub fn translate_insert(
+     let namespace = resolver.resolve_queried_table(&tbl_name)?;
+     let database_id = namespace.database_id;
+     let table_name = &tbl_name.name;
+-    let table = match resolver.with_schema(database_id, |s| {
+-        s.get_table(namespace.id, table_name.as_str())
+-    }) {
++    let view = resolver.with_schema(database_id, |s| {
++        s.get_view(namespace.id, table_name.as_str())
++    });
++    let target_table = if let Some(view) = &view {
++        Some(Arc::new(Table::BTree(view.trigger_table()?)))
++    } else {
++        resolver.with_schema(database_id, |s| {
++            s.get_table(namespace.id, table_name.as_str())
++        })
++    };
++    let table = match target_table {
+         Some(table) => table,
+         None => crate::bail_parse_error!(
+             "no such table: {}",
+@@ -359,6 +370,27 @@ pub fn translate_insert(
+         );
+     };
+
++    if view.is_some() {
++        let triggers = get_triggers_including_temp(
++            resolver,
++            namespace,
++            TriggerEvent::Insert,
++            TriggerTime::InsteadOf,
++            None,
++            &btree_table,
++            connection,
++        );
++        if triggers.is_empty() {
++            crate::bail_parse_error!("cannot modify {} because it is a view", table_name.as_str());
++        }
++        for trigger in &triggers {
++            super::trigger_exec::validate_view_trigger_columns(trigger, &btree_table, resolver)?;
++        }
++        if matches!(&body, InsertBody::Select(_, Some(_))) {
++            crate::bail_parse_error!("cannot UPSERT a view");
++        }
++    }
++
+     if !overriding_system_value && !connection.writes_stored_values() {
+         ensure_no_always_identity_values(&table, &columns, &body)?;
+     }
+@@ -378,12 +410,16 @@ pub fn translate_insert(
+
+     let is_mvcc = connection.mv_store_for_db(database_id).is_some();
+
+-    let cdc_table = prepare_cdc_if_necessary(
+-        program,
+-        resolver.schema(),
+-        database_id,
+-        Some(table.get_name()),
+-    )?;
++    let cdc_table = if view.is_some() {
++        None
++    } else {
++        prepare_cdc_if_necessary(
++            program,
++            resolver.schema(),
++            database_id,
++            Some(table.get_name()),
++        )?
++    };
+
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+@@ -472,6 +508,7 @@ pub fn translate_insert(
+         None,
+         namespace,
+     )?;
++    ctx.is_view = view.is_some();
+     program
+         .flags
+         .set_has_statement_conflict(on_conflict.is_some());
+@@ -553,6 +590,82 @@ pub fn translate_insert(
+         |_| true,
+     )?;
+
++    if ctx.is_view {
++        if insertion.key.is_provided_by_user() {
++            let absent = program.allocate_label();
++            program.emit_insn(Insn::IsNull {
++                reg: insertion.key_register(),
++                target_pc: absent,
++            });
++            program.emit_insn(Insn::MustBeInt {
++                reg: insertion.key_register(),
++                target_pc: None,
++            });
++            program.preassign_label_to_next_insn(absent);
++        }
++        program.emit_insn(Insn::Integer {
++            value: -1,
++            dest: insertion.key_register(),
++        });
++        let mut new_registers: Vec<_> = insertion
++            .col_mappings
++            .iter()
++            .map(|column| column.register)
++            .collect();
++        new_registers.push(insertion.key_register());
++        let trigger_ctx = TriggerContext::new(
++            btree_table.clone(),
++            Some(new_registers),
++            DmlRowForm::UserFacing,
++            None,
++        );
++        let trigger_ctx = match program
++            .trigger_conflict_override
++            .or(ctx.statement_on_conflict)
++        {
++            Some(policy) => trigger_ctx.with_override_conflict(policy),
++            None => trigger_ctx,
++        };
++        for trigger in get_triggers_including_temp(
++            resolver,
++            namespace,
++            TriggerEvent::Insert,
++            TriggerTime::InsteadOf,
++            None,
++            &btree_table,
++            connection,
++        ) {
++            fire_trigger(
++                program,
++                resolver,
++                trigger,
++                &trigger_ctx,
++                connection,
++                namespace,
++                ctx.loop_labels.row_done,
++            )?;
++        }
++        if !result_columns.is_empty() {
++            emit_insert_returning_row(
++                program,
++                resolver,
++                &table_references,
++                &result_columns,
++                &mut returning_subqueries,
++                insertion.first_col_register(),
++                insertion.key_register(),
++                ctx.returning_buffer.as_ref(),
++                &btree_table.column_layout()?,
++            )?;
++        }
++        emit_epilogue(program, resolver, &ctx, inserting_multiple_rows)?;
++        program.set_multi_write(true);
++        program.set_may_abort(true);
++        program.result_columns = result_columns;
++        program.table_references.extend(table_references);
++        return Ok(());
++    }
++
+     let has_user_provided_rowid = ctx.table.has_rowid && insertion.key.is_provided_by_user();
+
+     // The row is now in the registers of `insertion`, as the source gave it. The rest follows
+@@ -1618,11 +1731,13 @@ fn translate_rows_and_open_tables(
+         )?;
+     } else {
+         // Single row - populate registers directly
+-        program.emit_insn(Insn::OpenWrite {
+-            cursor_id: ctx.cursor_id,
+-            root_page: RegisterOrLiteral::Literal(ctx.table.root_page),
+-            db: ctx.namespace.database_id,
+-        });
++        if !ctx.is_view {
++            program.emit_insn(Insn::OpenWrite {
++                cursor_id: ctx.cursor_id,
++                root_page: RegisterOrLiteral::Literal(ctx.table.root_page),
++                db: ctx.namespace.database_id,
++            });
++        }
+
+         translate_rows_single(program, values, insertion, resolver, ctx.table.is_strict)?;
+     }
+@@ -2537,11 +2652,13 @@ fn init_source_emission<'a>(
+                         num_result_cols,
+                     ));
+
+-                    program.emit_insn(Insn::OpenWrite {
+-                        cursor_id,
+-                        root_page: RegisterOrLiteral::Literal(ctx.table.root_page),
+-                        db: ctx.namespace.database_id,
+-                    });
++                    if !ctx.is_view {
++                        program.emit_insn(Insn::OpenWrite {
++                            cursor_id,
++                            root_page: RegisterOrLiteral::Literal(ctx.table.root_page),
++                            db: ctx.namespace.database_id,
++                        });
++                    }
+                 } else {
+                     program.emit_insn(Insn::OpenWrite {
+                         cursor_id,
+@@ -3825,7 +3942,7 @@ fn translate_virtual_table_insert(
+ /// and plans the INSERT's RETURNING clause against them: its CTEs, its
+ /// subqueries and its result columns.
+ #[allow(clippy::too_many_arguments)]
+-fn plan_insert_returning(
++pub(super) fn plan_insert_returning(
+     program: &mut ProgramBuilder,
+     resolver: &Resolver,
+     table: &Table,
+@@ -3840,25 +3957,33 @@ fn plan_insert_returning(
+     Vec<ResultSetColumn>,
+     Vec<NonFromClauseSubquery>,
+ )> {
+-    let mut table_references = TableReferences::new(
+-        vec![JoinedTable {
+-            table: table.clone(),
+-            identifier: normalize_ident(table_name),
+-            has_alias: false,
+-            internal_id: program.table_reference_counter.next(),
+-            op: Operation::default_scan_for(table),
+-            unmatched_right_rows_plan: None,
+-            join_info: None,
+-            col_used_mask: ColumnUsedMask::default(),
+-            column_use_counts: Vec::new(),
+-            expression_index_usages: Vec::new(),
+-            namespace,
+-            indexed: None,
+-            plan_estimate: None,
+-            row_filter: None,
+-        }],
+-        vec![],
+-    );
++    let mut table_references = if resolver.with_schema(namespace.database_id, |schema| {
++        schema.get_view(namespace.id, table_name).is_some()
++    }) {
++        super::view_dml::view_expression_references(
++            program, resolver, connection, namespace, table_name,
++        )?
++    } else {
++        TableReferences::new(
++            vec![JoinedTable {
++                table: table.clone(),
++                identifier: normalize_ident(table_name),
++                has_alias: false,
++                internal_id: program.table_reference_counter.next(),
++                op: Operation::default_scan_for(table),
++                unmatched_right_rows_plan: None,
++                join_info: None,
++                col_used_mask: ColumnUsedMask::default(),
++                column_use_counts: Vec::new(),
++                expression_index_usages: Vec::new(),
++                namespace,
++                indexed: None,
++                plan_estimate: None,
++                row_filter: None,
++            }],
++            vec![],
++        )
++    };
+
+     // Plan CTEs and add them as outer query references for the subqueries of
+     // RETURNING and of DO UPDATE
+@@ -3904,7 +4029,7 @@ fn plan_insert_returning(
+ /// inserted row: the subqueries of the RETURNING clause that read the row,
+ /// then the result columns.
+ #[allow(clippy::too_many_arguments)]
+-fn emit_insert_returning_row(
++pub(super) fn emit_insert_returning_row(
+     program: &mut ProgramBuilder,
+     resolver: &mut Resolver,
+     table_references: &TableReferences,
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 16351633e..964ebe1e5 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -51,6 +51,7 @@ pub(crate) mod upsert;
+ pub(crate) mod vacuum;
+ mod values;
+ pub(crate) mod view;
++mod view_dml;
+ mod window;
+
+ use crate::alloc::{DynBox, StatementAllocationSite, TursoBoxExt};
+diff --git a/core/translate/trigger.rs b/core/translate/trigger.rs
+index 841bdb39c..b19ec9a75 100644
+--- a/core/translate/trigger.rs
++++ b/core/translate/trigger.rs
+@@ -200,21 +200,34 @@ pub fn translate_create_trigger(
+         );
+     }
+
+-    if time
++    let instead_of = time
+         .as_ref()
+-        .is_some_and(|t| *t == ast::TriggerTime::InsteadOf)
+-    {
+-        bail_parse_error!("INSTEAD OF triggers are not supported yet");
++        .is_some_and(|t| *t == ast::TriggerTime::InsteadOf);
++    let view = resolver.with_schema(target_table_database_id, |s| {
++        s.get_view(target_table_namespace.id, &normalized_table_name)
++    });
++    if instead_of && view.is_none() {
++        if resolver.with_schema(target_table_database_id, |s| {
++            s.get_table(target_table_namespace.id, &normalized_table_name)
++                .is_some()
++        }) {
++            bail_parse_error!(
++                "cannot create INSTEAD OF trigger on table: {}",
++                tbl_name.name.as_str()
++            );
++        }
+     }
+
+     // SQLite allows only INSTEAD OF triggers on views (sqlite3BeginTrigger in
+     // trigger.c). A materialized view's storage is registered as a table, so
+     // check for views before the table lookup.
+-    if resolver.with_schema(target_table_database_id, |s| {
+-        s.get_view(target_table_namespace.id, &normalized_table_name)
+-            .is_some()
+-            || s.materialized_view_exists(target_table_namespace.id, &normalized_table_name)
+-    }) {
++    if !instead_of
++        && resolver.with_schema(target_table_database_id, |s| {
++            s.get_view(target_table_namespace.id, &normalized_table_name)
++                .is_some()
++                || s.materialized_view_exists(target_table_namespace.id, &normalized_table_name)
++        })
++    {
+         let time = match time.as_ref() {
+             Some(ast::TriggerTime::After) => "AFTER",
+             _ => "BEFORE",
+@@ -229,7 +242,7 @@ pub fn translate_create_trigger(
+     let table = resolver.with_schema(target_table_database_id, |s| {
+         s.get_table(target_table_namespace.id, &normalized_table_name)
+     });
+-    let Some(table) = table else {
++    if table.is_none() && view.is_none() {
+         // SQLite qualifies a non-temp trigger's missing target table with its
+         // database ("no such table: main.t1"); temp triggers report the name
+         // as the user wrote it.
+@@ -243,8 +256,8 @@ pub fn translate_create_trigger(
+             .namespace_name(target_table_database_id)
+             .unwrap_or_else(|| "main".to_string());
+         bail_parse_error!("no such table: {}.{}", db_name, tbl_name.name.as_str());
+-    };
+-    if table.virtual_table().is_some() {
++    }
++    if table.is_some_and(|table| table.virtual_table().is_some()) {
+         bail_parse_error!("cannot create triggers on virtual tables");
+     }
+
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 1767d452a..577eddcee 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -157,6 +157,8 @@ struct TriggerSubprogramContext {
+     has_new: bool,
+     /// Whether this trigger has OLD registers
+     has_old: bool,
++    /// Views expose their declared columns, without an implicit rowid.
++    has_rowid: bool,
+     table: Arc<BTreeTable>,
+     /// The custom type of each column. NEW and OLD parameters hold decoded
+     /// values, so they say which custom type they hold.
+@@ -433,9 +435,7 @@ fn rewrite_trigger_expr_single_for_subprogram(
+                         }
+                     }
+                     // Handle NEW.rowid
+-                    if ctx.table.has_rowid
+-                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
+-                    {
++                    if ctx.has_rowid && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col)) {
+                         *e = variable_from_parameter_index(
+                             ctx.get_new_rowid_param()
+                                 .expect("NEW parameters must be provided"),
+@@ -477,9 +477,7 @@ fn rewrite_trigger_expr_single_for_subprogram(
+                         }
+                     }
+                     // Handle OLD.rowid
+-                    if ctx.table.has_rowid
+-                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
+-                    {
++                    if ctx.has_rowid && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col)) {
+                         *e = variable_from_parameter_index(
+                             ctx.get_old_rowid_param()
+                                 .expect("OLD parameters must be provided"),
+@@ -506,6 +504,37 @@ fn rewrite_trigger_expr_single_for_subprogram(
+     Ok(())
+ }
+
++/// Resolve OLD/NEW references before planning a view INSERT's RETURNING clause.
++/// SQLite reports an invalid trigger parameter before an invalid RETURNING column.
++pub(super) fn validate_view_trigger_columns(
++    trigger: &Trigger,
++    table: &Arc<BTreeTable>,
++    resolver: &Resolver,
++) -> Result<()> {
++    let has_new = !matches!(trigger.event, TriggerEvent::Delete);
++    let has_old = !matches!(trigger.event, TriggerEvent::Insert);
++    let ctx = TriggerSubprogramContext {
++        param_alloc: RefCell::new(ParamAllocator::new(table.columns().len(), has_new, has_old)),
++        has_new,
++        has_old,
++        has_rowid: false,
++        table: table.clone(),
++        column_types: column_custom_type_names(table.columns(), false, resolver.schema()),
++        override_conflict: None,
++        db_name: None,
++    };
++    if let Some(mut when) = trigger.when_clause.clone() {
++        walk_expr_mut(&mut when, &mut |expr| {
++            rewrite_trigger_expr_single_for_subprogram(expr, &ctx)?;
++            Ok(WalkControl::Continue)
++        })?;
++    }
++    for command in &trigger.commands {
++        trigger_cmd_to_stmt_for_subprogram(command, &ctx)?;
++    }
++    Ok(())
++}
++
+ /// Execute trigger commands by compiling them as a subprogram and emitting Program instruction
+ /// Returns true if there are triggers that will fire.
+ #[turso_macros::trace_stack(detail = trigger_event_kind(&trigger.event))]
+@@ -557,7 +586,8 @@ fn execute_trigger_commands(
+     // Ordinary non-main triggers need unqualified DML targets rewritten into the
+     // trigger's schema. Temp-backed triggers intentionally keep unqualified names
+     // unresolved so they can follow SQLite's normal temp/main lookup rules.
+-    let db_name = if namespace == NamespaceRef::root_of(crate::MAIN_DB_ID)
++    let db_name = if trigger.temporary
++        || namespace == NamespaceRef::root_of(crate::MAIN_DB_ID)
+         || namespace == NamespaceRef::root_of(crate::TEMP_DB_ID)
+     {
+         None
+@@ -571,6 +601,7 @@ fn execute_trigger_commands(
+         param_alloc: RefCell::new(ParamAllocator::new(num_cols, has_new, has_old)),
+         has_new,
+         has_old,
++        has_rowid: ctx.table.has_rowid && trigger.time != TriggerTime::InsteadOf,
+         table: ctx.table.clone(),
+         column_types: column_custom_type_names(
+             ctx.table.columns(),
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 9ac849644..66fb6e27b 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -69,6 +69,14 @@ pub fn translate_update(
+     program: &mut ProgramBuilder,
+     connection: &Arc<crate::Connection>,
+ ) -> crate::Result<()> {
++    let namespace = resolver.resolve_queried_table(&body.tbl_name)?;
++    if let Some(view) = resolver.with_schema(namespace.database_id, |schema| {
++        schema.get_view(namespace.id, body.tbl_name.name.as_str())
++    }) {
++        return super::view_dml::translate_update(
++            program, resolver, connection, namespace, view, body,
++        );
++    }
+     let plan = prepare_and_optimize_update_plan(program, resolver, body, connection, false, None)?;
+     let Plan::Update(ref update_plan) = plan else {
+         unreachable!("prepare_and_optimize_update_plan must return Plan::Update");
+@@ -618,7 +626,7 @@ pub(super) fn bind_set_expr(
+     Ok(())
+ }
+
+-fn collect_update_set_clauses(
++pub(super) fn collect_update_set_clauses(
+     sets: &mut [ast::Set],
+     table: &Table,
+     table_name: &str,
+@@ -822,7 +830,7 @@ fn collect_indexes_to_update(
+ /// In a regular SELECT these are only caught when an unqualified reference
+ /// is resolved, but UPDATE FROM checks eagerly regardless of whether the
+ /// column is actually referenced.
+-fn check_update_from_column_ambiguity(
++pub(super) fn check_update_from_column_ambiguity(
+     joined_tables: &[JoinedTable],
+     connection: &Connection,
+ ) -> crate::Result<()> {
+diff --git a/core/translate/view.rs b/core/translate/view.rs
+index c5da26ca5..ae196910f 100644
+--- a/core/translate/view.rs
++++ b/core/translate/view.rs
+@@ -612,6 +612,63 @@ pub fn translate_drop_view(
+         }
+     }
+
++    // Dropping a view also drops its INSTEAD OF triggers. Use the catalog path
++    // so both persistent definitions and the loaded trigger cache change together.
++    let mut triggers: Vec<_> = resolver.with_schema(database_id, |schema| {
++        schema
++            .get_triggers_for_table(namespace.id, &normalized_view_name)
++            .filter(|trigger| {
++                trigger
++                    .target_database_id
++                    .is_none_or(|target| target == database_id)
++            })
++            .map(|trigger| (namespace, trigger.name.clone()))
++            .collect()
++    });
++    if database_id != crate::TEMP_DB_ID && resolver.has_temp_database() {
++        resolver.with_schema(crate::TEMP_DB_ID, |schema| {
++            let shadow = schema
++                .get_table(crate::namespace::NamespaceId::ROOT, &normalized_view_name)
++                .is_some()
++                || schema
++                    .get_view(crate::namespace::NamespaceId::ROOT, &normalized_view_name)
++                    .is_some();
++            triggers.extend(
++                schema
++                    .get_triggers_for_table(
++                        crate::namespace::NamespaceId::ROOT,
++                        &normalized_view_name,
++                    )
++                    .filter(|trigger| match trigger.target_database_id {
++                        Some(target) => target == database_id,
++                        None => !shadow && database_id == crate::MAIN_DB_ID,
++                    })
++                    .map(|trigger| {
++                        (
++                            crate::namespace::NamespaceRef::root_of(crate::TEMP_DB_ID),
++                            trigger.name.clone(),
++                        )
++                    }),
++            );
++        });
++    }
++    for (trigger_namespace, name) in triggers {
++        let trigger_name = ast::QualifiedName {
++            namespace: resolver
++                .name_of_namespace(trigger_namespace)
++                .map(ast::Name::exact),
++            name: ast::Name::exact(name),
++            alias: None,
++        };
++        super::trigger::translate_drop_trigger(
++            resolver,
++            &trigger_name,
++            false,
++            connection,
++            program,
++        )?;
++    }
++
+     let cmd_context = CmdContext::new(connection, resolver, database_id);
+     resolver.catalog.dialect.catalog().emit(
+         program,
+diff --git a/core/translate/view_dml.rs b/core/translate/view_dml.rs
+new file mode 100644
+index 000000000..397ed19a6
+--- /dev/null
++++ b/core/translate/view_dml.rs
+@@ -0,0 +1,995 @@
++//! View writes run trigger programs over materialized row images.
++
++use crate::alloc::{TursoIteratorExt, TursoVecExt};
++use crate::ast::{self, Expr, QualifiedName, ResultColumn, TriggerEvent, TriggerTime, With};
++use crate::namespace::NamespaceRef;
++use crate::schema::{Table, View};
++use crate::sync::Arc;
++use crate::translate::emitter::Resolver;
++use crate::translate::expr::{emit_returning_scan_back, ReturningBufferCtx};
++use crate::translate::insert::{emit_insert_returning_row, plan_insert_returning};
++use crate::translate::plan::{EphemeralRowidMode, EvalAt, QueryDestination};
++use crate::translate::select::translate_select;
++use crate::translate::subquery::emit_non_from_clause_subqueries_for_eval_at;
++use crate::translate::trigger_exec::{fire_trigger, get_triggers_including_temp, TriggerContext};
++use crate::vdbe::builder::{CursorType, DmlRowForm, ProgramBuilder, ProgramBuilderOpts};
++use crate::vdbe::insn::Insn;
++use crate::{Connection, Result};
++
++#[allow(clippy::too_many_arguments)]
++pub(super) fn translate_delete(
++    program: &mut ProgramBuilder,
++    resolver: &Resolver,
++    connection: &Arc<Connection>,
++    namespace: NamespaceRef,
++    view: Arc<View>,
++    target: &QualifiedName,
++    where_clause: Option<Box<Expr>>,
++    mut returning: Vec<ResultColumn>,
++    indexed: Option<ast::Indexed>,
++    with: Option<With>,
++) -> Result<()> {
++    let mut resolver = resolver.fork();
++    let layout = view.trigger_table()?;
++    let triggers = get_triggers_including_temp(
++        &resolver,
++        namespace,
++        TriggerEvent::Delete,
++        TriggerTime::InsteadOf,
++        None,
++        &layout,
++        connection,
++    );
++    if triggers.is_empty() {
++        crate::bail_parse_error!(
++            "cannot modify {} because it is a view",
++            target.name.as_str()
++        );
++    }
++    super::roles::check_write_privileges(
++        &resolver,
++        connection,
++        namespace,
++        &view.name,
++        ast::Privilege::Delete,
++        true,
++    )?;
++    super::roles::hide_constraint_values_from_role_without_select(
++        program, &resolver, connection, namespace, &view.name,
++    );
++    let schema_cookie = resolver.with_schema(namespace.database_id, |s| s.schema_version);
++    program.begin_write_on_database(namespace.database_id, schema_cookie)?;
++    program.extend(&ProgramBuilderOpts::new(2, 30, 2));
++    program.set_multi_write(true);
++    program.set_may_abort(true);
++
++    let table = Table::BTree(layout.clone());
++    let (references, results, mut subqueries) = plan_insert_returning(
++        program,
++        &resolver,
++        &table,
++        &view.name,
++        namespace,
++        &mut returning,
++        &[],
++        with.clone(),
++        connection,
++    )?;
++    let buffer = if results.is_empty() {
++        None
++    } else {
++        Some(ReturningBufferCtx::open(
++            program,
++            &view.name,
++            &results,
++            &references,
++        )?)
++    };
++
++    let selected_predicate = where_clause.clone();
++    let selected_with = with.clone();
++    let cursor = program.alloc_cursor_id(CursorType::BTreeTable(layout.clone()));
++    materialize_view_rows(
++        program,
++        &resolver,
++        connection,
++        layout.clone(),
++        target,
++        where_clause,
++        indexed,
++        with,
++        cursor,
++    )?;
++    let selected_rows = select_view_rowids(
++        program,
++        &mut resolver,
++        connection,
++        namespace,
++        &layout,
++        cursor,
++        selected_predicate,
++        selected_with,
++    )?;
++    emit_non_from_clause_subqueries_for_eval_at(
++        program,
++        &resolver,
++        &mut subqueries,
++        &[],
++        Some(&references),
++        EvalAt::BeforeLoop,
++        |_| true,
++    )?;
++
++    let end = program.allocate_label();
++    let next = program.allocate_label();
++    let body = program.allocate_label();
++    let columns = program.alloc_registers(layout.columns().len());
++    let rowid = program.alloc_register();
++    if let Some(rowset_reg) = selected_rows {
++        program.preassign_label_to_next_insn(body);
++        program.emit_insn(Insn::RowSetRead {
++            rowset_reg,
++            pc_if_empty: end,
++            dest_reg: rowid,
++        });
++        program.emit_insn(Insn::SeekRowid {
++            cursor_id: cursor,
++            src_reg: rowid,
++            target_pc: next,
++        });
++    } else {
++        program.emit_insn(Insn::Rewind {
++            cursor_id: cursor,
++            pc_if_empty: end,
++        });
++        program.preassign_label_to_next_insn(body);
++    }
++    for index in 0..layout.columns().len() {
++        program.emit_insn(Insn::Column {
++            cursor_id: cursor,
++            column: index,
++            dest: columns + index,
++            default: None,
++        });
++    }
++    program.emit_insn(Insn::RowId {
++        cursor_id: cursor,
++        dest: rowid,
++    });
++    let old = (columns..columns + layout.columns().len())
++        .chain(std::iter::once(rowid))
++        .collect();
++    let context = TriggerContext::new(layout.clone(), None, DmlRowForm::UserFacing, Some(old));
++    for trigger in triggers {
++        fire_trigger(
++            program,
++            &mut resolver,
++            trigger,
++            &context,
++            connection,
++            namespace,
++            next,
++        )?;
++    }
++    if !results.is_empty() {
++        emit_insert_returning_row(
++            program,
++            &mut resolver,
++            &references,
++            &results,
++            &mut subqueries,
++            columns,
++            rowid,
++            buffer.as_ref(),
++            &layout.column_layout()?,
++        )?;
++    }
++    program.preassign_label_to_next_insn(next);
++    if selected_rows.is_some() {
++        program.emit_insn(Insn::Goto { target_pc: body });
++    } else {
++        program.emit_insn(Insn::Next {
++            cursor_id: cursor,
++            pc_if_next: body,
++            fullscan: false,
++            is_index: false,
++        });
++    }
++
++    program.preassign_label_to_next_insn(end);
++    program.emit_insn(Insn::Close { cursor_id: cursor });
++    if let Some(buffer) = &buffer {
++        program.emit_insn(Insn::FkCheck { deferred: false });
++        emit_returning_scan_back(program, buffer);
++    }
++    program.result_columns = results;
++    program.table_references.extend(references);
++    Ok(())
++}
++
++pub(super) fn translate_update(
++    program: &mut ProgramBuilder,
++    resolver: &Resolver,
++    connection: &Arc<Connection>,
++    namespace: NamespaceRef,
++    view: Arc<View>,
++    mut body: ast::Update,
++) -> Result<()> {
++    use crate::translate::expr::{
++        translate_expr_no_constant_opt, BindingBehavior, NoConstantOptReason,
++    };
++    use crate::translate::insert::emit_returning_subqueries;
++    use crate::translate::planner::{collect_subquery_table_refs_in_expr, plan_ctes_as_outer_refs};
++    use crate::translate::subquery::plan_subqueries_from_update_sets;
++    use crate::translate::update::{bind_set_expr, collect_update_set_clauses};
++    use crate::vdbe::builder::CursorKey;
++    use std::num::NonZeroUsize;
++
++    let mut resolver = resolver.fork();
++    let layout = view.trigger_table()?;
++    let updated_names: Vec<_> = body
++        .sets
++        .iter()
++        .flat_map(|set| set.col_names.iter().cloned())
++        .collect();
++    let triggers = get_triggers_including_temp(
++        &resolver,
++        namespace,
++        TriggerEvent::Update,
++        TriggerTime::InsteadOf,
++        Some(&updated_names),
++        &layout,
++        connection,
++    );
++    if triggers.is_empty() {
++        crate::bail_parse_error!(
++            "cannot modify {} because it is a view",
++            body.tbl_name.name.as_str()
++        );
++    }
++    for name in &updated_names {
++        if !layout.columns().iter().any(|column| {
++            column
++                .name
++                .as_ref()
++                .is_some_and(|column| column.eq_ignore_ascii_case(name.as_str()))
++        }) && !super::planner::ROWID_STRS
++            .iter()
++            .any(|rowid| rowid.eq_ignore_ascii_case(name.as_str()))
++        {
++            crate::bail_parse_error!("no such column: {}.{}", view.name, name.as_str());
++        }
++    }
++    super::roles::check_write_privileges(
++        &resolver,
++        connection,
++        namespace,
++        &view.name,
++        ast::Privilege::Update,
++        true,
++    )?;
++    super::roles::hide_constraint_values_from_role_without_select(
++        program, &resolver, connection, namespace, &view.name,
++    );
++    let schema_cookie = resolver.with_schema(namespace.database_id, |schema| schema.schema_version);
++    program.begin_write_on_database(namespace.database_id, schema_cookie)?;
++    program.extend(&ProgramBuilderOpts::new(2, 40, 2));
++    program.set_multi_write(true);
++    program.set_may_abort(true);
++    program.set_resolve_type(body.or_conflict.unwrap_or(ast::ResolveType::Abort));
++    program
++        .flags
++        .set_has_statement_conflict(body.or_conflict.is_some());
++
++    let table = Table::BTree(layout.clone());
++    let (references, results, mut returning_subqueries) = plan_insert_returning(
++        program,
++        &resolver,
++        &table,
++        &view.name,
++        namespace,
++        &mut body.returning,
++        &[],
++        body.with.clone(),
++        connection,
++    )?;
++    let mut set_references = references.clone();
++    let mut set_subqueries = Vec::new();
++    let mut sets = Vec::new();
++    let from_payload = if body.from.is_some() {
++        Some(program.nested(|program| {
++            materialize_update_from(program, &resolver, connection, &layout, &mut body)
++        })?)
++    } else {
++        if let Some(alias) = &body.tbl_name.alias {
++            let target = &mut set_references.joined_tables_mut()[0];
++            target.identifier = crate::util::normalize_ident(alias.as_str());
++            target.has_alias = true;
++        }
++        let mut set_ctes = Vec::new();
++        for set in &body.sets {
++            collect_subquery_table_refs_in_expr(&set.expr, &mut set_ctes);
++        }
++        plan_ctes_as_outer_refs(
++            body.with.clone(),
++            &set_ctes,
++            &resolver,
++            program,
++            &mut set_references,
++            connection,
++        )?;
++        for set in &mut body.sets {
++            bind_set_expr(
++                &mut set.expr,
++                Some(&mut set_references),
++                BindingBehavior::ResultColumnsNotAllowed,
++                &resolver,
++            )?;
++        }
++        plan_subqueries_from_update_sets(
++            program,
++            &mut set_subqueries,
++            &mut set_references,
++            &mut body.sets,
++            &resolver,
++            connection,
++        )?;
++        sets = collect_update_set_clauses(&mut body.sets, &table, &view.name, &resolver)?;
++        None
++    };
++    let buffer = if results.is_empty() {
++        None
++    } else {
++        Some(ReturningBufferCtx::open(
++            program,
++            &view.name,
++            &results,
++            &references,
++        )?)
++    };
++    let selected_predicate = if from_payload.is_none() {
++        body.where_clause.clone()
++    } else {
++        None
++    };
++    let selected_with = body.with.clone();
++    let cursor = if let Some((cursor, _)) = &from_payload {
++        *cursor
++    } else {
++        let cursor = program.alloc_cursor_id_keyed(
++            CursorKey::table(set_references.joined_tables()[0].internal_id),
++            CursorType::BTreeTable(layout.clone()),
++        );
++        materialize_view_rows(
++            program,
++            &resolver,
++            connection,
++            layout.clone(),
++            &body.tbl_name,
++            body.where_clause.take(),
++            body.indexed.take(),
++            body.with.take(),
++            cursor,
++        )?;
++        cursor
++    };
++    let selected_rows = select_view_rowids(
++        program,
++        &mut resolver,
++        connection,
++        namespace,
++        &layout,
++        cursor,
++        selected_predicate,
++        selected_with,
++    )?;
++    emit_non_from_clause_subqueries_for_eval_at(
++        program,
++        &resolver,
++        &mut returning_subqueries,
++        &[],
++        Some(&references),
++        EvalAt::BeforeLoop,
++        |_| true,
++    )?;
++
++    let end = program.allocate_label();
++    let next = program.allocate_label();
++    let loop_body = program.allocate_label();
++    let count = layout.columns().len();
++    let old = program.alloc_registers(count);
++    let new = program.alloc_registers(count);
++    let rowid = program.alloc_register();
++    let assigned_rowid = program.alloc_register();
++    let changes_rowid = from_payload.as_ref().map_or_else(
++        || {
++            sets.iter()
++                .any(|set| set.column_index == crate::schema::ROWID_SENTINEL)
++        },
++        |(_, columns)| columns.contains(&crate::schema::ROWID_SENTINEL),
++    );
++
++    if let Some(rowset_reg) = selected_rows {
++        program.preassign_label_to_next_insn(loop_body);
++        program.emit_insn(Insn::RowSetRead {
++            rowset_reg,
++            pc_if_empty: end,
++            dest_reg: rowid,
++        });
++        program.emit_insn(Insn::SeekRowid {
++            cursor_id: cursor,
++            src_reg: rowid,
++            target_pc: next,
++        });
++    } else {
++        program.emit_insn(Insn::Rewind {
++            cursor_id: cursor,
++            pc_if_empty: end,
++        });
++        program.preassign_label_to_next_insn(loop_body);
++    }
++    for index in 0..count {
++        program.emit_insn(Insn::Column {
++            cursor_id: cursor,
++            column: index,
++            dest: old + index,
++            default: None,
++        });
++    }
++    program.emit_insn(Insn::RowId {
++        cursor_id: cursor,
++        dest: rowid,
++    });
++    program.emit_insn(Insn::Copy {
++        src_reg: old,
++        dst_reg: new,
++        extra_amount: count - 1,
++    });
++    if let Some((_, columns)) = &from_payload {
++        for (offset, column) in columns.iter().enumerate() {
++            program.emit_insn(Insn::Column {
++                cursor_id: cursor,
++                column: count + offset,
++                dest: if *column == crate::schema::ROWID_SENTINEL {
++                    assigned_rowid
++                } else {
++                    new + column
++                },
++                default: None,
++            });
++        }
++    } else {
++        emit_returning_subqueries(
++            program,
++            &mut resolver,
++            &set_references,
++            &mut set_subqueries,
++            old,
++            rowid,
++            &layout.column_layout()?,
++        )?;
++        let cache = super::expr::seed_returning_row_image_in_cache(
++            program,
++            &set_references,
++            old,
++            rowid,
++            &mut resolver,
++            &layout.column_layout()?,
++        )?;
++        let set_result = (|| -> Result<()> {
++            for set in sets {
++                // OLD is copied into these registers on every row, so a SET literal
++                // must be assigned in the loop rather than hoisted into initialization.
++                translate_expr_no_constant_opt(
++                    program,
++                    Some(&set_references),
++                    &set.expr,
++                    if set.column_index == crate::schema::ROWID_SENTINEL {
++                        assigned_rowid
++                    } else {
++                        new + set.column_index
++                    },
++                    &resolver,
++                    NoConstantOptReason::RegisterReuse,
++                )?;
++            }
++            Ok(())
++        })();
++        super::expr::restore_returning_row_image_in_cache(&mut resolver, cache);
++        set_result?;
++    }
++    if changes_rowid && from_payload.is_none() {
++        program.emit_insn(Insn::MustBeInt {
++            reg: assigned_rowid,
++            target_pc: None,
++        });
++    }
++    program.emit_insn(Insn::Affinity {
++        start_reg: new,
++        count: NonZeroUsize::new(count).expect("a view has columns"),
++        affinities: layout
++            .columns()
++            .iter()
++            .map(|column| column.affinity().aff_mask())
++            .collect(),
++    });
++    let old_registers = (old..old + count).chain(std::iter::once(rowid)).collect();
++    let new_registers = (new..new + count).chain(std::iter::once(rowid)).collect();
++    let context = TriggerContext::new(
++        layout.clone(),
++        Some(new_registers),
++        DmlRowForm::UserFacing,
++        Some(old_registers),
++    );
++    let context = match program.trigger_conflict_override.or(body.or_conflict) {
++        Some(policy) => context.with_override_conflict(policy),
++        None => context,
++    };
++    for trigger in triggers {
++        fire_trigger(
++            program,
++            &mut resolver,
++            trigger,
++            &context,
++            connection,
++            namespace,
++            next,
++        )?;
++    }
++    if !results.is_empty() {
++        emit_insert_returning_row(
++            program,
++            &mut resolver,
++            &references,
++            &results,
++            &mut returning_subqueries,
++            new,
++            rowid,
++            buffer.as_ref(),
++            &layout.column_layout()?,
++        )?;
++    }
++    program.preassign_label_to_next_insn(next);
++    if selected_rows.is_some() {
++        program.emit_insn(Insn::Goto {
++            target_pc: loop_body,
++        });
++    } else {
++        program.emit_insn(Insn::Next {
++            cursor_id: cursor,
++            pc_if_next: loop_body,
++            fullscan: false,
++            is_index: false,
++        });
++    }
++
++    program.preassign_label_to_next_insn(end);
++    program.emit_insn(Insn::Close { cursor_id: cursor });
++    if let Some(buffer) = &buffer {
++        program.emit_insn(Insn::FkCheck { deferred: false });
++        emit_returning_scan_back(program, buffer);
++    }
++    program.result_columns = results;
++    program.table_references.extend(references);
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++fn materialize_view_rows(
++    program: &mut ProgramBuilder,
++    resolver: &Resolver,
++    connection: &Arc<Connection>,
++    layout: Arc<crate::schema::BTreeTable>,
++    target: &QualifiedName,
++    where_clause: Option<Box<Expr>>,
++    indexed: Option<ast::Indexed>,
++    with: Option<With>,
++    cursor: usize,
++) -> Result<()> {
++    // Retain duplicates and OLD values before any trigger changes a source table.
++    program.emit_insn(Insn::OpenEphemeral {
++        cursor_id: cursor,
++        is_table: true,
++    });
++    let select = view_select(target, where_clause, indexed, with);
++    program.nested(|program| {
++        translate_select(
++            select,
++            &resolver,
++            program,
++            QueryDestination::EphemeralTable {
++                cursor_id: cursor,
++                table: layout.clone(),
++                rowid_mode: EphemeralRowidMode::Auto,
++            },
++            connection,
++        )
++    })?;
++    Ok(())
++}
++
++fn view_select(
++    target: &QualifiedName,
++    where_clause: Option<Box<Expr>>,
++    indexed: Option<ast::Indexed>,
++    with: Option<With>,
++) -> ast::Select {
++    let mut from_name = target.clone();
++    let alias = from_name.alias.take().map(ast::As::As);
++    ast::Select {
++        with,
++        body: ast::SelectBody {
++            select: ast::OneSelect::Select {
++                distinctness: None,
++                columns: vec![ResultColumn::Star],
++                from: Some(ast::FromClause {
++                    select: Box::new(ast::SelectTable::Table(from_name, alias, indexed)),
++                    joins: vec![],
++                }),
++                where_clause,
++                group_by: None,
++                window_clause: vec![],
++            },
++            compounds: vec![],
++        },
++        order_by: vec![],
++        limit: None,
++    }
++}
++
++fn materialize_update_from(
++    program: &mut ProgramBuilder,
++    resolver: &Resolver,
++    connection: &Arc<Connection>,
++    layout: &Arc<crate::schema::BTreeTable>,
++    body: &mut ast::Update,
++) -> Result<(usize, Vec<usize>)> {
++    use crate::schema::{BTreeCharacteristics, BTreeTable, ColDef, Column, Type};
++    use crate::translate::expr::BindingBehavior;
++    use crate::translate::plan::{
++        JoinInfo, JoinOrderMember, JoinType, Plan, ResultSetColumn, SubqueryEvalPhase,
++        SubqueryOrigin, TableReferences,
++    };
++    use crate::translate::planner::{
++        append_vtab_predicates_to_where_clause, collect_subquery_table_refs_in_expr, parse_from,
++        parse_where,
++    };
++    use crate::translate::select::{emit_select_plan, prepare_select_plan};
++    use crate::translate::subquery::{
++        mark_shared_cte_materialization_requirements, plan_subqueries_from_update_sets,
++        plan_subqueries_from_where_clause,
++    };
++    use crate::translate::update::{
++        bind_set_expr, check_update_from_column_ambiguity, collect_update_set_clauses,
++    };
++
++    let Plan::Select(mut plan) = prepare_select_plan(
++        view_select(&body.tbl_name, None, body.indexed.take(), None),
++        resolver,
++        program,
++        &[],
++        QueryDestination::Unset,
++        connection,
++    )?
++    else {
++        unreachable!("a view scan has one SELECT arm")
++    };
++    let mut referenced_ctes = Vec::new();
++    for set in &body.sets {
++        collect_subquery_table_refs_in_expr(&set.expr, &mut referenced_ctes);
++    }
++    if let Some(predicate) = &body.where_clause {
++        collect_subquery_table_refs_in_expr(predicate, &mut referenced_ctes);
++    }
++    let mut from_tables = TableReferences::new_empty();
++    let mut vtab_predicates = Vec::new();
++    parse_from(
++        body.from.take(),
++        resolver,
++        program,
++        body.with.take(),
++        &referenced_ctes,
++        &mut plan.where_clause,
++        &mut vtab_predicates,
++        &mut from_tables,
++        connection,
++    )?;
++    super::row_security::filter_rows(
++        &[crate::security::policy::Command::Select],
++        &mut from_tables,
++        &mut plan.where_clause,
++        resolver,
++        program,
++    )?;
++    check_update_from_column_ambiguity(from_tables.joined_tables(), connection)?;
++    let target_identifier = body.tbl_name.identifier();
++    if from_tables
++        .joined_tables()
++        .iter()
++        .any(|table| table.identifier == target_identifier)
++    {
++        crate::bail_parse_error!(
++            "target object/alias may not appear in FROM clause: {}",
++            target_identifier
++        );
++    }
++    // JOIN ON belongs to the FROM graph; it cannot resolve columns of the UPDATE target.
++    plan_subqueries_from_where_clause(
++        program,
++        &mut plan.non_from_clause_subqueries,
++        &mut from_tables,
++        &mut plan.where_clause,
++        resolver,
++        connection,
++    )?;
++    let target = &mut plan.table_references.joined_tables_mut()[0];
++    target.join_info = Some(JoinInfo {
++        join_type: JoinType::Inner,
++        using: vec![],
++        no_reorder: false,
++        lateral: false,
++    });
++    from_tables.extend(plan.table_references);
++    plan.table_references = from_tables;
++    for set in &mut body.sets {
++        bind_set_expr(
++            &mut set.expr,
++            Some(&mut plan.table_references),
++            BindingBehavior::ResultColumnsNotAllowed,
++            resolver,
++        )?;
++    }
++    plan_subqueries_from_update_sets(
++        program,
++        &mut plan.non_from_clause_subqueries,
++        &mut plan.table_references,
++        &mut body.sets,
++        resolver,
++        connection,
++    )?;
++    let sets = collect_update_set_clauses(
++        &mut body.sets,
++        &Table::BTree(layout.clone()),
++        &layout.name,
++        resolver,
++    )?;
++    let set_columns = sets.iter().map(|set| set.column_index).collect();
++    let mut scratch_columns: crate::alloc::Vec<_> =
++        layout.columns().iter().cloned().try_collect()?;
++    for (offset, set) in sets.into_iter().enumerate() {
++        plan.result_columns.push(ResultSetColumn {
++            expr: *set.expr,
++            alias: None,
++            implicit_column_name: None,
++            contains_aggregates: false,
++            values_condition_type: None,
++        });
++        scratch_columns.try_push(Column::new(
++            Some(format!("__view_set_{offset}")),
++            "BLOB".into(),
++            None,
++            None,
++            Type::Blob,
++            None,
++            ColDef::default(),
++        ))?;
++    }
++    parse_where(
++        body.where_clause.take(),
++        &mut plan.table_references,
++        None,
++        &mut plan.where_clause,
++        resolver,
++    )?;
++    append_vtab_predicates_to_where_clause(
++        &mut vtab_predicates,
++        &mut plan.table_references,
++        &[],
++        &mut plan.where_clause,
++        resolver,
++    )?;
++    plan_subqueries_from_where_clause(
++        program,
++        &mut plan.non_from_clause_subqueries,
++        &mut plan.table_references,
++        &mut plan.where_clause,
++        resolver,
++        connection,
++    )?;
++    mark_shared_cte_materialization_requirements(
++        &mut plan.table_references,
++        &mut plan.non_from_clause_subqueries,
++    );
++    for subquery in &mut plan.non_from_clause_subqueries {
++        if subquery.origin == SubqueryOrigin::DmlSet {
++            subquery.eval_phase = SubqueryEvalPhase::BeforeLoop;
++        }
++    }
++    plan.join_order = plan
++        .table_references
++        .joined_tables()
++        .iter()
++        .enumerate()
++        .map(|(index, table)| JoinOrderMember {
++            table_id: table.internal_id,
++            original_idx: index,
++            is_outer: table.join_info.as_ref().is_some_and(|join| join.is_outer()),
++        })
++        .collect();
++    let scratch = Arc::new(BTreeTable::new(
++        0,
++        "view_update_from".into(),
++        vec![],
++        scratch_columns,
++        BTreeCharacteristics::HAS_ROWID,
++        vec![],
++        vec![],
++        vec![],
++        None,
++    ));
++    let cursor = program.alloc_cursor_id(CursorType::BTreeTable(scratch.clone()));
++    program.emit_insn(Insn::OpenEphemeral {
++        cursor_id: cursor,
++        is_table: true,
++    });
++    // Views have no persistent key. Keep every joined row, including duplicate matches.
++    plan.query_destination = QueryDestination::EphemeralTable {
++        cursor_id: cursor,
++        table: scratch,
++        rowid_mode: EphemeralRowidMode::Auto,
++    };
++    emit_select_plan(Plan::Select(plan), resolver, program, connection)?;
++    Ok((cursor, set_columns))
++}
++
++pub(super) fn view_expression_references(
++    program: &mut ProgramBuilder,
++    resolver: &Resolver,
++    connection: &Arc<Connection>,
++    namespace: NamespaceRef,
++    name: &str,
++) -> Result<crate::translate::plan::TableReferences> {
++    let target = QualifiedName {
++        namespace: resolver.name_of_namespace(namespace).map(ast::Name::exact),
++        name: ast::Name::exact(name.to_string()),
++        alias: None,
++    };
++    let crate::translate::plan::Plan::Select(plan) = super::select::prepare_select_plan(
++        view_select(&target, None, None, None),
++        resolver,
++        program,
++        &[],
++        QueryDestination::Unset,
++        connection,
++    )?
++    else {
++        unreachable!("a view scan has one SELECT arm")
++    };
++    Ok(plan.table_references)
++}
++
++#[allow(clippy::too_many_arguments)]
++fn select_view_rowids(
++    program: &mut ProgramBuilder,
++    resolver: &mut Resolver,
++    connection: &Arc<Connection>,
++    namespace: NamespaceRef,
++    layout: &Arc<crate::schema::BTreeTable>,
++    cursor: usize,
++    predicate: Option<Box<Expr>>,
++    with: Option<With>,
++) -> Result<Option<usize>> {
++    use super::expr::{
++        restore_returning_row_image_in_cache, seed_returning_row_image_in_cache,
++        translate_expr_no_constant_opt, NoConstantOptReason,
++    };
++    use super::planner::{
++        collect_subquery_table_refs_in_expr, parse_where, plan_ctes_as_outer_refs,
++    };
++    use super::subquery::plan_subqueries_from_where_clause;
++    let Some(predicate) = predicate else {
++        return Ok(None);
++    };
++    let mut references =
++        view_expression_references(program, resolver, connection, namespace, &layout.name)?;
++    let mut ctes = Vec::new();
++    collect_subquery_table_refs_in_expr(&predicate, &mut ctes);
++    plan_ctes_as_outer_refs(with, &ctes, resolver, program, &mut references, connection)?;
++    let mut terms = Vec::new();
++    parse_where(Some(predicate), &mut references, None, &mut terms, resolver)?;
++    let mut subqueries = Vec::new();
++    plan_subqueries_from_where_clause(
++        program,
++        &mut subqueries,
++        &mut references,
++        &mut terms,
++        resolver,
++        connection,
++    )?;
++    emit_non_from_clause_subqueries_for_eval_at(
++        program,
++        resolver,
++        &mut subqueries,
++        &[],
++        Some(&references),
++        EvalAt::BeforeLoop,
++        |subquery| !subquery.correlated,
++    )?;
++    // SQLite filters the retained view images again, and fixes the selected keys
++    // before running any trigger. A trigger cannot change this selection.
++    let rowset = program.alloc_register();
++    program.emit_null(rowset, None);
++    let end = program.allocate_label();
++    let next = program.allocate_label();
++    let body = program.allocate_label();
++    let columns = program.alloc_registers(layout.columns().len());
++    let rowid = program.alloc_register();
++    program.emit_insn(Insn::Rewind {
++        cursor_id: cursor,
++        pc_if_empty: end,
++    });
++    program.preassign_label_to_next_insn(body);
++    for index in 0..layout.columns().len() {
++        program.emit_insn(Insn::Column {
++            cursor_id: cursor,
++            column: index,
++            dest: columns + index,
++            default: None,
++        });
++    }
++    program.emit_insn(Insn::RowId {
++        cursor_id: cursor,
++        dest: rowid,
++    });
++    super::insert::emit_returning_subqueries(
++        program,
++        resolver,
++        &references,
++        &mut subqueries,
++        columns,
++        rowid,
++        &layout.column_layout()?,
++    )?;
++    let cache = seed_returning_row_image_in_cache(
++        program,
++        &references,
++        columns,
++        rowid,
++        resolver,
++        &layout.column_layout()?,
++    )?;
++    let result = (|| -> Result<()> {
++        for term in terms {
++            let value = program.alloc_register();
++            translate_expr_no_constant_opt(
++                program,
++                Some(&references),
++                &term.expr,
++                value,
++                resolver,
++                NoConstantOptReason::RegisterReuse,
++            )?;
++            program.emit_insn(Insn::IfNot {
++                reg: value,
++                target_pc: next,
++                jump_if_null: true,
++            });
++        }
++        Ok(())
++    })();
++    restore_returning_row_image_in_cache(resolver, cache);
++    result?;
++    program.emit_insn(Insn::RowSetAdd {
++        rowset_reg: rowset,
++        value_reg: rowid,
++    });
++    program.preassign_label_to_next_insn(next);
++    program.emit_insn(Insn::Next {
++        cursor_id: cursor,
++        pc_if_next: body,
++        fullscan: false,
++        is_index: false,
++    });
++    program.preassign_label_to_next_insn(end);
++    Ok(Some(rowset))
++}
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index 008f72dba..02180021b 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -457,3 +457,9 @@ SELECT (2 + 3) * 4;     -- 20 (parentheses override)
+ - [Data Types](/docs/sql-reference/data-types) for storage classes and type affinity
+ - [Scalar Functions](/docs/sql-reference/functions/scalar) for built-in functions usable in expressions
+ - [SELECT](/docs/sql-reference/statements/select) for using expressions in queries
++
++## Unresolved column qualifiers
++
++When a qualified column names a table or alias that is not visible in the
++query, the SQLite frontend reports `no such column: qualifier.column`. The
++message preserves the identifier spelling used in the expression.
+diff --git a/docs/sql-reference/statements/alter-table.mdx b/docs/sql-reference/statements/alter-table.mdx
+index c4f2a1a66..80b9ba5dd 100644
+--- a/docs/sql-reference/statements/alter-table.mdx
++++ b/docs/sql-reference/statements/alter-table.mdx
+@@ -307,6 +307,14 @@ PRAGMA table_info(posts);
+ -- 5   | updated_at | TEXT    | 0       | NULL              | 0
+ ```
+
++## Renaming columns used by view triggers
++
++A column rename rewrites dependent view definitions and trigger statements. It
++fails if the resulting view columns make an OLD or NEW reference invalid. The
++failed rename leaves the schema and transaction unchanged. An explicit view
++column list or a SELECT alias can preserve the view's public column name while
++the underlying column changes.
++
+ ## See Also
+
+ - [CREATE TABLE](/docs/sql-reference/statements/create-table) for creating tables
+diff --git a/docs/sql-reference/statements/create-trigger.mdx b/docs/sql-reference/statements/create-trigger.mdx
+index 6f34cf2a9..b6008142d 100644
+--- a/docs/sql-reference/statements/create-trigger.mdx
++++ b/docs/sql-reference/statements/create-trigger.mdx
+@@ -35,7 +35,7 @@ A trigger defines a set of SQL statements that run automatically when a specifie
+ | `IF NOT EXISTS` | Prevents an error if a trigger with the same name already exists. |
+ | `schema-name` | The name of the attached database containing the trigger. Defaults to the main database if omitted. Cannot be used with `TEMPORARY`. |
+ | `trigger-name` | A unique name for the trigger within the database. |
+-| `BEFORE` / `AFTER` / `INSTEAD OF` | When the trigger fires relative to the triggering event. Default is `BEFORE`. `INSTEAD OF` triggers are not yet supported. |
++| `BEFORE` / `AFTER` / `INSTEAD OF` | When the trigger fires relative to the triggering event. Default is `BEFORE`. `INSTEAD OF` applies only to ordinary views. |
+ | `INSERT` / `UPDATE` / `DELETE` | The data modification event that fires the trigger. |
+ | `OF column-name, ...` | For UPDATE triggers only. Restricts the trigger to fire only when the specified columns are modified. |
+ | `table-name` | The table (or view, for INSTEAD OF triggers) that the trigger monitors. |
+@@ -61,11 +61,33 @@ An `AFTER` trigger fires after the triggering statement has modified the row. Us
+
+ ### INSTEAD OF Triggers
+
+-<Warning>
+-`INSTEAD OF` triggers are not yet supported in Turso. `CREATE TRIGGER ... INSTEAD OF ...` returns an error.
+-</Warning>
++An `INSTEAD OF` trigger runs in place of an INSERT, UPDATE, or DELETE on an
++ordinary view. Each operation needs a matching trigger. BEFORE and AFTER
++triggers require a table, and INSTEAD OF triggers require a view.
+
+-In SQLite, an `INSTEAD OF` trigger can only be created on a view and fires in place of the triggering INSERT, UPDATE, or DELETE, allowing you to make views writable. Turso parses this syntax but does not yet execute it.
++The trigger sees the view's declared columns through OLD and NEW. A view has
++no hidden rowid. `OLD.rowid` and `NEW.rowid` are valid only if the view declares
++a column named `rowid`. Omitted INSERT columns are NULL; constraints and defaults
++on the underlying table apply when the trigger writes that table.
++
++UPDATE and DELETE capture the view rows before running their triggers. UPDATE
++FROM also captures its SET values before any trigger runs. Duplicate view rows
++remain separate trigger invocations. Trigger writes and schema changes use the
++enclosing transaction and its savepoints.
++
++The outer operation reports zero through `changes()`. Completed trigger-body
++writes contribute to `total_changes()`. RETURNING reports the view's supplied
++or computed NEW columns for INSERT and UPDATE, and OLD columns for DELETE.
++It does not reread the underlying table after the trigger runs.
++
++```sql
++CREATE TABLE accounts(id INTEGER PRIMARY KEY, balance INTEGER);
++CREATE VIEW balances AS SELECT id, balance FROM accounts;
++CREATE TRIGGER change_balance INSTEAD OF UPDATE ON balances
++BEGIN
++    UPDATE accounts SET balance = NEW.balance WHERE id = OLD.id;
++END;
++```
+
+ ## Recursive triggers
+
+diff --git a/docs/sql-reference/statements/create-view.mdx b/docs/sql-reference/statements/create-view.mdx
+index bcce15ec8..dce9f69a2 100644
+--- a/docs/sql-reference/statements/create-view.mdx
++++ b/docs/sql-reference/statements/create-view.mdx
+@@ -72,6 +72,16 @@ FROM tasks
+ WHERE assignee = 'alice';
+ ```
+
++## Writable views
++
++Define an INSTEAD OF trigger for each operation that may write the view. An
++INSERT trigger does not enable UPDATE or DELETE. The trigger body performs
++the underlying table changes. Views can expose joins, DISTINCT results or
++aggregates; their trigger bodies decide how those rows map to stored data.
++
++Use an explicit view column list or SELECT aliases when the view's column
++names must stay stable after an underlying column is renamed.
++
+ ## See Also
+
+ - [CREATE MATERIALIZED VIEW](/docs/sql-reference/statements/create-materialized-view) for views that store precomputed results on disk
+diff --git a/docs/sql-reference/statements/delete.mdx b/docs/sql-reference/statements/delete.mdx
+index 7732b8c57..9d07c059f 100644
+--- a/docs/sql-reference/statements/delete.mdx
++++ b/docs/sql-reference/statements/delete.mdx
+@@ -110,6 +110,13 @@ SELECT * FROM events;
+ -- 4|startup|2025-01-04
+ ```
+
++## Deleting through a view
++
++DELETE from an ordinary view requires an INSTEAD OF DELETE trigger. It captures
++the matching view rows before running triggers, then supplies each row as OLD.
++Rows remain eligible even if an earlier trigger changes the underlying table.
++RETURNING reports OLD columns. The outer DELETE contributes zero to `changes()`.
++
+ ## See Also
+
+ - [UPDATE](/docs/sql-reference/statements/update) for modifying existing rows
+diff --git a/docs/sql-reference/statements/drop-view.mdx b/docs/sql-reference/statements/drop-view.mdx
+index 6576c8c89..b3480d6ac 100644
+--- a/docs/sql-reference/statements/drop-view.mdx
++++ b/docs/sql-reference/statements/drop-view.mdx
+@@ -28,7 +28,9 @@ DROP VIEW [IF EXISTS] [schema-name.]view-name;
+
+ ### Behavior
+
+-- Any triggers defined as INSTEAD OF on the dropped view are also removed.
++- Dropping a view also removes its INSTEAD OF triggers, including temporary
++  triggers that target that view. Rolling the DROP back restores the view and
++  those triggers together.
+ - If the view is a materialized view, the stored data is also removed.
+ - Dropping a materialized view fails with `database table is locked` while any other statement on the same connection that reads the database is running.
+
+diff --git a/docs/sql-reference/statements/insert.mdx b/docs/sql-reference/statements/insert.mdx
+index a8a06eb2e..0c80bebdb 100644
+--- a/docs/sql-reference/statements/insert.mdx
++++ b/docs/sql-reference/statements/insert.mdx
+@@ -262,6 +262,17 @@ or running `BEFORE INSERT` triggers. Primary-key storage order does not change
+ which affinity belongs to a value. For example, a text primary key of `'001'`
+ keeps its leading zeroes even when an integer column precedes it in the declaration.
+
++## Inserting through a view
++
++INSERT into an ordinary view requires an INSTEAD OF INSERT trigger. The trigger
++receives the supplied values in NEW; omitted columns are NULL. Multiple VALUES
++rows and INSERT SELECT inputs are captured before the triggers run. Constraints
++on underlying tables apply to writes made by the trigger.
++
++RETURNING reports the supplied view columns, and `changes()` is zero. A view
++has no hidden rowid to read in RETURNING or in OLD/NEW expressions. UPSERT on
++a view is rejected.
++
+ ## See Also
+
+ - [INSERT ... ON CONFLICT (UPSERT)](/docs/sql-reference/statements/upsert) for conditional insert-or-update behavior
+diff --git a/docs/sql-reference/statements/update.mdx b/docs/sql-reference/statements/update.mdx
+index b40aef39f..0d2f567c8 100644
+--- a/docs/sql-reference/statements/update.mdx
++++ b/docs/sql-reference/statements/update.mdx
+@@ -196,6 +196,17 @@ RETURNING name, value;
+ -- page_views|42
+ ```
+
++## Updating through a view
++
++UPDATE of an ordinary view requires an INSTEAD OF UPDATE trigger. UPDATE OF
++triggers are selected using the SET column names. OLD contains the captured view
++row and NEW contains that row with its SET values. A WHEN condition can skip
++the trigger body without making the view read-only.
++
++UPDATE FROM captures the joined view rows and SET values before running any
++trigger. Duplicate join matches remain separate invocations. RETURNING reports
++the computed NEW columns. The outer UPDATE contributes zero to `changes()`.
++
+ ## See Also
+
+ - [INSERT](/docs/sql-reference/statements/insert) for adding new rows
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index 630da52c3..5f9347da4 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -70,6 +70,10 @@ impl Dialect for PostgresDialect {
+         error
+     }
+
++    fn unknown_qualifier_is_column_error(&self) -> bool {
++        false
++    }
++
+     fn compares_timestamp_with_timestamptz(&self) -> bool {
+         true
+     }
+diff --git a/sqlite/conformance/sqlite-sqltests/qualified-column-errors.sqltest b/sqlite/conformance/sqlite-sqltests/qualified-column-errors.sqltest
+new file mode 100644
+index 000000000..21c92b0cc
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/qualified-column-errors.sqltest
+@@ -0,0 +1,41 @@
++@database :memory:
++
++test qualified-column-error-missing-qualifier {
++    CREATE TABLE t(a,n); INSERT INTO t VALUES(1,2);
++    SELECT missing.a FROM t;
++}
++expect error {
++    no such column: missing.a
++}
++
++test qualified-column-error-hidden-table-name {
++    CREATE TABLE t(a,n); INSERT INTO t VALUES(1,2);
++    SELECT t.a FROM t AS x;
++}
++expect error {
++    no such column: t.a
++}
++
++test qualified-column-error-nonlateral-subquery {
++    CREATE TABLE t(a,n); INSERT INTO t VALUES(1,2);
++    SELECT * FROM t,(SELECT t.a) AS q;
++}
++expect error {
++    no such column: t.a
++}
++
++test qualified-column-error-update-from-target-scope {
++    CREATE TABLE t(a,n); INSERT INTO t VALUES(1,2);
++    UPDATE t SET n=1 FROM (SELECT t.a) AS q;
++}
++expect error {
++    no such column: t.a
++}
++
++test qualified-column-error-quoted-qualifier {
++    CREATE TABLE t(a,n); INSERT INTO t VALUES(1,2);
++    SELECT "Missing"."A" FROM t;
++}
++expect error {
++    no such column: Missing.A
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/view-trigger-edges.sqltest b/sqlite/conformance/sqlite-sqltests/view-trigger-edges.sqltest
+new file mode 100644
+index 000000000..9c460467e
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/view-trigger-edges.sqltest
+@@ -0,0 +1,506 @@
++@database :memory:
++
++test view-trigger-edge-from-row-values {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET (v,n)=(source.x,source.y) FROM (SELECT 2 id,'next' x,42 y) source WHERE v.k=source.id;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|next|42
++    3|c|30
++    2|2|b|next|20|42||
++    0|5
++}
++
++test view-trigger-edge-from-vector-subquery {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET (v,n)=(SELECT source.x,source.y+v.n) FROM (SELECT 2 id,'next' x,42 y) source WHERE v.k=source.id;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|next|62
++    3|c|30
++    2|2|b|next|20|62||
++    0|5
++}
++
++test view-trigger-edge-from-cte-and-alias {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    WITH s AS (SELECT 2 id,'next' value) UPDATE v AS dst SET v=s.value,n=dst.n+1 FROM s WHERE dst.k=s.id RETURNING k,v,n;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    2|next|21
++    1|a|10
++    2|next|21
++    3|c|30
++    2|2|b|next|20|21||
++    0|5
++}
++
++test view-trigger-edge-from-set-only-cte {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    WITH s AS (SELECT 'cte' value) UPDATE v SET v=(SELECT value FROM s) FROM (SELECT 2 id) source WHERE v.k=source.id;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|cte|20
++    3|c|30
++    2|2|b|cte|20|20||
++    0|5
++}
++
++test view-trigger-edge-from-duplicate-matches {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=source.x FROM (SELECT 100 x UNION ALL SELECT 200) source WHERE v.k=1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|200
++    2|b|20
++    3|c|30
++    1|1|a|a|10|100||
++    1|1|a|a|10|200||
++    0|7
++}
++
++test view-trigger-edge-from-buffered-new {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TABLE s(id,x); INSERT INTO s VALUES(1,100),(2,200),(3,300); CREATE TRIGGER change_s AFTER UPDATE ON t BEGIN UPDATE s SET x=x+1000; END; UPDATE v SET n=s.x FROM s WHERE v.k=s.id;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|100
++    2|b|200
++    3|c|300
++    1|1|a|a|10|100||
++    2|2|b|b|20|200||
++    3|3|c|c|30|300||
++    0|21
++}
++
++test view-trigger-edge-from-correlated-new {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=(SELECT sum(n) FROM t WHERE k<=v.k) FROM (SELECT 1 x) source;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|b|30
++    3|c|60
++    1|1|a|a|10|10||
++    2|2|b|b|20|30||
++    3|3|c|c|30|60||
++    0|9
++}
++
++test view-trigger-edge-from-left-join {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TABLE a(id,x); CREATE TABLE b(id,y); INSERT INTO a VALUES(1,100),(2,200); INSERT INTO b VALUES(2,9); UPDATE v SET n=a.x+coalesce(b.y,0) FROM a LEFT JOIN b ON a.id=b.id WHERE v.k=a.id;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|100
++    2|b|209
++    3|c|30
++    1|1|a|a|10|100||
++    2|2|b|b|20|209||
++    0|10
++}
++
++test view-trigger-edge-from-join-target-out-of-scope {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TABLE a(id); CREATE TABLE b(id); UPDATE v SET n=1 FROM a JOIN b ON b.id=v.k;
++}
++expect error {
++    no such column: v.k
++}
++
++test view-trigger-edge-from-target-without-alias {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=1 FROM v;
++}
++expect error {
++    target object/alias may not appear in FROM clause: v
++}
++
++test view-trigger-edge-from-duplicate-column {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TABLE a(id); CREATE TABLE b(id); CREATE TABLE c(id); UPDATE v SET n=1 FROM a,b NATURAL JOIN c;
++}
++expect error {
++    ambiguous column name: id
++}
++
++test view-trigger-edge-update-vector-subquery {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET (v,n)=(SELECT v||'!',n+1) WHERE k<3;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a!|11
++    2|b!|21
++    3|c|30
++    1|1|a|a!|10|11||
++    2|2|b|b!|20|21||
++    0|7
++}
++
++test view-trigger-edge-update-cte-and-alias {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    WITH s AS (SELECT 2 id,'next' value) UPDATE v AS dst SET v=(SELECT value FROM s WHERE id=dst.k) WHERE dst.k=2 RETURNING k,v,n;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect error {
++    no such column: dst.k
++}
++
++test view-trigger-edge-update-correlated-new {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=(SELECT sum(n) FROM t WHERE k<=v.k);
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|b|30
++    3|c|70
++    1|1|a|a|10|10||
++    2|2|b|b|20|30||
++    3|3|c|c|30|70||
++    0|9
++}
++
++test view-trigger-edge-update-multiple-assignments {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=n+1,n=n+2,v='x' WHERE k=1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|x|12
++    2|b|20
++    3|c|30
++    1|1|a|x|10|12||
++    0|5
++}
++
++test view-trigger-edge-update-returning-subquery {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=n+1 WHERE k<3 RETURNING k,n,(SELECT n FROM t WHERE k=v.k),(SELECT count(*) FROM t);
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|11|11|3
++    2|21|21|3
++    1|a|11
++    2|b|21
++    3|c|30
++    1|1|a|a|10|11||
++    2|2|b|b|20|21||
++    0|7
++}
++
++test view-trigger-edge-update-old-new-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP TRIGGER vu; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN SELECT OLD.rowid,NEW.rowid; END; UPDATE v SET n=0 WHERE k>1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect error {
++    no such column: OLD.rowid
++}
++
++test view-trigger-edge-update-from-old-new-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP TRIGGER vu; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN SELECT OLD.rowid,NEW.rowid; END; UPDATE v SET n=0 FROM (SELECT 1 x) s WHERE k>1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect error {
++    no such column: OLD.rowid
++}
++
++test view-trigger-edge-update-affinity {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET k='2.0',v=12,n='43.5' WHERE k=2; SELECT typeof(newk),typeof(newv),typeof(newn) FROM audit;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    integer|text|real
++    1|a|10
++    2|12|43.5
++    3|c|30
++    2|2|b|12|20|43.5||
++    0|5
++}
++
++test view-trigger-edge-update-read-rowid-rejected {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=rowid;
++}
++expect error {
++    no such column: rowid
++}
++
++test view-trigger-edge-update-assign-rowid-rejected {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET rowid=4;
++}
++expect {
++}
++
++test view-trigger-edge-update-returning-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=n+1 WHERE k=1 RETURNING rowid,k,n;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect error {
++    no such column: rowid
++}
++
++test view-trigger-edge-delete-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN INSERT INTO audit(oldk,oldrowid) VALUES(OLD.k,OLD.rowid); DELETE FROM t WHERE k=OLD.k; END; DELETE FROM v WHERE k>1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect error {
++    no such column: OLD.rowid
++}
++
++test view-trigger-edge-drop-view-triggers {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP VIEW v; SELECT name FROM sqlite_schema WHERE type='trigger' ORDER BY name; CREATE VIEW v AS SELECT * FROM t; UPDATE v SET n=0;
++}
++expect error {
++    cannot modify v because it is a view
++}
++
++test view-trigger-edge-rename-base-table {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    ALTER TABLE t RENAME TO renamed; UPDATE v SET n=0 WHERE k=1; SELECT * FROM renamed ORDER BY k; SELECT * FROM audit;
++}
++expect {
++    1|a|0
++    2|b|20
++    3|c|30
++    1|1|a|a|10|0||
++}
++
++test view-trigger-edge-rename-base-column {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    ALTER TABLE t RENAME COLUMN n TO value; UPDATE v SET value=0 WHERE k=1;
++}
++expect error {
++    error in trigger vu after rename: no such column: OLD.n
++}
++
++test view-trigger-edge-insert-hidden-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN SELECT NEW.k; END; INSERT INTO v(rowid,k) VALUES(9,4);
++}
++expect {
++}
++
++test view-trigger-edge-insert-rowid-value {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO audit(newk,newrowid) VALUES(NEW.k,NEW.rowid); END; INSERT INTO v(k) VALUES(9),(10) RETURNING rowid,k; SELECT newk,newrowid FROM audit ORDER BY newk;
++}
++expect error {
++    no such column: NEW.rowid
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/view-trigger-namespaces.sqltest b/sqlite/conformance/sqlite-sqltests/view-trigger-namespaces.sqltest
+new file mode 100644
+index 000000000..fb522fd88
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/view-trigger-namespaces.sqltest
+@@ -0,0 +1,71 @@
++@database :memory:
++
++test view-trigger-namespace-drop-main-with-temp-trigger {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE audit(k,n); CREATE VIEW v AS SELECT k,n FROM t; CREATE TEMP TRIGGER vu INSTEAD OF UPDATE ON main.v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; UPDATE v SET n=11 WHERE k=1; DROP VIEW main.v; SELECT name FROM sqlite_temp_schema WHERE type='trigger'; SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|11
++    2|20
++}
++
++test view-trigger-namespace-drop-main-temp-trigger-rollback {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE audit(k,n); CREATE VIEW v AS SELECT k,n FROM t; CREATE TEMP TRIGGER vu INSTEAD OF UPDATE ON main.v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; BEGIN; DROP VIEW main.v; ROLLBACK; UPDATE v SET n=11 WHERE k=1; SELECT name FROM sqlite_temp_schema WHERE type='trigger'; SELECT * FROM t ORDER BY k;
++}
++expect {
++    vu
++    1|11
++    2|20
++}
++
++test view-trigger-namespace-drop-shadow-preserves-main-trigger {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE audit(k,n); CREATE VIEW v AS SELECT k,n FROM t; CREATE TEMP VIEW v AS SELECT k,n FROM t WHERE k=2; CREATE TEMP TRIGGER main_vu INSTEAD OF UPDATE ON main.v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; CREATE TEMP TRIGGER temp_vu INSTEAD OF UPDATE ON temp.v BEGIN INSERT INTO audit VALUES(OLD.k,NEW.n); END; UPDATE v SET n=99; DROP VIEW v; UPDATE main.v SET n=11 WHERE k=1; SELECT name FROM sqlite_temp_schema WHERE type='trigger' ORDER BY name; SELECT * FROM t ORDER BY k; SELECT * FROM audit;
++}
++expect {
++    main_vu
++    1|11
++    2|20
++    2|99
++}
++
++test view-trigger-namespace-drop-main-preserves-shadow-trigger {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE audit(k,n); CREATE VIEW v AS SELECT k,n FROM t; CREATE TEMP VIEW v AS SELECT k,n FROM t WHERE k=2; CREATE TEMP TRIGGER main_vu INSTEAD OF UPDATE ON main.v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; CREATE TEMP TRIGGER temp_vu INSTEAD OF UPDATE ON temp.v BEGIN INSERT INTO audit VALUES(OLD.k,NEW.n); END; DROP VIEW main.v; UPDATE temp.v SET n=99; SELECT name FROM sqlite_temp_schema WHERE type='trigger' ORDER BY name; SELECT * FROM t ORDER BY k; SELECT * FROM audit;
++}
++expect {
++    temp_vu
++    1|10
++    2|20
++    2|99
++}
++
++test view-trigger-namespace-attached-view-writes {
++    ATTACH ':memory:' AS aux; CREATE TABLE aux.t(k INTEGER PRIMARY KEY,n); INSERT INTO aux.t VALUES(1,10),(2,20); CREATE VIEW aux.v AS SELECT k,n FROM t; CREATE TRIGGER aux.vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; UPDATE aux.v SET n=n+1 RETURNING k,n; SELECT * FROM aux.t ORDER BY k; DROP VIEW aux.v; SELECT name FROM aux.sqlite_schema WHERE type='trigger';
++}
++expect {
++    1|11
++    2|21
++    1|11
++    2|21
++}
++
++test view-trigger-namespace-attached-temp-trigger-cleanup {
++    ATTACH ':memory:' AS aux; CREATE TABLE audit(k,n); CREATE TABLE aux.t(k INTEGER PRIMARY KEY,n); INSERT INTO aux.t VALUES(1,10),(2,20); CREATE VIEW aux.v AS SELECT k,n FROM t; CREATE TEMP TRIGGER vu INSTEAD OF UPDATE ON aux.v BEGIN INSERT INTO audit VALUES(OLD.k,NEW.n); END; UPDATE aux.v SET n=n+1; DROP VIEW aux.v; SELECT name FROM sqlite_temp_schema WHERE type='trigger'; SELECT * FROM audit ORDER BY k;
++}
++expect {
++    1|11
++    2|21
++}
++
++test view-trigger-namespace-rename-temp-trigger-rejects-invalid-columns {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE audit(k,n); CREATE VIEW v AS SELECT k,n FROM t; CREATE TEMP TRIGGER vu INSTEAD OF UPDATE ON main.v BEGIN INSERT INTO audit VALUES(OLD.k,OLD.n); END; ALTER TABLE t RENAME COLUMN n TO number;
++}
++expect error {
++    error in trigger vu after rename: no such column: OLD.n
++}
++
++test view-trigger-namespace-rename-temp-trigger-stable-view-columns {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE audit(k,n); CREATE VIEW v AS SELECT k,n FROM t; DROP VIEW v; CREATE VIEW v(k,n) AS SELECT k,n FROM t; CREATE TEMP TRIGGER vu INSTEAD OF UPDATE ON main.v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; ALTER TABLE t RENAME COLUMN n TO number; UPDATE v SET n=99 WHERE k=1; SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|99
++    2|20
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/view-trigger-semantics.sqltest b/sqlite/conformance/sqlite-sqltests/view-trigger-semantics.sqltest
+new file mode 100644
+index 000000000..5d85a8582
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/view-trigger-semantics.sqltest
+@@ -0,0 +1,470 @@
++@database :memory:
++
++test view-trigger-semantics-update-assigned-rowid-values {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET rowid=43,n=n+1 WHERE k=1; UPDATE v SET oid='2',_rowid_=3,n=n+1 WHERE k=2;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|11
++    2|b|21
++    3|c|30
++    1|1|a|a|10|11||
++    2|2|b|b|20|21||
++    0|7
++}
++
++test view-trigger-semantics-update-assigned-rowid-text {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET rowid='text' WHERE k=1;
++}
++expect error {
++    datatype mismatch
++}
++
++test view-trigger-semantics-update-assigned-rowid-null {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET rowid=NULL WHERE k=1;
++}
++expect error {
++    datatype mismatch
++}
++
++test view-trigger-semantics-update-from-assigned-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET rowid=source.x,n=source.x FROM (SELECT 42 x) source WHERE k=1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|42
++    2|b|20
++    3|c|30
++    1|1|a|a|10|42||
++    0|5
++}
++
++test view-trigger-semantics-update-from-assigned-rowid-invalid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET rowid=source.x FROM (SELECT 'x' x) source WHERE k=1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|b|20
++    3|c|30
++    1|1|a|a|10|10||
++    0|5
++}
++
++test view-trigger-semantics-update-view-alias-set {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v AS dst SET n=dst.n+1 WHERE k=1;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|11
++    2|b|20
++    3|c|30
++    1|1|a|a|10|11||
++    0|5
++}
++
++test view-trigger-semantics-update-view-alias-where-rejected {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v AS dst SET n=1 WHERE dst.k=1;
++}
++expect error {
++    no such column: dst.k
++}
++
++test view-trigger-semantics-update-correlated-where {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    UPDATE v SET n=0 WHERE EXISTS(SELECT 1 FROM t source WHERE source.k=v.k AND source.n>10);
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|b|0
++    3|c|0
++    2|2|b|b|20|0||
++    3|3|c|c|30|0||
++    0|7
++}
++
++test view-trigger-semantics-update-cte-predicate {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    WITH wanted AS (SELECT 2 k UNION ALL SELECT 3) UPDATE v SET n=n+1 WHERE k IN (SELECT k FROM wanted);
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|b|21
++    3|c|31
++    2|2|b|b|20|21||
++    3|3|c|c|30|31||
++    0|7
++}
++
++test view-trigger-semantics-update-filter-before-triggers {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER change_future AFTER UPDATE ON t BEGIN UPDATE t SET n=0 WHERE k>NEW.k; END; UPDATE v SET v=v||'!' WHERE EXISTS(SELECT 1 FROM t source WHERE source.k=v.k AND source.n>0);
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a!|10
++    2|b!|20
++    3|c!|30
++    1|1|a|a!|10|10||
++    2|2|b|b!|20|20||
++    3|3|c|c!|30|30||
++    0|12
++}
++
++test view-trigger-semantics-update-recursive-when {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP TRIGGER vu; PRAGMA recursive_triggers=ON; CREATE TRIGGER vu INSTEAD OF UPDATE ON v WHEN NEW.n<13 BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; UPDATE v SET n=NEW.n+1 WHERE k=NEW.k; END; UPDATE v SET n=11 WHERE k=1; SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|a|12
++    2|b|20
++    3|c|30
++}
++
++test view-trigger-semantics-update-ignore-keeps-future-rows {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP TRIGGER vu; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN SELECT RAISE(IGNORE) WHERE OLD.k=2; UPDATE t SET n=NEW.n WHERE k=OLD.k; END; UPDATE v SET n=0 RETURNING k,n; SELECT * FROM t ORDER BY k; SELECT changes(),total_changes();
++}
++expect {
++    1|0
++    3|0
++    1|a|0
++    2|b|20
++    3|c|0
++    0|5
++}
++
++test view-trigger-semantics-update-override-ignore {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE UNIQUE INDEX un ON t(n); UPDATE OR IGNORE v SET n=10;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|10
++    2|b|20
++    3|c|30
++    1|1|a|a|10|10||
++    2|2|b|b|20|10||
++    3|3|c|c|30|10||
++    0|7
++}
++
++test view-trigger-semantics-delete-correlated-where {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN DELETE FROM t WHERE k=OLD.k; END; DELETE FROM v WHERE EXISTS(SELECT 1 FROM t source WHERE source.k=v.k AND source.n>10) RETURNING k,n; SELECT * FROM t ORDER BY k;
++}
++expect {
++    2|20
++    3|30
++    1|a|10
++}
++
++test view-trigger-semantics-delete-filter-before-triggers {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN DELETE FROM t WHERE k=OLD.k; UPDATE t SET n=0; END; DELETE FROM v WHERE EXISTS(SELECT 1 FROM t source WHERE source.k=v.k AND source.n>0) RETURNING k,n; SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|10
++    2|20
++    3|30
++}
++
++test view-trigger-semantics-delete-cte-predicate {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN DELETE FROM t WHERE k=OLD.k; END; WITH wanted AS (SELECT 2 k) DELETE FROM v WHERE k IN (SELECT k FROM wanted) RETURNING k,v; SELECT * FROM t ORDER BY k;
++}
++expect {
++    2|b
++    1|a|10
++    3|c|30
++}
++
++test view-trigger-semantics-drop-view-rollback {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    BEGIN; SAVEPOINT s; DROP VIEW v; ROLLBACK TO s; RELEASE s; UPDATE v SET n=0 WHERE k=1; COMMIT;
++    SELECT * FROM t ORDER BY k; SELECT * FROM audit ORDER BY oldk; SELECT changes(),total_changes();
++}
++expect {
++    1|a|0
++    2|b|20
++    3|c|30
++    1|1|a|a|10|0||
++    0|5
++}
++
++test view-trigger-semantics-drop-view-commit-cleanup {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP VIEW v; SELECT name FROM sqlite_schema WHERE type='trigger'; CREATE VIEW v AS SELECT * FROM t; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN SELECT NEW.k; END; SELECT name FROM sqlite_schema WHERE type='trigger';
++}
++expect {
++    vu
++}
++
++test view-trigger-semantics-rename-view-explicit-columns {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP VIEW v; CREATE VIEW v(k,v,n) AS SELECT k,v,n FROM t; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; ALTER TABLE t RENAME COLUMN n TO number; UPDATE v SET n=0 WHERE k=1; SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|a|0
++    2|b|20
++    3|c|30
++}
++
++test view-trigger-semantics-rename-view-output-alias {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    DROP VIEW v; CREATE VIEW v AS SELECT k,v,n AS n FROM t; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END; ALTER TABLE t RENAME COLUMN n TO number; UPDATE v SET n=0 WHERE k=1; SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|a|0
++    2|b|20
++    3|c|30
++}
++
++test view-trigger-semantics-insert-input-rowid-text {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v,NEW.n); END; INSERT INTO v(rowid,k) VALUES('text',9);
++}
++expect error {
++    datatype mismatch
++}
++
++test view-trigger-semantics-insert-input-rowid-null {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v,NEW.n); END; INSERT INTO v(rowid,k) VALUES(NULL,9) RETURNING k,v,n; SELECT * FROM t ORDER BY k;
++}
++expect {
++    9||
++    1|a|10
++    2|b|20
++    3|c|30
++    9||
++}
++
++test view-trigger-semantics-insert-returning-hidden-rowid {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v,NEW.n); END; INSERT INTO v(k) VALUES(9) RETURNING rowid;
++}
++expect error {
++    no such column: rowid
++}
++
++test view-trigger-semantics-insert-declared-rowid {
++    CREATE TABLE t(id INTEGER PRIMARY KEY,x); CREATE VIEW v AS SELECT id AS rowid,x FROM t; CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.rowid,NEW.x); END; INSERT INTO v(rowid,x) VALUES(7,'a') RETURNING rowid,x; SELECT * FROM t;
++}
++expect {
++    7|a
++    7|a
++}
++
++test view-trigger-semantics-update-declared-rowid {
++    CREATE TABLE t(id INTEGER PRIMARY KEY,x); INSERT INTO t VALUES(7,'a'); CREATE VIEW v AS SELECT id AS rowid,x FROM t; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET id=NEW.rowid,x=NEW.x WHERE id=OLD.rowid; END; UPDATE v SET rowid=rowid+1,x='b' RETURNING rowid,x; SELECT * FROM t;
++}
++expect {
++    8|b
++    8|b
++}
++
++test view-trigger-semantics-insert-view-upsert-rejected {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT,n NUMERIC);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30);
++    CREATE VIEW v AS SELECT k,v,n FROM t;
++    CREATE TABLE audit(oldk, newk, oldv, newv, oldn, newn, oldrowid, newrowid);
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN
++    INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v,OLD.n,NEW.n,NULL,NULL);
++    UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k;
++    END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN SELECT NEW.k; END; INSERT INTO v VALUES(1,'a',1) ON CONFLICT DO NOTHING;
++}
++expect error {
++    cannot UPSERT a view
++}
++
++test view-trigger-semantics-update-distinct-view {
++    CREATE TABLE t(a,b); INSERT INTO t VALUES(1,10),(1,20),(2,30); CREATE VIEW v AS SELECT DISTINCT a FROM t; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET a=NEW.a WHERE a=OLD.a; END; UPDATE v SET a=a+10 RETURNING a; SELECT * FROM t ORDER BY a,b;
++}
++expect {
++    11
++    12
++    11|10
++    11|20
++    12|30
++}
++
++test view-trigger-semantics-delete-aggregate-view {
++    CREATE TABLE t(a,b); INSERT INTO t VALUES(1,10),(1,20),(2,30); CREATE VIEW v AS SELECT a,sum(b) total FROM t GROUP BY a; CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN DELETE FROM t WHERE a=OLD.a; END; DELETE FROM v WHERE total>25 RETURNING a,total; SELECT count(*) FROM t;
++}
++expect {
++    1|30
++    2|30
++    0
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/view-triggers.sqltest b/sqlite/conformance/sqlite-sqltests/view-triggers.sqltest
+new file mode 100644
+index 000000000..24d9daa17
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/view-triggers.sqltest
+@@ -0,0 +1,319 @@
++@database :memory:
++
++test view-trigger-insert-values-and-counts {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO v VALUES(1,42),(2,'b');
++    SELECT k,v,typeof(v) FROM t ORDER BY k;
++    SELECT changes(),total_changes(),last_insert_rowid();
++    PRAGMA integrity_check;
++}
++expect {
++    1|42|text
++    2|b|text
++    0|2|0
++    ok
++}
++
++test view-trigger-insert-default-values {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(coalesce(NEW.k,7),coalesce(NEW.v,'default')); END;
++    INSERT INTO v DEFAULT VALUES;
++    SELECT * FROM t;
++    SELECT changes(),total_changes(),last_insert_rowid();
++}
++expect {
++    7|default
++    0|1|0
++}
++
++test view-trigger-insert-column-list-and-null {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO v(v) VALUES('missing-key');
++    INSERT INTO v(k) VALUES(9);
++    SELECT k,quote(v) FROM t ORDER BY k;
++}
++expect {
++    1|'missing-key'
++    9|NULL
++}
++
++test view-trigger-insert-select-materialization {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    INSERT INTO v SELECT k+10,v||'!' FROM v;
++    SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|a
++    2|b
++    11|a!
++    12|b!
++}
++
++test view-trigger-insert-conflict-override {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    INSERT INTO t VALUES(1,'old');
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT OR ABORT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT OR IGNORE INTO v VALUES(1,'ignored');
++    INSERT OR REPLACE INTO v VALUES(1,'new');
++    SELECT * FROM t;
++    SELECT changes(),total_changes(),last_insert_rowid();
++}
++expect {
++    1|new
++    0|2|1
++}
++
++test view-trigger-insert-new-affinity {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TABLE audit(kind TEXT,value);
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO audit VALUES(typeof(NEW.v),NEW.v); INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO v VALUES('4',12);
++    SELECT * FROM audit;
++    SELECT k,typeof(k),v,typeof(v) FROM t;
++}
++expect {
++    integer|12
++    4|integer|12|text
++}
++
++test view-trigger-insert-returning {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO v VALUES(1,42),(2,'b') RETURNING k,v,typeof(v);
++    SELECT changes(),total_changes(),last_insert_rowid();
++    SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|42|integer
++    2|b|text
++    0|2|0
++    1|42
++    2|b
++}
++
++test view-trigger-update-images-and-counts {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TABLE audit(oldk INTEGER,newk INTEGER,oldv TEXT,newv);
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN INSERT INTO audit VALUES(OLD.k,NEW.k,OLD.v,NEW.v); UPDATE t SET k=NEW.k,v=NEW.v WHERE k=OLD.k; END;
++    UPDATE v SET k=k+10,v=42;
++    SELECT * FROM t ORDER BY k;
++    SELECT *,typeof(newv) FROM audit ORDER BY oldk;
++    SELECT changes(),total_changes(),last_insert_rowid();
++}
++expect {
++    11|42
++    12|42
++    1|11|a|42|text
++    2|12|b|42|text
++    0|6|2
++}
++
++test view-trigger-update-from {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET k=NEW.k,v=NEW.v WHERE k=OLD.k; END;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    UPDATE v SET v=source.value FROM (SELECT 2 AS id,'new' AS value) AS source WHERE v.k=source.id;
++    SELECT * FROM t ORDER BY k;
++}
++expect {
++    1|a
++    2|new
++}
++
++test view-trigger-update-of-columns {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TABLE audit(k INTEGER);
++    INSERT INTO t VALUES(1,'a');
++    CREATE TRIGGER vu INSTEAD OF UPDATE OF v ON v BEGIN INSERT INTO audit VALUES(NEW.k); UPDATE t SET v=NEW.v WHERE k=OLD.k; END;
++    UPDATE v SET v='changed';
++    SELECT * FROM t;
++    SELECT * FROM audit;
++}
++expect {
++    1|changed
++    1
++}
++
++test view-trigger-update-of-unmatched-column {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vu INSTEAD OF UPDATE OF v ON v BEGIN SELECT NEW.v; END;
++    UPDATE v SET k=k+1;
++}
++expect error {
++    cannot modify v because it is a view
++}
++
++test view-trigger-update-returning {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET k=NEW.k,v=NEW.v WHERE k=OLD.k; END;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    UPDATE v SET v=v||'!' WHERE k=2 RETURNING k,v;
++    SELECT changes(),total_changes();
++    SELECT * FROM t ORDER BY k;
++}
++expect {
++    2|b!
++    0|3
++    1|a
++    2|b!
++}
++
++test view-trigger-delete-images-and-counts {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TABLE audit(k INTEGER,v TEXT);
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN INSERT INTO audit VALUES(OLD.k,OLD.v); DELETE FROM t WHERE k=OLD.k; END;
++    DELETE FROM v WHERE k<3;
++    SELECT * FROM t;
++    SELECT * FROM audit ORDER BY k;
++    SELECT changes(),total_changes(),last_insert_rowid();
++}
++expect {
++    3|c
++    1|a
++    2|b
++    0|7|3
++}
++
++test view-trigger-delete-returning {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN DELETE FROM t WHERE k=OLD.k; END;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    DELETE FROM v WHERE k=1 RETURNING k,v;
++    SELECT changes(),total_changes();
++    SELECT * FROM t;
++}
++expect {
++    1|a
++    0|3
++    2|b
++}
++
++test view-trigger-delete-duplicate-view-rows {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE VIEW duplicated AS SELECT * FROM v UNION ALL SELECT * FROM v;
++    CREATE TABLE audit(k INTEGER);
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    CREATE TRIGGER vd INSTEAD OF DELETE ON duplicated BEGIN INSERT INTO audit VALUES(OLD.k); DELETE FROM t WHERE k=OLD.k; END;
++    DELETE FROM duplicated;
++    SELECT count(*) FROM t;
++    SELECT k,count(*) FROM audit GROUP BY k ORDER BY k;
++}
++expect {
++    0
++    1|2
++    2|2
++}
++
++test view-trigger-when-and-ignore {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v WHEN NEW.k>0 BEGIN SELECT RAISE(IGNORE) WHERE NEW.k=2; INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO v VALUES(-1,'negative'),(1,'first'),(2,'ignore'),(3,'last') RETURNING k,v;
++    SELECT * FROM t ORDER BY k;
++    SELECT changes(),total_changes();
++}
++expect {
++    -1|negative
++    1|first
++    3|last
++    1|first
++    3|last
++    0|2
++}
++
++test view-trigger-recursive-view-insert {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    PRAGMA recursive_triggers=ON;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); INSERT INTO v SELECT NEW.k+1,NEW.v WHERE NEW.k<3; END;
++    INSERT INTO v VALUES(1,'chain');
++    SELECT * FROM t ORDER BY k;
++    SELECT changes(),total_changes(),last_insert_rowid();
++}
++expect {
++    1|chain
++    2|chain
++    3|chain
++    0|3|0
++}
++
++test view-trigger-nested-views {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE VIEW outer_v AS SELECT k AS id,v AS payload FROM v;
++    CREATE TRIGGER oi INSTEAD OF INSERT ON outer_v BEGIN INSERT INTO v VALUES(NEW.id,NEW.payload); END;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    INSERT INTO outer_v VALUES(8,'nested');
++    SELECT * FROM t;
++}
++expect {
++    8|nested
++}
++
++test view-trigger-savepoint-and-schema {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    BEGIN;
++    SAVEPOINT s;
++    INSERT INTO v VALUES(1,'undo');
++    DROP TRIGGER vi;
++    ROLLBACK TO s;
++    RELEASE s;
++    INSERT INTO v VALUES(2,'kept');
++    COMMIT;
++    SELECT * FROM t;
++    SELECT name,tbl_name FROM sqlite_schema WHERE type='trigger';
++}
++expect {
++    2|kept
++    vi|v
++}
++
++test view-trigger-trigger-on-table-rejected {
++    CREATE TABLE t(k INTEGER);
++    CREATE TRIGGER ti INSTEAD OF INSERT ON t BEGIN SELECT NEW.k; END;
++}
++expect error {
++    cannot create INSTEAD OF trigger on table: t
++}
++
++test view-trigger-view-without-trigger-rejected {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    INSERT INTO v VALUES(1,'no-trigger');
++}
++expect error {
++    cannot modify v because it is a view
++}
++
++test view-trigger-wrong-event-rejected {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE VIEW v AS SELECT k,v FROM t;
++    CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END;
++    DELETE FROM v;
++}
++expect error {
++    cannot modify v because it is a view
++}
+diff --git a/testing/shared-sqltests/lateral-dml.sqltest b/testing/shared-sqltests/lateral-dml.sqltest
+index bd1de0d64..d24f7474a 100644
+--- a/testing/shared-sqltests/lateral-dml.sqltest
++++ b/testing/shared-sqltests/lateral-dml.sqltest
+@@ -372,7 +372,7 @@ test update-from-lateral-cannot-read-the-target-table {
+     UPDATE t4 SET v = s.x FROM LATERAL (SELECT t4.a * 2 AS x) AS s;
+ }
+ expect error {
+-    no such table: t4
++    no such column: t4.a
+ }
+ @sqlstate 42P10
+ expect @tursopg error {
+diff --git a/testing/shared-sqltests/lateral-errors.sqltest b/testing/shared-sqltests/lateral-errors.sqltest
+index 9d7319827..046a3daf9 100644
+--- a/testing/shared-sqltests/lateral-errors.sqltest
++++ b/testing/shared-sqltests/lateral-errors.sqltest
+@@ -22,7 +22,7 @@ test lateral-first-cannot-read-a-table-on-its-right {
+     SELECT * FROM LATERAL (SELECT t1.a) AS s, t1;
+ }
+ expect error {
+-    no such table: t1
++    no such column: t1.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -38,7 +38,7 @@ test lateral-cannot-read-a-table-after-it-in-a-comma-list {
+     SELECT * FROM t1, LATERAL (SELECT t2.c) AS s, t2;
+ }
+ expect error {
+-    no such table: t2
++    no such column: t2.c
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -54,7 +54,7 @@ test lateral-cannot-read-a-table-joined-after-it {
+     SELECT * FROM t1 JOIN LATERAL (SELECT t2.c) AS s ON true JOIN t2 ON t2.a = t1.a;
+ }
+ expect error {
+-    no such table: t2
++    no such column: t2.c
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -70,7 +70,7 @@ test lateral-cannot-read-a-later-lateral {
+     SELECT * FROM t1, LATERAL (SELECT u.v AS w) AS s, LATERAL (SELECT 1 AS v) AS u;
+ }
+ expect error {
+-    no such table: u
++    no such column: u.v
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -86,7 +86,7 @@ test lateral-cannot-read-its-own-alias {
+     SELECT * FROM t1, LATERAL (SELECT s.x AS x) AS s;
+ }
+ expect error {
+-    no such table: s
++    no such column: s.x
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -102,7 +102,7 @@ test lateral-in-a-where-subquery-cannot-read-a-later-table {
+     SELECT * FROM t1, LATERAL (SELECT c FROM t2 WHERE t2.c = t3.c) AS s, t3;
+ }
+ expect error {
+-    no such table: t3
++    no such column: t3.c
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -118,7 +118,7 @@ test nested-lateral-cannot-read-a-table-on-the-right-of-the-outer-lateral {
+     SELECT * FROM t1, LATERAL (SELECT u.v FROM LATERAL (SELECT t3.c AS v) AS u) AS s, t3;
+ }
+ expect error {
+-    no such table: t3
++    no such column: t3.c
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -134,7 +134,7 @@ test lateral-cannot-read-a-table-name-hidden-by-an-alias {
+     SELECT * FROM t1 AS x, LATERAL (SELECT t1.a AS v) AS s;
+ }
+ expect error {
+-    no such table: t1
++    no such column: t1.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -166,7 +166,7 @@ test lateral-cannot-read-an-unknown-table {
+     SELECT * FROM t1, LATERAL (SELECT t9.a AS v) AS s;
+ }
+ expect error {
+-    no such table: t9
++    no such column: t9.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -358,7 +358,7 @@ test subquery-without-lateral-cannot-read-the-left-table {
+     SELECT * FROM t1, (SELECT t1.a AS v) AS s;
+ }
+ expect error {
+-    no such table: t1
++    no such column: t1.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -374,7 +374,7 @@ test joined-subquery-without-lateral-cannot-read-the-left-table {
+     SELECT * FROM t1 JOIN (SELECT c FROM t2 WHERE t2.a = t1.a) AS s ON true;
+ }
+ expect error {
+-    no such table: t1
++    no such column: t1.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -390,7 +390,7 @@ test left-joined-subquery-without-lateral-cannot-read-the-left-table {
+     SELECT * FROM t1 LEFT JOIN (SELECT c FROM t2 WHERE t2.a = t1.a) AS s ON true;
+ }
+ expect error {
+-    no such table: t1
++    no such column: t1.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -406,7 +406,7 @@ test subquery-without-lateral-cannot-read-an-earlier-lateral {
+     SELECT * FROM t1, LATERAL (SELECT t1.a AS v) AS x, (SELECT x.v AS w) AS y;
+ }
+ expect error {
+-    no such table: x
++    no such column: x.v
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -422,7 +422,7 @@ test values-without-lateral-cannot-read-the-left-table {
+     SELECT * FROM t1, (VALUES (t1.a)) AS s;
+ }
+ expect error {
+-    no such table: t1
++    no such column: t1.a
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+@@ -486,7 +486,7 @@ test on-clause-cannot-read-a-later-lateral {
+     SELECT * FROM t1 JOIN t2 ON t2.c = s.v, LATERAL (SELECT t1.a * 10 AS v) AS s;
+ }
+ expect error {
+-    no such table: s
++    no such column: s.v
+ }
+ @sqlstate 42P01
+ expect @tursopg error {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index cbcd9b84e..73e7d7df0 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -5619,3 +5619,440 @@ fn logical_rowid_updates_delete_old_keys_before_inserting_new_entries() {
+         "SQLite rowid UPDATE mutation order: {comparisons:?}"
+     );
+ }
++
++#[test]
++fn logical_view_trigger_insert_delete_use_base_trees_and_statement_undo() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE); CREATE VIEW v AS SELECT k,v FROM t WHERE k>0; CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v); END; CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN DELETE FROM t WHERE k=OLD.k; END; BEGIN; INSERT INTO v VALUES(1,'a'),(2,'b'); SAVEPOINT s;").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "DELETE FROM v WHERE k=1 RETURNING k,v"),
++        vec![vec![Integer(1), Text("a".into())]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT changes(),count(*) FROM t"),
++        vec![vec![Integer(0), Integer(1)]]
++    );
++    let error = conn
++        .execute("INSERT INTO v VALUES(3,'c'),(4,'b')")
++        .unwrap_err();
++    assert!(
++        error.to_string().contains("UNIQUE constraint failed"),
++        "{error}"
++    );
++    assert!(!conn.get_auto_commit());
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM t ORDER BY k"),
++        vec![vec![Integer(2), Text("b".into())]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM v ORDER BY k"),
++        vec![
++            vec![Integer(1), Text("a".into())],
++            vec![Integer(2), Text("b".into())]
++        ]
++    );
++    assert!(model
++        .store
++        .lock()
++        .unwrap()
++        .tree_writes
++        .iter()
++        .all(|(_, root)| *root > 0));
++    drop(conn);
++    let reopened = model.open();
++    reopened
++        .execute("DELETE FROM v WHERE k=2; INSERT INTO v VALUES(3,'c')")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT * FROM v ORDER BY k"),
++        vec![
++            vec![Integer(1), Text("a".into())],
++            vec![Integer(3), Text("c".into())]
++        ]
++    );
++}
++
++#[test]
++fn logical_view_trigger_error_policies_match_sqlite_transactions_and_counts() {
++    for suffix in ["", " WITHOUT ROWID"] {
++        for operation in ["insert", "update", "update-from", "delete"] {
++            for policy in ["ABORT,'stop'", "FAIL,'stop'", "ROLLBACK,'stop'", "IGNORE"] {
++                let model = Model::new();
++                let conn = model.open();
++                let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++                let (event, image, body, statement) = match operation {
++                    "insert" => (
++                        "INSERT",
++                        "NEW",
++                        "INSERT INTO t VALUES(NEW.k,NEW.n);",
++                        "INSERT INTO v VALUES(1,11),(2,22),(3,33) RETURNING k,n",
++                    ),
++                    "update" => (
++                        "UPDATE",
++                        "OLD",
++                        "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
++                        "UPDATE v SET n=n+1 RETURNING k,n",
++                    ),
++                    "update-from" => (
++                        "UPDATE",
++                        "OLD",
++                        "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
++                        "UPDATE v SET n=source.n FROM (SELECT 91 n) source RETURNING k,n",
++                    ),
++                    "delete" => (
++                        "DELETE",
++                        "OLD",
++                        "DELETE FROM t WHERE k=OLD.k;",
++                        "DELETE FROM v RETURNING k,n",
++                    ),
++                    _ => unreachable!(),
++                };
++                let initial = if operation == "insert" {
++                    ""
++                } else {
++                    "INSERT INTO t VALUES(1,10),(2,20),(3,30);"
++                };
++                let setup = format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER){suffix}; CREATE TABLE audit(k INTEGER,n INTEGER); CREATE TABLE kept(k INTEGER); CREATE VIEW v AS SELECT k,n FROM t; {initial} CREATE TRIGGER vt INSTEAD OF {event} ON v BEGIN INSERT INTO audit VALUES({image}.k,{image}.n); {body} SELECT RAISE({policy}) WHERE {image}.k=2; END; BEGIN; INSERT INTO kept VALUES(7); SAVEPOINT s;");
++                conn.execute(&setup).unwrap();
++                sqlite.execute_batch(&setup).unwrap();
++                let actual = conn.execute(statement);
++                let expected = sqlite.execute_batch(statement);
++                assert_eq!(
++                    actual.is_ok(),
++                    expected.is_ok(),
++                    "{suffix} {operation} {policy}: {actual:?} {expected:?}"
++                );
++                if let (Err(actual), Err(rusqlite::Error::SqliteFailure(expected, _))) =
++                    (actual, expected)
++                {
++                    assert_eq!(
++                        actual.sqlite_extended_result_code(),
++                        expected.extended_code,
++                        "{operation} {policy}"
++                    );
++                }
++                assert_eq!(
++                    conn.get_auto_commit(),
++                    sqlite.is_autocommit(),
++                    "{operation} {policy}"
++                );
++                for query in [
++                    "SELECT * FROM t ORDER BY k",
++                    "SELECT * FROM audit ORDER BY k",
++                    "SELECT * FROM kept",
++                    "SELECT changes(),total_changes(),last_insert_rowid()",
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, query),
++                        super::common::sqlite_exec_rows(&sqlite, query),
++                        "{suffix} {operation} {policy}: {query}"
++                    );
++                }
++                if !conn.get_auto_commit() {
++                    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++                    sqlite
++                        .execute_batch("ROLLBACK TO s; RELEASE s; COMMIT")
++                        .unwrap();
++                }
++                let reopened = model.open();
++                for query in [
++                    "SELECT * FROM t ORDER BY k",
++                    "SELECT * FROM audit ORDER BY k",
++                    "SELECT * FROM kept",
++                ] {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&reopened, query),
++                        super::common::sqlite_exec_rows(&sqlite, query),
++                        "reopen {suffix} {operation} {policy}: {query}"
++                    );
++                }
++                assert!(model
++                    .store
++                    .lock()
++                    .unwrap()
++                    .tree_writes
++                    .iter()
++                    .all(|(_, root)| *root > 0));
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_view_trigger_writes_resume_or_undo_pending_storage_operations() {
++    use rusqlite::types::Value::Integer;
++    for suffix in ["", " WITHOUT ROWID"] {
++        for (event, body, statement, expected_sum) in [
++            (
++                "INSERT",
++                "INSERT INTO t VALUES(NEW.k,NEW.n);",
++                "INSERT INTO v VALUES(4,40),(5,50)",
++                150,
++            ),
++            (
++                "UPDATE",
++                "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
++                "UPDATE v SET n=n+1",
++                63,
++            ),
++            (
++                "UPDATE",
++                "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
++                "UPDATE v SET n=source.n FROM (SELECT 91 n) source",
++                273,
++            ),
++            (
++                "DELETE",
++                "DELETE FROM t WHERE k=OLD.k;",
++                "DELETE FROM v WHERE k<3",
++                30,
++            ),
++        ] {
++            for finish in ["resume", "reset", "interrupt", "drop"] {
++                let model = Model::new();
++                let conn = model.open();
++                conn.execute(format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER){suffix}; INSERT INTO t VALUES(1,10),(2,20),(3,30); CREATE TABLE audit(n INTEGER); CREATE TABLE kept(k INTEGER); CREATE VIEW v AS SELECT k,n FROM t; CREATE TRIGGER vt INSTEAD OF {event} ON v BEGIN INSERT INTO audit VALUES(1); {body} END; BEGIN; INSERT INTO kept VALUES(7); SAVEPOINT s;")).unwrap();
++                let completion = Completion::new_wait();
++                *model.pause_insert.lock().unwrap() = Some(completion.clone());
++                let mut writer = conn.prepare(statement).unwrap();
++                assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++                if finish == "interrupt" {
++                    conn.interrupt();
++                    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++                }
++                completion.complete(0);
++                match finish {
++                    "resume" => writer.run_ignore_rows().unwrap(),
++                    "reset" => writer.reset().unwrap(),
++                    "interrupt" => assert!(matches!(
++                        writer.step().unwrap(),
++                        turso_core::StepResult::Interrupt
++                    )),
++                    "drop" => {}
++                    _ => unreachable!(),
++                }
++                drop(writer);
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT sum(n) FROM t"),
++                    vec![vec![Integer(if finish == "resume" {
++                        expected_sum
++                    } else {
++                        60
++                    })]],
++                    "{suffix} {statement} {finish}"
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM audit"),
++                    vec![vec![Integer(if finish == "resume" {
++                        if event == "UPDATE" {
++                            3
++                        } else {
++                            2
++                        }
++                    } else {
++                        0
++                    })]],
++                    "{statement} {finish}"
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM kept"),
++                    vec![vec![Integer(i64::from(finish != "interrupt"))]]
++                );
++                if !conn.get_auto_commit() {
++                    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++                }
++                conn.execute("INSERT INTO t VALUES(99,99)").unwrap();
++                assert_eq!(
++                    super::common::limbo_exec_rows(&model.open(), "SELECT sum(n) FROM t"),
++                    vec![vec![Integer(159)]]
++                );
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_view_trigger_schema_changes_preserve_prepared_statements_and_rollback() {
++    use rusqlite::types::Value::Integer;
++    for definition in ["SELECT k,n FROM t", "SELECT k,n AS n FROM t"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20); CREATE VIEW v AS {definition}; CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END;")).unwrap();
++        let mut writer = conn.prepare("UPDATE v SET n=n+1 WHERE k=1").unwrap();
++        let catalog = super::common::limbo_exec_rows(
++            &conn,
++            "SELECT type,name,sql FROM sqlite_schema ORDER BY name",
++        );
++        conn.execute("BEGIN; SAVEPOINT s").unwrap();
++        let rename = conn.execute("ALTER TABLE t RENAME COLUMN n TO number");
++        if definition.contains(" AS ") {
++            rename.unwrap();
++            writer.run_ignore_rows().unwrap();
++            writer.reset().unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT number FROM t WHERE k=1"),
++                vec![vec![Integer(11)]]
++            );
++        } else {
++            let error = rename.unwrap_err();
++            assert!(
++                error
++                    .to_string()
++                    .contains("error in trigger vu after rename"),
++                "{error}"
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(
++                    &conn,
++                    "SELECT type,name,sql FROM sqlite_schema ORDER BY name"
++                ),
++                catalog
++            );
++            writer.run_ignore_rows().unwrap();
++            writer.reset().unwrap();
++        }
++        conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(
++                &conn,
++                "SELECT type,name,sql FROM sqlite_schema ORDER BY name"
++            ),
++            catalog
++        );
++        conn.execute("BEGIN; SAVEPOINT s; DROP VIEW v; ROLLBACK TO s; RELEASE s; COMMIT")
++            .unwrap();
++        writer.run_ignore_rows().unwrap();
++        writer.reset().unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT n FROM v WHERE k=1"),
++            vec![vec![Integer(11)]]
++        );
++        conn.execute("DROP VIEW v").unwrap();
++        assert!(writer.run_ignore_rows().is_err());
++        writer.reset().unwrap();
++        assert!(super::common::limbo_exec_rows(
++            &model.open(),
++            "SELECT name FROM sqlite_schema WHERE type='trigger'"
++        )
++        .is_empty());
++    }
++}
++
++#[test]
++fn logical_view_trigger_volatile_predicates_match_sqlite_evaluation_order() {
++    type Trace = Arc<Mutex<Vec<i64>>>;
++    fn tick(trace: &Trace, key: i64) -> i64 {
++        let mut trace = trace.lock().unwrap();
++        trace.push(key);
++        if key < 0 {
++            1
++        } else {
++            (trace.len() % 2) as i64
++        }
++    }
++    unsafe extern "C" fn turso_tick(
++        context: usize,
++        _argc: i32,
++        argv: *const turso_ext::Value,
++        _: Option<turso_ext::ContextDestructor>,
++        _: Option<turso_ext::ValueDestructor>,
++    ) -> turso_ext::Value {
++        let trace = unsafe { &*(context as *const Trace) };
++        let key = unsafe { &*argv }.to_integer().unwrap();
++        turso_ext::Value::from_integer(tick(trace, key))
++    }
++    unsafe extern "C" fn turso_drop(context: usize) {
++        drop(unsafe { Box::from_raw(context as *mut Trace) });
++    }
++    unsafe extern "C" fn sqlite_tick(
++        context: *mut rusqlite::ffi::sqlite3_context,
++        _argc: i32,
++        argv: *mut *mut rusqlite::ffi::sqlite3_value,
++    ) {
++        let trace = unsafe { &*(rusqlite::ffi::sqlite3_user_data(context) as *const Trace) };
++        let key = unsafe { rusqlite::ffi::sqlite3_value_int64(*argv) };
++        unsafe { rusqlite::ffi::sqlite3_result_int64(context, tick(trace, key)) };
++    }
++    unsafe extern "C" fn sqlite_drop(context: *mut std::ffi::c_void) {
++        drop(unsafe { Box::from_raw(context as *mut Trace) });
++    }
++    for (event, image, body, statement) in [
++        (
++            "INSERT",
++            "NEW",
++            "INSERT INTO t VALUES(NEW.k,NEW.n);",
++            "INSERT INTO v SELECT k+10,n FROM t WHERE tick(k)>0",
++        ),
++        (
++            "UPDATE",
++            "OLD",
++            "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
++            "UPDATE v SET n=n+100 WHERE tick(k)>0",
++        ),
++        (
++            "UPDATE",
++            "OLD",
++            "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
++            "UPDATE v SET n=source.n FROM (SELECT 99 n) source WHERE tick(k)>0",
++        ),
++        (
++            "DELETE",
++            "OLD",
++            "DELETE FROM t WHERE k=OLD.k;",
++            "DELETE FROM v WHERE tick(k)>0",
++        ),
++    ] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let actual_trace: Trace = Arc::default();
++        let expected_trace: Trace = Arc::default();
++        unsafe {
++            let api = conn._build_turso_ext();
++            let result = (api.register_scalar_function)(
++                api.ctx,
++                c"tick".as_ptr(),
++                1,
++                false,
++                Box::into_raw(Box::new(actual_trace.clone())) as usize,
++                turso_tick,
++                Some(turso_drop),
++                None,
++            );
++            conn._free_extension_ctx(api);
++            assert_eq!(result, turso_ext::ResultCode::OK);
++            assert_eq!(
++                rusqlite::ffi::sqlite3_create_function_v2(
++                    sqlite.handle(),
++                    c"tick".as_ptr(),
++                    1,
++                    rusqlite::ffi::SQLITE_UTF8,
++                    Box::into_raw(Box::new(expected_trace.clone())).cast(),
++                    Some(sqlite_tick),
++                    None,
++                    None,
++                    Some(sqlite_drop)
++                ),
++                rusqlite::ffi::SQLITE_OK
++            );
++        }
++        let setup = format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,10),(2,20),(3,30); CREATE VIEW v AS SELECT k,n FROM t; CREATE TRIGGER vt INSTEAD OF {event} ON v BEGIN SELECT tick(-{image}.k); {body} END;");
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        conn.execute(statement).unwrap();
++        sqlite.execute_batch(statement).unwrap();
++        assert_eq!(
++            *actual_trace.lock().unwrap(),
++            *expected_trace.lock().unwrap(),
++            "{statement}"
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM t ORDER BY k"),
++            super::common::sqlite_exec_rows(&sqlite, "SELECT * FROM t ORDER BY k"),
++            "{statement}"
++        );
++    }
++}

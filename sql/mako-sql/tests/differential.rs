@@ -1097,3 +1097,216 @@ fn drop_foreign_key_counts_and_statement_undo_match_sqlite() {
     }
     compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
 }
+#[test]
+fn recursive_trigger_chains_and_change_counts_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        for flag in ["OFF", "ON"] {
+            steps.extend([
+                format!("PRAGMA recursive_triggers={flag}"),
+                format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER){suffix}"),
+                "CREATE TABLE audit(k INTEGER,n INTEGER,event TEXT)".into(),
+                "CREATE TRIGGER ai AFTER INSERT ON t WHEN NEW.n<3 BEGIN INSERT INTO audit VALUES(NEW.k,NEW.n,'i'); INSERT INTO t VALUES(NEW.k+1,NEW.n+1); END".into(),
+                "CREATE TRIGGER au AFTER UPDATE ON t WHEN NEW.n<3 BEGIN INSERT INTO audit VALUES(OLD.k,OLD.n,'u'); UPDATE t SET n=n+1 WHERE k=NEW.k; END".into(),
+                "CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k<3 BEGIN INSERT INTO audit VALUES(OLD.k,OLD.n,'d'); DELETE FROM t WHERE k=OLD.k+1; END".into(),
+                "BEGIN".into(), "INSERT INTO t VALUES(1,1)".into(),
+                "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+                "SAVEPOINT s".into(), "UPDATE t SET n=0 WHERE k=1".into(),
+                "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+                "ROLLBACK TO s".into(), "RELEASE s".into(), "DELETE FROM t WHERE k=1".into(),
+                "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "SELECT changes(),total_changes(),last_insert_rowid()".into(), "COMMIT".into(),
+                "PRAGMA integrity_check".into(), "DROP TABLE t".into(), "DROP TABLE audit".into(),
+            ]);
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn recursive_trigger_raise_policies_and_undo_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        for policy in ["ABORT,'stop'", "FAIL,'stop'", "ROLLBACK,'stop'", "IGNORE"] {
+            steps.extend([
+                "PRAGMA recursive_triggers=ON".into(),
+                format!("CREATE TABLE t(k INTEGER PRIMARY KEY){suffix}"),
+                "CREATE TABLE kept(k INTEGER)".into(), "CREATE TABLE audit(k INTEGER)".into(),
+                "INSERT INTO t VALUES(-1)".into(),
+                format!("CREATE TRIGGER ai AFTER INSERT ON t WHEN NEW.k>=0 AND NEW.k<4 BEGIN INSERT INTO audit VALUES(NEW.k); INSERT INTO t VALUES(NEW.k+1); SELECT RAISE({policy}) WHERE NEW.k=3; END"),
+                "BEGIN".into(), "INSERT INTO kept VALUES(7)".into(), "INSERT INTO t VALUES(1)".into(),
+                "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "SELECT * FROM kept".into(), "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+                "ROLLBACK".into(), "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "PRAGMA recursive_triggers=OFF".into(), "INSERT INTO t VALUES(10)".into(),
+                "SELECT * FROM t ORDER BY k".into(), "PRAGMA integrity_check".into(),
+                "DROP TABLE t".into(), "DROP TABLE audit".into(), "DROP TABLE kept".into(),
+            ]);
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn recursive_replace_cursor_pins_and_statement_counts_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        for update in ["k=2,v='new'", "v='b'"] {
+            for timing in ["BEFORE", "AFTER"] {
+                for body in [
+                    "INSERT INTO t VALUES(100,'x',0)",
+                    "UPDATE OR IGNORE t SET w=w+1 WHERE k=99",
+                    "DELETE FROM t WHERE k=99",
+                    "INSERT INTO audit SELECT k FROM t ORDER BY k",
+                    "SELECT RAISE(IGNORE)",
+                ] {
+                    steps.extend([
+                        "PRAGMA recursive_triggers=ON".into(),
+                        format!("CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER){suffix}"),
+                        "CREATE TABLE audit(k INTEGER)".into(), "CREATE TABLE kept(k INTEGER)".into(),
+                        "INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0)".into(),
+                        format!("CREATE TRIGGER td {timing} DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit VALUES(-1); {body}; END"),
+                        "BEGIN".into(), "INSERT INTO kept VALUES(7)".into(), "SAVEPOINT s".into(),
+                        format!("UPDATE OR REPLACE t SET {update} WHERE k=1"),
+                        "SELECT * FROM t ORDER BY v".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                        "SELECT * FROM kept".into(), "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+                        "PRAGMA integrity_check".into(), "ROLLBACK TO s".into(), "RELEASE s".into(),
+                        "UPDATE t SET w=w+1 WHERE k=99".into(), "COMMIT".into(),
+                        "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                        "DROP TABLE t".into(), "DROP TABLE audit".into(), "DROP TABLE kept".into(),
+                    ]);
+                }
+            }
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn recursive_trigger_foreign_key_cycles_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        for flag in ["OFF", "ON"] {
+            steps.extend([
+                "PRAGMA foreign_keys=ON".into(), format!("PRAGMA recursive_triggers={flag}"),
+                format!("CREATE TABLE t(k INTEGER PRIMARY KEY,p INTEGER REFERENCES t(k) ON DELETE CASCADE){suffix}"),
+                "CREATE TABLE audit(k INTEGER)".into(),
+                "INSERT INTO t VALUES(1,NULL),(2,1),(3,2),(4,NULL),(5,4),(6,5)".into(),
+                "CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k IN (3,6) BEGIN INSERT INTO audit VALUES(OLD.k); DELETE FROM t WHERE k=5; END".into(),
+                "BEGIN".into(), "SAVEPOINT s".into(), "DELETE FROM t WHERE k=1".into(),
+                "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "SELECT changes(),total_changes()".into(), "PRAGMA foreign_key_check".into(),
+                "ROLLBACK TO s".into(), "RELEASE s".into(), "DELETE FROM t WHERE k=1".into(),
+                "COMMIT".into(), "SELECT * FROM t ORDER BY k".into(), "SELECT * FROM audit ORDER BY rowid".into(),
+                "PRAGMA integrity_check".into(), "DROP TABLE t".into(), "DROP TABLE audit".into(),
+            ]);
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+#[test]
+fn view_trigger_row_images_returning_and_change_counts_match_sqlite() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        steps.extend([
+            format!("CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,n INTEGER){suffix}"),
+            "CREATE TABLE audit(event TEXT,k INTEGER,oldn INTEGER,newn INTEGER)".into(),
+            "CREATE VIEW v AS SELECT k,v,n FROM t".into(),
+            "CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(NEW.k,NEW.v,NEW.n); INSERT INTO audit VALUES('i',NEW.k,NULL,NEW.n); END".into(),
+            "CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN INSERT INTO audit VALUES('u',OLD.k,OLD.n,NEW.n); UPDATE t SET k=NEW.k,v=NEW.v,n=NEW.n WHERE k=OLD.k; END".into(),
+            "CREATE TRIGGER vd INSTEAD OF DELETE ON v BEGIN INSERT INTO audit VALUES('d',OLD.k,OLD.n,NULL); DELETE FROM t WHERE k=OLD.k; END".into(),
+            "INSERT INTO v VALUES(1,'a',10),(2,'b',20),(3,'c',30) RETURNING k,v,n".into(),
+            "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+            "BEGIN".into(),"SAVEPOINT s".into(),
+            "UPDATE v SET k=k+10,n=n+1 WHERE k<3 RETURNING k,n".into(),
+            "UPDATE v SET n=src.n FROM (SELECT 11 k,100 n UNION ALL SELECT 11,100 UNION ALL SELECT 12,200) src WHERE v.k=src.k RETURNING k,n".into(),
+            "DELETE FROM v WHERE k=3 RETURNING k,v,n".into(),
+            "SELECT * FROM t ORDER BY k".into(),"SELECT * FROM audit ORDER BY rowid".into(),
+            "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+            "ROLLBACK TO s".into(),"RELEASE s".into(),"COMMIT".into(),
+            "SELECT * FROM t ORDER BY k".into(),"SELECT * FROM audit ORDER BY rowid".into(),
+            "INSERT INTO v SELECT k+10,v||'!',n FROM v RETURNING k,v,n".into(),
+            "SELECT * FROM t ORDER BY k".into(),"SELECT changes(),total_changes(),last_insert_rowid()".into(),
+            "PRAGMA integrity_check".into(),"DROP VIEW v".into(),"DROP TABLE t".into(),"DROP TABLE audit".into(),
+        ]);
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn view_trigger_error_policies_preserve_sqlite_statement_boundaries() {
+    let mut steps = Vec::<String>::new();
+    for suffix in ["", " WITHOUT ROWID"] {
+        for operation in ["insert", "update", "update-from", "delete"] {
+            for policy in ["ABORT,'stop'", "FAIL,'stop'", "ROLLBACK,'stop'", "IGNORE"] {
+                let (event, image, body, statement) = match operation {
+                    "insert" => (
+                        "INSERT",
+                        "NEW",
+                        "INSERT INTO t VALUES(NEW.k,NEW.n);",
+                        "INSERT INTO v VALUES(1,11),(2,22),(3,33) RETURNING k,n",
+                    ),
+                    "update" => (
+                        "UPDATE",
+                        "OLD",
+                        "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
+                        "UPDATE v SET n=n+1 RETURNING k,n",
+                    ),
+                    "update-from" => (
+                        "UPDATE",
+                        "OLD",
+                        "UPDATE t SET n=NEW.n WHERE k=OLD.k;",
+                        "UPDATE v SET n=src.n FROM (SELECT 91 n) src RETURNING k,n",
+                    ),
+                    "delete" => (
+                        "DELETE",
+                        "OLD",
+                        "DELETE FROM t WHERE k=OLD.k;",
+                        "DELETE FROM v RETURNING k,n",
+                    ),
+                    _ => unreachable!(),
+                };
+                steps.extend([
+                    format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER){suffix}"),
+                    "CREATE TABLE audit(k INTEGER,n INTEGER)".into(),
+                    "CREATE TABLE kept(k INTEGER)".into(),
+                    "CREATE VIEW v AS SELECT k,n FROM t".into(),
+                ]);
+                if operation != "insert" {
+                    steps.push("INSERT INTO t VALUES(1,10),(2,20),(3,30)".into());
+                }
+                steps.extend([
+                    format!("CREATE TRIGGER vt INSTEAD OF {event} ON v BEGIN INSERT INTO audit VALUES({image}.k,{image}.n); {body} SELECT RAISE({policy}) WHERE {image}.k=2; END"),
+                    "BEGIN".into(),"INSERT INTO kept VALUES(7)".into(),"SAVEPOINT s".into(),statement.into(),
+                    "SELECT * FROM t ORDER BY k".into(),"SELECT * FROM audit ORDER BY rowid".into(),"SELECT * FROM kept".into(),
+                    "SELECT changes(),total_changes(),last_insert_rowid()".into(),
+                    "ROLLBACK".into(),"SELECT * FROM t ORDER BY k".into(),"SELECT * FROM audit ORDER BY rowid".into(),"SELECT * FROM kept".into(),
+                    "PRAGMA integrity_check".into(),"DROP VIEW v".into(),"DROP TABLE t".into(),"DROP TABLE audit".into(),"DROP TABLE kept".into(),
+                ]);
+            }
+        }
+    }
+    compare(&steps.iter().map(String::as_str).collect::<Vec<_>>(), None);
+}
+
+#[test]
+fn view_trigger_schema_changes_and_correlated_filters_match_sqlite() {
+    let steps=[
+        "CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER)","INSERT INTO t VALUES(1,10),(2,20),(3,30)","CREATE TABLE audit(k,n)",
+        "CREATE VIEW v AS SELECT k,n FROM t",
+        "CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN INSERT INTO audit VALUES(OLD.k,OLD.n); UPDATE t SET n=NEW.n WHERE k=OLD.k; END",
+        "ALTER TABLE t RENAME COLUMN n TO number",
+        "SELECT type,name,sql FROM sqlite_schema ORDER BY name",
+        "BEGIN","SAVEPOINT s","DROP VIEW v","ROLLBACK TO s","RELEASE s",
+        "UPDATE v SET n=n+1 WHERE EXISTS(SELECT 1 FROM t src WHERE src.k=v.k AND src.n>10) RETURNING k,n",
+        "SELECT * FROM audit ORDER BY rowid","COMMIT",
+        "DROP VIEW v","SELECT name FROM sqlite_schema WHERE type='trigger'",
+        "CREATE VIEW v(k,n) AS SELECT k,n FROM t",
+        "CREATE TRIGGER vu INSTEAD OF UPDATE ON v BEGIN UPDATE t SET n=NEW.n WHERE k=OLD.k; END",
+        "ALTER TABLE t RENAME COLUMN n TO number","UPDATE v SET n=0 WHERE k=1 RETURNING k,n",
+        "SELECT * FROM t ORDER BY k","PRAGMA integrity_check",
+    ];
+    compare(&steps, None);
+}

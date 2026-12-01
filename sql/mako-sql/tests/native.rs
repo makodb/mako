@@ -7,6 +7,15 @@ use std::sync::Arc;
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 
+#[path = "support/recursive_triggers.rs"]
+mod recursive_triggers;
+
+#[path = "support/rowid_update_order.rs"]
+mod rowid_update_order;
+
+#[path = "support/view_triggers.rs"]
+mod view_triggers;
+
 #[path = "support/large_transactions.rs"]
 mod large_transactions;
 
@@ -1212,4 +1221,13 @@ fn sql_row_getters_reject_invalid_indices_without_changing_statement_progress() 
     assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Done));
     drop(stmt);
     assert_eq!(query(&conn, "SELECT count(*) FROM t"), vec![vec![json!(2)]]);
+}
+
+fn assert_clean(conn: &Connection) {
+    for pragma in ["integrity_check", "quick_check"] {
+        assert_eq!(
+            query(conn, &format!("PRAGMA {pragma}")),
+            vec![vec![json!("ok")]]
+        );
+    }
 }

@@ -100,8 +100,14 @@ It also fixes primary insertion order and UNIQUE-index sorter comparisons.
 The thirty-first corrects DROP's implicit-deletion counts, transferring them to
 the enclosing statement so constraint failures do not publish deleted rows.
 The combined checkpoint passes both Mako engines' complete adapter suites and
-1,955 selected SQL cases per engine. Recursive-trigger configuration remains
-unfinished.
+1,955 selected SQL cases per engine. The thirty-second adds recursive trigger
+execution and REPLACE delete-trigger behavior. The thirty-third fixes rowid
+UPDATE mutation order. The thirty-fourth adds INSTEAD OF view writes and a
+dialect hook for qualified-column diagnostics. Their native frontend suites
+pass. Mako's RocksDB qualification passes native/replica/distributed histories,
+then finds a required stored-schema-text mismatch in its SQLite differential
+gate. Remaining Mako checks are incomplete; see the
+[trigger/view evidence](../../docs/testing/turso-sql/triggers-and-views.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

@@ -677,6 +677,18 @@ failover retain acknowledged commits under the configured durability contract.
 
 ### Phase 6 SQLite compatibility closure
 
+The [trigger and writable-view checkpoint](../testing/turso-sql/triggers-and-views.md)
+combines qualified recursive execution, rowid mutation ordering and INSTEAD OF
+view writes. Its final frontend passes 128 logical models, 1,874 core cases and
+23,823 native SQL cases, with 75 affected PostgreSQL cases unchanged. The complete
+two-engine Mako qualification is incomplete. RocksDB passes 156 native, five
+replica and seven distributed histories, then its SQLite differential gate
+finds that stored CREATE text is reformatted. Preserve that failing expectation
+and implement SQLite's schema-text behavior before completing the remaining
+Mako gates. TEMP lifecycle and pragma work is progressing in separate frontend
+checkouts. Full corpus, ATTACH, WAL-checkpoint and application API work remain
+required.
+
 - Turn the compatibility inventory into executable cases with an owner layer
   and exact expected result. Run the applicable upstream Turso corpus and SQLite
   differential, SQL logic, and API tests against the Mako backend.
@@ -739,10 +751,11 @@ do not need repeated approval; surface changes to the agreed compatibility or
 architecture target rather than making them silently.
 
 The combined WITHOUT ROWID checkpoint resolves the UNIQUE-index REINDEX panic
-and qualifies foreign-key operations on both engines. Continue with recursive
-trigger configuration and REPLACE delete-trigger behavior, preserving the
-SQLite failure baseline and complete mutation order. Then resume full Mako
-corpus discovery and close fixture, TEMP/ATTACH and application API gaps.
+and qualifies foreign-key operations on both engines. The next frontend
+checkpoint implements recursive triggers and writable views, but its Mako
+qualification finds a stored-schema-text mismatch. Repair the CREATE text path
+and qualify the remaining Mako gates. Continue TEMP configuration and shared
+multi-catalog ATTACH, then close full corpus, fixture and application API gaps.
 
 After staged/queued retained completion passes, begin phase 3's catalog and
 cursor implementation while the remaining phase 2d transaction-mode and error
@@ -953,8 +966,9 @@ stored-order input conversion, both conflict operations and foreign keys.
 Its final frontend passes 116 models, 1,874 core tests and 23,654 native SQL cases. Both Mako engines
 pass 147 native histories, 25 SQLite comparisons, replica/distributed recovery,
 86 shared-KV histories and 1,955 selected SQL cases. The selection retains its
-TEMP/ATTACH, WAL-checkpoint, CLI and extension exclusions. Recursive-trigger configuration
-remains open. Complete that behavior before claiming WITHOUT ROWID compatibility. Keep physical-file tests,
+TEMP/ATTACH, WAL-checkpoint, CLI and extension exclusions. The trigger/view
+checkpoint implements recursive-trigger configuration; its remaining Mako
+gates and stored-schema-text failure are still required before full compatibility. Keep physical-file tests,
 frontend gaps and Mako storage failures
 distinct in the recorded results.
 The prior 23,360-pass corpus uses native Turso storage. Remaining phase 5 crash/migration histories, full sanitizer coverage,

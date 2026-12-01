@@ -164,7 +164,12 @@ conflict operations and foreign keys. Its final frontend passes 116 models, 1,87
 23,654 native SQL cases. Both Mako engines pass 147 native histories,
 25 differential histories, replica/distributed recovery, 86 shared-KV histories
 and 1,955 selected SQL cases. The selection retains its TEMP/ATTACH, CLI and
-extension exclusions. Recursive-trigger configuration remains unfinished.
+extension exclusions. The [trigger/view checkpoint](triggers-and-views.md)
+implements recursive execution, rowid UPDATE order and INSTEAD OF view writes.
+Its frontend suites pass, but Mako qualification is incomplete: the RocksDB
+SQLite differential gate exposes a stored-schema-text mismatch after native,
+replica and distributed histories pass. Preserve the SQLite expectation and
+fix the text before completing both engines' remaining checks.
 The selected DELETE file explicitly defers a TEMP case and excludes a Turso MVCC
 extension case. Unsupported fixture forms, TEMP,
 read-only WAL journal error mapping, defensive configuration and the full

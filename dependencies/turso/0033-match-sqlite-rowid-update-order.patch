@@ -1,0 +1,140 @@
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index 49dcf6564..24adf1a7f 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -2798,10 +2798,6 @@ fn emit_update_insns<'a>(
+             }
+         }
+     };
+-    if primary_table.is_none() {
+-        emit_index_inserts(program, 0..idx_phase_ctxs.len());
+-    }
+-
+     match &target_table.table {
+         Table::BTree(ref table) => {
+             let record_reg = program.alloc_register();
+@@ -2862,7 +2858,7 @@ fn emit_update_insns<'a>(
+             let key_requires_delete = if primary_table.is_some() {
+                 updates_primary_key
+             } else {
+-                not_exists_check_required
++                updates_rowid
+             };
+             let needs_delete =
+                 key_requires_delete || connection.mv_store_for_db(update_database_id).is_some();
+@@ -2887,6 +2883,8 @@ fn emit_update_insns<'a>(
+             );
+             if let Some(position) = primary_write_position {
+                 emit_index_inserts(program, 0..position);
++            } else {
++                emit_index_inserts(program, 0..idx_phase_ctxs.len());
+             }
+
+             program.emit_insn(Insn::Insert {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 4d7a02fde..cbcd9b84e 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -5520,3 +5520,102 @@ fn logical_recursive_trigger_errors_publish_only_completed_body_counts() {
+         }
+     }
+ }
++
++#[test]
++fn logical_rowid_updates_delete_old_keys_before_inserting_new_entries() {
++    use rusqlite::types::Value::Integer;
++    let mut comparisons = Vec::new();
++    for (name, setup, operation, old_partial, new_partial, delete_primary) in [
++        (
++            "move-key",
++            "",
++            "UPDATE t SET k=2,v='b',w=2 WHERE k=1",
++            true,
++            true,
++            true,
++        ),
++        (
++            "same-key",
++            "",
++            "UPDATE t SET v='b',w=2 WHERE k=1",
++            true,
++            true,
++            false,
++        ),
++        (
++            "before-trigger",
++            "CREATE TRIGGER bu BEFORE UPDATE ON t BEGIN SELECT NEW.k; END",
++            "UPDATE t SET v='b',w=2 WHERE k=1",
++            true,
++            true,
++            false,
++        ),
++        (
++            "update-from",
++            "",
++            "UPDATE t SET v='b',w=2 FROM (SELECT 1 AS id) AS source WHERE t.k=source.id",
++            true,
++            true,
++            false,
++        ),
++        (
++            "leave-partial",
++            "",
++            "UPDATE t SET k=2,w=-1 WHERE k=1",
++            true,
++            false,
++            true,
++        ),
++        (
++            "enter-partial",
++            "UPDATE t SET w=-1",
++            "UPDATE t SET k=2,w=2 WHERE k=1",
++            false,
++            true,
++            true,
++        ),
++    ] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER); CREATE INDEX by_w ON t(w) WHERE w>0; INSERT INTO t VALUES(1,'a',1)").unwrap();
++        if !setup.is_empty() {
++            conn.execute(setup).unwrap();
++        }
++        let root = |name: &str| match super::common::limbo_exec_rows(
++            &conn,
++            &format!("SELECT rootpage FROM sqlite_schema WHERE name='{name}'"),
++        )[0][0]
++        {
++            Integer(root) => root,
++            ref value => panic!("unexpected root: {value:?}"),
++        };
++        let table = root("t");
++        let unique = root("sqlite_autoindex_t_1");
++        let partial = root("by_w");
++        let mut expected = Vec::new();
++        if old_partial {
++            expected.push(("delete", partial));
++        }
++        expected.push(("delete", unique));
++        if delete_primary {
++            expected.push(("delete", table));
++        }
++        if new_partial {
++            expected.push(("insert", partial));
++        }
++        expected.extend([("insert", unique), ("insert", table)]);
++        model.store.lock().unwrap().tree_writes.clear();
++        conn.execute(operation).unwrap();
++        comparisons.push((
++            name,
++            model.store.lock().unwrap().tree_writes.clone(),
++            expected,
++        ));
++    }
++    assert!(
++        comparisons
++            .iter()
++            .all(|(_, actual, expected)| actual == expected),
++        "SQLite rowid UPDATE mutation order: {comparisons:?}"
++    );
++}

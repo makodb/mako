@@ -30,3 +30,6 @@
 0029-support-without-rowid-replace.patch
 0030-support-without-rowid-foreign-keys.patch
 0031-correct-drop-foreign-key-change-counts.patch
+0032-support-recursive-triggers.patch
+0033-match-sqlite-rowid-update-order.patch
+0034-support-instead-of-view-triggers.patch
