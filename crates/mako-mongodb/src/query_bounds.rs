@@ -4,12 +4,15 @@ use crate::error::Result;
 use crate::index_bounds::{Bounds, Endpoint};
 use crate::ordered_key::encode;
 use bson::Bson;
+use std::collections::BTreeSet;
 
 impl Query {
     pub fn identifier_branches(&self) -> Result<Option<Vec<Bounds>>> {
         fn unwrap(value: &Expression) -> &Expression {
             match value {
-                Expression::And(children) if children.len() == 1 => unwrap(&children[0]),
+                Expression::And(children) | Expression::Or(children) if children.len() == 1 => {
+                    unwrap(&children[0])
+                }
                 value => value,
             }
         }
@@ -22,11 +25,32 @@ impl Query {
                 _ => false,
             }
         }
-        let Expression::Or(children) = unwrap(&self.root) else {
+        let Expression::Or(_) = unwrap(&self.root) else {
             return Ok(None);
         };
+        fn flatten<'a>(value: &'a Expression, children: &mut Vec<&'a Expression>) {
+            match unwrap(value) {
+                Expression::Or(nested) => {
+                    // Normalization keeps direct children first, then appends
+                    // the recursively flattened children of absorbed ORs.
+                    for child in nested {
+                        if !matches!(unwrap(child), Expression::Or(_)) {
+                            children.push(unwrap(child));
+                        }
+                    }
+                    for child in nested {
+                        if matches!(unwrap(child), Expression::Or(_)) {
+                            flatten(child, children);
+                        }
+                    }
+                }
+                value => children.push(value),
+            }
+        }
+        let mut children = Vec::new();
+        flatten(&self.root, &mut children);
         if children.len() < 2
-            || !children.iter().all(identifier_only)
+            || !children.iter().all(|child| identifier_only(child))
             || children.iter().all(|child| {
                 matches!(unwrap(child), Expression::Field(_, condition)
                 if !matches!(single(condition), Condition::And(_)))
@@ -34,10 +58,13 @@ impl Query {
         {
             return Ok(None);
         }
+        simplify_branches(&mut children)?;
+        if children.len() < 2 {
+            return Ok(None);
+        }
         // Branches are normalized by operator shape before their first heads
         // are prefetched. Values do not break ties: equal shapes keep input
         // order, including when their intervals overlap.
-        let mut children = children.iter().collect::<Vec<_>>();
         children.sort_by_cached_key(|child| branch_shape(child));
         let mut branches = Vec::new();
         for child in children {
@@ -72,6 +99,108 @@ impl Query {
         }
         expression(&self.root)
     }
+}
+
+/// Absorb repeated conjunctions before constructing live branch cursors.
+/// Equal bounds alone are insufficient: distinct residual predicates can have
+/// the same intervals but different branch lifetimes.
+fn simplify_branches(children: &mut Vec<&Expression>) -> Result<()> {
+    // The reference bounds its Boolean simplifier by unique predicates and
+    // minterms. General Boolean rewrites remain separate from this conjunction
+    // absorption pass.
+    if children.len() > 1000 {
+        return Ok(());
+    }
+    let terms = children
+        .iter()
+        .map(|child| comparison_terms(child))
+        .collect::<Result<Vec<_>>>()?;
+    let mut unique = BTreeSet::new();
+    let mut unknown = 0;
+    for (atoms, extra) in &terms {
+        unique.extend(atoms.iter());
+        unknown += *extra;
+    }
+    if unique.len() + unknown > 64 {
+        return Ok(());
+    }
+    let keep = terms
+        .iter()
+        .enumerate()
+        .map(|(i, (atoms, _))| {
+            !terms.iter().enumerate().any(|(j, (other, extra))| {
+                i != j
+                    && *extra == 0
+                    && other.is_subset(atoms)
+                    && (other.len() < atoms.len() || j < i || terms[i].1 != 0)
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut index = 0;
+    children.retain(|_| {
+        let keep = keep[index];
+        index += 1;
+        keep
+    });
+    Ok(())
+}
+
+fn comparison_terms(value: &Expression) -> Result<(BTreeSet<Vec<u8>>, usize)> {
+    fn atom(value: &Condition) -> Result<Option<Vec<u8>>> {
+        Ok(match single(value) {
+            Condition::Compare(_, operand) => {
+                let mut key = vec![single(value).position_order()];
+                key.extend(encode(operand)?);
+                Some(key)
+            }
+            Condition::Exists => Some(vec![12]),
+            Condition::Not(child) => atom(child)?.map(|mut key| {
+                key.insert(0, 18);
+                key
+            }),
+            Condition::Types(types) => {
+                let mut key = vec![20];
+                key.extend(
+                    (1..=19)
+                        .chain([127, 255])
+                        .filter(|code| types.matches_code(*code)),
+                );
+                Some(key)
+            }
+            _ => None,
+        })
+    }
+    fn condition(
+        value: &Condition,
+        atoms: &mut BTreeSet<Vec<u8>>,
+        unknown: &mut usize,
+    ) -> Result<()> {
+        if let Condition::And(children) = value {
+            for child in children {
+                condition(child, atoms, unknown)?;
+            }
+        } else if let Some(key) = atom(value)? {
+            atoms.insert(key);
+        } else {
+            *unknown += 1;
+        }
+        Ok(())
+    }
+    fn walk(value: &Expression, atoms: &mut BTreeSet<Vec<u8>>, unknown: &mut usize) -> Result<()> {
+        match value {
+            Expression::And(children) => {
+                for child in children {
+                    walk(child, atoms, unknown)?;
+                }
+            }
+            Expression::Field(_, value) => condition(value, atoms, unknown)?,
+            _ => *unknown += 1,
+        }
+        Ok(())
+    }
+    let (mut atoms, mut unknown) = (BTreeSet::new(), 0);
+    walk(value, &mut atoms, &mut unknown)?;
+    Ok((atoms, unknown))
 }
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]

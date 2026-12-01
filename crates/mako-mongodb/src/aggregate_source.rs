@@ -167,13 +167,15 @@ impl Pipeline {
         let after = self.after.clone();
         let mut bytes = 0usize;
         let bounds = self.source_bounds.clone();
-        let exhausted = tx.visit_documents_after(
+        let mut branches = self.source_branches.take();
+        let result = tx.visit_documents_after(
             database,
             collection,
             after.as_deref(),
             crate::storage::Scan {
                 order: self.source_order,
                 bounds: bounds.as_deref(),
+                branches: branches.as_mut(),
             },
             |key, document| {
                 let output =
@@ -187,7 +189,9 @@ impl Pipeline {
                     && (self.source_batch_count == 0
                         || self.source_batch.len() < self.source_batch_count))
             },
-        )?;
+        );
+        self.source_branches = if self.source_done { None } else { branches };
+        let exhausted = result?;
         if exhausted || self.cutoff.is_some() {
             self.close_source(self.source_end);
             // A source limit has finished loading its buffer. A later limit
@@ -248,7 +252,7 @@ impl Pipeline {
         let after = self.after.clone();
         let mut bytes = 0usize;
         let bounds = self.source_bounds.clone();
-        let mut merged = self.source_merge.take();
+        let mut branches = self.source_branches.take();
         let result = tx.visit_identifier_plan(
             database,
             collection,
@@ -256,7 +260,7 @@ impl Pipeline {
                 after: after.as_deref(),
                 reverse,
                 bounds: bounds.as_deref(),
-                merged: merged.as_mut(),
+                branches: branches.as_mut(),
             },
             |key, document| {
                 self.after = Some(key.to_vec());
@@ -272,7 +276,7 @@ impl Pipeline {
                         || self.source_batch.len() < self.source_batch_count))
             },
         );
-        self.source_merge = if self.source_done { None } else { merged };
+        self.source_branches = if self.source_done { None } else { branches };
         let exhausted = result?;
         if exhausted || self.cutoff.is_some() || self.source_done {
             self.close_source(self.source_end);
@@ -299,7 +303,7 @@ impl Pipeline {
         }
         let after = self.after.clone();
         let bounds = self.source_bounds.clone();
-        let mut merged = self.source_merge.take();
+        let mut branches = self.source_branches.take();
         let result = tx.visit_identifier_plan(
             database,
             collection,
@@ -307,7 +311,7 @@ impl Pipeline {
                 after: after.as_deref(),
                 reverse,
                 bounds: bounds.as_deref(),
-                merged: merged.as_mut(),
+                branches: branches.as_mut(),
             },
             |key, document| {
                 self.after = Some(key.to_vec());
@@ -322,7 +326,7 @@ impl Pipeline {
                     && self.cutoff.is_none())
             },
         );
-        self.source_merge = if self.source_done { None } else { merged };
+        self.source_branches = if self.source_done { None } else { branches };
         let exhausted = result?;
         if !batch.full()
             && self.pending.is_none()
@@ -344,6 +348,7 @@ impl Pipeline {
             return Ok(());
         }
         let bounds = self.source_bounds.clone();
+        let mut branches = self.source_branches.take();
         tx.visit_documents_after(
             database,
             collection,
@@ -351,6 +356,7 @@ impl Pipeline {
             crate::storage::Scan {
                 order: self.source_order,
                 bounds: bounds.as_deref(),
+                branches: branches.as_mut(),
             },
             |_, document| {
                 if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {

@@ -367,8 +367,16 @@ updates remain visible when the selected reference is fetched. Legacy records
 without tokens retain a distinct identity until they are replaced. Tokens are
 written and reclaimed with their documents. Buffered references and continuation
 keys grow with the branch count; the complete memory and concurrency audit is
-still pending. Unsorted OR plans, branch residuals, nested/common predicate
-rewrites, secondary indexes and collation remain separate work. Snapshot point reads
+still pending. Unsorted compound identifier OR branches run sequentially with
+independent positions. Their record history compares complete identities and
+spills sorted runs after an 8 MiB accounting threshold. Run compaction bounds
+the number of open files logarithmically; disk usage grows with the history.
+Nested identifier ORs flatten in the reference's normalization order, and
+repeated or redundant conjunctions are absorbed within its tested simplifier
+limits. Branch residuals, general Boolean/common predicate rewrites, candidate
+plan trial buffering, secondary indexes and collation remain separate work.
+Natural-scan tests use each engine's own physical order, as the API does not
+require natural order to agree between instances. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.
 
 Each accepted connection owns its STO worker. Connection threads reserve

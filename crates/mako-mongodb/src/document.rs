@@ -49,7 +49,7 @@ enum CursorSource {
         allow_disk: bool,
         order: ScanOrder,
         bounds: Option<Arc<crate::index_bounds::Bounds>>,
-        merged: Option<crate::index_merge::Merge>,
+        branches: Option<crate::index_branches::Cursor>,
         plan_eof: bool,
         disable_point: bool,
     },
@@ -113,6 +113,7 @@ impl Cursor {
             allow_disk,
             order,
             bounds,
+            branches,
             disable_point,
             ..
         } = &mut self.source
@@ -137,6 +138,7 @@ impl Cursor {
                     crate::storage::Scan {
                         order: *order,
                         bounds: bounds.as_deref(),
+                        branches: branches.as_mut(),
                     },
                     &mut sorter,
                 )?;
@@ -186,7 +188,7 @@ impl Cursor {
             pending,
             order,
             bounds,
-            merged,
+            branches,
             disable_point,
             ..
         } = &mut self.source
@@ -220,7 +222,7 @@ impl Cursor {
                 pending: pending.take(),
                 identifier: order.identifier(),
                 bounds: bounds.clone(),
-                merged: merged.as_mut(),
+                branches: branches.as_mut(),
             },
             order.reverse(),
             |document| {
@@ -937,9 +939,14 @@ impl Context {
             sort
         };
         let index_sort = direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
-        let merged = if index_sort {
+        let branches = if direction.is_none() {
             query.identifier_branches()?.map(|branches| {
-                crate::index_merge::Merge::new(branches, !sort.as_ref().unwrap().fields[0].1)
+                let order = if index_sort {
+                    crate::index_branches::Order::Sorted(!sort.as_ref().unwrap().fields[0].1)
+                } else {
+                    crate::index_branches::Order::Sequential
+                };
+                crate::index_branches::Cursor::new(branches, order)
             })
         } else {
             None
@@ -970,7 +977,7 @@ impl Context {
                 allow_disk,
                 order,
                 bounds,
-                merged,
+                branches,
                 plan_eof,
                 disable_point,
             },

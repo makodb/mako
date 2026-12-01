@@ -36,7 +36,7 @@ pub(crate) struct Pipeline {
     source_sort_loaded: bool,
     source_order: ScanOrder,
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
-    source_merge: Option<crate::index_merge::Merge>,
+    source_branches: Option<crate::index_branches::Cursor>,
     hinted: bool,
     natural_hint: bool,
     source_projection: Option<Box<crate::projection::Projection>>,
@@ -393,26 +393,27 @@ impl Pipeline {
             }
         }
         let query_plan = source_end == stages.len();
-        let source_merge = match (natural_hint, source_plan.sort, stages.first()) {
-            (false, Some(index), Some(Stage::Match(query))) => {
-                let Stage::Sort(sort) = &stages[index] else {
-                    unreachable!();
-                };
-                match sort.identifier_direction() {
-                    Some(reverse) => query.identifier_branches()?.map(|branches| {
-                        let branches = branches
-                            .into_iter()
-                            .map(|branch| {
-                                source_bounds.as_ref().map_or_else(
-                                    || branch.clone(),
-                                    |bounds| branch.intersect(bounds),
-                                )
-                            })
-                            .collect();
-                        crate::index_merge::Merge::new(branches, reverse)
-                    }),
-                    None => None,
-                }
+        let source_branches = match (natural_hint, stages.first()) {
+            (false, Some(Stage::Match(query))) if source_end != 0 => {
+                let direction = source_plan.sort.and_then(|index| match &stages[index] {
+                    Stage::Sort(sort) => sort.identifier_direction(),
+                    _ => unreachable!(),
+                });
+                query.identifier_branches()?.map(|branches| {
+                    let branches = branches
+                        .into_iter()
+                        .map(|branch| {
+                            source_bounds
+                                .as_ref()
+                                .map_or_else(|| branch.clone(), |bounds| branch.intersect(bounds))
+                        })
+                        .collect();
+                    let order = direction.map_or(
+                        crate::index_branches::Order::Sequential,
+                        crate::index_branches::Order::Sorted,
+                    );
+                    crate::index_branches::Cursor::new(branches, order)
+                })
             }
             _ => None,
         };
@@ -439,7 +440,7 @@ impl Pipeline {
             source_sort_loaded: false,
             source_order,
             source_bounds: source_bounds.map(Arc::new),
-            source_merge,
+            source_branches,
             hinted: hint.explicit(),
             natural_hint,
             source_projection: source_plan.projection,
@@ -562,7 +563,7 @@ impl Pipeline {
     }
 
     fn close_source(&mut self, finish: usize) {
-        self.source_merge = None;
+        self.source_branches = None;
         self.source_done = true;
         self.finish = self.finish.max(finish);
         self.after = None;
@@ -645,13 +646,15 @@ impl Pipeline {
             } else {
                 let after = self.after.clone();
                 let bounds = self.source_bounds.clone();
-                let exhausted = tx.visit_documents_after(
+                let mut branches = self.source_branches.take();
+                let result = tx.visit_documents_after(
                     database,
                     collection,
                     after.as_deref(),
                     crate::storage::Scan {
                         order: self.source_order,
                         bounds: bounds.as_deref(),
+                        branches: branches.as_mut(),
                     },
                     |key, document| {
                         let output = self.apply(Value::from_document(document)?, 0)?;
@@ -666,7 +669,9 @@ impl Pipeline {
                         }
                         Ok(!batch.full() && self.pending.is_none() && self.cutoff.is_none())
                     },
-                )?;
+                );
+                self.source_branches = if self.source_done { None } else { branches };
+                let exhausted = result?;
                 // Do not ask for EOF after satisfying a batch. The reference
                 // keeps that cursor and its collection dependency until getMore.
                 if batch.full() || self.pending.is_some() {

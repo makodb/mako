@@ -38,7 +38,7 @@
         "explain, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
-        "unsorted OR execution, residual branch filters, nested/common predicate rewrites and full range-plan concurrency/resource audit"
+        "residual OR branch filters, general Boolean/common predicate rewrites, candidate-plan trial buffering and full range-plan concurrency/resource audit"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -61,7 +61,9 @@
         "tests/mongodb/identifier_range_cases.py",
         "crates/mako-mongodb/src/index_bounds.rs",
         "crates/mako-mongodb/src/query_bounds.rs",
-        "crates/mako-mongodb/src/index_merge.rs"
+        "crates/mako-mongodb/src/index_branches.rs",
+        "crates/mako-mongodb/src/record_set.rs",
+        "tests/mongodb/identifier_or_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -334,7 +336,7 @@
         "exact sort memory accounting, secondary indexed sorts and dotted/computed projection planning",
         "remaining find options and validation",
         "read concern",
-        "unsorted OR execution, residual branch filters, nested/common predicate rewrites and full range-plan concurrency/resource audit"
+        "residual OR branch filters, general Boolean/common predicate rewrites, candidate-plan trial buffering and full range-plan concurrency/resource audit"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -352,7 +354,9 @@
         "tests/mongodb/identifier_range_cases.py",
         "crates/mako-mongodb/src/index_bounds.rs",
         "crates/mako-mongodb/src/query_bounds.rs",
-        "crates/mako-mongodb/src/index_merge.rs"
+        "crates/mako-mongodb/src/index_branches.rs",
+        "crates/mako-mongodb/src/record_set.rs",
+        "tests/mongodb/identifier_or_cases.py"
       ]
     },
     "findAndModify": {

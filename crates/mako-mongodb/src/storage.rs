@@ -233,26 +233,38 @@ pub(crate) struct RecordRef {
     generation: Option<[u8; 12]>,
 }
 
+impl RecordRef {
+    pub(crate) fn dedup_key(&self) -> Vec<u8> {
+        let mut key = Vec::with_capacity(self.key.len() + 13);
+        key.push(u8::from(self.generation.is_some()));
+        if let Some(generation) = self.generation {
+            key.extend(generation);
+        }
+        key.extend(&self.key);
+        key
+    }
+}
+
 pub(crate) struct CursorScan<'a> {
     pub limit: usize,
     pub budget: crate::cursor_batch::Budget,
     pub pending: Option<BufferedRow>,
     pub identifier: bool,
     pub bounds: Option<Arc<crate::index_bounds::Bounds>>,
-    pub merged: Option<&'a mut crate::index_merge::Merge>,
+    pub branches: Option<&'a mut crate::index_branches::Cursor>,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct Scan<'a> {
     pub order: ScanOrder,
     pub bounds: Option<&'a crate::index_bounds::Bounds>,
+    pub branches: Option<&'a mut crate::index_branches::Cursor>,
 }
 
 pub(crate) struct IdentifierScan<'a> {
     pub after: Option<&'a [u8]>,
     pub reverse: bool,
     pub bounds: Option<&'a crate::index_bounds::Bounds>,
-    pub merged: Option<&'a mut crate::index_merge::Merge>,
+    pub branches: Option<&'a mut crate::index_branches::Cursor>,
 }
 
 impl From<ScanOrder> for Scan<'_> {
@@ -260,6 +272,7 @@ impl From<ScanOrder> for Scan<'_> {
         Self {
             order,
             bounds: None,
+            branches: None,
         }
     }
 }
@@ -890,6 +903,14 @@ impl DocumentTransaction<'_> {
         scan: Scan<'_>,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
+        if let Some(branches) = scan.branches {
+            while let Some((key, document)) = branches.next(self, database, collection)? {
+                if !visitor(&key, document)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
         let order = scan.order;
         if let ScanOrder::Identifier(reverse) = order {
             return self.visit_identifier_bounds(
@@ -950,7 +971,7 @@ impl DocumentTransaction<'_> {
         reverse: bool,
         transform: impl FnMut(Document) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
-        if let Some(merge) = request.merged.take() {
+        if let Some(merge) = request.branches.take() {
             let mut collector = BatchCollector::new(request.limit, request.budget, transform);
             if let Some((key, document)) = request.pending {
                 collector.append(&key, document)?;
@@ -1032,7 +1053,7 @@ impl DocumentTransaction<'_> {
         scan: IdentifierScan<'_>,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
-        if let Some(merge) = scan.merged {
+        if let Some(merge) = scan.branches {
             while let Some((key, document)) = merge.next(self, database, collection)? {
                 if !visitor(&key, document)? {
                     return Ok(false);

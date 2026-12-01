@@ -924,6 +924,36 @@ Mako operation has actually completed.
   360-case OR probe records 94 unresolved differences after normalizing
   unspecified unsorted row order. These remain follow-up work, including branch
   filter placement, nested OR flattening and candidate-plan trial buffering.
+- Added sequential execution for compound identifier OR branches, with separate
+  live positions and exact record-incarnation deduplication. Histories spill
+  after an 8 MiB accounting threshold into sorted runs with logarithmic file
+  compaction. Deleting and reinserting a document creates a distinct identity
+  even after its earlier incarnation has spilled. Sorted branches continue to
+  retain only buffered references.
+- Nested identifier ORs now flatten with direct children before absorbed
+  grandchildren, following the pinned
+  [match optimizer](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression_tree.cpp).
+  Duplicate and redundant conjunctions are absorbed within the tested Boolean
+  simplifier limits. General Boolean rewriting and branch filter placement are
+  still pending.
+- Natural-order cases now check each engine's physical scan order and compare
+  concurrent OR cursors with separately expressed natural-scan controls. The
+  initial cross-engine assertions incorrectly required identical physical
+  order. MongoDB's [natural-order contract](https://www.mongodb.com/docs/v8.0/reference/glossary/#std-term-natural-order)
+  does not provide that guarantee. Explicit field sorts retain direct reference
+  comparisons; natural pagination checks exact local document order and compares
+  batch counts across engines.
+- The updated 360-case OR audit retains 70 unresolved observations after
+  separating 16 natural-mutation traces and 10 unspecified unsorted-order
+  differences. Remaining cases concern branch/outer filters and common indexed
+  predicates with candidate-plan trial buffering. These are failing audit
+  observations, not passing coverage. All compatibility statuses remain partial.
+- Focused validation passes 3,752 OR checks: 2,448 mutation cases, 1,296
+  pagination cases and eight spill-history cases. Natural mutations use the
+  per-engine controls described above. The existing 15,952 range comparisons,
+  all 75 MongoDB native tests, formatting and Clippy also pass on this increment.
+  Full regression validation for this increment is pending; the 115,990-check
+  full result above applies to the preceding range implementation.
 - Current next work: add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
