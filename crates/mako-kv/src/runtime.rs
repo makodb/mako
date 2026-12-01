@@ -566,6 +566,8 @@ fn begin_access(
             aliases: std::collections::BTreeMap::new(),
             alias_exports: std::collections::BTreeMap::new(),
             alias_modes: std::collections::BTreeMap::new(),
+            alias_connections: std::collections::BTreeMap::new(),
+            alias_connection_sources: std::collections::BTreeMap::new(),
         })),
         failure => {
             drop(send);
@@ -600,6 +602,9 @@ enum Command {
     ScanAlias(client::CatalogReadView, Bound, Bound, bool),
     ExportAlias(client::CatalogReadView),
     ExcludeAliasReaders(client::CatalogReadView),
+    ExportAliasConnection(client::CatalogReadView),
+    BindAliasConnection(client::CatalogReadView, Arc<mako_runtime::retained_connection::RetainedConnection>),
+    ExcludeAliasConnections(client::CatalogReadView),
     CheckReadView,
     AdmitWrite,
     AdmitCatalogs(sto_core::protocol::write_reservations::ClaimSet),
@@ -647,6 +652,8 @@ struct NativeSession {
     aliases: std::collections::BTreeMap<u64, client::CatalogReadView>,
     alias_modes: std::collections::BTreeMap<u64, WriteMode>,
     alias_exports: std::collections::BTreeMap<u64, Arc<NativeReadView>>,
+    alias_connections: std::collections::BTreeMap<u64, Arc<NativeConnection>>,
+    alias_connection_sources: std::collections::BTreeMap<u64, Arc<dyn ConnectionLease>>,
 }
 impl NativeSession {
     fn ensure_sql_read_view(&mut self) -> Result<()> {
@@ -702,7 +709,7 @@ impl NativeSession {
         result
     }
     fn invalidate_exports(&self) {
-        for connection in self.connection.iter().chain(&self.prior_connections) {
+        for connection in self.connection.iter().chain(&self.prior_connections).chain(self.alias_connections.values()) {
             connection.inner.invalidate(w::Error::new(w::ErrorCode::Unknown,
                 "owned completion reply was lost; connection cannot be restored"));
         }
@@ -715,6 +722,22 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn export_alias_connection(&mut self, alias: &crate::CatalogAlias) -> Result<Arc<dyn ConnectionLease>> {
+        self.export_alias_membership(alias)
+    }
+    fn bind_alias_connection(&mut self, alias: &crate::CatalogAlias, source: Arc<dyn ConnectionLease>) -> Result<()> {
+        self.bind_alias_membership(alias, source)
+    }
+    fn exclude_alias_connections(&mut self, alias: &crate::CatalogAlias) -> Result<crate::ReaderExclusion> {
+        let view = self.checked_alias(alias)?;
+        if self.alias_modes.get(&alias.serial()) != Some(&WriteMode::Reserved) {
+            return Err(Error::invalid("alias connection exclusion requires its Reserved writer").with_transaction(self.id));
+        }
+        match self.call(Command::ExcludeAliasConnections(view))? {
+            Response::Exclusion(admission) => Ok(admission),
+            _ => unreachable!(),
+        }
+    }
     fn export_catalog_alias(&mut self, alias: &crate::CatalogAlias) -> Result<Arc<dyn ReadView>> {
         let native = self.checked_alias(alias)?;
         if let Some(view) = self.alias_exports.get(&alias.serial()) {
@@ -1162,6 +1185,9 @@ fn serve(
             Command::ExcludeConnections(scope) => tx.exclude_catalog_connections(scope).map(Response::Exclusion),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::ExportConnection => tx.export_connection().map(Response::Connection),
+            Command::ExportAliasConnection(alias) => tx.export_catalog_connection(&alias).map(Response::Connection),
+            Command::BindAliasConnection(alias, source) => tx.bind_catalog_connection_source(&alias, source).map(|()| Response::Unit),
+            Command::ExcludeAliasConnections(alias) => tx.exclude_catalog_alias_connections(&alias).map(Response::Exclusion),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)
                 .map(Response::Value),

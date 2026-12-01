@@ -88,6 +88,22 @@ impl Connections {
         })
     }
 
+    pub(crate) fn export_alias(
+        &self,
+        store: &Store,
+        protection: &Protection,
+        origin: Origin,
+        scope: sto_core::protocol::write_reservations::Scope,
+        claim: Arc<ConnectionClaim>,
+    ) -> Result<ConnectionLeaseId> {
+        let authority = store.connection_authority(protection)?;
+        let payload = Arc::new(Connection { authority, claims: vec![claim], scopes: scope.into() });
+        self.with(|registry, now| {
+            payload.check()?;
+            registry.reserve(origin, payload, now, LEASE_MILLIS).map(id)
+        })
+    }
+
     // Only confirmed physical completion activates membership for later SQL
     // transactions. Lease loss never changes an already known source outcome.
     pub(crate) fn complete(

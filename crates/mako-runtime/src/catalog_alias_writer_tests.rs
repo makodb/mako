@@ -8,6 +8,8 @@ mod interleaving;
 mod recovery;
 #[path = "catalog_alias_export_tests.rs"]
 mod exports;
+#[path = "catalog_alias_connection_tests.rs"]
+mod connections;
 
 fn other() -> Scope {
     Scope::new(1, b"other/".to_vec()).unwrap()

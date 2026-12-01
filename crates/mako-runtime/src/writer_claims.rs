@@ -22,6 +22,8 @@ pub(crate) use reader_set::Readers;
 mod claim_guard_set;
 #[path = "alias_reader_claim.rs"]
 mod alias_reader_claim;
+#[path = "alias_connection_claim.rs"]
+mod alias_connection_claim;
 #[path = "scoped_connection.rs"]
 mod scoped_connection;
 pub(crate) use scoped_connection::ConnectionClaim;

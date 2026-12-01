@@ -967,6 +967,14 @@ explicit BEGIN. An idle duplicate blocks WAL-to-DELETE, while explicit IMMEDIATE
 and EXCLUSIVE BEGIN fail with SQLITE_BUSY and keep autocommit when the same
 physical catalog appears twice. Detach releases that duplicate membership. These
 cases supplement the earlier 24 and require per-alias connection ownership.
+Alias connection membership now retains separate claims without snapshots or
+epoch pins. Exact provider/scope/source binding precedes its writer admission;
+stronger exclusion waits for granted data-reader gates on all owners first.
+Development passes 12 runtime histories and five KV histories per engine,
+186 protocol tests, 57 staging models and strict runtime/KV Clippy. The source
+audit checks 838 sites in 78 files and retains all previous checks. The combined
+regression and full upper gates are pending. Joint retained successors and SQL
+ATTACH remain the next implementation work after this qualification.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin

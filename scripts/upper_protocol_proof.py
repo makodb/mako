@@ -59,11 +59,29 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                    'self.alias_modes.get(&alias.serial()) != Some(&WriteMode::Reserved)',
                                    'self.checked_alias(alias)?',
                                    'self.call(Command::ExcludeAliasReaders(view))?',
-                                   'tx.exclude_catalog_alias_readers(&alias).map(Response::Exclusion)'],
+                                   'tx.exclude_catalog_alias_readers(&alias).map(Response::Exclusion)',
+                                   '.chain(self.alias_connections.values())',
+                                   'self.call(Command::ExcludeAliasConnections(view))?',
+                                   'tx.export_catalog_connection(&alias).map(Response::Connection)',
+                                   'tx.bind_catalog_connection_source(&alias, source).map(|()| '
+                                   'Response::Unit)',
+                                   'tx.exclude_catalog_alias_connections(&alias).map(Response::Exclusion)'],
  'crates/mako-kv/src/runtime/aliases.rs': ['alias.transaction_id() == self.id',
                                            'view.scope() == &alias.scope().claim(WriteMode::Shared).scope',
                                            'self.alias_modes.entry(alias.serial())',
-                                           'if mode == WriteMode::Reserved { *prior = mode; }'],
+                                           'if mode == WriteMode::Reserved { *prior = mode; }',
+                                           'self.readers.register_connection(&inner)?;',
+                                           'self.alias_connections.insert(alias.serial(), '
+                                           'connection.clone());',
+                                           '(source.as_ref() as &dyn '
+                                           'std::any::Any).downcast_ref::<NativeConnection>()',
+                                           '!Arc::ptr_eq(&self.shared, &inner.shared)',
+                                           'scopes.as_slice() == [alias.scope().clone()]',
+                                           'self.alias_modes.keys().any(|serial| '
+                                           'self.aliases[serial].scope() == native.scope())',
+                                           'inner.check()?;',
+                                           'self.call(Command::BindAliasConnection(native, '
+                                           'inner.inner.clone()))?;'],
  'crates/mako-kv/src/runtime/catalogs.rs': ['self.call(Command::AdmitCatalogs(modes.claims()))?',
                                             'modes.check_scopes(scopes)',
                                             'self.admitted.as_ref().and_then(|modes| modes.mode(&scope)) != '
@@ -113,7 +131,10 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
  'crates/mako-kv/src/staged/aliases.rs': ['self.alias_target(alias)?',
                                           'pub fn exclude_alias_readers(',
                                           'self.admit_alias_write(alias, WriteMode::Reserved)?',
-                                          'self.call(|inner| inner.exclude_alias_readers(alias))'],
+                                          'self.call(|inner| inner.exclude_alias_readers(alias))',
+                                          'self.call(|inner| inner.export_alias_connection(alias))',
+                                          'self.call(|inner| inner.bind_alias_connection(alias, source))',
+                                          'self.call(|inner| inner.exclude_alias_connections(alias))'],
  'crates/mako-kv/src/staged/retained.rs': ['export_read_view()',
                                            'inner.commit()',
                                            'inner.rollback()',
@@ -131,6 +152,21 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
  'crates/mako-rocksdb/src/runtime.rs': ['RuntimeBackend::open_config_checked_with_peers(',
                                         'self.0.begin()',
                                         'self.0.resolve(id)'],
+ 'crates/mako-runtime/src/alias_connection_claim.rs': ['reader.origin != origin || reader.alias != '
+                                                       'Some(alias)',
+                                                       'state.readers.check_reader(reader.id, origin, '
+                                                       'state.writers.is_ready())?',
+                                                       'state.connections.acquire_alias_reader(origin, '
+                                                       'alias, reader.scope().clone(), true,)?',
+                                                       'let mut output = None;',
+                                                       'state.connection_guards.contains_key(&acquired.id.serial)',
+                                                       'state.connections.release_reader(acquired.id, '
+                                                       'origin, true)?',
+                                                       'state.connection_guards.insert(acquired.id.serial, '
+                                                       'Arc::downgrade(&guard));',
+                                                       'output = prior.upgrade();',
+                                                       'state.failure = Some(error.clone());',
+                                                       'protection.check()?;'],
  'crates/mako-runtime/src/alias_reader_claim.rs': ['let mut output = None',
                                                    'self.with_state(',
                                                    '.acquire_alias_reader(origin, alias, scope.clone(), '
@@ -141,9 +177,41 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                    'Arc::downgrade(&guard)',
                                                    'output = prior.upgrade()',
                                                    'state.failure = Some(error.clone())',
-                                                   'protection.check()?'],
+                                                   'protection.check()?',
+                                                   'Arc::new(Reader::new_alias('],
  'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'journal::transition('],
+ 'crates/mako-runtime/src/catalog_alias_connections.rs': ['if self.catalog_views.pending()',
+                                                          'let alias = '
+                                                          'slot.alias.as_ref().ok_or_else(invalid)?;',
+                                                          'matches!(operation, Operation::ExcludeConnections '
+                                                          '{ .. }) && !alias.is_writable()',
+                                                          'store.writer_claims.capture_alias_connection(origin, '
+                                                          'serial, &slot.reader, &protection,)?',
+                                                          'store.connections.renew(id)?;',
+                                                          'slot.exported_connection = Some(id);',
+                                                          'source.map(|id| '
+                                                          'store.connections.get(id)).transpose()?',
+                                                          'connection.claim(descriptor.scope())',
+                                                          'store.writer_claims.exclude_alias_connections('],
  'crates/mako-runtime/src/catalog_alias_writers.rs': ['slot.reader.point(access, key)?'],
+ 'crates/mako-runtime/src/catalog_connection_client.rs': ['this.check_catalog_view(alias)?;',
+                                                          'this.maintain_read_view()?;',
+                                                          'this.remotes.export_catalog_connections(owners, '
+                                                          '&alias.descriptor)?;',
+                                                          'this.prior_connections.push(connection.clone());',
+                                                          'Arc::ptr_eq(prior, &source)',
+                                                          'this.writer_claims.iter().any(|claim| claim.scope '
+                                                          '== *alias.scope())',
+                                                          'source.exclusion_sources(&alias.scope().clone().into(), '
+                                                          'owners)?;',
+                                                          'let readers = '
+                                                          'self.exclude_catalog_alias_readers(alias)?;',
+                                                          'if readers != Admission::Granted',
+                                                          'this.remotes.exclude_catalog_alias_connections(owners, '
+                                                          '&alias.descriptor, sources,)?;',
+                                                          'started.elapsed() >= '
+                                                          'Duration::from_millis(crate::prepared::IDLE_MILLIS '
+                                                          '/ 2)'],
  'crates/mako-runtime/src/catalog_view_client.rs': ['pub fn exclude_catalog_alias_readers(',
                                                     'this.check_catalog_view(alias)?',
                                                     'claim.scope == *alias.scope() && claim.mode == '
@@ -161,7 +229,11 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                               'store.writer_claims.exclude_alias(',
                                               'store.read_views.export_catalog(slot.view.clone(), '
                                               '&protection, origin, reader.clone())?',
-                                              'slot.reader.check(&protection)?'],
+                                              'slot.reader.check(&protection)?',
+                                              'connection: '
+                                              'Option<Arc<crate::writer_claims::ConnectionClaim>>',
+                                              'self.slots.values().filter_map(|slot| '
+                                              'slot.exported_connection)'],
  'crates/mako-runtime/src/catalog_writers.rs': ['pub fn admit_scoped_write(',
                                                 'self.admit_catalog_writes(claim.into())',
                                                 'self.remotes.read_view_admission(&owners)?',
@@ -227,7 +299,14 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                      'state.connections.request(origin, '
                                                      'held.claim.scope.clone(), exemption, true, true,)?',
                                                      'held.connection_exclusion = Some(gate)',
-                                                     'held.connection_source = source'],
+                                                     'held.connection_source = source',
+                                                     'self.exclude_connection_owner(held, origin, None, '
+                                                     '(source, connection), protection)',
+                                                     'self.exclude_connection_owner(held, origin, '
+                                                     'Some(alias), source, protection)',
+                                                     'held.exclusion_alias != alias',
+                                                     'state.connections.request_alias(origin, alias, '
+                                                     'held.claim.scope.clone(), exemption, true, true)?'],
  'crates/mako-runtime/src/connection_exclusion_client.rs': ['Arc::ptr_eq(prior, &source)',
                                                             'source.exclusion_sources(scope, owners)?',
                                                             'this.connection_source = Some((source, '
@@ -251,7 +330,11 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                  'registry.close(raw(id), now)',
                                                  'connection.check()?',
                                                  'store.writer_claims.capture_connections(origin, reader, '
-                                                 'protection)?'],
+                                                 'protection)?',
+                                                 'pub(crate) fn export_alias(',
+                                                 'let authority = store.connection_authority(protection)?;',
+                                                 'claims: vec![claim], scopes: scope.into()',
+                                                 'payload.check()?;'],
  'crates/mako-runtime/src/gateway.rs': ['client.run(', 'transaction.gateway_receipt('],
  'crates/mako-runtime/src/gateway_client.rs': ['crate::gateway_protocol::GatewayClient'],
  'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED'],
@@ -366,7 +449,8 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                          '!self.captured_view',
                                          '!matches!(self.phase, Phase::Executing) || self.snapshot_only',
                                          'writer.excludes_readers(), writer.excludes_connections()',
-                                         'connection.claim(scope)'],
+                                         'connection.claim(scope)',
+                                         '.chain(self.catalog_views.connection_exports())'],
  'crates/mako-runtime/src/read_view.rs': ['reader.point(&access, &key)?',
                                           'reader.range(&access, &lower, &upper)?',
                                           'reader.check(&view.protection)?',
@@ -445,7 +529,9 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                               'table.warehouse == 0',
                                               'pub(super) fn source_under(',
                                               'registry.completed_source(self.id, self.origin, scope, true, '
-                                              'true)'],
+                                              'true)',
+                                              'pub(super) alias: Option<u64>',
+                                              'reader.alias = Some(alias)'],
  'crates/mako-runtime/src/storage.rs': ['shared: Arc<ProtectionState>',
                                         'self.shared.permit.check()',
                                         'self.shared._pin',
@@ -550,7 +636,11 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
  'crates/sto-core/src/protocol/catalog_view.rs': ['ExcludeReaders { source: Option<super::read_lease::Id> }',
                                                   'source.is_none_or(|id| id.incarnation != 0 && id.serial '
                                                   '!= 0)',
-                                                  'ReaderExclusion(super::reader_exclusion::Admission)'],
+                                                  'ReaderExclusion(super::reader_exclusion::Admission)',
+                                                  'ExcludeConnections { source: Option<ConnectionLeaseId> }',
+                                                  'Self::ExcludeConnections { source } => '
+                                                  'source.is_none_or(|id| id.incarnation != 0 && id.serial '
+                                                  '!= 0)'],
  'crates/sto-core/src/protocol/commit.rs': ['Coordinator::new(',
                                             'coordinator.record_locked(',
                                             'coordinator.record_prepared(',
@@ -709,7 +799,14 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                        'Admission::Pending if admission != '
                                                        'Admission::Capacity',
                                                        'self.peers.keys().copied().collect::<Vec<_>>() != '
-                                                       'owners'],
+                                                       'owners',
+                                                       'Operation::ExportConnection',
+                                                       'Operation::ExcludeConnections',
+                                                       'Value::CatalogView { view: actual, reply: '
+                                                       'Reply::ConnectionExported(id) } if actual == *view',
+                                                       'Value::CatalogView { view: actual, reply: '
+                                                       'Reply::ConnectionExclusion(reply) } if actual == '
+                                                       '*view'],
  'crates/sto-core/src/protocol/wire.rs': ['read_view::same_view(',
                                           'read_view::same_successor(',
                                           'AcquireWriter {',
@@ -721,7 +818,9 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                           'source.incarnation != 0 && source.serial != 0)',
                                           'pub const VERSION: u32 = 6',
                                           'ExcludeConnections {',
-                                          'ConnectionExclusion('],
+                                          'ConnectionExclusion(',
+                                          'super::catalog_view::Operation::ExcludeConnections { source } => '
+                                          'source.is_none_or(|id| id.owner == *owner)'],
  'crates/sto-core/src/protocol/write_reservations.rs': ['core::overlaps(',
                                                         'core::compatible(',
                                                         'core::stronger(',

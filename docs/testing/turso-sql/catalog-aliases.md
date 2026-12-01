@@ -367,6 +367,28 @@ BEGIN, write and COMMIT to succeed. The pinned reference and exact result checks
 are `/build/sql-alias-connection-modes-probe-01/{reference,validated}.json`.
 These eight cases supplement the earlier 24; they are not Mako qualifications.
 
+Alias connection membership now has a separate claim for each confirmed alias.
+The claim retains no data snapshot or epoch pin. Export retries keep the exact
+lease; original physical completion activates it, while an uncertain completion
+permanently invalidates its client owner. Heartbeats renew pending exports and
+idle maintenance renews completed members. A completed binding checks the exact
+provider, catalog scope and original owner set before writer admission. Another
+catalog may already have private effects in the same transaction.
+
+Connection exclusion first obtains granted data-reader gates on every owner,
+then excludes idle members for that same writer alias. Its own member and one
+exact completed source remain exempt. Duplicate aliases and the last borrowed
+server reference keep exclusion pending. Global savepoint undo retains both
+sets of gates. Durable records save both exclusion flags per catalog; lost
+prepare or commit replies retain the original resolution identity and redo.
+
+Development checks pass 12 runtime histories per engine, including six lost or
+mismatched control replies and two durable completion histories, plus five new
+KV histories per engine, 186 protocol tests, 57 staging models and strict runtime
+and KV Clippy. The source audit preserves its previous 771 checks and adds 67,
+covering 838 sites in 78 files. Full combined regression and upper qualification
+remain pending. Joint retained aliases and Turso ATTACH remain required.
+
 Run these component gates inside the development container:
 
 ```sh

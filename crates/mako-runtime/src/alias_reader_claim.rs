@@ -42,11 +42,12 @@ impl Claims {
                     state.readers.release_reader(acquired.id, origin, true)?;
                     return Err(error);
                 }
-                let guard = Arc::new(Reader::new(
+                let guard = Arc::new(Reader::new_alias(
                     self.clone(),
                     acquired.id,
                     origin,
                     scope.clone(),
+                    alias,
                 ));
                 state
                     .guards

@@ -89,11 +89,14 @@ pub enum Operation {
     },
     Export,
     ExcludeReaders { source: Option<super::read_lease::Id> },
+    ExportConnection,
+    ExcludeConnections { source: Option<ConnectionLeaseId> },
 }
 impl Operation {
     pub fn valid(&self) -> bool {
         match self {
             Self::ExcludeReaders { source } => source.is_none_or(|id| id.incarnation != 0 && id.serial != 0),
+            Self::ExcludeConnections { source } => source.is_none_or(|id| id.incarnation != 0 && id.serial != 0),
             Self::Get { key, .. } => key.len() <= MAX_KEY,
             Self::ScanPage { request, .. } => request.len() <= SCAN_REQUEST_CAPACITY,
             Self::StageWriter { attempt, .. }
@@ -145,11 +148,36 @@ pub enum Reply {
     },
     Exported(super::read_lease::Id),
     ReaderExclusion(super::reader_exclusion::Admission),
+    ConnectionExported(ConnectionLeaseId),
+    ConnectionExclusion(super::reader_exclusion::Admission),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alias_connection_wire_tags_preserve_owner_and_validate_lease_identity() {
+        let id = ConnectionLeaseId { owner: 7, incarnation: 19, serial: 23 };
+        for (operation, tag) in [(Operation::ExportConnection, 13u32), (Operation::ExcludeConnections { source: Some(id) }, 14)] {
+            let bytes = bincode::serialize(&operation).unwrap();
+            assert_eq!(&bytes[..4], &tag.to_le_bytes());
+            assert_eq!(bincode::deserialize::<Operation>(&bytes).unwrap(), operation);
+        }
+        for (reply, tag) in [(Reply::ConnectionExported(id), 10u32), (Reply::ConnectionExclusion(super::super::reader_exclusion::Admission::Pending), 11)] {
+            let bytes = bincode::serialize(&reply).unwrap();
+            assert_eq!(&bytes[..4], &tag.to_le_bytes());
+            assert_eq!(bincode::deserialize::<Reply>(&bytes).unwrap(), reply);
+        }
+        for owner in [7, 8] {
+            assert_eq!(Action::CatalogView { owner,
+                view: Descriptor::new(1, Scope::new(1, vec![]).unwrap()).unwrap(),
+                operation: Operation::ExcludeConnections { source: Some(id) } }.valid(), owner == 7);
+        }
+        for invalid in [ConnectionLeaseId { incarnation: 0, ..id }, ConnectionLeaseId { serial: 0, ..id }] {
+            assert!(!Operation::ExcludeConnections { source: Some(invalid) }.valid());
+        }
+    }
+
     #[test]
     fn alias_exclusion_round_trips_identity_and_validates_source_owner() {
         let id = super::super::read_lease::Id { owner: 7, incarnation: 19, serial: 23 };

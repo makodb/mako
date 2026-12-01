@@ -78,7 +78,7 @@ pub trait ReadView: Send + Sync {
 /// coordinator lane or migration pin. Pending handles refuse use; uncertain
 /// source completion and lost authority permanently fail the original handle.
 /// Runtime providers maintain finite server leases until the last Arc drops.
-pub trait ConnectionLease: Send + Sync {
+pub trait ConnectionLease: std::any::Any + Send + Sync {
     /// Capture a fresh transaction in this connection's exact runtime/scope,
     /// bound to its completed membership. This does not reuse the old snapshot
     /// or admit a writer. A failed candidate leaves a valid source usable.
@@ -198,6 +198,19 @@ pub trait Session: Send {
     /// alias. Pending and Capacity retain the original attempt and its writes.
     fn exclude_alias_readers(&mut self, _alias: &CatalogAlias) -> Result<ReaderExclusion> {
         Err(Error::unsupported("catalog alias reader exclusion is unsupported"))
+    }
+    /// Retain this alias's idle membership after known original completion.
+    fn export_alias_connection(&mut self, _alias: &CatalogAlias) -> Result<std::sync::Arc<dyn ConnectionLease>> {
+        Err(Error::unsupported("catalog alias connections are unsupported"))
+    }
+    /// Bind one completed membership in the same provider and exact scope.
+    /// Binding must precede this catalog's writer admission.
+    fn bind_alias_connection(&mut self, _alias: &CatalogAlias, _source: std::sync::Arc<dyn ConnectionLease>) -> Result<()> {
+        Err(Error::unsupported("catalog alias connection binding is unsupported"))
+    }
+    /// Require Reserved ownership, then exclude actual readers before idle members.
+    fn exclude_alias_connections(&mut self, _alias: &CatalogAlias) -> Result<ReaderExclusion> {
+        Err(Error::unsupported("catalog alias connection exclusion is unsupported"))
     }
     fn get_alias(&mut self, _alias: &CatalogAlias, _key: &[u8]) -> Result<Option<Vec<u8>>> {
         Err(Error::unsupported("catalog alias reads are unsupported"))

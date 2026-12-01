@@ -7,6 +7,8 @@ use sto_core::protocol::catalog_view::{
 use sto_core::protocol::scope_set::Admission;
 #[path = "catalog_alias_writers.rs"]
 mod writers;
+#[path = "catalog_alias_connections.rs"]
+mod connections;
 use writers::WriterRound;
 
 #[derive(Default)]
@@ -25,8 +27,13 @@ struct Slot {
     alias: Option<sto::CatalogAlias>,
     writer: Option<WriterRound>,
     exported: Option<sto_core::protocol::read_lease::Id>,
+    connection: Option<Arc<crate::writer_claims::ConnectionClaim>>,
+    exported_connection: Option<ConnectionLeaseId>,
 }
 impl Views {
+    pub(super) fn connection_exports(&self) -> impl Iterator<Item = ConnectionLeaseId> + '_ {
+        self.slots.values().filter_map(|slot| slot.exported_connection)
+    }
     pub(super) fn exports(&self) -> impl Iterator<Item = (
         sto_core::protocol::read_lease::Id, &sto_core::protocol::write_reservations::Scope, u16, bool,
     )> {
@@ -126,6 +133,9 @@ impl NativeEngine {
             return Err(invalid());
         }
         let reply = match operation {
+            Operation::ExportConnection | Operation::ExcludeConnections { .. } => {
+                self.catalog_connection(store, descriptor, operation)?
+            }
             Operation::StageWriter { .. }
             | Operation::CheckWriter { .. }
             | Operation::ConfirmWriter { .. }
@@ -172,6 +182,8 @@ impl NativeEngine {
                                         alias: None,
                                         writer: None,
                                         exported: None,
+                                        connection: None,
+                                        exported_connection: None,
                                     },
                                 );
                                 Reply::Admission(Admission::Admitted)

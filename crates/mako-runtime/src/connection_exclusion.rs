@@ -11,8 +11,33 @@ impl Claims {
         connection: Option<&ConnectionClaim>,
         protection: &Protection,
     ) -> Result<Admission> {
+        self.exclude_connection_owner(held, origin, None, (source, connection), protection)
+    }
+
+    pub(crate) fn exclude_alias_connections(
+        &self,
+        held: &mut Held,
+        origin: Origin,
+        alias: u64,
+        source: (Option<ConnectionLeaseId>, Option<&ConnectionClaim>),
+        protection: &Protection,
+    ) -> Result<Admission> {
+        self.exclude_connection_owner(held, origin, Some(alias), source, protection)
+    }
+
+    fn exclude_connection_owner(
+        &self,
+        held: &mut Held,
+        origin: Origin,
+        alias: Option<u64>,
+        (source, connection): (Option<ConnectionLeaseId>, Option<&ConnectionClaim>),
+        protection: &Protection,
+    ) -> Result<Admission> {
         protection.check()?;
         self.with_state(|state, now| {
+            if held.exclusion_alias != alias {
+                return Err(Error::new(ErrorCode::Invalid, "connection exclusion reader alias changed"));
+            }
             if held.claim.mode != Mode::Reserved || held.promotion_pending {
                 return Err(Error::new(
                     ErrorCode::Invalid,
@@ -59,13 +84,15 @@ impl Claims {
                         ))
                     }
                 };
-                state.connections.request(
+                if let Some(alias) = alias {
+                    state.connections.request_alias(origin, alias, held.claim.scope.clone(), exemption, true, true)?
+                } else { state.connections.request(
                     origin,
                     held.claim.scope.clone(),
                     exemption,
                     true,
                     true,
-                )?
+                )? }
             };
             match result {
                 Exclusion::Pending(gate) | Exclusion::Granted(gate) => {
