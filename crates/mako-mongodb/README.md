@@ -380,11 +380,22 @@ the number of open files logarithmically; disk usage grows with the history.
 Nested identifier ORs flatten in the reference's normalization order, and
 repeated or redundant conjunctions are absorbed within its tested simplifier
 limits. Index scans expose individual work steps, including interval gap seeks,
-filtered keys and branch exhaustion, for pending trial execution.
+filtered keys and branch exhaustion, for candidate trials.
 Outer residuals remain above the branch scan. Index-tag ordering controls
-branch order. Remaining per-operator index tightness, general Boolean/common
-predicate rewrites, candidate plan trial buffering, secondary indexes and
-collation remain separate work.
+branch order. Cold trials for a compound identifier OR beneath common identifier
+predicates compare branch scans with a scan over the common bounds. Candidates
+advance one step per round with independent skip, limit and output stages, even
+for an empty initial batch. Selection uses productivity, EOF and fetched-document
+counts. The trial output cache retains up to 8 MiB of encoded BSON and spills
+additional rows to an anonymous file; branch heads have separate cache budgets.
+Large projected rows keep their values after record replacement and across
+response byte boundaries. Aggregation preserves the distinction between source
+projections and transforms left for later pipeline execution.
+The collection-size work allowance currently counts index nodes after the fixed
+10,000-step budget; this avoids decoding documents but remains a linear traversal.
+Remaining per-operator index tightness, general Boolean/common predicate rewrites,
+multiple OR choices, covered and blocking-sort candidates, plan caching,
+secondary indexes, collation and the broader resource audit remain separate work.
 Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.

@@ -38,8 +38,8 @@
         "explain, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
-        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, candidate-plan trial buffering and full range-plan concurrency/resource audit",
-        "identifier_trial_cases.py remains a failing audit (154 differences across find and aggregate), outside passing integration coverage"
+        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, plan caching and remaining trial semantics and full range-plan concurrency/resource audit",
+        "cold common-bound trials pass focused output/cardinality matrices; integration wiring awaits the running baseline; shared-type factoring, multiple OR candidates and cached-plan behavior remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -344,8 +344,8 @@
         "exact sort memory accounting, secondary indexed sorts and dotted/computed projection planning",
         "remaining find options and validation",
         "read concern",
-        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, candidate-plan trial buffering and full range-plan concurrency/resource audit",
-        "identifier_trial_cases.py remains a failing audit (154 differences across find and aggregate), outside passing integration coverage"
+        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, plan caching and remaining trial semantics and full range-plan concurrency/resource audit",
+        "cold common-bound trials pass focused output/cardinality matrices; integration wiring awaits the running baseline; shared-type factoring, multiple OR candidates and cached-plan behavior remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/integration.py",

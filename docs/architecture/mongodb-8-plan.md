@@ -971,10 +971,10 @@ Mako operation has actually completed.
   All 123 native tests, formatting, Clippy and four Node driver scenarios pass.
   Equal `_id` sort keys from retained and recreated records are compared without
   tie order, preserving full BSON, batch counts and distinct-key order. The new
-  cases are registered in the full suite; full regression for this increment
-  is pending. Earlier candidate validation also passed the existing 15,952
+  cases are registered in the full suite; its completed full regression is
+  recorded below. Earlier candidate validation also passed the existing 15,952
   range and 3,752 OR checks.
-- The current 360-case OR audit has 48 unresolved observations after separating
+- Before cold trial execution, the 360-case OR audit had 48 unresolved observations after separating
   16 natural-mutation traces and two unspecified-order differences. A separate
   108-case key-filter audit has only six natural-mutation trace differences.
   Shared type predicates under an outer AND expose a further 194 differing
@@ -1000,19 +1000,53 @@ Mako operation has actually completed.
   work step producing each row. The fixture generator also runs limited
   explains to verify output positions. These checks establish the executor
   foundation; candidate enumeration, trial selection and plan-cache behavior
-  remain pending. The final source passes 60 library tests, 20 MongoDB native
+  were still pending at that checkpoint. That source passed 60 library tests, 20 MongoDB native
   integration tests and Clippy across all targets. The final candidate passes
   27,344 range, OR and branch-filter checks plus four Node driver scenarios.
   Full regression of this executor-step increment is still pending.
-- Added a pending matrix for trial results covering find and aggregation,
+- Added a matrix for trial results covering find and aggregation,
   projections, runtime errors, sort direction, skip, limit and empty initial
-  batches. Its 480 cases retain 154 failures (84 find, 70 aggregate), all with
-  competing plans; all single-candidate controls match. It is not part of the
-  passing integration count. Reference probes show that find projections can fail during trial selection before an empty
+  batches. Before cold trial execution, its 480 cases retained 154 failures
+  (84 find, 70 aggregate), all with competing plans; all single-candidate controls
+  matched. The subsequent passing result is recorded below. Reference probes show that find projections can fail during trial selection before an empty
   initial batch, while aggregation projections left after a source sort can
   defer the same failure until getMore. The shared source executor must preserve
   that distinction.
-- Current next work: add secondary index catalog commands and remaining index plans, grouping
+- The branch-filter increment `39f04be4e` passed its full regression: 127,382
+  Python checks and scenarios, 123 native tests, formatting, Clippy and four
+  Node driver scenarios. The executor-step increment `baa245917` is running
+  its separate full regression; its result must not be attributed to later code.
+- Cold candidate trials now execute for a compound identifier OR beneath common
+  identifier predicates in find and aggregation. They compare branch bounds
+  against a common-bound scan, remove repeated common atoms before branch
+  ordering, and retain the winner's projected results and continuation. Every
+  candidate has independent cardinality state. Skip can precede FETCH when
+  predicates permit it. Empty bounds collapse without extra branch transitions.
+  Candidates complete each trial round before selection, with a 101-result
+  ceiling reduced by the query limit and a collection-size work allowance.
+- The 480 output-stage cases now pass, alongside 288 cold cardinality cases
+  covering initial batch zero/one, sort direction, hints, skip, limits and the
+  101-result boundary. Fresh reference fixtures verify both candidates' work,
+  results, fetched documents, EOF, score and selection across 72 plans. These
+  are focused results; adding the new suites to the full integration run waits
+  for the already-running baseline to finish.
+- Native validation passes 62 library tests and 20 MongoDB integration tests,
+  including a new test with projected nine-MiB rows that spill, survive record
+  replacement and resume across response byte limits. All-target Clippy passes.
+  Trial outputs use an eight-MiB encoded cache separate from branch-head caches;
+  keys, decoded rows, temporary disk use, near-maximum BSON outputs and concurrent
+  cursor budgets remain in the wider resource audit. Counting records for the
+  work allowance currently walks index nodes; durable counts remain future work.
+- The final candidate also passes the existing 27,344 range, OR and branch-filter
+  checks and four Node driver scenarios. This focused run leaves the standard
+  executable unchanged while the executor-step full regression continues.
+- Remaining trial work includes general Boolean factoring, multiple OR choices,
+  common key-filter placement, covered/blocking-sort candidates and the plan
+  cache with inactive/active entries, replanning and invalidation. The broader
+  lifetime audit still finds 96 differences in its second-OR query family; all
+  96 common-range cases and 288 limit/selectivity cases match. These audit
+  counts are separate from the passing integration count.
+- Current next work: finish candidate planning and caching, then add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

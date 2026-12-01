@@ -18,18 +18,20 @@ macro_rules! projection_error {
 #[path = "projection_pipeline.rs"]
 mod pipeline;
 
+#[derive(Clone)]
 pub(crate) struct Projection {
     root: Node,
     include: bool,
     positional: Option<Vec<String>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Node {
     children: Vec<(String, Node)>,
     action: Option<Action>,
 }
 
+#[derive(Clone)]
 enum Action {
     Include,
     Exclude,

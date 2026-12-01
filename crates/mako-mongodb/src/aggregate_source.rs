@@ -110,6 +110,41 @@ impl Pipeline {
                 "collection was dropped or renamed",
             ));
         }
+        if self.source_trial.is_some() {
+            let mut bytes = 0usize;
+            loop {
+                let Some(document) = self
+                    .source_trial
+                    .as_mut()
+                    .unwrap()
+                    .next(tx, database, collection)?
+                else {
+                    self.close_source(self.source_end);
+                    break;
+                };
+                bytes = bytes.saturating_add(
+                    self.source_batch
+                        .push(Value::from_document(document)?, self.source_materialized)?,
+                );
+                if self.source_trial.as_ref().unwrap().drained() {
+                    self.close_source(self.source_end);
+                    break;
+                }
+                if bytes > SOURCE_BYTES
+                    || (self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count)
+                {
+                    if self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count
+                    {
+                        self.source_batch_count =
+                            self.source_batch_count.checked_mul(2).unwrap_or(0);
+                    }
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(index) = self.source_sort {
             if let Some(reverse) = self.identifier_direction(index) {
                 return self.load_identifier_source(tx, database, collection, index, reverse);

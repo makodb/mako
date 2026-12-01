@@ -7,6 +7,7 @@ use crate::{
 };
 use bson::Bson;
 
+#[derive(Clone)]
 pub(crate) enum Transform {
     Project(Projection),
     Replace(Expression),

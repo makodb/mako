@@ -385,6 +385,30 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(found)
     }
 
+    /// Count nodes without materializing identifiers or documents. Used only
+    /// when a trial reaches its fixed work budget and needs the collection-size
+    /// allowance. A durable count can replace this traversal independently.
+    pub fn record_count(&mut self) -> Result<usize> {
+        let Some(root) = self.root()? else {
+            return Ok(0);
+        };
+        let mut pending = vec![(root.id, 0)];
+        let mut count = 0usize;
+        while let Some((id, depth)) = pending.pop() {
+            if id == NIL {
+                continue;
+            }
+            if depth >= 128 {
+                return Err(invalid());
+            }
+            let node = self.node(id)?;
+            count = count.checked_add(1).ok_or_else(invalid)?;
+            pending.push((node.left, depth + 1));
+            pending.push((node.right, depth + 1));
+        }
+        Ok(count)
+    }
+
     fn visit_entries(
         &mut self,
         bounds: &crate::index_bounds::Bounds,

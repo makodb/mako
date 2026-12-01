@@ -18,6 +18,79 @@ pub(crate) struct IdentifierBranches {
 }
 
 impl Query {
+    /// Competing access paths for a bounded OR beneath common identifier
+    /// predicates. General Boolean factoring and multiple OR choices are
+    /// handled separately from this initial enumeration path.
+    pub fn identifier_trials(&self) -> Result<Option<[IdentifierBranches; 2]>> {
+        fn flatten<'a>(node: &'a Expression, parts: &mut Vec<&'a Expression>) {
+            if let Expression::And(children) = node {
+                for child in children {
+                    flatten(child, parts);
+                }
+            } else {
+                parts.push(node);
+            }
+        }
+        let mut parts = Vec::new();
+        flatten(&self.root, &mut parts);
+        let mut union = None;
+        let mut common = Vec::new();
+        let mut residual = Vec::new();
+        for part in parts {
+            if matches!(part, Expression::Or(_)) {
+                if union.replace(part).is_some() {
+                    return Ok(None);
+                }
+            } else if expression(part)?.is_some() {
+                common.push(part.clone());
+            } else {
+                residual.push(part.clone());
+            }
+        }
+        let Some(union) = union.filter(|_| !common.is_empty()) else {
+            return Ok(None);
+        };
+        let common = Query {
+            root: Expression::And(common),
+            literal_id: false,
+        };
+        let bounds = common
+            .identifier_bounds()?
+            .expect("indexed common predicates");
+        let (atoms, _) = comparison_terms(&common.root)?;
+        let query = Query {
+            root: remove_common(union, &atoms)?,
+            literal_id: false,
+        };
+        let Some(mut branches) = query.identifier_branches()? else {
+            return Ok(None);
+        };
+        for branch in &mut branches.branches {
+            branch.bounds = branch.bounds.intersect(&bounds);
+        }
+        branches
+            .branches
+            .retain(|branch| !branch.bounds.intervals.is_empty());
+        // Exact common conditions are already enforced by every branch's
+        // bounds. Inexact common predicates still need an outer check.
+        if filter_kind(&common.root) != FilterKind::Exact {
+            residual.push(common.root.clone());
+        }
+        branches.residual = Query {
+            root: Expression::And(residual),
+            literal_id: false,
+        };
+        let scan = IdentifierBranches {
+            branches: vec![IdentifierBranch {
+                bounds,
+                filter: None,
+                fetched: false,
+            }],
+            residual: self.clone(),
+        };
+        Ok(Some([branches, scan]))
+    }
+
     pub fn identifier_branches(&self) -> Result<Option<IdentifierBranches>> {
         fn unwrap(value: &Expression) -> &Expression {
             match value {
@@ -160,6 +233,54 @@ impl Query {
             }
         }
         expression(&self.root)
+    }
+}
+
+/// Common atoms are enforced above the OR or by every candidate's bounds.
+/// Removing their repeated occurrences before index tagging matters to branch
+/// order: a remaining comparison has a different shape from a conjunction.
+fn remove_common(value: &Expression, common: &BTreeSet<Vec<u8>>) -> Result<Expression> {
+    match value {
+        Expression::And(children) | Expression::Or(children) => {
+            let children = children
+                .iter()
+                .map(|child| remove_common(child, common))
+                .collect::<Result<Vec<_>>>()?;
+            if matches!(value, Expression::Or(_)) {
+                Ok(Expression::Or(children))
+            } else {
+                Ok(Expression::And(
+                    children
+                        .into_iter()
+                        .filter(|child| !matches!(child, Expression::Always(true)))
+                        .collect(),
+                ))
+            }
+        }
+        Expression::Field(path, Condition::And(children)) => {
+            let children = children
+                .iter()
+                .map(|condition| {
+                    remove_common(&Expression::Field(path.clone(), condition.clone()), common)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Expression::And(
+                children
+                    .into_iter()
+                    .filter(|child| !matches!(child, Expression::Always(true)))
+                    .collect(),
+            ))
+        }
+        value => {
+            let (atoms, unknown) = comparison_terms(value)?;
+            Ok(
+                if unknown == 0 && !atoms.is_empty() && atoms.is_subset(common) {
+                    Expression::Always(true)
+                } else {
+                    value.clone()
+                },
+            )
+        }
     }
 }
 

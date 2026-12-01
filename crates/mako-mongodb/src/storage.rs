@@ -783,6 +783,17 @@ impl DocumentTransaction<'_> {
             .transpose()
     }
 
+    pub(crate) fn identifier_record_count(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<usize> {
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(0);
+        };
+        Tree::new(&mut self.inner, self.table, namespace, true).record_count()
+    }
+
     /// Inline keys retain the original storage format. Larger identifiers use
     /// a digest bucket and a collision slot. Equality always compares the full
     /// canonical identifier, so digest collisions cannot merge distinct rows.

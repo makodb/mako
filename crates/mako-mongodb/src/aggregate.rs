@@ -37,6 +37,7 @@ pub(crate) struct Pipeline {
     source_order: ScanOrder,
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
     source_branches: Option<crate::index_branches::Cursor>,
+    source_trial: Option<Box<crate::plan_trial::Executor>>,
     source_match_in_branches: bool,
     hinted: bool,
     natural_hint: bool,
@@ -423,6 +424,48 @@ impl Pipeline {
         } else {
             32
         };
+        let source_trial = match (natural_hint, stages.first()) {
+            (false, Some(Stage::Match(query))) if source_end != 0 => {
+                let direction = source_plan.sort.and_then(|index| match &stages[index] {
+                    Stage::Sort(sort) => sort.identifier_direction(),
+                    _ => unreachable!(),
+                });
+                if source_plan.sort.is_some() && direction.is_none() {
+                    None
+                } else if let Some(plans) = query.identifier_trials()? {
+                    use crate::plan_trial::{Cardinality, Executor, Output};
+                    let mut cardinality = Vec::new();
+                    let mut transform = None;
+                    for stage in &stages[..source_end] {
+                        match stage {
+                            Stage::Skip(count) => cardinality.push(Cardinality::Skip(*count)),
+                            Stage::Limit(count) => cardinality.push(Cardinality::Limit(*count)),
+                            Stage::Sort(sort) => {
+                                if let Some(count) = sort.top {
+                                    cardinality.push(Cardinality::Limit(count));
+                                }
+                            }
+                            Stage::Transform(value) => transform = Some(value.clone()),
+                            _ => (),
+                        }
+                    }
+                    Some(Box::new(Executor::with_output(
+                        plans,
+                        direction,
+                        Output::Pipeline {
+                            transform,
+                            projection: source_plan.projection.clone(),
+                            empty: source_plan.empty,
+                            materialized: source_plan.materialized,
+                        },
+                        cardinality,
+                    )))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
         Ok(Self {
             stages,
             after: None,
@@ -440,6 +483,7 @@ impl Pipeline {
             source_bounds: source_bounds.map(Arc::new),
             source_match_in_branches: source_branches.is_some(),
             source_branches,
+            source_trial,
             hinted: hint.explicit(),
             natural_hint,
             source_projection: source_plan.projection,
@@ -563,6 +607,7 @@ impl Pipeline {
 
     fn close_source(&mut self, finish: usize) {
         self.source_branches = None;
+        self.source_trial = None;
         self.source_done = true;
         self.finish = self.finish.max(finish);
         self.after = None;
@@ -582,7 +627,13 @@ impl Pipeline {
         let sorted_limit = !self.natural_hint && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
         if !first
             && self.pending.is_none()
-            && (self.cutoff.is_some() || unique || sorted_limit)
+            && (self.cutoff.is_some()
+                || unique
+                || sorted_limit
+                || self
+                    .source_trial
+                    .as_ref()
+                    .is_some_and(|trial| trial.drained()))
             && self.query_plan
         {
             self.close_source(self.stages.len());
@@ -613,6 +664,11 @@ impl Pipeline {
                 "collection was dropped or renamed",
             ));
         }
+        if generation.is_some() {
+            if let Some(trial) = &mut self.source_trial {
+                trial.prepare(tx, database, collection)?;
+            }
+        }
         if limit == 0 {
             return Ok((Vec::new(), !self.done));
         }
@@ -631,6 +687,26 @@ impl Pipeline {
             self.consume_source(tx, database, collection, generation, &mut batch)?;
             if batch.full() || self.pending.is_some() {
                 return Ok(self.full_batch(batch, first));
+            }
+        } else if self.source_trial.is_some() && !self.source_done {
+            if generation.is_none() {
+                self.close_source(self.source_end);
+            } else {
+                loop {
+                    let Some(document) = self
+                        .source_trial
+                        .as_mut()
+                        .unwrap()
+                        .next(tx, database, collection)?
+                    else {
+                        self.close_source(self.source_end);
+                        break;
+                    };
+                    self.emit(Value::from_document(document)?, &mut batch)?;
+                    if batch.full() || self.pending.is_some() {
+                        return Ok(self.full_batch(batch, first));
+                    }
+                }
             }
         } else if self.source_sort.is_some() && !self.source_done {
             self.consume_query_sort(tx, database, collection, generation, &mut batch)?;

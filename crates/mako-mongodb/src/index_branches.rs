@@ -21,9 +21,11 @@ struct Branch {
 pub(crate) enum Order {
     Sorted(bool),
     Sequential,
+    Single(bool),
 }
 
 enum State {
+    Single(bool),
     Sorted {
         reverse: bool,
         buffered: HashSet<RecordRef>,
@@ -39,10 +41,14 @@ pub(crate) struct Cursor {
     residual: Box<Query>,
     state: State,
     rows: Rows,
+    fetched: usize,
 }
 
 impl Cursor {
     pub fn new(plan: IdentifierBranches, order: Order) -> Self {
+        if matches!(order, Order::Single(_)) {
+            assert_eq!(plan.branches.len(), 1);
+        }
         Self {
             branches: plan
                 .branches
@@ -56,7 +62,9 @@ impl Cursor {
                 .collect(),
             residual: Box::new(plan.residual),
             rows: Rows::new(),
+            fetched: 0,
             state: match order {
+                Order::Single(reverse) => State::Single(reverse),
                 Order::Sorted(reverse) => State::Sorted {
                     reverse,
                     buffered: HashSet::new(),
@@ -90,7 +98,21 @@ impl Cursor {
         database: &str,
         collection: &str,
     ) -> Result<Step<(Vec<u8>, Document)>> {
-        let step = self.work_branch(tx, database, collection)?;
+        self.work_with_skip(tx, database, collection, &mut 0)
+    }
+
+    pub fn can_skip_keys(&self) -> bool {
+        self.residual.match_all() && self.branches.iter().all(|branch| !branch.fetched)
+    }
+
+    pub fn work_with_skip(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        skip: &mut u64,
+    ) -> Result<Step<(Vec<u8>, Document)>> {
+        let step = self.work_branch(tx, database, collection, skip)?;
         if let Step::Advanced((key, document)) = step {
             // Branch predicates ran before buffering. Numeric identifier type
             // replacement can preserve the index key and record incarnation;
@@ -106,6 +128,7 @@ impl Cursor {
 
     pub fn exhausted(&self) -> bool {
         match &self.state {
+            State::Single(_) => self.branches[0].scan.exhausted(),
             State::Sequential { current, .. } => *current == self.branches.len(),
             State::Sorted { .. } => self
                 .branches
@@ -114,21 +137,57 @@ impl Cursor {
         }
     }
 
+    pub fn documents_fetched(&self) -> usize {
+        self.fetched
+    }
+
     fn work_branch(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         collection: &str,
+        skip: &mut u64,
     ) -> Result<Step<(Vec<u8>, Document)>> {
         if self.exhausted() {
             return Ok(Step::Eof);
         }
         match &mut self.state {
+            State::Single(reverse) => {
+                let branch = &mut self.branches[0];
+                let (key, record) = match branch.scan.work(tx, database, collection, *reverse)? {
+                    Step::Advanced(row) => row,
+                    Step::NeedTime => return Ok(Step::NeedTime),
+                    Step::Eof => return Ok(Step::Eof),
+                };
+                if branch.filter.is_none() && *skip != 0 {
+                    *skip -= 1;
+                    return Ok(Step::NeedTime);
+                }
+                let Some(document) = tx.fetch_reference(&record)? else {
+                    return Ok(Step::NeedTime);
+                };
+                if branch.fetched {
+                    self.fetched += 1;
+                }
+                if let Some(filter) = &branch.filter {
+                    if !filter.matches(&document)? {
+                        return Ok(Step::NeedTime);
+                    }
+                }
+                if !branch.fetched {
+                    if *skip != 0 {
+                        *skip -= 1;
+                        return Ok(Step::NeedTime);
+                    }
+                    self.fetched += 1;
+                }
+                Ok(Step::Advanced((key, document)))
+            }
             State::Sorted { reverse, buffered } => Self::work_sorted(
                 &mut self.branches,
                 *reverse,
                 buffered,
-                &mut self.rows,
+                (&mut self.rows, &mut self.fetched, skip),
                 tx,
                 database,
                 collection,
@@ -152,6 +211,9 @@ impl Cursor {
                 let Some(document) = tx.fetch_reference(&record)? else {
                     return Ok(Step::NeedTime);
                 };
+                if branch.fetched {
+                    self.fetched += 1;
+                }
                 if let Some(filter) = &branch.filter {
                     if !filter.matches(&document)? {
                         return Ok(Step::NeedTime);
@@ -159,6 +221,13 @@ impl Cursor {
                 }
                 if !seen.insert(record.dedup_key())? {
                     return Ok(Step::NeedTime);
+                }
+                if !branch.fetched {
+                    if *skip != 0 {
+                        *skip -= 1;
+                        return Ok(Step::NeedTime);
+                    }
+                    self.fetched += 1;
                 }
                 Ok(Step::Advanced((key, document)))
             }
@@ -169,11 +238,12 @@ impl Cursor {
         branches: &mut [Branch],
         reverse: bool,
         buffered: &mut HashSet<RecordRef>,
-        rows: &mut Rows,
+        owned: (&mut Rows, &mut usize, &mut u64),
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         collection: &str,
     ) -> Result<Step<(Vec<u8>, Document)>> {
+        let (rows, fetched, skip) = owned;
         if let Some((slot, branch)) = branches
             .iter_mut()
             .enumerate()
@@ -188,6 +258,9 @@ impl Cursor {
                 let Some(candidate) = tx.fetch_reference(&record)? else {
                     return Ok(Step::NeedTime);
                 };
+                if branch.fetched {
+                    *fetched += 1;
+                }
                 if !filter.matches(&candidate)? {
                     return Ok(Step::NeedTime);
                 }
@@ -217,12 +290,17 @@ impl Cursor {
         };
         let (key, record, row) = branches[index].head.take().expect("selected branch head");
         buffered.remove(&record);
+        if *skip != 0 {
+            *skip -= 1;
+            return Ok(Step::NeedTime);
+        }
         let document = match row {
             Some(row) => rows.take(row)?,
             None => {
                 let Some(document) = tx.fetch_reference(&record)? else {
                     return Ok(Step::NeedTime);
                 };
+                *fetched += 1;
                 document
             }
         };

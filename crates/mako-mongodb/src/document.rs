@@ -40,6 +40,7 @@ struct Cursor {
 
 enum CursorSource {
     Aggregate(Box<crate::aggregate::Pipeline>),
+    Trial(Box<crate::plan_trial::Executor>),
     Data {
         query: Query,
         projection: Box<Projection>,
@@ -90,6 +91,15 @@ impl Cursor {
         }
         if self.generation.is_none() {
             return Ok((Vec::new(), false));
+        }
+        if let CursorSource::Trial(executor) = &mut self.source {
+            return executor.page(
+                tx,
+                &self.database,
+                &self.collection,
+                batch_size,
+                crate::cursor_batch::Budget::find(first),
+            );
         }
         if matches!(&self.source, CursorSource::Data { plan_eof: true, .. }) {
             return Ok((Vec::new(), false));
@@ -940,6 +950,12 @@ impl Context {
             sort
         };
         let index_sort = direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
+        let trial = if !plan_eof && direction.is_none() && (sort.is_none() || index_sort) {
+            query.identifier_trials()?
+        } else {
+            None
+        };
+        let trial_reverse = index_sort.then(|| !sort.as_ref().unwrap().fields[0].1);
         let branches = if direction.is_none() {
             query.identifier_branches()?.map(|branches| {
                 let order = if index_sort {
@@ -969,18 +985,29 @@ impl Context {
             database: database.into(),
             collection: collection.into(),
             generation: None,
-            source: CursorSource::Data {
-                query,
-                projection: Box::new(projection),
-                after: None,
-                pending: None,
-                sort: sort.map(Box::new),
-                allow_disk,
-                order,
-                bounds,
-                branches,
-                plan_eof,
-                disable_point,
+            source: if let Some(plans) = trial {
+                CursorSource::Trial(Box::new(crate::plan_trial::Executor::new(
+                    plans,
+                    trial_reverse,
+                    query,
+                    projection,
+                    skip,
+                    limit,
+                )))
+            } else {
+                CursorSource::Data {
+                    query,
+                    projection: Box::new(projection),
+                    after: None,
+                    pending: None,
+                    sort: sort.map(Box::new),
+                    allow_disk,
+                    order,
+                    bounds,
+                    branches,
+                    plan_eof,
+                    disable_point,
+                }
             },
             remaining: (limit > 0).then_some(limit),
             skip,

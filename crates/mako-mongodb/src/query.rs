@@ -21,6 +21,7 @@ mod paths;
 #[path = "query_tests.rs"]
 mod tests;
 
+#[derive(Clone)]
 pub(crate) struct Query {
     root: Expression,
     // Aggregation's legacy identifier shortcut also depends on the original
@@ -28,6 +29,7 @@ pub(crate) struct Query {
     pub literal_id: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct ElementMatcher {
     condition: Condition,
 }
