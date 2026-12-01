@@ -2,6 +2,8 @@
 use super::*;
 use crate::{Outcome, ReadView};
 use std::sync::Arc;
+#[path = "retained_aliases.rs"]
+mod aliases;
 
 /// Completion consumes the writer even when it keeps a reader. A known abort
 /// may return a reader alongside an operation error. Unknown completion has no
@@ -19,6 +21,8 @@ pub struct RetainedSession {
     state: StagedSession,
     base: Arc<dyn ReadView>,
     alias_bases: BTreeMap<u64, Arc<dyn ReadView>>,
+    base_scope: Option<SqlScopes>,
+    alias_only: bool,
 }
 impl RetainedSession {
     /// Leave this reader intact while opening an equivalent new writer. Its base
@@ -81,6 +85,7 @@ impl RetainedSession {
         result
     }
     pub fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.legacy_access()?;
         self.check()?; // own committed values cannot bypass lost authority
         self.state.get(table, key)
     }
@@ -108,6 +113,7 @@ impl RetainedSession {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        self.legacy_access()?;
         self.check()?;
         self.state.scan(table, lower, upper, reverse, limit)
     }
@@ -118,12 +124,19 @@ impl RetainedSession {
         upper: Bound,
         reverse: bool,
     ) -> Result<Cursor> {
+        self.legacy_access()?;
         self.check()?;
         self.state.cursor(table, lower, upper, reverse)
     }
     pub fn page(&mut self, cursor: &mut Cursor, limits: PageLimits) -> Result<Page> {
         self.check()?;
         self.state.page(cursor, limits)
+    }
+    fn legacy_access(&self) -> Result<()> {
+        if self.alias_only {
+            return Err(Error::unsupported("alias-only retained reads require an exact alias handle").with_transaction(self.id()));
+        }
+        Ok(())
     }
 }
 
@@ -193,18 +206,18 @@ impl StagedSession {
     }
 
     fn finish_retaining(mut self, commit: bool) -> RetainedCompletion {
-        if let Some(error) = self.failed.take() {
+        if let Err(error) = self.healthy() {
             return self.abort_without_view(error);
         }
-        // No private write has reached the native participants at this point.
-        let base = match self
-            .inner
-            .as_mut()
-            .expect("active staged session")
-            .export_read_view()
-        {
-            Ok(view) => view,
-            Err(error) => return self.abort_without_view(error),
+        // Alias-only continuation retains its actual alias readers. Exporting
+        // the unused original capture would introduce a redundant blocker for
+        // its own successor. Explicit legacy reads/cursors keep that old base.
+        let alias_only = !self.aliases.is_empty() && !self.legacy_reads.get();
+        let original = if alias_only { None } else {
+            match self.inner.as_mut().expect("active staged session").export_read_view() {
+                Ok(view) => Some(view),
+                Err(error) => return self.abort_without_view(error),
+            }
         };
         let mut aliases = BTreeMap::new();
         for state in self.aliases.values() {
@@ -216,6 +229,12 @@ impl StagedSession {
             };
             aliases.insert(state.handle.serial(), (state.handle.clone(), view));
         }
+        let (base, base_scope) = if let Some(base) = original {
+            (base, self.scope.clone())
+        } else {
+            let (alias, view) = aliases.values().next().expect("alias-only retained base");
+            (view.clone(), Some(alias.scope().clone().into()))
+        };
         let mut inner = self.inner.take().expect("active staged session");
         let mut stage_failure = None;
         if commit { stage_failure = self.flush_changes(inner.as_mut()).err(); }
@@ -282,6 +301,7 @@ impl StagedSession {
         }
         self.undo.clear();
         self.marks.clear();
+        self.inherited_views.clear();
         self.write_mode = None;
         self.bytes = self
             .changes
@@ -297,7 +317,7 @@ impl StagedSession {
             result,
             outcome,
             reader: Some(RetainedSession {
-                state: self, base,
+                state: self, base, base_scope, alias_only,
                 alias_bases: aliases.into_iter().map(|(serial, (_, view))| (serial, view)).collect(),
             }),
         }

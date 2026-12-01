@@ -3,7 +3,8 @@ use crate::{AliasCapture, CatalogAlias};
 
 pub(super) struct AliasState {
     pub(super) handle: CatalogAlias,
-    mode: Option<WriteMode>,
+    pub(super) mode: Option<WriteMode>,
+    pub(super) predecessor: Option<CatalogAlias>,
 }
 
 impl StagedSession {
@@ -62,6 +63,7 @@ impl StagedSession {
                 AliasState {
                     handle: alias.clone(),
                     mode: None,
+                    predecessor: None,
                 },
             );
         }
@@ -103,6 +105,7 @@ impl StagedSession {
             .get_mut(&alias.serial())
             .expect("checked alias")
             .mode = Some(mode);
+        self.drop_inherited_alias(alias.serial());
         Ok(())
     }
 

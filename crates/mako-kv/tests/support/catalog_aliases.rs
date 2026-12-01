@@ -9,6 +9,8 @@ mod staging;
 mod retained;
 #[path = "catalog_alias_connections.rs"]
 mod connections;
+#[path = "catalog_alias_successors.rs"]
+mod successors;
 
 fn main() -> SqlScope {
     SqlScope::new(1, b"a/".to_vec()).unwrap()

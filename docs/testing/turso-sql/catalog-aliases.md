@@ -389,6 +389,40 @@ and KV Clippy. The source audit preserves its previous 771 checks and adds 67,
 covering 838 sites in 78 files. Full combined regression and upper qualification
 remain pending. Joint retained aliases and Turso ATTACH remain required.
 
+Joint retained successors now open one original transaction, import every old
+alias under a distinct new handle and admit only the selected writer. A read-only
+sibling keeps its old base and committed overlay even after a foreign publication.
+Its later write admission requires equivalence with the current catalog. Typed
+refusal preserves the other catalogs' private writes and the old retained reader.
+Only current private changes enter redo; inherited committed values never flush
+again. Global savepoints keep the inherited inputs while undoing new effects.
+
+Inherited read exports reuse their existing physical reader. A local completion
+marker binds the new handle to its exporting attempt, becoming usable only after
+the original coordinator returns a known terminal result and its owner joins.
+Unknown completion or abandonment fails that new marker permanently without
+invalidating the earlier completed source. This marker is a trusted provider
+handoff, not a new distributed completion decision. Native leases and the original
+coordinator remain authoritative. Exporting before and after write admission
+preserves each handle's immutable base.
+
+Alias-only retention exports the actual aliases and uses one as the factory for
+the next attempt. It does not export the unused initial capture as an extra
+reader. Actual legacy reads or cursors still retain that initial base. The native
+provider checks source runtime, exact catalog scope, completed outcome and the
+original owner set before binding; read-only access also checks the new attempt
+has not failed. Source publication checks and native alias admission jointly
+refuse capture/admission races.
+
+Development passes 13 new KV histories per engine, 57 staging models and strict
+KV Clippy. The histories cover three successive attempts, stale siblings,
+committed overlays and tombstones, global undo, exact reader exemptions, two
+publication races, pending exports, lost completion, abandonment, invalid sources,
+and mixed legacy readers. The source audit retains all 838 previous checks and
+adds 72, covering 910 sites in 80 files. Full combined regression and upper
+qualification remain pending. SQL ATTACH routing still requires all 32 pinned
+SQLite histories and the failure controls.
+
 Run these component gates inside the development container:
 
 ```sh

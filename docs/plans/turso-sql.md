@@ -975,6 +975,13 @@ Development passes 12 runtime histories and five KV histories per engine,
 audit checks 838 sites in 78 files and retains all previous checks. The combined
 regression and full upper gates are pending. Joint retained successors and SQL
 ATTACH remain the next implementation work after this qualification.
+Joint retained aliases now share one successor attempt. Read-only aliases retain
+their old data and prior committed overlay; only the selected writer must still
+match current publication facts. An inherited export becomes readable after its
+new attempt acknowledges completion, while unknown completion fails only that
+new handle. Development passes 13 new KV histories per engine, 57 staging models
+and strict KV Clippy. The expanded source audit preserves 838 checks and adds 72.
+Full regression and upper qualification are pending before SQL ATTACH routing.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin
