@@ -149,11 +149,22 @@ impl NativeEngine {
     }
     fn confirm_exports(&self, outcome: Outcome) {
         if self.exported_read_view.is_none() && self.exported_connection.is_none()
-            && self.prior_read_views.is_empty() && self.prior_connections.is_empty() { return; }
+            && self.prior_read_views.is_empty() && self.prior_connections.is_empty()
+            && self.catalog_views.exports().next().is_none() { return; }
         if let Ok(store) = self.store() {
             let origin = self.writer_origin();
             for connection in self.prior_connections.iter().copied().chain(self.exported_connection) {
                 let _ = store.connections.complete(connection, origin, outcome);
+            }
+            for (view, scope, log_id, writable) in self.catalog_views.exports() {
+                // A read-only sibling cannot inherit the writer alias's own
+                // publication allowance, even when both name the same catalog.
+                let own_mutations = if outcome == Outcome::Commit && writable {
+                    self.prepared_rows.as_ref().expect("committed alias has frozen redo")
+                        .iter().filter(|row| row.table == log_id && row.key.starts_with(scope.prefix()))
+                        .count() as u64
+                } else { 0 };
+                let _ = store.read_views.complete(view, origin, outcome, own_mutations);
             }
             if !self.prior_read_views.is_empty() || self.exported_read_view.is_some() {
                 // An expired export does not change a known transaction outcome.
@@ -885,6 +896,9 @@ impl ParticipantEngine for NativeEngine {
                     if matches!(request.action, Action::CaptureReadView { .. }) { self.captured_view = true; }
                     if matches!(request.action, Action::Heartbeat { .. }) {
                         for view in self.prior_read_views.iter().copied().chain(self.exported_read_view) {
+                            store.read_views.renew(view)?;
+                        }
+                        for (view, _, _, _) in self.catalog_views.exports() {
                             store.read_views.renew(view)?;
                         }
                         for connection in self.prior_connections.iter().copied().chain(self.exported_connection) {

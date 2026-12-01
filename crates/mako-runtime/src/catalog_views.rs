@@ -18,12 +18,21 @@ pub(super) struct Views {
 }
 struct Slot {
     descriptor: Descriptor,
+    log_id: u16,
     view: Arc<dyn sto::CatalogReadViewBackend>,
     checked: bool,
     alias: Option<sto::CatalogAlias>,
     writer: Option<WriterRound>,
+    exported: Option<sto_core::protocol::read_lease::Id>,
 }
 impl Views {
+    pub(super) fn exports(&self) -> impl Iterator<Item = (
+        sto_core::protocol::read_lease::Id, &sto_core::protocol::write_reservations::Scope, u16, bool,
+    )> {
+        self.slots.values().filter_map(|slot| slot.exported.map(|id| (
+            id, slot.descriptor.scope(), slot.log_id, slot.alias.as_ref().is_some_and(sto::CatalogAlias::is_writable),
+        )))
+    }
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }
@@ -147,10 +156,12 @@ impl NativeEngine {
                                     serial,
                                     Slot {
                                         descriptor: descriptor.clone(),
+                                        log_id: table.log_id,
                                         view,
                                         checked: false,
                                         alias: None,
                                         writer: None,
+                                        exported: None,
                                     },
                                 );
                                 Reply::Admission(Admission::Admitted)
@@ -222,6 +233,21 @@ impl NativeEngine {
                     slot.alias = Some(bound?);
                 }
                 Reply::Done
+            }
+            Operation::Export => {
+                if self.catalog_views.pending() { return Err(invalid()); }
+                let origin = self.writer_origin();
+                let slot = self.catalog_views.slots.get_mut(&serial).ok_or_else(invalid)?;
+                if slot.alias.is_none() { return Err(invalid()); }
+                let exported = if let Some(id) = slot.exported {
+                    store.read_views.renew(id)?;
+                    id
+                } else {
+                    let id = store.read_views.export_catalog(slot.view.clone(), &protection, origin, reader.clone())?;
+                    slot.exported = Some(id);
+                    id
+                };
+                Reply::Exported(exported)
             }
             Operation::Get { access, key } => {
                 let slot = self.catalog_views.slots.get(&serial).ok_or_else(invalid)?;

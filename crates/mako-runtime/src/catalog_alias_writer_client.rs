@@ -197,6 +197,22 @@ impl Transaction<'_, '_> {
             }
         })
     }
+
+    pub fn mutate_catalog_view_routed(
+        &mut self,
+        view: &CatalogReadView,
+        schema: &crate::migration::Schema,
+        table: TableKey,
+        mutation: Mutation,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool> {
+        self.attempt(|this| {
+            this.check_catalog_view(view)?;
+            let target = this.routed_target(schema, table, key)?;
+            this.mutate_catalog_view(view, &target, mutation, key, value)
+        })
+    }
 }
 fn bad_reply() -> Error {
     Error::new(

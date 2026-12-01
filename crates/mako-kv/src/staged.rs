@@ -9,9 +9,20 @@ use crate::{
 };
 use std::collections::BTreeMap;
 mod retained;
+mod aliases;
 pub use retained::{RetainedCompletion, RetainedSession};
 
-type Key = (u64, Vec<u8>);
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Target {
+    Table(u64),
+    Alias { serial: u64, table: u64 },
+}
+impl Target {
+    fn table(self) -> u64 {
+        match self { Self::Table(table) | Self::Alias { table, .. } => table }
+    }
+}
+type Key = (Target, Vec<u8>);
 type Value = Option<Vec<u8>>;
 
 /// Limits on private state, independent of the final encoded prepare limit.
@@ -58,7 +69,7 @@ struct Undo {
 pub struct Cursor {
     transaction: TransactionId,
     generation: u64,
-    table: u64,
+    target: Target,
     lower: Bound,
     upper: Bound,
     reverse: bool,
@@ -97,6 +108,7 @@ pub struct StagedSession {
     write_mode: Option<WriteMode>,
     catalog_modes: Option<SqlWriteModes>,
     scope: Option<SqlScopes>,
+    aliases: BTreeMap<u64, aliases::AliasState>,
     failed: Option<Error>,
 }
 
@@ -170,6 +182,7 @@ impl StagedSession {
             write_mode: None,
             catalog_modes: None,
             scope,
+            aliases: BTreeMap::new(),
             failed: None,
         })
     }
@@ -315,13 +328,16 @@ impl StagedSession {
         result
     }
     pub fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.get_from(Target::Table(table), key)
+    }
+    fn get_from(&mut self, target: Target, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.healthy()?;
-        self.check_point(table, key)?;
+        self.check_target_point(target, key)?;
         valid_key(key)?;
-        if let Some(value) = self.changes.get(&(table, key.to_vec())) {
+        if let Some(value) = self.changes.get(&(target, key.to_vec())) {
             return Ok(value.clone());
         }
-        self.call(|inner| inner.get(table, key))
+        self.base_get(target, key)
     }
     pub fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
         self.mutate(table, key, Some(value))
@@ -330,14 +346,21 @@ impl StagedSession {
         self.mutate(table, key, None)
     }
     fn mutate(&mut self, table: u64, key: &[u8], value: Option<&[u8]>) -> Result<()> {
+        self.mutate_target(Target::Table(table), key, value)
+    }
+    fn mutate_target(&mut self, target: Target, key: &[u8], value: Option<&[u8]>) -> Result<()> {
         self.healthy()?;
         self.advance()?;
-        self.check_point(table, key)?;
+        self.check_target_point(target, key)?;
+        if matches!(target, Target::Table(_)) && !self.aliases.is_empty() {
+            return Err(Error::unsupported("use the catalog alias for staged mutations")
+                .with_transaction(self.id));
+        }
         valid_key(key)?;
         if value.is_some_and(|v| v.len() > sto_core::limits::MAX_VALUE) {
             return Err(Error::invalid("staged value exceeds native limit"));
         }
-        let key = (table, key.to_vec());
+        let key = (target, key.to_vec());
         let previous = self.changes.get(&key);
         let record_undo = !self.marks.is_empty();
         let old_charge = previous.map_or(0, |v| charge(&key, v.as_deref()));
@@ -364,8 +387,11 @@ impl StagedSession {
                 self.limits.bytes,
             )));
         }
-        if let Some(scopes) = &self.scope {
-            let scope = scopes.scope_for_point(table, &key.1)?.clone();
+        if let Target::Alias { serial, .. } = target {
+            let alias = self.aliases[&serial].handle.clone();
+            self.admit_alias_write(&alias, WriteMode::Shared)?;
+        } else if let Some(scopes) = &self.scope {
+            let scope = scopes.scope_for_point(target.table(), &key.1)?.clone();
             self.admit_catalog_writes((scope, WriteMode::Shared).into())?;
         } else {
             self.admit_write()?;
@@ -373,7 +399,7 @@ impl StagedSession {
         if !self.changes.contains_key(&key) {
             // Resolve routing, validate the table, and retain the original point
             // or absence dependency before accepting a private mutation.
-            self.call(|inner| inner.get(table, &key.1))?;
+            self.base_get(target, &key.1)?;
         }
         if record_undo {
             self.undo.push(Undo {
@@ -443,8 +469,11 @@ impl StagedSession {
     }
 
     pub fn cursor(&self, table: u64, lower: Bound, upper: Bound, reverse: bool) -> Result<Cursor> {
+        self.target_cursor(Target::Table(table), lower, upper, reverse)
+    }
+    fn target_cursor(&self, target: Target, lower: Bound, upper: Bound, reverse: bool) -> Result<Cursor> {
         self.healthy()?;
-        self.check_range(table, &lower, &upper)?;
+        self.check_target_range(target, &lower, &upper)?;
         for bound in [&lower, &upper] {
             match bound {
                 Bound::Included(key) | Bound::Excluded(key) => valid_key(key)?,
@@ -454,7 +483,7 @@ impl StagedSession {
         Ok(Cursor {
             transaction: self.id,
             generation: self.generation,
-            table,
+            target,
             lower,
             upper,
             reverse,
@@ -494,8 +523,8 @@ impl StagedSession {
             // One visible row of lookahead distinguishes a full final page from
             // a truncated page. Refetching it uses the same retained snapshot.
             let Some(row) = self
-                .scan(
-                    cursor.table,
+                .scan_from(
+                    cursor.target,
                     lower.clone(),
                     upper.clone(),
                     cursor.reverse,
@@ -540,13 +569,23 @@ impl StagedSession {
     pub fn scan(
         &mut self,
         table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.scan_from(Target::Table(table), lower, upper, reverse, limit)
+    }
+    fn scan_from(
+        &mut self,
+        target: Target,
         mut lower: Bound,
         mut upper: Bound,
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
         self.healthy()?;
-        self.check_range(table, &lower, &upper)?;
+        self.check_target_range(target, &lower, &upper)?;
         let mut rows = Vec::new();
         let mut bytes = 0usize;
         let mut base = None;
@@ -555,11 +594,7 @@ impl StagedSession {
         while rows.len() < limit {
             if base.is_none() && !base_done {
                 if pending.is_empty() {
-                    pending = self
-                        .call(|inner| {
-                            inner.scan_captured_page(table, lower.clone(), upper.clone(), reverse)
-                        })?
-                        .into();
+                    pending = self.base_page(target, lower.clone(), upper.clone(), reverse)?.into();
                     base_done = pending.is_empty();
                 }
                 base = pending.pop_front();
@@ -567,7 +602,7 @@ impl StagedSession {
             let mut matching = self
                 .changes
                 .iter()
-                .filter(|((t, key), _)| *t == table && contains(key, &lower, &upper));
+                .filter(|((t, key), _)| *t == target && contains(key, &lower, &upper));
             let staged = if reverse {
                 matching.next_back()
             } else {
@@ -629,18 +664,8 @@ impl StagedSession {
             return Err(self.abort_error(error));
         }
         let mut inner = self.inner.take().expect("active staged session");
-        for ((table, key), value) in &self.changes {
-            let result = match value {
-                Some(value) => inner.put(*table, key, value),
-                None => inner.delete(*table, key),
-            };
-            if let Err(error) = result {
-                return Err(inner
-                    .rollback()
-                    .err()
-                    .unwrap_or(error)
-                    .with_transaction(self.id));
-            }
+        if let Err(error) = self.flush_changes(inner.as_mut()) {
+            return Err(inner.rollback().err().unwrap_or(error).with_transaction(self.id));
         }
         inner
             .commit()

@@ -18,6 +18,7 @@ pub struct RetainedCompletion {
 pub struct RetainedSession {
     state: StagedSession,
     base: Arc<dyn ReadView>,
+    alias_bases: BTreeMap<u64, Arc<dyn ReadView>>,
 }
 impl RetainedSession {
     /// Leave this reader intact while opening an equivalent new writer. Its base
@@ -28,6 +29,7 @@ impl RetainedSession {
     }
     pub fn begin_successor_mode(&mut self, mode: WriteMode) -> Result<StagedSession> {
         self.state.healthy()?;
+        self.check_alias_successor()?;
         if let Some(scopes) = &self.state.scope {
             if scopes.as_slice().len() > 1 {
                 return self.begin_successor_catalogs(SqlWriteModes::uniform(scopes, mode));
@@ -45,6 +47,7 @@ impl RetainedSession {
     }
     pub fn begin_successor_catalogs(&mut self, modes: SqlWriteModes) -> Result<StagedSession> {
         self.state.healthy()?;
+        self.check_alias_successor()?;
         let scopes = self.state.scope.as_ref().ok_or_else(|| {
             Error::unsupported("catalog successors require SQL scopes").with_transaction(self.id())
         })?;
@@ -59,14 +62,18 @@ impl RetainedSession {
     pub fn id(&self) -> TransactionId {
         self.state.id()
     }
+    fn check_alias_successor(&self) -> Result<()> {
+        if self.alias_bases.is_empty() { return Ok(()); }
+        Err(Error::unsupported("alias successors require joint catalog admission")
+            .with_transaction(self.id()))
+    }
     pub fn generation(&self) -> u64 {
         self.state.generation()
     }
     pub fn check(&mut self) -> Result<()> {
         self.state.healthy()?;
-        let result = self
-            .base
-            .check()
+        let result = std::iter::once(&self.base).chain(self.alias_bases.values())
+            .try_for_each(|view| view.check())
             .map_err(|e| read_error(e).with_transaction(self.id()));
         if let Err(error) = &result {
             self.state.failed = Some(error.clone());
@@ -76,6 +83,22 @@ impl RetainedSession {
     pub fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.check()?; // own committed values cannot bypass lost authority
         self.state.get(table, key)
+    }
+    pub fn get_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.check()?;
+        self.state.get_alias(alias, key)
+    }
+    pub fn scan_alias(
+        &mut self, alias: &crate::CatalogAlias, lower: Bound, upper: Bound, reverse: bool, limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.check()?;
+        self.state.scan_alias(alias, lower, upper, reverse, limit)
+    }
+    pub fn alias_cursor(
+        &mut self, alias: &crate::CatalogAlias, lower: Bound, upper: Bound, reverse: bool,
+    ) -> Result<Cursor> {
+        self.check()?;
+        self.state.alias_cursor(alias, lower, upper, reverse)
     }
     pub fn scan(
         &mut self,
@@ -107,6 +130,16 @@ impl RetainedSession {
 struct BaseSession {
     id: TransactionId,
     view: Arc<dyn ReadView>,
+    aliases: BTreeMap<u64, (crate::CatalogAlias, Arc<dyn ReadView>)>,
+}
+impl BaseSession {
+    fn alias(&self, alias: &crate::CatalogAlias) -> Result<&Arc<dyn ReadView>> {
+        self.aliases.get(&alias.serial())
+            .filter(|(handle, _)| handle == alias)
+            .map(|(_, view)| view)
+            .ok_or_else(|| Error::invalid("alias is not owned by this completed reader")
+                .with_transaction(self.id))
+    }
 }
 impl Session for BaseSession {
     fn id(&self) -> TransactionId {
@@ -114,6 +147,14 @@ impl Session for BaseSession {
     }
     fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.view.get(table, key).map_err(read_error)
+    }
+    fn get_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.alias(alias)?.get(alias.scope().table(), key).map_err(read_error)
+    }
+    fn scan_alias_page(
+        &mut self, alias: &crate::CatalogAlias, lower: Bound, upper: Bound, reverse: bool,
+    ) -> Result<Vec<Row>> {
+        self.alias(alias)?.scan(alias.scope().table(), lower, upper, reverse, 1).map_err(read_error)
     }
     fn scan(
         &mut self,
@@ -165,20 +206,19 @@ impl StagedSession {
             Ok(view) => view,
             Err(error) => return self.abort_without_view(error),
         };
+        let mut aliases = BTreeMap::new();
+        for state in self.aliases.values() {
+            let view = match self.inner.as_mut().expect("active staged session")
+                .export_catalog_alias(&state.handle)
+            {
+                Ok(view) => view,
+                Err(error) => return self.abort_without_view(error),
+            };
+            aliases.insert(state.handle.serial(), (state.handle.clone(), view));
+        }
         let mut inner = self.inner.take().expect("active staged session");
         let mut stage_failure = None;
-        if commit {
-            for ((table, key), value) in &self.changes {
-                let result = match value {
-                    Some(value) => inner.put(*table, key, value),
-                    None => inner.delete(*table, key),
-                };
-                if let Err(error) = result {
-                    stage_failure = Some(error);
-                    break;
-                }
-            }
-        }
+        if commit { stage_failure = self.flush_changes(inner.as_mut()).err(); }
         let committing = commit && stage_failure.is_none();
         let terminal = if committing {
             inner.commit()
@@ -208,6 +248,12 @@ impl StagedSession {
                     ErrorKind::IOError,
                     "retained outcome does not match transaction completion",
                 ));
+            }
+            for (_, view) in aliases.values() {
+                if view.outcome()? != saved {
+                    return Err(Error::new(ErrorKind::IOError,
+                        "alias outcome does not match original transaction completion"));
+                }
             }
             if saved == Outcome::Abort && !self.changes.is_empty() {
                 self.advance()?;
@@ -245,11 +291,15 @@ impl StagedSession {
         self.inner = Some(Box::new(BaseSession {
             id: self.id,
             view: base.clone(),
+            aliases: aliases.clone(),
         }));
         RetainedCompletion {
             result,
             outcome,
-            reader: Some(RetainedSession { state: self, base }),
+            reader: Some(RetainedSession {
+                state: self, base,
+                alias_bases: aliases.into_iter().map(|(serial, (_, view))| (serial, view)).collect(),
+            }),
         }
     }
     fn abort_without_view(mut self, operation: Error) -> RetainedCompletion {

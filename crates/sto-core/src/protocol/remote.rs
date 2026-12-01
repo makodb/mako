@@ -233,6 +233,38 @@ impl Remotes {
         }
         Ok(views)
     }
+    /// Retain one exact alias on every original owner. Dropping a partial set
+    /// closes every acknowledged lease; uncertain replies still fail the source
+    /// transaction and require its ordinary cleanup.
+    pub fn export_catalog_read_views(
+        &mut self,
+        owners: &[u32],
+        view: &crate::protocol::catalog_view::Descriptor,
+    ) -> Result<RemoteReadViews> {
+        use crate::protocol::catalog_view::{Operation, Reply};
+        if owners.is_empty() || owners != self.owners() {
+            return Err(Error::new(ErrorCode::Invalid, "alias export membership changed"));
+        }
+        let mut views = RemoteReadViews {
+            network: self.network.clone(),
+            peers: BTreeMap::new(),
+            timeout: self.timeout,
+        };
+        for &owner in owners {
+            let value = self.call(owner, Action::CatalogView {
+                owner, view: view.clone(), operation: Operation::Export,
+            })?;
+            let id = match value {
+                Value::CatalogView { view: actual, reply: Reply::Exported(id) } if actual == *view => id,
+                _ => return Err(Error::new(ErrorCode::Transport, "missing or mismatched alias export")),
+            };
+            if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
+                return Err(Error::new(ErrorCode::Transport, "invalid alias export identity"));
+            }
+            views.peers.insert(owner, (self.peers[&owner].endpoint.clone(), id));
+        }
+        Ok(views)
+    }
     pub fn members(&self) -> Vec<crate::protocol::journal::Member> {
         self.peers
             .iter()

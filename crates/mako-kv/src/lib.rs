@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod catalog_alias;
+pub use catalog_alias::{AliasCapture, CatalogAlias};
 mod replication;
 pub use replication::{MembershipChange, ReplicaPeer, ReplicaStatus, ReplicationOptions};
 pub mod queued;
@@ -175,6 +177,51 @@ pub trait Session: Send {
         Err(Error::unsupported(
             "live SQL catalog extension is unsupported",
         ))
+    }
+    /// Capture a new immutable base for one exact authorized scope. Repeated
+    /// calls create distinct aliases, including for the same scope. This does
+    /// not refresh existing aliases or replace the original transaction.
+    fn capture_catalog_alias(&mut self, _scope: SqlScope) -> Result<AliasCapture> {
+        Err(Error::unsupported("catalog aliases are unsupported"))
+    }
+    /// Admit this alias against its own base. Typed refusal preserves the
+    /// original attempt and all earlier private effects. One alias can write a
+    /// physical catalog; sibling aliases retain their independent read bases.
+    fn admit_alias_write(
+        &mut self,
+        _alias: &CatalogAlias,
+        _mode: WriteMode,
+    ) -> Result<WriteAdmission> {
+        Err(Error::unsupported("catalog alias writers are unsupported"))
+    }
+    fn get_alias(&mut self, _alias: &CatalogAlias, _key: &[u8]) -> Result<Option<Vec<u8>>> {
+        Err(Error::unsupported("catalog alias reads are unsupported"))
+    }
+    /// Admit Shared writes if needed, retaining any stronger prior mode.
+    fn put_alias(&mut self, _alias: &CatalogAlias, _key: &[u8], _value: &[u8]) -> Result<()> {
+        Err(Error::unsupported("catalog alias mutations are unsupported"))
+    }
+    /// Absence is a successful delete and still records an absence dependency.
+    fn delete_alias(&mut self, _alias: &CatalogAlias, _key: &[u8]) -> Result<()> {
+        Err(Error::unsupported("catalog alias mutations are unsupported"))
+    }
+    /// One bounded page from this alias's base and private effects. A short
+    /// nonempty page does not imply EOF. Bounds must stay in its exact scope.
+    fn scan_alias_page(
+        &mut self,
+        _alias: &CatalogAlias,
+        _lower: Bound,
+        _upper: Bound,
+        _reverse: bool,
+    ) -> Result<Vec<Row>> {
+        Err(Error::unsupported("catalog alias scans are unsupported"))
+    }
+    /// Retain this alias's immutable base beyond known completion. The base
+    /// excludes private effects; callers overlay only this alias's own confirmed
+    /// effects. Repeated exports share one owner and uncertain completion
+    /// permanently invalidates it, including after later outcome resolution.
+    fn export_catalog_alias(&mut self, _alias: &CatalogAlias) -> Result<std::sync::Arc<dyn ReadView>> {
+        Err(Error::unsupported("retained catalog aliases are unsupported"))
     }
     /// Capture a common retained view before any data access. Implementations
     /// that cannot provide this guarantee must refuse. Repetition cannot refresh

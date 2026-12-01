@@ -298,6 +298,27 @@ results. Runtime capture and exclusion do not yet call the alias registry API.
 The full upper adapter source audit still needs its mappings updated after
 earlier catalog module splits. The isolated proof result does not replace that
 audit or qualify SQL DELETE-mode sibling blocking.
+Shared KV sessions now carry alias handles bound to the original transaction,
+monotone capture serial and exact catalog scope. The runtime checks these
+identities before dispatch. One staged map distinguishes alias targets while
+retaining one global byte budget, generation and savepoint undo stack. Capture
+and writer admission survive ROLLBACK TO; private row effects follow global
+undo. Typed writer refusal preserves earlier catalogs' writes.
+
+Retained completion reserves every alias's immutable base before flushing any
+private row. All exports activate only after known physical completion of the
+original transaction. Abort removes private overlays; an uncertain outcome
+invalidates every export permanently. Only the writable alias receives its own
+catalog publication allowance. Sibling aliases retain their original bases and
+receive no allowance for another alias's writes. Alias cursors preserve their
+position across confirmed completion.
+
+The frozen shared-session candidate has 387 source inputs. Development checks
+pass 20 new KV histories and four export histories on each engine, 184 protocol
+tests, 57 staging models and strict core/runtime/KV Clippy. The full runtime and
+KV regression gate is still running; its final record must exist before this
+checkpoint is promoted. Alias-aware reader exclusion and joint retained
+successors remain incomplete. These results do not qualify Turso ATTACH.
 
 Run these component gates inside the development container:
 

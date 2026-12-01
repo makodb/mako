@@ -13,6 +13,12 @@ pub struct CatalogReadView {
     pub(super) descriptor: Descriptor,
 }
 impl CatalogReadView {
+    pub fn transaction_id(&self) -> journal::TransactionId {
+        self.transaction
+    }
+    pub fn serial(&self) -> u64 {
+        self.descriptor.serial()
+    }
     pub fn scope(&self) -> &Scope {
         self.descriptor.scope()
     }
@@ -25,6 +31,29 @@ pub enum CatalogCapture {
 }
 
 impl Transaction<'_, '_> {
+    /// Export this exact immutable base under the original completion identity.
+    /// The base excludes every alias's effects. Repeated calls share one owner.
+    pub fn export_catalog_view(
+        &mut self, alias: &CatalogReadView,
+    ) -> Result<Arc<crate::retained_client::RetainedReadView>> {
+        self.attempt(|this| {
+            this.check_catalog_view(alias)?;
+            this.maintain_read_view()?;
+            if let Some(view) = this.catalog_exports.get(&alias.serial()) {
+                return Ok(view.clone());
+            }
+            let owners = this.read_view.as_ref().ok_or_else(bad_reply)?;
+            let remotes = this.remotes.export_catalog_read_views(owners, &alias.descriptor)?;
+            let view = Arc::new(crate::retained_client::RetainedReadView::new(
+                remotes, this.protection.as_ref().expect("transaction epoch").clone(),
+                this.store.owner, this.store.migration, this.timeout, Some(alias.scope().clone().into()),
+            ));
+            // All exports share the original activation/abandonment paths.
+            this.prior_read_views.push(view.clone());
+            this.catalog_exports.insert(alias.serial(), view.clone());
+            Ok(view)
+        })
+    }
     /// Capture a later immutable base for one authorized SQL alias. This does
     /// not replace the original base or admit writes against the new one.
     pub fn capture_catalog_view(&mut self, scope: Scope) -> Result<CatalogCapture> {

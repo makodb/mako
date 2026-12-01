@@ -9,6 +9,9 @@ pub(crate) struct Readers {
     pub(super) guards: Vec<Arc<Reader>>,
 }
 impl Readers {
+    pub(crate) fn single(reader: Arc<Reader>) -> Self {
+        Self { scopes: reader.scope().clone().into(), guards: vec![reader] }
+    }
     pub(crate) fn scopes(&self) -> &ScopeSet {
         &self.scopes
     }

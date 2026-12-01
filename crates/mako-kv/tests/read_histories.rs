@@ -20,6 +20,8 @@ mod worker_reuse;
 mod catalog_sessions;
 #[path = "support/catalog_extensions.rs"]
 mod catalog_extensions;
+#[path = "support/catalog_aliases.rs"]
+mod catalog_aliases;
 
 #[test]
 fn child_node() {
