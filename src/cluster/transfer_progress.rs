@@ -325,4 +325,32 @@ pub proof fn native_service_eventual_completion(c:p::Constants,b:a::Execution,w:
     t
 }
 
+/// Same source/service completion theorem with transaction settlement derived
+/// from durable 2PC progress, instead of a separate assumed engine-settle result.
+/// Actual journal projection, physical recovery, fair calls and stable authority
+/// remain explicit component obligations.
+pub proof fn native_service_with_transaction_recovery(
+    c:p::Constants,b:a::Execution,w:physical::World<Cell>,net:service::Network,
+    plan:MigrationPlan,labels:Map<int,Cell>,base:nat,keys:Seq<int>,prefix:Seq<p::State>,
+    recoveries:crate::transaction_progress_bridge::Recoveries)->(t:nat)
+    requires p::constants_ok(c),p::behavior(c,prefix),prefix.last() == b.state(base),
+        a::stable_steps(c,b,base),transfer::labels_cover(plan,b.state(base),keys,labels),
+        a::finite_image(b.state(base),plan.generation as nat,keys),
+        crate::transaction_progress_bridge::recovery_contract(b,recoveries,base,plan.generation as nat),
+        a::finite_admission(b,base,plan.generation as nat),native_world(w,plan,labels),
+        service::submitted_work(c,b,w,base,plan.generation as nat),
+        service::submitted_receipts(c,b,w,net,base,plan.generation as nat),
+        service::emission_registry(b,w,net,base,plan.generation as nat),
+        service::wire_fair(c,b,net,base,plan.generation as nat)
+    ensures t >= base,crate::sharding_progress::completed(b.state(t),plan.generation as nat),
+        exists|id:nat,u:nat| w.job(id).generation == plan.generation
+            && w.job(id).origin <= u <= t
+            && w.job(id).owner == if b.state(t).phases[plan.generation as nat] is Committed { plan.source as int } else { plan.destination as int }
+            && storage::complete(w.image(u,w.job(id).owner),w.image(w.job(id).origin,w.job(id).owner),Map::empty(),plan.range)
+{
+    crate::transaction_progress_bridge::recoveries_establish_engine_settlement(
+        b,recoveries,base,plan.generation as nat);
+    native_service_eventual_completion(c,b,w,net,plan,labels,base,keys,prefix)
+}
+
 } // verus!

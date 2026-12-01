@@ -41,3 +41,38 @@ pub use election::*;
 pub use event::*;
 
 pub mod retention;
+
+pub mod membership;
+
+#[cfg(verus_keep_ghost)]
+pub mod membership_coupling;
+
+#[cfg(verus_keep_ghost)]
+pub mod append_refinement;
+
+#[cfg(verus_keep_ghost)]
+pub mod batch_refinement;
+
+#[cfg(verus_keep_ghost)]
+pub mod election_refinement;
+
+pub mod append_scan;
+
+#[cfg(verus_keep_ghost)]
+pub mod response_refinement;
+
+#[cfg(verus_keep_ghost)]
+pub mod snapshot_refinement;
+
+#[cfg(verus_keep_ghost)]
+pub mod configuration_replay;
+
+pub mod send_refinement;
+
+#[cfg(verus_keep_ghost)]
+pub mod history_composition;
+
+pub mod send_capture;
+
+#[cfg(verus_keep_ghost)]
+pub mod term_refinement;

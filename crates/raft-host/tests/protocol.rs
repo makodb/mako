@@ -358,6 +358,39 @@ fn live_membership_removal_requires_the_old_quorum_and_survives_removed_restart(
 }
 
 #[test]
+fn removed_leader_restarts_with_its_saved_vote_intact() {
+    let root = Directory::new();
+    let all = peers(2);
+    let machines = (1..=2)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=2)
+        .map(|n| Some(Host::start(config(&root.0, 412, n, &all, true),
+            machines[n as usize - 1].clone()).unwrap()))
+        .collect::<Vec<_>>();
+    let elected = leader(&hosts);
+    let host = hosts[elected].as_ref().unwrap();
+    host.read_barrier(host.status().term, Duration::from_secs(10)).unwrap();
+    let term = host.status().term;
+    let write = host.propose(term, b"before-self-removal".to_vec()).unwrap();
+    applied(&write, &hosts);
+    let removal = change(host, MembershipChange::Remove(elected as u16 + 1));
+    applied(&removal, &hosts);
+    until(|| hosts.iter().flatten().all(|h| h.status().membership.removed.contains(&(elected as u16 + 1))));
+    for h in hosts.iter_mut().filter_map(Option::take) { h.shutdown(); }
+
+    // No new term can reach the retired leader. Its saved vote still names
+    // itself, while its recovered committed voter set contains only the peer.
+    let restarted = Host::start(config(&root.0, 412, elected as u16 + 1, &all, false),
+        machines[elected].clone()).unwrap();
+    assert_eq!(restarted.status().term, term);
+    assert!(!restarted.status().is_leader);
+    assert!(!restarted.status().membership.is_voter(elected as u16 + 1));
+    assert_eq!(machines[elected].bytes(), b"before-self-removal");
+    restarted.shutdown();
+}
+
+#[test]
 fn live_membership_grows_to_five_during_writes_and_new_nodes_elect() {
     let root = Directory::new();
     let all = peers(5);

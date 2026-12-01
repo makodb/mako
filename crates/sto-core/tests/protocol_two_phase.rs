@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
+use sto_core::clock::MakoTimestamp;
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
-use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::verified::two_phase::{self as core, Coordinator, Decision, Phase};
 use sto_core::protocol::{
     commit::{self, Effects},
@@ -46,6 +46,96 @@ fn row(owner: usize) -> Row {
 }
 fn failed() -> Error {
     Error::new(ErrorCode::Transport, "injected lost acknowledgement")
+}
+
+#[test]
+fn restored_completion_does_not_emit_rows_or_tombstones_again() {
+    let transaction = transaction();
+    let mut deletion = row(1);
+    deletion.value = None;
+    let rows = vec![row(0), deletion];
+    let prepare = Record::Prepare {
+        transaction: transaction.clone(),
+        rows: rows.clone(),
+        receipt: None,
+    };
+    let begun = journal::transition(0, true, None, &Record::Begin(transaction.clone())).unwrap();
+    let prepared = journal::transition(0, true, Some(&begun.entry), &prepare).unwrap();
+    assert!(
+        prepared.rows.is_empty(),
+        "Prepare must keep both mutations private"
+    );
+    let decided = journal::transition(
+        0,
+        true,
+        Some(&prepared.entry),
+        &Record::Decide {
+            transaction: transaction.clone(),
+            outcome: Outcome::Commit,
+        },
+    )
+    .unwrap();
+    let complete = Record::Complete {
+        transaction,
+        outcome: Outcome::Commit,
+    };
+    let finished = journal::transition(0, true, Some(&decided.entry), &complete).unwrap();
+    assert_eq!(finished.rows, rows);
+    let restored: Entry = wire::decode(&wire::encode(&finished.entry).unwrap()).unwrap();
+    let replay = journal::transition(0, true, Some(&restored), &complete).unwrap();
+    assert!(
+        replay.rows.is_empty(),
+        "lost completion reply must not repeat effects"
+    );
+    assert!(!replay.changed);
+    assert_eq!(replay.entry, restored);
+    assert!(
+        journal::transition(0, true, Some(&restored), &prepare)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+}
+
+#[test]
+fn restored_abort_tombstone_rejects_late_prepare_and_commit() {
+    let transaction = transaction();
+    let aborted = journal::transition(
+        1,
+        true,
+        None,
+        &Record::Complete {
+            transaction: transaction.clone(),
+            outcome: Outcome::Abort,
+        },
+    )
+    .unwrap();
+    let restored: Entry = wire::decode(&wire::encode(&aborted.entry).unwrap()).unwrap();
+    assert!(
+        journal::transition(
+            1,
+            true,
+            Some(&restored),
+            &Record::Prepare {
+                transaction: transaction.clone(),
+                rows: vec![row(1)],
+                receipt: None,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        journal::transition(
+            1,
+            true,
+            Some(&restored),
+            &Record::Complete {
+                transaction,
+                outcome: Outcome::Commit,
+            }
+        )
+        .is_err()
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -277,10 +367,12 @@ fn lost_prepare_acknowledgements_resolve_with_authoritative_abort() {
             assert!(result.acknowledged);
             assert!(world.rows.iter().all(BTreeMap::is_empty));
             assert_eq!(world.locks, [false; 3]);
-            assert!(!world
-                .events
-                .iter()
-                .any(|(step, _)| *step == "abort_unprepared"));
+            assert!(
+                !world
+                    .events
+                    .iter()
+                    .any(|(step, _)| *step == "abort_unprepared")
+            );
             assert_eq!(world.recover(), Outcome::Abort);
             assert!(
                 world
@@ -314,10 +406,12 @@ fn uncertain_decision_never_aborts_and_recovery_obeys_the_saved_record() {
         );
         assert_eq!(world.locks, [true; 3]);
         assert!(world.rows.iter().all(BTreeMap::is_empty));
-        assert!(!world
-            .events
-            .iter()
-            .any(|(step, _)| *step == "complete" || *step == "abort_unprepared"));
+        assert!(
+            !world
+                .events
+                .iter()
+                .any(|(step, _)| *step == "complete" || *step == "abort_unprepared")
+        );
         assert_eq!(
             world.recover(),
             if after {
@@ -430,52 +524,60 @@ fn preparing_or_prepared_work_cannot_autonomously_abort_or_release_protection() 
 fn journal_rejects_changed_intents_decisions_membership_and_durability() {
     let mut world = World::new();
     commit::coordinate(&mut world).unwrap();
-    assert!(world
-        .apply(
-            0,
-            Record::Decide {
-                transaction: transaction(),
-                outcome: Outcome::Abort
-            }
-        )
-        .is_err());
-    for owner in 0..3 {
-        assert!(world
+    assert!(
+        world
             .apply(
-                owner,
-                Record::Complete {
+                0,
+                Record::Decide {
                     transaction: transaction(),
                     outcome: Outcome::Abort
                 }
             )
-            .is_err());
+            .is_err()
+    );
+    for owner in 0..3 {
+        assert!(
+            world
+                .apply(
+                    owner,
+                    Record::Complete {
+                        transaction: transaction(),
+                        outcome: Outcome::Abort
+                    }
+                )
+                .is_err()
+        );
         let mut changed = row(owner);
         changed.value = Some(vec![43]);
-        assert!(world
-            .apply(
-                owner,
-                Record::Prepare {
-                    receipt: None,
-                    transaction: transaction(),
-                    rows: vec![changed]
-                }
-            )
-            .is_err());
+        assert!(
+            world
+                .apply(
+                    owner,
+                    Record::Prepare {
+                        receipt: None,
+                        transaction: transaction(),
+                        rows: vec![changed]
+                    }
+                )
+                .is_err()
+        );
     }
     let mut changed = transaction();
     changed.members[1].lease += 1;
     assert!(world.apply(0, Record::Begin(changed)).is_err());
     assert!(journal::transition(0, false, None, &Record::Begin(transaction())).is_err());
-    assert!(journal::transition(
-        1,
-        true,
-        None,
-        &Record::Complete {
-            transaction: transaction(),
-            outcome: Outcome::Commit,
-        }
-    )
-    .is_err());
+    assert!(
+        journal::transition(
+            1,
+            true,
+            None,
+            &Record::Complete {
+                transaction: transaction(),
+                outcome: Outcome::Commit,
+            }
+        )
+        .is_err()
+    );
 }
 
 #[test]

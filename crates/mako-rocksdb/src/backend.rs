@@ -44,6 +44,12 @@ pub trait Backend: Send + Sync {
 /// use global write-lock acquisition followed by read validation and durable 2PC.
 /// A failed/uncertain cleanup retains protection and prevents stream reuse.
 pub trait Session: Send {
+    /// Immutable term of the log permit captured at begin. Each effect and
+    /// proposal must retain that fence. Backends without term fencing return None;
+    /// the persistent local log uses its fixed term.
+    fn authority(&self) -> Option<u64> {
+        None
+    }
     /// Select committed versions at or below this HLC. This mode rejects writes
     /// and finishes only through rollback. It does not record OCC dependencies.
     fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {

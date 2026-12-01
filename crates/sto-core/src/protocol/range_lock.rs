@@ -6,6 +6,7 @@
 //! Dropping a reservation never unlocks it. The controller must publish the
 //! terminal ownership/admission state and finish cleanup before explicit release.
 use crate::protocol::epoch::{EpochDomain, Pin};
+use crate::protocol::verified::ranges as policy;
 use crate::protocol::wire::{Error, ErrorCode, Result};
 use parking_lot::Mutex;
 use std::{collections::BTreeMap, sync::Arc};
@@ -141,7 +142,7 @@ impl RangeLocks {
             .lock()
             .active
             .values()
-            .any(|r| pin.epoch() > r.cut && r.request.contains(table, key))
+            .any(|r| !policy::ordinary_access(pin.epoch(), r.cut, r.request.contains(table, key)))
         {
             Err(busy())
         } else {
@@ -151,13 +152,9 @@ impl RangeLocks {
     pub fn range(&self, pin: &Pin, table: u64, lower: &[u8], upper: Option<&[u8]>) -> Result<()> {
         self.check_pin(pin)?;
         valid_range(lower, upper)?;
-        if self
-            .state
-            .lock()
-            .active
-            .values()
-            .any(|r| pin.epoch() > r.cut && r.request.overlaps(table, lower, upper))
-        {
+        if self.state.lock().active.values().any(|r| {
+            !policy::ordinary_access(pin.epoch(), r.cut, r.request.overlaps(table, lower, upper))
+        }) {
             Err(busy())
         } else {
             Ok(())
@@ -167,12 +164,11 @@ impl RangeLocks {
     /// effects settled. Reconstruct reservations before reopening admission.
     pub fn reset(&self) -> Result<()> {
         let mut state = self.state.lock();
-        if state.active.values().any(|r| r.io) {
+        let live_io = state.active.values().any(|r| r.io);
+        if live_io {
             return Err(busy());
         }
-        state.incarnation = state
-            .incarnation
-            .checked_add(1)
+        state.incarnation = policy::reset(state.incarnation, live_io)
             .ok_or_else(|| Error::new(ErrorCode::Capacity, "range guard incarnation exhausted"))?;
         state.active.clear();
         state.finished.clear();
@@ -181,7 +177,7 @@ impl RangeLocks {
 }
 impl RangeGuard {
     fn reservation<'a>(&self, state: &'a State) -> Result<&'a Reservation> {
-        if state.incarnation != self.incarnation {
+        if !policy::current(self.incarnation, state.incarnation) {
             return Err(stale());
         }
         state.active.get(&self.generation).ok_or_else(stale)
@@ -192,11 +188,12 @@ impl RangeGuard {
     }
     pub fn enter(&self) -> Result<RangeIo> {
         let mut state = self.locks.state.lock();
-        let reservation = self.reservation(&state)?;
-        if reservation.io || !self.locks.epochs.drained(reservation.cut)? {
+        let cut = self.reservation(&state)?.cut;
+        let drained = self.locks.epochs.drained(cut)?;
+        let reservation = state.active.get_mut(&self.generation).unwrap();
+        if !policy::enter_io(&mut reservation.io, drained) {
             return Err(busy());
         }
-        state.active.get_mut(&self.generation).unwrap().io = true;
         Ok(RangeIo {
             guard: self.clone(),
         })
@@ -206,13 +203,13 @@ impl RangeGuard {
     /// another incarnation's reservation, even if it has the same generation.
     pub fn finish(&self) -> Result<()> {
         let mut state = self.locks.state.lock();
-        if state.incarnation != self.incarnation {
+        if !policy::current(self.incarnation, state.incarnation) {
             return Err(stale());
         }
         if state.finished.contains_key(&self.generation) {
             return Ok(());
         }
-        if self.reservation(&state)?.io {
+        if !policy::finishable(self.reservation(&state)?.io) {
             return Err(busy());
         }
         let reservation = state.active.remove(&self.generation).unwrap();
@@ -258,10 +255,10 @@ impl Drop for RangeIo {
         let mut state = self.guard.locks.state.lock();
         // reset/finish refuse live I/O, so this reservation remains current.
         assert_eq!(state.incarnation, self.guard.incarnation);
-        state
+        let reservation = state
             .active
             .get_mut(&self.guard.generation)
-            .expect("live range I/O")
-            .io = false;
+            .expect("live range I/O");
+        assert!(policy::exit_io(&mut reservation.io), "live range I/O");
     }
 }

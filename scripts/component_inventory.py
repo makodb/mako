@@ -31,7 +31,19 @@ PROOF_FILES = {'ghost_log.rs', 'directory_partition.rs', 'transfer_progress.rs',
                'source_causality.rs', 'source_control_history.rs', 'source_engine_history.rs',
                'source_execution.rs', 'source_lease_history.rs', 'source_metadata_history.rs',
                'source_transfer_history.rs', 'durable_participant_history.rs', 'durable_participant_replay.rs'}
-PROOF_PATHS = {'src/deptran/raft/core/src/coupling.rs'}
+PROOF_PATHS = {
+    'src/deptran/raft/core/src/coupling.rs',
+    'src/deptran/raft/core/src/membership_coupling.rs',
+    'src/deptran/raft/core/src/configuration_replay.rs',
+    'src/deptran/raft/core/src/history_composition.rs',
+    'src/cluster/transaction_progress_bridge.rs',
+    'src/cluster/transaction_range_bridge.rs',
+    *('crates/sto-core/src/protocol/verified/'+name+'.rs' for name in
+      ('commit_history', 'occ', 'progress', 'range_history', 'range_progress')),
+}
+# This file also owns executable entry copies; mixed source/proof files count as
+# source, consistently with node.rs and the executable transaction policies.
+MIXED_SOURCE_PATHS = {'src/deptran/raft/core/src/send_refinement.rs'}
 SUPPORT = {
     'native-masstree': 'src/masstree',
     'native-storage-support': 'src/mako',
@@ -54,6 +66,7 @@ CONTRACTS = {
     'src/cluster/range_lock.rs': ['RangeLocks', 'RangeGuard'],
     'crates/mako-rocksdb/src/backend.rs': ['Backend', 'Session'],
     'crates/sto-core/src/protocol/commit.rs': ['Effects'],
+    'crates/sto-core/src/protocol/verified/driver.rs': ['Effects'],
     'crates/sto-core/src/protocol/contracts.rs': ['Transport', 'ParticipantEngine', 'CommitLog', 'CommitPermit'],
     'crates/sto-core/src/protocol/journal.rs': ['Journal'],
     'crates/mako-storage-api/src/lib.rs': ['Backend', 'PersistentApplication', 'TableBackend',
@@ -89,6 +102,8 @@ def category(path, text, owner):
             or path.as_posix() in TEST_PATHS
             or owner == 'native-masstree' and path.stem in {'jsontest', 'kvtest', 'msgpacktest', 'mttest', 'scantest', 'testrunner'}):
         return 'tests'
+    if path.as_posix() in MIXED_SOURCE_PATHS:
+        return 'source'
     if (owner in {'protocol-models', 'historical-models', 'srpc-verify'}
             and path.suffix in {'.rs', '.tla'}
             or 'verification' in path.parts

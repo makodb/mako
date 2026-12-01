@@ -71,6 +71,13 @@ pub fn raft_commit_advance<C: Clone>(
         // the gate (F5): the configuration contains this server
         old(consensus).config_members_@.contains(old(consensus).site_id_),
     ensures
+        r.spec_advanced() ==> {
+            &&& old(consensus).raft_log_.spec_holds(r.spec_to() as int)
+            &&& old(consensus).raft_log_.view()[r.spec_to() as int-old(consensus).raft_log_.spec_base()].spec_term() as u64
+                == old(consensus).current_term_
+            &&& count_ge(old(consensus).peers_.spec_matches(),r.spec_to(),old(consensus).peers_.spec_len())
+                >= old(consensus).peers_.spec_len()-(old(consensus).config_members_@.len()-1)/2
+        },
         final(consensus).inv(),
         // only the commit index moves (and, Verus only, the ghost log)
         *final(consensus) == (RaftCore {
@@ -117,6 +124,15 @@ pub fn raft_commit_advance<C: Clone>(
     ) {
         // Raft commits a prior-term entry only via one from the current term.
         return CommitAdvance { advanced_: false, from_: 0, to_: 0 };
+    }
+    proof {
+        pre.raft_log_.lemma_wf_bounds();
+        assert(pre.raft_log_.spec_holds(candidate_index as int));
+        let entry_term=pre.raft_log_.view()[candidate_index as int-pre.raft_log_.spec_base()].spec_term();
+        assert(entry_term as u64==pre.current_term_);
+        if nservers==1 {assert(count_ge(pre.peers_.spec_matches(),candidate_index,0)==0);}
+        assert(count_ge(pre.peers_.spec_matches(),candidate_index,pre.peers_.spec_len())
+            >= pre.peers_.spec_len()-(pre.config_members_@.len()-1)/2);
     }
     let from = consensus.commit_index_;
     consensus.commit_index_ = candidate_index;
@@ -212,6 +228,7 @@ pub fn heartbeat_phase0_locked<C: Clone>(
         // the gate (F5): the configuration contains this server
         old(core).config_members_@.contains(old(core).site_id_),
     ensures
+        crate::send_refinement::commit_effect(old(core),final(core)),
         final(core).inv(),
         r.spec_restart() == !is_leader,
         final(core).config_members_ == old(core).config_members_,
@@ -446,6 +463,7 @@ impl<C> AppendSend<C> {
     fn heartbeat(ord: usize, site_id: u16, term: u64, prev_log_index: u64,
                  commit_index: u64, sent_round: u64) -> (r: AppendSend<C>)
         ensures  // [M12] the heartbeat at prev
+            r.cmds_@.len()==0,r.terms_@.len()==0,
             r.site_id_ == site_id,
             r.payload_ == AppendPayload::HEARTBEAT,
             r.term_ == term,
@@ -547,7 +565,13 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
         prev_log_index as int <= old(core).raft_log_.spec_last_index(),
         old(send).prev_log_index_ == prev_log_index,
         old(send).payload_ == AppendPayload::HEARTBEAT,
+        old(send).cmds_@.len()==0,old(send).terms_@.len()==0,
+        old(send).sent_end_index_==prev_log_index,
     ensures
+        !r ==> final(send).prev_log_index_>=final(core).snapidx_,
+        !r && (!batching || max_batch_entries>0) && final(send).cmds_@.len()==0
+            ==> final(send).prev_log_index_==final(core).raft_log_.spec_last_index(),
+        !r ==> crate::send_refinement::selected(final(core),final(send)),
         final(out).notes() == old(out).notes(),  // [M12] P2
         *final(core) == *old(core),
         // [M12] the payload: none (the heartbeat at prev), or entries of the
@@ -594,9 +618,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                     skip_follower = true;
                 } else {
                     let entry: &RaftEntry<C> = slot.unwrap();
-                    send.entry_term_ = entry.term() as u64;
-                    send.cmds_.push(entry.cmd().clone());  // [move, M11]
-                    send.payload_ = AppendPayload::RAW_ENTRY;
+                    crate::send_refinement::copy_entry(core,send,entry,next,true);
                     send.sent_end_index_ =
                         raft_server_append_sent_end(prev_log_index, 1);
                     send.sent_bytes_ = entry.payload_bytes();  // [fix, F23]
@@ -656,12 +678,15 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
         let mut idx: u64 = batch_start_idx;
         while idx <= core.raft_log_.last_index() && batched < max_batch_entries
             invariant_except_break
+                send.cmds_@.len()==batched,
                 !skip_follower,
                 // [M12] the batch so far: the entries prev + 1 .. idx - 1
                 batched as int == idx as int - batch_start_idx as int,
                 send.payload_ == AppendPayload::HEARTBEAT,
                 send.sent_end_index_ == old(send).sent_end_index_,
             invariant
+                send.prev_log_index_==prev_log_index,
+                crate::send_refinement::copied(core,send),
                 out.notes() == old(out).notes(),  // [M12] P2
                 core.inv(),
                 (prev_log_index as int) < u64::MAX,
@@ -674,6 +699,10 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                 send.prev_log_term_ == old(send).prev_log_term_,
                 send.commit_index_ == old(send).commit_index_,
             ensures
+                !skip_follower && batched==0 && send.payload_==AppendPayload::HEARTBEAT && max_batch_entries>0
+                    ==> prev_log_index==core.raft_log_.spec_last_index(),
+                crate::send_refinement::copied(core,send),
+                send.payload_!=AppendPayload::RAW_ENTRY ==> send.cmds_@.len()==batched,
                 // [M12] a raw entry, at prev + 1, ends the loop
                 send.payload_ == AppendPayload::RAW_ENTRY ==> {
                     &&& batched == 0
@@ -702,7 +731,6 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                 skip_follower = true;
                 break;
             }
-            let entry_term: i64 = entry.unwrap().term();
             // Stop before this entry would push the batch past the byte bound
             // -- but always carry at least one, so progress never stalls.
             let entry_bytes: u64 = entry.unwrap().payload_bytes();
@@ -713,8 +741,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
             }
             batch_bytes = batch_bytes.saturating_add(entry_bytes);
             if entry.unwrap().is_tpc_commit() {
-                send.cmds_.push(entry.unwrap().cmd().clone());  // [move, M11]
-                send.terms_.push(entry_term);
+                crate::send_refinement::copy_entry(core,send,entry.unwrap(),idx,false);
                 batched += 1;
             } else {
                 let kind: i32 = entry.unwrap().kind();
@@ -724,9 +751,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                         &[(core.site_id_).arg(),
                          (idx).arg(),
                          (kind).arg()]);
-                    send.cmds_.push(entry.unwrap().cmd().clone());  // [move, M11]
-                    send.payload_ = AppendPayload::RAW_ENTRY;
-                    send.entry_term_ = entry_term as u64;
+                    crate::send_refinement::copy_entry(core,send,entry.unwrap(),idx,true);
                     send.sent_end_index_ =
                         raft_server_append_sent_end(prev_log_index, 1);
                     send.sent_bytes_ = entry_bytes;  // [fix, F23]
@@ -756,8 +781,20 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
              (site_id).arg()]);
         skip_follower = true;
     }
+    assert(crate::send_refinement::copied(core,send));
     if !skip_follower && batched > 0 {
+        let ghost before_batch = *send;
+        assert(before_batch.payload_==AppendPayload::HEARTBEAT);
         send.payload_ = AppendPayload::BATCH;
+        proof {
+            assert forall|j:int| 0<=j<send.cmds_@.len() implies #[trigger]
+                crate::send_refinement::copied_at(core.raft_log_.view(),core.raft_log_.spec_base(),send.prev_log_index_,
+                    send.cmds_@,send.terms_@,crate::send_refinement::is_raw(send.payload_),send.entry_term_,j) by {
+                assert(crate::send_refinement::copied_at(core.raft_log_.view(),core.raft_log_.spec_base(),before_batch.prev_log_index_,
+                    before_batch.cmds_@,before_batch.terms_@,crate::send_refinement::is_raw(before_batch.payload_),before_batch.entry_term_,j));
+            }
+        }
+        assert(crate::send_refinement::copied(core,send));
         send.sent_end_index_ = raft_server_append_sent_end(prev_log_index,
                                                            batched);
         send.sent_bytes_ = batch_bytes;  // [fix, F23]
@@ -771,6 +808,13 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
              (batch_start_idx).arg(),
              (batch_end_idx).arg(),
              (if truncated { ", truncated" } else { "" }).arg()]);
+    }
+    proof {
+        if !skip_follower {
+            assert(crate::send_refinement::copied(core,send));
+            assert(send.payload_==AppendPayload::HEARTBEAT ==> send.cmds_@.len()==0);
+            assert(send.prev_log_index_ as int+send.cmds_@.len()==send.sent_end_index_);
+        }
     }
     skip_follower
 }
@@ -804,6 +848,8 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
         // the gate (F5): the configuration contains this server
         old(core).config_members_@.contains(old(core).site_id_),
     ensures
+        (!batching || max_batch_entries>0) ==> crate::send_refinement::tick_selected(final(core),r),
+        crate::send_refinement::commit_effect(old(core),final(core)),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         crate::coupling::log_fold(old(core), final(core), 0, None),  // [M12] P2
         final(out).notes() == old(out).notes(),  // [M12] P2
@@ -876,6 +922,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
             // [M12] nothing sent
             assert(tick.sends_@ =~= Seq::<AppendSend<C>>::empty());
         }
+        proof { crate::send_refinement::empty_tick(core,tick); }
         return tick;
     }
     if outcome.commit_advanced() {
@@ -906,6 +953,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
     tick.round_id_ = core.round_.round_id();
     // [M12] the state the sends are built from: PHASE 0's
     let ghost mid = *core;
+    proof { crate::send_refinement::empty_tick(&mid,tick); }
     proof {
         if on {
             assert(tick.sends_@ =~= Seq::<AppendSend<C>>::empty());
@@ -922,6 +970,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
     let mut ord: usize = 0;
     while ord < core.peers_.len()
         invariant
+            (!batching || max_batch_entries>0) ==> crate::send_refinement::tick_selected(&mid,tick),
             out.notes() == old(out).notes(),  // [M12] P2
             core.inv(),
             core.peers_.spec_len() == n0,
@@ -1035,14 +1084,21 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                  (peer).arg(),
                  (core.peers_.next_index(ord)).arg(),
                  (core.raft_log_.base()).arg()]);
-            tick.snapshots_.push(SnapshotSend {
+            let ghost snaps0=tick.snapshots_@;
+            let snapshot=SnapshotSend {
                 ord_: ord,
                 site_id_: peer,
                 term_: core.current_term_,
                 index_: core.snapidx_,  // [fix, F26]
                 snap_term_: core.snapterm_,  // [fix, F26]
-            });
+            };
+            let ghost snap=snapshot;
+            tick.snapshots_.push(snapshot);
             proof {
+                if !batching || max_batch_entries>0 {
+                    crate::send_refinement::push_snapshot(&mid,tick.sends_@,snaps0,snap);
+                }
+
                 // [Part B] a follower below a base past 1: the boundary is
                 // positive; the peer is a member other than this server
                 if on {
@@ -1119,12 +1175,21 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                 core.authority_rounds_.launch(core.round_.round_id(), peer);
             runtime_assert(launched);
         }
+        proof {
+            if !batching || max_batch_entries>0 {
+                assert(crate::send_refinement::wire_selected(core,&send)) by { reveal(crate::send_refinement::wire_selected); }
+                crate::send_refinement::selected_frame(core,&mid,&send);
+            }
+        }
         let ghost sv = send;  // [M12]
         let ghost sends0 = tick.sends_@;  // [M12]
         tick.sends_.push(send);
         proof {
+            if !batching || max_batch_entries>0 {
+                crate::send_refinement::push_send(&mid,sends0,tick.snapshots_@,sv);
+            }
             if on {
-                // [M12] this send's components, from PHASE 0's log
+                crate::send_refinement::fixed_send(&mid,core.g_log_@,sv);
                 let cfg = mid.config_members_@;
                 let log = mid.log_view();
                 let me = mid.my_rank();
@@ -1132,33 +1197,6 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                 let has_entry = sv.payload_ != AppendPayload::HEARTBEAT;
                 let k = crate::coupling::send_count(sv);
                 let lb = core.g_log_@;
-                crate::coupling::lemma_my_rank(&mid);
-                crate::coupling::lemma_rank_bounds(cfg, sv.site_id_);
-                mid.raft_log_.lemma_wf_bounds();
-                // [Part B] the view is the prefix, then the live entries
-                let b = mid.raft_log_.spec_base();
-                crate::coupling::lemma_view_len(&mid);
-                assert forall|j: int| 0 <= j < log.len()
-                    implies (#[trigger] log[j]).change == glr::protocol::Raft::types::LConfChange::NoChange by {
-                    if b == 1 {
-                        assert(log[j] == crate::coupling::entry_view(mid.raft_log_.view()[j]));
-                    } else if j >= b - 1 {
-                        assert(log[j] == crate::coupling::entry_view(mid.raft_log_.view()[j - (b - 1)]));
-                    }
-                }
-                if sv.prev_log_index_ > 0 {
-                    let pv = sv.prev_log_index_ as int;
-                    if pv >= b {
-                        crate::coupling::lemma_view_at(&mid, pv);
-                        assert(mid.raft_log_.view()[pv - b].spec_term() >= 0);
-                    } else {
-                        // the boundary (a compacted prev is sent only there)
-                        assert(log[pv - 1] == mid.raft_log_.spec_prefix()[pv - 1]);
-                    }
-                }
-                crate::coupling::lemma_send_segs(lb, mid.c_view(), log, me, f, sv.term_ as int,
-                    sv.prev_log_index_ as int, sv.prev_log_term_ as int, sv.commit_index_ as int,
-                    has_entry, k);
                 crate::coupling::lemma_tick_sends_push(mid.g_log_@, sends0, sv, log, cfg, me,
                     sends0.len() as int);
                 let ghost before = *core;
@@ -1202,6 +1240,11 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                 (#[trigger] sn[k]).snap_term_ as int == log[sn[k].index_ - 1].term by {
                 assert(log[sn[k].index_ - 1] == mid.raft_log_.spec_prefix()[sn[k].index_ - 1]);
             }
+        }
+    }
+    proof {
+        if !batching || max_batch_entries>0 {
+            crate::send_refinement::tick_frame(&mid,core,tick);
         }
     }
     tick.has_authority_ =
@@ -1631,6 +1674,8 @@ pub fn heartbeat_on_reply<C: Clone>(core: &mut RaftCore<C>, ord: usize,
         ord < old(core).pending_rpcs_.spec_len(),
         (resp_term as int) < raft_index_limit(),
     ensures
+        (is_leader ==> old(core).is_leader_) ==> crate::response_refinement::reply_effect(old(core),final(core),
+            old(core).pending_rpcs_.spec_follower(ord as int),resp_term,resp_last_log_index,resp_status),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         crate::coupling::log_fold(old(core), final(core), 0, None),  // [M12] P2
         final(out).notes() == old(out).notes(),  // [M12] P2
@@ -1874,6 +1919,7 @@ pub fn heartbeat_phase3_locked<C: Clone>(
         // the gate (F5): the configuration contains this server
         old(core).config_members_@.contains(old(core).site_id_),
     ensures
+        crate::send_refinement::commit_effect(old(core),final(core)),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         final(core).inv(),
         // [M12] a leader's advance is LAdvanceCommitIndex; a server that no
@@ -1930,6 +1976,7 @@ pub fn heartbeat_round_end<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
         // the gate (F5): the configuration contains this server
         old(core).config_members_@.contains(old(core).site_id_),
     ensures
+        crate::send_refinement::commit_effect(old(core),final(core)),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         crate::coupling::log_fold(old(core), final(core), 0, None),  // [M12] P2
         final(out).notes() == old(out).notes(),  // [M12] P2

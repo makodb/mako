@@ -20,23 +20,25 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 35,212 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,200 | 28,348 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,672 | 5,080 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,805 | 37,068 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,212 | 28,360 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,718 | 5,242 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,440 | 8,661 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,339 | 4,613 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,324 | 33,505 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,740 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,333 | 33,708 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,989 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,808 |
-| **Total** | | 154,132 | 304,200 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 71,290 |
+| **Total** | | 155,897 | 309,840 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
-External RocksDB is excluded. Workload implementations now count as Source in
+External RocksDB and the pinned upstream Raft specification source archive are excluded.
+Separate proof files count as Proofs in the detailed census; executable Verus
+modules with inline proofs remain Source. Workload implementations now count as Source in
 their own leaf component; the executable entry point remains Aux. The
 [book](docs/mako-book.md#component-size-and-interfaces) and
 [inventory](docs/architecture/component-inventory.json) record the rules.
@@ -60,7 +62,7 @@ enable it in native test, quality and sanitizer targets.
 installation and recovery. It depends on `sto-core` and `mako-rocksdb-store`,
 with no Masstree, runtime, RPC or Raft dependency. Its owned API includes
 `Database`, `Table`, `Worker`, `Transaction`, `Prepared` and `Checkpoint`.
-The 986 Source/Total LOC of `mako-storage-rocksdb` remain in the runtime row:
+The 1,017 Source/Total LOC of `mako-storage-rocksdb` remain in the runtime row:
 that adapter connects this storage API to `mako-storage-api`, just as
 `mako-storage-masstree` connects the Masstree transaction component.
 
@@ -318,3 +320,24 @@ dependencies, then run qualification normally. The
 [operations runbook](docs/operations/manager.md) states deployment, admission,
 capacity and recovery limits. Never weaken receipt identity checks, file
 protection, or durable intent retention to make an administrative operation pass.
+
+
+## Protocol and Raft proof gates
+
+The upper protocol gate is `python3 scripts/upper_check.py --cpus 32` inside the
+build container, with its unchanged 300-second limit. It verifies the canonical
+transaction/range/history/admission policies and composition under contracts
+without compiling the native engines. Keep lower-component checks separate.
+
+Dynamic Raft safety has its own `scripts/raft_membership_proof.py` gate. Run
+`--bootstrap` once for the pinned verifier, then `--cpus 32 --timeout 600`.
+It checks the licensed source baseline and five patches, verifies imports before
+use, checks concrete effects and arbitrary histories, and requires semantic
+negative-control failures. The original fixed-membership proof and the existing
+`log.rs::blocks_for` trusted boundary remain. CI runs this gate on four CPUs for
+Raft changes. Do not replace it with an unchecked imported verifier cache.
+
+See the [contracts and production mapping](docs/developer/upper-layer-contracts.md#dynamic-raft-histories-and-production-correspondence)
+and [qualification evidence](docs/testing/protocol-composition-2026-11-30/README.md).
+Do not claim native persistence, codecs, host scheduling or dynamic read-index
+linearizability are verified by the consensus-history theorem.

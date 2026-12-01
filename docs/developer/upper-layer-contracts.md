@@ -17,11 +17,27 @@ every member. Preparing and Prepared retain protection and cannot abort locally.
 The specifications also require successful progress when their preconditions
 hold, so a reject-all implementation does not satisfy them.
 
-`sto_core::protocol::commit` is the production coordinator driver. It composes those
-transitions with adapter effects. Its complete function, serialization, journal
-maps, exact-payload checks and runtime adapters are ordinary Rust. They are
-covered by deterministic tests and native regressions, not claimed as
-whole-function Verus proofs.
+`sto_core::protocol::commit` calls the complete executable coordinator loop in
+`verified::driver`. Its callback contracts record one invocation's named locks,
+votes, decision and completion replies. The verified loop acquires every lock
+before validation, proposes Commit exactly when every member votes Yes, never
+cleans up after a Prepare attempt, and visits every completion target even after
+an error. Acknowledgement requires all completion replies. The ordinary Rust
+adapter owns immutable descriptors and error conversion; serialization, payload
+equality and physical callbacks remain contract obligations checked by component
+tests. The proof does not claim those concrete adapters are verified.
+
+The journal's temporal transition policy now calls canonical executable
+`verified::journal`. It proves terminal immutability, unchanged prepared intent
+under the exact-payload-equality contract, private Prepare and once-only completion
+publication. `verified::commit_history` proves participant agreement and exact
+intent effects for arbitrary finite histories under the journal/effect contracts.
+It also proves deterministic restoration from a complete checkpoint and contiguous
+committed suffix. Coverage lemmas connect the driver's named Yes/completion sets
+to durable prepared/finished journal state under Prepare-before-Yes and
+Complete-before-reply contracts. The
+[completed composition plan](../plans/protocol-composition-proofs.md) records
+qualification of OCC histories, migration, membership and the other extensions.
 
 The admission core verifies stream, lease, attempt, term, sequence and receipt
 rules. The ordinary `Lane` wrapper refuses execution changes once the physical
@@ -53,13 +69,55 @@ metadata continues to fence retired owners after release. Recovery resets the
 guard incarnation with admission closed and old effects settled, then rebuilds
 reservations using restored transaction pins.
 
-These provider and publication-ordering facts are adapter obligations. The new
-range manager is ordinary Rust checked by local boundary, lifecycle and race
-tests in the upper gate. It does not add a trusted Verus axiom or claim a proof
-of the physical lock implementation. Storage-specific and recovery integration
-tests check the real callback scopes for both engines.
+The provider's epoch `BTreeMap` accounting now executes `verified::epochs`:
+enter/release preserve exact pin counts, cuts cannot wrap or discard pins, and
+drain is equivalent to the absence of live epochs at or before the cut. The range
+adapter calls `verified::ranges` for overlap admission, current incarnations,
+I/O entry/exit, finish and reset policy. `verified::range_history` proves migration
+I/O excludes overlapping transaction holds, uncertain completion retains pins,
+prepared pins cannot be released, guard drop retains reservations and stale
+guards cannot affect the current reservation.
+
+`transaction_range_bridge` imports these canonical definitions only for sharding
+verification. Live-pin coverage plus the verified epoch query establishes the
+same `drained` predicate consumed by the existing capture/final/retire proofs.
+Guarded I/O implies no selected logical holds, including absent-key predicates.
+The bridge also proves that arbitrary certified migration paths preserve logical
+values and writer provenance; the existing placement invariant makes subsequent
+admitted reads observe that image. Executable sharding still depends only on its
+`RangeLocks` interface. The runtime must map every retained logical hold to its
+live pin and preserve that mapping through recovery.
+
+Those history results assume affine Pin ownership, mutex serialization, exact
+range/identity comparisons and the controller's publication/cleanup obligations.
+The ordinary Rust map/scoping adapter and physical reconstruction still need
+boundary, lifecycle and race tests; they are not a whole-function Verus proof.
+No new trusted axiom was added. Separate storage and recovery integration tests
+check the actual callback scopes for both engines.
 
 ## OCC storage contract
+
+`verified::occ` proves serializability of arbitrary finite committed histories
+under this contract. It constructs a permutation of transactions ordered by each
+global write-lock barrier's position in the execution trace. HLC values are not
+used as serialization points. Every external observation sees the last preceding
+writer in that order; conflicting writes follow the same order. A predicate
+covers every logical key in its range, including absent keys, and tombstones
+retain writer identity. A positive witness includes an unbounded predicate and
+a committed writer with an uninstalled row, so the theorem does not require all
+physical installation to have finished.
+
+The premises are local storage/effect obligations: frozen observations and
+intents; each write lock acquired before the global barrier and retained through
+installation; exclusive conflicting locks; reads returning the latest installed
+committed version; and post-barrier validation detecting both intervening
+versions and other retained locks. The executable coordinator establishes the
+global lock-before-validation ordering through its callbacks. Journal composition
+excludes aborted and private prepared effects. Migration's exclusion and logical
+stutter preserve the key/value and writer interpretation across owners. Exact
+byte payloads, read-your-writes overlays, physical lock restoration and engine
+validation remain adapter contracts. This proves committed-history serializability,
+not opacity of aborted attempts or strong historical snapshots.
 
 Each participant collects a fixed read/write set before its lock acknowledgement.
 It exposes committed data and private read-your-writes. Present reads, absent
@@ -317,13 +375,49 @@ Raft assumes non-Byzantine peers: only committed voters emit candidate/leader
 traffic, configuration indices never regress, and removed IDs never return.
 A newer index can authorize catch-up traffic from an unfamiliar voter; it cannot
 install membership or supply read/quorum credit. The host must still validate
-term, group, initial data identity and message shape. Fixed-membership refinement
-does not prove this dynamic host contract.
+term, group, initial data identity and message shape. The dynamic component
+refinement below proves consensus safety under those adapter contracts; it does
+not prove non-Byzantine behavior or message authentication itself.
+
+The separate component target now verifies physical send selection and the
+stable-identity snapshot/recovery transitions. Its command interpretation is
+parametric: cloning and encoding/decoding must preserve the same value and voter
+change on every replica; the snapshot prefix must be the durable committed
+prefix at the selected boundary. The host currently sends unbatched entries with
+a limit of one; the general batched send theorem requires a positive entry limit.
+The physical commit rule uses current voter identities and authenticated reply
+credit. These local correspondence results do not yet complete the arbitrary
+message-history composition; that remains an open obligation in the proof plan.
 
 Transaction decisions use cached discovery during ordinary operation. Historical
 recovery adds current same-owner replica endpoints without modifying the frozen
 2PC descriptor. A failed discovery or RPC preserves Unknown and retained prepare
 protection; it never chooses Abort or discards a saved Commit.
+
+## Conditional completion and reconciliation
+
+`verified::progress` proves that fair successful completion delivery after a
+saved terminal decision reaches a finite point where all fixed participants are
+finished. Durable outcomes never reopen; the proof combines eventual progress
+for each member without assuming simultaneous replies or a finite retry bound.
+Crashes and lost replies may stutter. The fairness premise requires stable
+authority, eventual storage/transport success and continued retry scheduling.
+A timeout never establishes Abort, and permanent failures need not terminate.
+
+`verified::range_progress` proves later admissions cannot add pins to a captured
+epoch cut. If every earlier pin eventually resolves and is actually released,
+the cut eventually drains despite unlimited later admissions. Prepared or
+uncertain pins are not discarded to establish this result.
+
+`transaction_progress_bridge` connects durable transaction completion to the
+existing source/service migration liveness theorem. Each retained transaction
+must eventually obtain a saved decision; physical install/reconstruction must
+eventually settle after journal completion. These are distinct events. The
+manager theorem additionally retains its reachable recovery state, finite frozen
+image, submitted I/O, authentic receipt and fair delivery contracts. It derives
+eventual administrative completion and the required physical cleanup. Concrete
+timers, retries, RPC, filesystem progress and recovery projection remain adapter
+obligations, rather than unconditional whole-process liveness claims.
 
 ## Read-only historical access
 
@@ -353,4 +447,150 @@ The facade tests use model history without native engines. Isolated RocksDB
 history tests check late commits, tombstones, replay and checkpoints. Native
 API/runtime tests check the adapters, both engine modes, remote/Raft reads,
 crash recovery and refusal to mix historical reads with writes. These are tests,
-not new Verus proofs of historical storage or timestamp closure.
+not proofs of native storage or timestamp closure.
+
+The RocksDB wrapper now calls executable `history_core` for full HLC ordering,
+equal-version payload compatibility and current-versus-history installation.
+Its separate Verus target proves immutable prior versions, current-row maximum,
+latest-at-bound selection under the ordered-iterator contract, tombstone
+suppression, duplicate replay and a concrete late-completion example that changes
+a later read at the same bound. The upper gate verifies these sources without
+building RocksDB. The history state is the image of committed journal effects;
+the journal proof excludes Prepare and Abort publication. Atomic row/history
+batches, codecs, byte-order preservation, ordered iteration and restoration
+remain the storage adapter contract.
+
+Canonical admission decisions reject changed routing generations, mixing
+historical access with writes, and historical participants entering locking or
+Prepare. An ungoverned handle uses `None` for its routing generation and can only
+match another `None`. No closed timestamp or cross-shard repeatability guarantee
+was added.
+
+
+## Linked application recovery and admission
+
+`verified/replica.rs` is executable production policy. Its private gate state
+permits normal attempts only for a nonzero prepared term, permits a recovery
+view only for its active recovery term, and cannot reopen after stop. Readiness
+in an arbitrary transition history has a successful recovery witness. The
+verified recovery driver orders pending-decision resolution, accounting reload,
+sequencer repair and a final fresh authority check for the same term. Failures
+cannot publish readiness.
+
+The public RocksDB facade's `with_transaction_admission` creates a view sharing
+the backend, family identity and unresolved-transaction set. It checks the
+application callback after begin, before each operation and commit, and for every
+historical read. `Session::authority` is the immutable authority of the actual
+transaction's retained `CommitPermit`; it is not a sampled replica status or the
+client stream term. The native backend forwards that value from the affine
+transaction worker. Backend effects/proposals must retain their existing permit
+fence. Under that contract, an application admission cannot authorize effects in
+a different term. Cleanup and authoritative resolution remain available after
+admission closes, and cleanup uncertainty is shared by all views.
+
+Cloud's normal adapter installs the gate on its DB view and accounting handle.
+Its lifecycle worker alone obtains a recovery view restricted to one term. It
+closes admission, drains ordinary mutations under the operation lock, resolves
+retained decisions and reloads accounting under that lock, then repairs
+sequencers through the recovery view. Readiness is published only after the
+verified driver succeeds. The recovery lifetime's destructor and the owner's
+stop flag prevent subsequent admission on worker failure or shutdown. Poisoned
+gate locks stop admission permanently.
+
+The ordinary Rust callback and native adapters, mutex/atomic synchronization,
+complete pending-decision enumeration, actual accounting/sequencer repair and
+backend permit enforcement remain explicit contracts. Source checks identify
+these call sites; native tests exercise the correspondence. A gate check is an
+admission linearization point, not instantaneous cancellation of an operation
+already admitted. Buffered results may still be consumed. No proof covers
+external HTTP side effects, scheduling or panic-unwind execution itself.
+
+
+## Dynamic Raft histories and production correspondence
+
+`raft-core::history_composition::native_history_safe` derives election safety and
+agreement on interpreted committed entries at any finite history cut. The history
+may include arbitrary single-voter changes, message loss, duplication, delayed
+replies, learner promotion, compaction, snapshot transfer and restart. Permanent
+`u16` identities are used throughout; an ordinal in a current peer vector is not
+a server identity. The fixed universe contains dormant identities, and removed
+identities are never reused. The original fixed-membership theorem is retained.
+
+Each visible component carries a checked local-action certificate, including its
+exact input and output messages. `concrete_component_step` derives `RawNext` from
+that certificate and earlier-send delivery; it does not assume `RawNext` or a
+consensus-safety invariant. Batches refine to ordered per-entry actions, preserving
+both user-command meaning and configuration changes. Exact equal-state cuts are
+removed before invoking the pinned arbitrary-history safety theorem. The final
+projection refers to actual core term, role, permanent ID, commit index and log.
+
+These certificates are derived from the production functions' physical effect
+postconditions. The following table is the reviewed host-to-proof mapping. Source
+checks and fingerprints detect mapping drift; they do not turn the ordinary Rust
+adapter into a verified function.
+
+| Production transition or output | Concrete correspondence |
+|---|---|
+| `new`, `set_identity`, initial `configure` | `membership_coupling::fresh_image`, `initial_configuration_refines` |
+| `append_local`, membership proposal policy | `concrete_append_refines`, host `admitted_proposal_refines`; current-term commit and one pending voter change |
+| `request_vote_effect` through both dispatch entry points | `concrete_vote_refines`; durable term/vote, candidate-log check and exact reply |
+| `start_election`, `election_settle` | `election_refinement`; distinct permanent-ID grants, winning quorum, higher-term or failed settlement |
+| `append_entries_effect`, `append_scan::first_conflict` | `concrete_batch_refines`, `concrete_empty_or_rejected`; contiguous payloads, committed-prefix preservation and bounded acknowledgement |
+| `heartbeat_tick` entry copies | `send_refinement::concrete_send_refines`; actual source positions, header, term and command meaning |
+| Learner catch-up and outgoing-peer notification | Executable `send_capture::capture` and `notice`, then `capture_refines`; successful capture is required when eligible |
+| Append/snapshot replies and commit advance | `response_refinement`; only current-term accepted prefixes earn credit, and actual current-voter quorum establishes commit |
+| Global `observe_term` before tag handling | `term_refinement::observation_refines`; higher terms step down even after a request tag retires |
+| Snapshot send/contact/install/already-covered acknowledgement | `send_refinement`, `snapshot_refinement`; replacement or retained suffix, exact boundary, contact before install |
+| Committed membership application and learner-only metadata | `install_voters`, `concrete_installation_refines`, `metadata_installation_refines`; stable-ID progress, durable vote preserved, removed leader steps down |
+| Snapshot configuration replay, compaction and restart | `configuration_replay`, `checkpoint_preserves_image`, `recovered_image`; ordered configuration changes and exact saved term/vote/log |
+
+A failed/contact-only snapshot reply is a term notice with zero certified commit
+prefix, represented by the pinned model's `ShareCommit(0,0)`. Chunk receipts are
+not installation acknowledgements. Snapshot transport reports successful install
+only after the final durable stage; an already-covered boundary can acknowledge
+that boundary. Rejected append backoff hints never certify the follower's longer
+suffix. Learners may receive log data but do not count in voter quorums.
+
+The remaining boundary contracts are explicit:
+
+- **Serialized host effects.** A host owns one core; its handlers, membership scan,
+  configuration installation and reply credit are ordered. One batch can produce
+  several abstract components without another handler interleaving. Campaign
+  arrays preserve peer/reply correspondence, and retained progress belongs to the
+  same permanent peer and term. The adapter supplies the facts consumed by the
+  verified policies and physical-effect bridges.
+- **Durable publication.** Outputs and success receipts follow the atomic durable
+  record. Failed persistence stops service. Restore returns the last complete
+  term/vote/log/commit/configuration image; it cannot erase an earlier vote after
+  voter removal. Snapshot images represent the exact committed prefix and decoded
+  configuration history, and are installed before a successful final receipt.
+- **Identity and causality.** Non-Byzantine, identity-preserving transport delivers
+  only messages emitted earlier by that peer, with exact payload and destination.
+  It may drop, delay or repeat them. Host tags bind replies to the original send;
+  stale tags may update term but cannot grant replication credit. Batch splitting
+  preserves the same contiguous entries at both ends.
+- **Representation.** Cloning and wire/storage codecs preserve command meaning,
+  entry order, terms and configuration descriptors. The interpretation maps voter
+  changes to the pinned model's configuration-change entry (whose value is zero).
+  Equality of actual user payloads additionally requires an injective user-command
+  interpretation. Address metadata and serialized descriptor bytes are not proved
+  equal merely because their voter-set projections agree.
+- **Bootstrap.** Every group uses one initial configuration and data identity;
+  nodes start from the corresponding initial state or a previously durable cut.
+  Admission/descriptor checks enforce serialized one-member transitions, valid
+  nonempty voter sets, caught-up current-term promotion and no identity reuse.
+
+The theorem is consensus safety under these contracts. It does not verify RocksDB,
+SRPC, the host queue/codec implementation, state-machine row application, dynamic
+read-index linearizability or eventual election availability. Native component
+regressions exercise those adapters separately. No new axiom or external body was
+added; the core retains its preexisting `log.rs::blocks_for` trusted boundary.
+
+Run `python3 scripts/raft_membership_proof.py --bootstrap`, then
+`python3 scripts/raft_membership_proof.py --cpus 32 --timeout 600` inside the build
+container. CI runs the same gate on four CPUs when Raft or its proofs change.
+The gate reconstructs the checksum-pinned MIT-licensed source baseline plus five
+reviewed patches, verifies the pure specification with `--no-cheating`, checks all
+required concrete functions and host obligations, then requires semantic failures
+from implementation and history mutants. The dependency's source archive is not
+a trusted proof export. This gate remains separate from the 300-second upper check.

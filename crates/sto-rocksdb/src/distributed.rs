@@ -332,15 +332,19 @@ impl Database {
                     )?;
                 }
                 crate::history::stage(&rocks, &mut history, row)?;
-                if old_version != 0 && row.commit_time.timestamp() <= old_time.timestamp() {
-                    if row.commit_time.timestamp() == old_time.timestamp()
-                        && (row.commit_time != old_time || row.value != old_value)
-                    {
+                match crate::history_core::install(
+                    old_version != 0,
+                    crate::history::stamp(old_time.timestamp()),
+                    crate::history::stamp(row.commit_time.timestamp()),
+                    row.commit_time == old_time && row.value == old_value,
+                ) {
+                    crate::history_core::Install::Conflict => {
                         return Err(Error::Corruption(
                             "equal logical time with different payload".into(),
-                        ));
+                        ))
                     }
-                    continue;
+                    crate::history_core::Install::HistoryOnly => continue,
+                    crate::history_core::Install::Current => {}
                 }
                 let generation = old_version.checked_add(1).ok_or(Error::VersionExhausted)?;
                 let count = match counts.entry(row.table) {

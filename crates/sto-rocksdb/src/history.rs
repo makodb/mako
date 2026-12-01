@@ -10,6 +10,10 @@ use mako_rocksdb_store::Blobs;
 use std::{collections::BTreeMap, ops::Bound};
 use sto_core::clock::{distributed::CommitTime, MakoTimestamp};
 
+pub(crate) fn stamp(time: MakoTimestamp) -> crate::history_core::Hlc {
+    (time.physical_us(), time.logical(), time.origin())
+}
+
 pub(crate) fn key(table: u64, raw: &[u8], timestamp: MakoTimestamp) -> Vec<u8> {
     let mut key = prefix(table, raw);
     key.extend_from_slice(&timestamp.to_be_bytes());
@@ -48,11 +52,13 @@ pub(crate) fn stage(
         Some(value) => Some(value.clone()),
         None => rocks.get(&key)?,
     };
-    if let Some(prior) = prior {
-        if prior != value {
-            return Err(Error::Corruption("conflicting historical version".into()));
-        }
-    } else {
+    if !crate::history_core::compatible_version(
+        prior.is_some(),
+        prior.as_ref().is_some_and(|prior| prior == &value),
+    ) {
+        return Err(Error::Corruption("conflicting historical version".into()));
+    }
+    if prior.is_none() {
         staged.insert(key, value);
     }
     Ok(())
@@ -72,7 +78,7 @@ fn decode(bytes: &[u8]) -> Result<(CommitTime, Option<Vec<u8>>)> {
 }
 fn read(snapshot: &Snapshot, table: u64, raw: &[u8], at: MakoTimestamp) -> Result<Row> {
     let current = distributed::decode_time(snapshot.get(&distributed::time_key(table, raw))?)?;
-    if current.timestamp() <= at {
+    if crate::history_core::at_or_before(stamp(current.timestamp()), stamp(at)) {
         return Ok(Row {
             table,
             key: raw.to_vec(),
@@ -86,7 +92,9 @@ fn read(snapshot: &Snapshot, table: u64, raw: &[u8], at: MakoTimestamp) -> Resul
     let mut found = None;
     snapshot.scan(&start, Some(&end), true, 1, &mut |encoded_key, bytes| {
         found = Some(decode(bytes).and_then(|(time, value)| {
-            if encoded_key != key(table, raw, time.timestamp()) || time.timestamp() > at {
+            if encoded_key != key(table, raw, time.timestamp())
+                || !crate::history_core::at_or_before(stamp(time.timestamp()), stamp(at))
+            {
                 return Err(Error::Corruption("historical key/time mismatch".into()));
             }
             Ok((time, value))

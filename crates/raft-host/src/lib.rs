@@ -7,6 +7,7 @@ mod local;
 pub mod offline;
 pub use local::{LocalConfig, LocalHost};
 mod membership;
+mod membership_core;
 pub use membership::{Membership, MembershipChange};
 mod runtime;
 mod snapshot;

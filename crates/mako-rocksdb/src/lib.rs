@@ -15,6 +15,8 @@ mod replication;
 pub use replication::{
     MembershipChange, ReplicaPeer, ReplicaStatus, ReplicaWatch, ReplicationOptions,
 };
+/// Verified application-recovery policy for linked replicas.
+pub use sto_core::protocol::verified::replica as replica_admission;
 mod snapshot;
 pub use snapshot::{DBRawIterator, DBRawIteratorWithThreadMode, Snapshot, SnapshotWithThreadMode};
 #[cfg(feature = "rocksdb-engine")]
@@ -46,6 +48,11 @@ pub const MAX_BATCH_BYTES: usize = sto_core::limits::MAX_TRANSACTION_BYTES;
 /// Maximum direct RocksDB key length. Native Masstree accepts at most 1 KiB.
 pub const MAX_KEY_BYTES: usize = MAX_KEY;
 
+/// Application admission against the immutable authority captured by an
+/// attempt. None denotes a backend without term fencing. The backend still fences each
+/// effect against this authority; this callback is not a leadership lease.
+pub type TransactionAdmission = dyn Fn(Option<u64>) -> Result<()> + Send + Sync;
+
 #[derive(Clone, Debug)]
 pub struct ColumnFamily {
     database: Arc<()>,
@@ -63,12 +70,32 @@ pub struct OptimisticTransactionDB {
     backend: Arc<dyn backend::Backend>,
     identity: Arc<()>,
     families: BTreeMap<String, ColumnFamily>,
-    pending: Mutex<BTreeSet<TransactionId>>,
+    pending: Arc<Mutex<BTreeSet<TransactionId>>>,
+    admission: Option<Arc<TransactionAdmission>>,
 }
 /// DB operations are single distributed transactions.
 pub type DB = OptimisticTransactionDB;
 
 impl OptimisticTransactionDB {
+    /// Share this database, column families and unresolved identities with a
+    /// different application admission policy. Every transaction operation,
+    /// commit and historical read checks the policy against its captured log
+    /// authority. Cleanup and decision resolution remain available.
+    pub fn with_transaction_admission(&self, admission: Arc<TransactionAdmission>) -> Self {
+        Self {
+            backend: self.backend.clone(),
+            identity: self.identity.clone(),
+            families: self.families.clone(),
+            pending: self.pending.clone(),
+            admission: Some(admission),
+        }
+    }
+
+    fn check_admission(&self, session: &dyn backend::Session) -> Result<()> {
+        self.admission
+            .as_ref()
+            .map_or(Ok(()), |check| check(session.authority()))
+    }
     /// Local observation, including healthy followers. Does not contact a quorum.
     pub fn replica_status(&self) -> Result<ReplicaStatus> {
         self.backend.replica_status()
@@ -141,7 +168,8 @@ impl OptimisticTransactionDB {
             backend,
             identity,
             families,
-            pending: Mutex::new(BTreeSet::new()),
+            pending: Arc::new(Mutex::new(BTreeSet::new())),
+            admission: None,
         })
     }
     pub fn cf_handle(&self, name: &str) -> Option<&ColumnFamily> {
@@ -408,7 +436,9 @@ impl Transaction<'_> {
             if state.session.is_none() {
                 state.session = Some(self.db.backend.begin()?);
             }
-            body(state.session.as_deref_mut().expect("started transaction"))
+            let session = state.session.as_deref_mut().expect("started transaction");
+            self.db.check_admission(session)?;
+            body(session)
         })();
         if let Err(error) = &result {
             state.failure = Some(error.clone());
@@ -515,6 +545,12 @@ impl Transaction<'_> {
     }
     pub fn commit(self) -> Result<()> {
         let mut state = self.state.borrow_mut();
+        if state.failure.is_none() {
+            state.failure = state
+                .session
+                .as_ref()
+                .and_then(|session| self.db.check_admission(&**session).err());
+        }
         let result = if let Some(error) = state.failure.take() {
             match state.session.take().map(|s| s.rollback()).transpose() {
                 Ok(_) => Err(error),

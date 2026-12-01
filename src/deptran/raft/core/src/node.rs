@@ -220,6 +220,7 @@ impl<C: Clone> RaftCore<C> {
             // the host contract: the identity comes before the configuration
             old(self).config_members_@.len() == 0,
         ensures
+            old(self).fresh() ==> final(self).fresh(),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(self).inv(),
@@ -257,6 +258,8 @@ impl<C: Clone> RaftCore<C> {
             // the config kernel's contract: sorted and duplicate-free
             sites_sorted(members@),
         ensures
+            *final(self)==(RaftCore {config_members_:final(self).config_members_,peer_sites_:final(self).peer_sites_,
+                peers_:final(self).peers_,g_log_:final(self).g_log_,..*old(self)}),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(self).inv(),
@@ -334,6 +337,12 @@ impl<C: Clone> RaftCore<C> {
     pub fn reset_round_state(&mut self)
         requires old(self).inv(),
         ensures
+            *final(self) == (RaftCore {
+                pending_rpcs_: final(self).pending_rpcs_,
+                authority_rounds_: final(self).authority_rounds_,
+                pending_leader_term_: None, round_: final(self).round_, ..*old(self)
+            }),
+            final(self).round_.spec_nservers() == 0,
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(self).inv(),
@@ -354,6 +363,8 @@ impl<C: Clone> RaftCore<C> {
     pub fn rebuild_peer_tables(&mut self, next_index: u64)
         requires old(self).inv_config(),
         ensures
+            *final(self) == (RaftCore { peers_: final(self).peers_,
+                peer_sites_: final(self).peer_sites_, ..*old(self) }),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(self).inv(),
@@ -517,6 +528,7 @@ impl<C: Clone> RaftCore<C> {
             // the host contract: no index reaches the ceiling
             old(self).raft_log_.spec_has_room(),
         ensures
+            crate::membership_coupling::append_effect(old(self),final(self),cmd),
             final(self).inv(),
             // [M12] a leader's proposal is LClientRequest (the host contract:
             // the shell proposes only while leading, under mtx_, and a
@@ -563,6 +575,7 @@ impl<C: Clone> RaftCore<C> {
             old(self).inv(),
             (term as int) < raft_index_limit(),
         ensures
+            crate::term_refinement::observed(old(self),final(self),term),
             final(out).notes() == old(out).notes(),  // [M12] P2
             final(self).inv(),
             // [Part B] the raise: the term, no vote, a follower; nothing the
@@ -656,6 +669,94 @@ impl<C: Clone> RaftCore<C> {
             r ==> (final(self).g_match_ == old(self).g_match_),
             r ==> (final(self).g_next_ == old(self).g_next_),
     {
+        self.restore_saved_state(term, vote, commit, snap_index, snap_term, false, entries_rev, out)
+    }
+
+    /// Restore authenticated WAL state after membership changes. A vote remains
+    /// binding for its term even when its candidate was removed or the local
+    /// replica has not yet applied that candidate's newer configuration. The
+    /// caller supplies the exact saved vote; this never clears or changes it.
+    pub fn restore_with_membership_history(&mut self, term: u64, vote: u16, commit: u64,
+                   snap_index: u64, snap_term: i64,  // [fix, F30]
+                   entries_rev: Vec<RaftEntry<C>>, out: &mut CoreOutput) -> (r: bool)
+        requires
+            old(self).inv(),
+            !old(self).gated_,
+            old(self).raft_log_.spec_len() == 0,
+        ensures
+            final(out).notes() == old(out).notes(),  // [M12] P2
+            final(self).inv(),
+            // [M12] refused: unchanged; taken: exactly the given state
+            !r ==> *final(self) == *old(self),
+            r ==> (final(self).current_term_ == term),
+            r ==> (final(self).vote_for_ == vote),
+            r ==> (final(self).commit_index_ == commit),
+            r ==> (final(self).raft_log_.view() == old(self).raft_log_.view() + rev_seq(entries_rev@)),
+            r ==> (forall|k: int| 0 <= k < entries_rev@.len() ==> (#[trigger] entries_rev@[k]).spec_has_value() && entries_rev@[k].spec_term() >= 1),
+            r ==> (final(self).config_members_ == old(self).config_members_),
+            r ==> (final(self).site_id_ == old(self).site_id_),
+            r ==> (final(self).is_leader_ == old(self).is_leader_),
+            r ==> (final(self).election_in_progress_ == old(self).election_in_progress_),
+            r ==> (final(self).election_term_ == old(self).election_term_),
+            // [fix, F30] the boundary: the recovered one, or as it was
+            r && snap_index == 0 ==> (final(self).snapterm_ == old(self).snapterm_),
+            r && snap_index == 0 ==> (final(self).snapidx_ == old(self).snapidx_),
+            // [Part B] a restore without a boundary keeps the log's base and prefix
+            r && snap_index == 0 ==> final(self).raft_log_.spec_base() == old(self).raft_log_.spec_base(),
+            r && snap_index == 0 ==> final(self).raft_log_.spec_prefix() == old(self).raft_log_.spec_prefix(),
+            r && snap_index != 0 ==> (final(self).snapterm_ == snap_term),
+            r && snap_index != 0 ==> (final(self).snapidx_ == snap_index),
+            r && snap_index != 0 ==> final(self).raft_log_.spec_base() == snap_index + 1,  // [Part B] (E7)
+            r && snap_index != 0 ==> final(self).raft_log_.spec_prefix() == old(self).raft_log_.spec_prefix(),  // [Part B] (E7)
+            r ==> (final(self).peers_ == old(self).peers_),
+            r ==> (final(self).peer_sites_ == old(self).peer_sites_),
+            r ==> (final(self).g_log_ == old(self).g_log_),
+            r ==> (final(self).g_votes_ == old(self).g_votes_),
+            r ==> (final(self).g_match_ == old(self).g_match_),
+            r ==> (final(self).g_next_ == old(self).g_next_),
+    {
+        self.restore_saved_state(term, vote, commit, snap_index, snap_term, true, entries_rev, out)
+    }
+
+    fn restore_saved_state(&mut self, term: u64, vote: u16, commit: u64,
+                   snap_index: u64, snap_term: i64, historical_vote: bool,  // [fix, F30]
+                   entries_rev: Vec<RaftEntry<C>>, out: &mut CoreOutput) -> (r: bool)
+        requires
+            old(self).inv(),
+            !old(self).gated_,
+            old(self).raft_log_.spec_len() == 0,
+        ensures
+            final(out).notes() == old(out).notes(),  // [M12] P2
+            final(self).inv(),
+            // [M12] refused: unchanged; taken: exactly the given state
+            !r ==> *final(self) == *old(self),
+            r ==> (final(self).current_term_ == term),
+            r ==> (final(self).vote_for_ == vote),
+            r ==> (final(self).commit_index_ == commit),
+            r ==> (final(self).raft_log_.view() == old(self).raft_log_.view() + rev_seq(entries_rev@)),
+            r ==> (forall|k: int| 0 <= k < entries_rev@.len() ==> (#[trigger] entries_rev@[k]).spec_has_value() && entries_rev@[k].spec_term() >= 1),
+            r ==> (final(self).config_members_ == old(self).config_members_),
+            r ==> (final(self).site_id_ == old(self).site_id_),
+            r ==> (final(self).is_leader_ == old(self).is_leader_),
+            r ==> (final(self).election_in_progress_ == old(self).election_in_progress_),
+            r ==> (final(self).election_term_ == old(self).election_term_),
+            // [fix, F30] the boundary: the recovered one, or as it was
+            r && snap_index == 0 ==> (final(self).snapterm_ == old(self).snapterm_),
+            r && snap_index == 0 ==> (final(self).snapidx_ == old(self).snapidx_),
+            // [Part B] a restore without a boundary keeps the log's base and prefix
+            r && snap_index == 0 ==> final(self).raft_log_.spec_base() == old(self).raft_log_.spec_base(),
+            r && snap_index == 0 ==> final(self).raft_log_.spec_prefix() == old(self).raft_log_.spec_prefix(),
+            r && snap_index != 0 ==> (final(self).snapterm_ == snap_term),
+            r && snap_index != 0 ==> (final(self).snapidx_ == snap_index),
+            r && snap_index != 0 ==> final(self).raft_log_.spec_base() == snap_index + 1,  // [Part B] (E7)
+            r && snap_index != 0 ==> final(self).raft_log_.spec_prefix() == old(self).raft_log_.spec_prefix(),  // [Part B] (E7)
+            r ==> (final(self).peers_ == old(self).peers_),
+            r ==> (final(self).peer_sites_ == old(self).peer_sites_),
+            r ==> (final(self).g_log_ == old(self).g_log_),
+            r ==> (final(self).g_votes_ == old(self).g_votes_),
+            r ==> (final(self).g_match_ == old(self).g_match_),
+            r ==> (final(self).g_next_ == old(self).g_next_),
+    {
         // [fix, F30] a recovered snapshot's boundary replaces the core's
         // (none at setup): the log restarts after it
         let s: u64 = if snap_index != 0 { snap_index } else { self.snapidx_ };  // [fix, F30]
@@ -678,7 +779,7 @@ impl<C: Clone> RaftCore<C> {
         if commit < s || commit > s + n {
             return false;
         }
-        if vote != RAFT_SERVER_INVALID_SITE_ID && (term == 0 || !self.is_config_member(vote)) {
+        if vote != RAFT_SERVER_INVALID_SITE_ID && (term == 0 || (!historical_vote && !self.is_config_member(vote))) {
             return false;
         }
         let mut prev: i64 = s_term;  // [fix, F30]
@@ -726,6 +827,7 @@ impl<C: Clone> RaftCore<C> {
     pub fn snapshot_point(&self) -> (r: Option<(u64, i64)>)
         requires self.inv(),
         ensures
+            r is Some ==> crate::snapshot_refinement::point(self,r.unwrap().0,r.unwrap().1),
             // [Part B] the point's term is the view's there
             self.prefix_ok() && self.snap_ok() && r is Some ==> 1 <= r.unwrap().0
                 && r.unwrap().0 as int <= self.log_view().len()
@@ -767,6 +869,7 @@ impl<C: Clone> RaftCore<C> {
     pub fn create_snapshot(&mut self, index: u64, term: i64, out: &mut CoreOutput) -> (r: bool)
         requires old(self).inv(),
         ensures
+            crate::snapshot_refinement::created(old(self),final(self),index,term,r),
             // [M12] P2: a taken snapshot marks the boundary it moved, keeping the log after it
             old(out).unmarked() ==> crate::coupling::log_fold(old(self), final(self), final(out).spec_log_from(), final(out).spec_snap()),
             final(out).spec_log_from() == old(out).spec_log_from(),
@@ -882,6 +985,7 @@ impl<C: Clone> RaftCore<C> {
                                  out: &mut CoreOutput) -> (r: (u64, bool, bool))
         requires old(self).inv(),
         ensures
+            crate::snapshot_refinement::contact(old(self),final(self),term,last_included_index,r),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(out).notes() == old(out).notes(),  // [M12] P2
@@ -912,6 +1016,7 @@ impl<C: Clone> RaftCore<C> {
                                  member: bool, out: &mut CoreOutput) -> (r: (u64, bool, bool))
         requires old(self).inv(),
         ensures
+            crate::snapshot_refinement::contact(old(self),final(self),term,last_included_index,r),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(out).notes() == old(out).notes(),  // [M12] P2
@@ -1106,6 +1211,7 @@ impl<C: Clone> RaftCore<C> {
                             out: &mut CoreOutput) -> (r: (bool, bool))
         requires old(self).inv(),
         ensures
+            crate::snapshot_refinement::installed(old(self),final(self),index,term,r.0,r.1),
             // [M12] P2: an install marks the boundary it moved, the log after it kept or dropped
             old(out).unmarked() ==> crate::coupling::log_fold(old(self), final(self), final(out).spec_log_from(), final(out).spec_snap()),
             final(out).spec_log_from() == old(out).spec_log_from(),
@@ -1210,6 +1316,8 @@ impl<C: Clone> RaftCore<C> {
                              failover: bool, out: &mut CoreOutput) -> (r: bool)
         requires old(self).inv(),
         ensures
+            follower_term>=send_term ==> crate::response_refinement::reply_effect(old(self),final(self),site_id,follower_term,snap_last_idx,r),
+            r ==> snap_last_idx as int<=old(self).raft_log_.spec_last_index(),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(out).notes() == old(out).notes(),  // [M12] P2
@@ -1331,6 +1439,7 @@ impl<C: Clone> RaftCore<C> {
     pub fn election_last_log_term(&self) -> (r: i64)
         requires self.inv(),
         ensures
+            r as int == crate::membership_coupling::native_last_term(self),
             // [M12] under the gate: the last entry's term, or the boundary's
             // when the log is empty
             self.raft_log_.wf() && self.prefix_ok() && self.snap_ok()
@@ -1501,6 +1610,7 @@ impl<C: Clone> RaftCore<C> {
             // the host contract: the next term is below the ceiling
             (old(self).current_term_ as int) + 1 < raft_index_limit(),
         ensures
+            crate::election_refinement::started(old(self),final(self),r),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(out).notes() == old(out).notes(),  // [M12] P2
@@ -1610,6 +1720,7 @@ impl<C: Clone> RaftCore<C> {
             // the host contract: a reply's term is below the ceiling
             forall|k: int| 0 <= k < reply_terms@.len() ==> (#[trigger] reply_terms@[k] as int) < raft_index_limit(),
         ensures
+            failover ==> crate::election_refinement::settled(old(self),final(self),voters@,granted@,reply_terms@,term,n_total),
             crate::coupling::log_kept(old(self), final(self)),  // [M12] P2
             crate::coupling::log_fold(old(self), final(self), 0, None),  // [M12] P2
             final(out).notes() == old(out).notes(),  // [M12] P2
@@ -1763,6 +1874,16 @@ impl<C: Clone> RaftCore<C> {
         }
 
         if outcome.yes_ {
+            proof {
+                assert forall|id:u16| #[trigger] yes_set.contains(id) implies
+                    crate::election_refinement::yes_received(voters@,granted@,id) by {
+                    let k=choose|k:int| 0<=k<voters@.len() && voters@[k]==id && granted@[k];
+                }
+                assert(exists|yes:Set<u16>| yes.len() >= n_total as int/2
+                    && forall|id:u16| #[trigger] yes.contains(id) ==>
+                        crate::election_refinement::yes_received(voters@,granted@,id));
+            }
+
             runtime_assert(self.current_term_ >= term);  // [move, M10]
             self.election_in_progress_ = false;
             self.req_voting_ = false;
@@ -2258,6 +2379,9 @@ pub fn raft_on_request_vote<C: Clone>(
         // the host contract: a term off the wire is below the ceiling
         (can_term as int) < raft_index_limit(),
     ensures
+        crate::membership_coupling::vote_effect(old(core),final(core),stopped,
+            candidate_is_current_voter,can_id,can_term,lst_log_idx,lst_log_term,
+            *final(vote_granted) != 0,*final(reply_term)),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         crate::coupling::log_fold(old(core), final(core), 0, None),  // [M12] P2
         final(out).notes() == old(out).notes(),  // [M12] P2
@@ -2277,50 +2401,72 @@ pub fn raft_on_request_vote<C: Clone>(
                     *final(vote_granted) != 0, *final(reply_term) as int, old(core).my_rank())
         },
 {
-    proof {  // [M12] P2: the log and boundary, kept
-        crate::coupling::lemma_fold_same(core.raft_log_, core.raft_log_, (core.snapidx_, core.snapterm_));
-    }
     let ghost pre = *core;
-    let ghost on = pre.ginv() && pre.gated_ && pre.config_members_@.contains(can_id)
-        && can_id != pre.site_id_;
-    let ghost src = crate::coupling::rank(pre.config_members_@, can_id);
-    let ghost msg = crate::coupling::request_vote_msg(pre.config_members_@, can_id, can_term,
-        lst_log_idx, lst_log_term);
+    request_vote_effect(core,stopped,candidate_is_current_voter,lst_log_idx,lst_log_term,
+        can_id,can_term,reply_term,vote_granted,failover,election_debug,out);
+    proof {
+        crate::coupling::lemma_fold_same(pre.raft_log_,core.raft_log_,(pre.snapidx_,pre.snapterm_));
+        if pre.ginv() && pre.gated_ && pre.config_members_@.contains(can_id) && can_id != pre.site_id_ {
+            let stepped = crate::coupling::vote_steps(stopped,candidate_is_current_voter,
+                can_term,lst_log_term,pre.current_term_);
+            let src = crate::coupling::rank(pre.config_members_@,can_id);
+            let msg = crate::coupling::request_vote_msg(pre.config_members_@,can_id,
+                can_term,lst_log_idx,lst_log_term);
+            core.g_log_@ = crate::coupling::vote_group(pre.g_log_@,src,msg,stepped,
+                *vote_granted != 0,*reply_term as int,pre.my_rank());
+            if stepped { core.g_votes_@ = Set::<int>::empty(); }
+            crate::coupling::lemma_view_len(&pre);
+            if pre.raft_log_.view().len() > 0 {
+                assert(pre.log_view().last().term == pre.raft_log_.view().last().spec_term() as int);
+            }
+            assert(crate::membership_coupling::native_last_term(&pre) == crate::coupling::last_term_of(&pre));
+            crate::coupling::lemma_vote_group(&pre,core,can_id,can_term,lst_log_idx,lst_log_term,
+                stepped,*vote_granted != 0,*reply_term);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn request_vote_effect<C: Clone>(
+    core: &mut RaftCore<C>,
+    stopped: bool,
+    candidate_is_current_voter: bool,
+    lst_log_idx: u64,
+    lst_log_term: i64,
+    can_id: u16,
+    can_term: i64,
+    reply_term: &mut i64,
+    vote_granted: &mut i8,
+    failover: bool,  // [move, M5]
+    election_debug: bool,  // [move, M5]
+    out: &mut CoreOutput,  // [move, M3]
+)
+    requires
+        old(core).inv(),
+        // the host contract: a term off the wire is below the ceiling
+        (can_term as int) < raft_index_limit(),
+    ensures
+        final(core).inv(), final(out).notes() == old(out).notes(),
+        crate::membership_coupling::vote_effect(old(core),final(core),stopped,
+            candidate_is_current_voter,can_id,can_term,lst_log_idx,lst_log_term,
+            *final(vote_granted) != 0,*final(reply_term)),
+        final(core).g_log_ == old(core).g_log_,
+        final(core).g_votes_ == old(core).g_votes_,
+        final(core).g_match_ == old(core).g_match_,
+        final(core).g_next_ == old(core).g_next_,
+
+{
     if stopped {
         *reply_term = core.current_term_ as i64;
         *vote_granted = 0;
-        proof {
-            if on {
-                let stepped = crate::coupling::vote_steps(stopped, candidate_is_current_voter,
-                    can_term, lst_log_term, pre.current_term_);
-                core.g_log_@ = crate::coupling::vote_group(pre.g_log_@, src, msg, stepped,
-                    *vote_granted != 0, *reply_term as int, pre.my_rank());
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_vote_group(&pre, core, can_id, can_term, lst_log_idx,
-                    lst_log_term, stepped, *vote_granted != 0, *reply_term);
-            }
-        }
+
         return;
     }
 
     if can_term < 0 || lst_log_term < 0 || !candidate_is_current_voter {
         *reply_term = core.current_term_ as i64;
         *vote_granted = 0;
-        proof {
-            if on {
-                let stepped = crate::coupling::vote_steps(stopped, candidate_is_current_voter,
-                    can_term, lst_log_term, pre.current_term_);
-                core.g_log_@ = crate::coupling::vote_group(pre.g_log_@, src, msg, stepped,
-                    *vote_granted != 0, *reply_term as int, pre.my_rank());
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_vote_group(&pre, core, can_id, can_term, lst_log_idx,
-                    lst_log_term, stepped, *vote_granted != 0, *reply_term);
-            }
-        }
+
         return;
     }
 
@@ -2342,19 +2488,7 @@ pub fn raft_on_request_vote<C: Clone>(
         core.do_vote(lst_log_idx, lst_log_term, can_id, can_term,
                      reply_term, vote_granted, false, stopped, failover,
                      election_debug, out);
-        proof {
-            if on {
-                let stepped = crate::coupling::vote_steps(stopped, candidate_is_current_voter,
-                    can_term, lst_log_term, pre.current_term_);
-                core.g_log_@ = crate::coupling::vote_group(pre.g_log_@, src, msg, stepped,
-                    *vote_granted != 0, *reply_term as int, pre.my_rank());
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_vote_group(&pre, core, can_id, can_term, lst_log_idx,
-                    lst_log_term, stepped, *vote_granted != 0, *reply_term);
-            }
-        }
+
         return;
     }
 
@@ -2371,19 +2505,7 @@ pub fn raft_on_request_vote<C: Clone>(
         core.do_vote(lst_log_idx, lst_log_term, can_id, can_term,
                      reply_term, vote_granted, false, stopped, failover,
                      election_debug, out);
-        proof {
-            if on {
-                let stepped = crate::coupling::vote_steps(stopped, candidate_is_current_voter,
-                    can_term, lst_log_term, pre.current_term_);
-                core.g_log_@ = crate::coupling::vote_group(pre.g_log_@, src, msg, stepped,
-                    *vote_granted != 0, *reply_term as int, pre.my_rank());
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_vote_group(&pre, core, can_id, can_term, lst_log_idx,
-                    lst_log_term, stepped, *vote_granted != 0, *reply_term);
-            }
-        }
+
         return;
     }
 
@@ -2405,19 +2527,7 @@ pub fn raft_on_request_vote<C: Clone>(
         core.do_vote(lst_log_idx, lst_log_term, can_id, can_term,
                      reply_term, vote_granted, true, stopped, failover,
                      election_debug, out);
-        proof {
-            if on {
-                let stepped = crate::coupling::vote_steps(stopped, candidate_is_current_voter,
-                    can_term, lst_log_term, pre.current_term_);
-                core.g_log_@ = crate::coupling::vote_group(pre.g_log_@, src, msg, stepped,
-                    *vote_granted != 0, *reply_term as int, pre.my_rank());
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_vote_group(&pre, core, can_id, can_term, lst_log_idx,
-                    lst_log_term, stepped, *vote_granted != 0, *reply_term);
-            }
-        }
+
         return;
     }
 
@@ -2428,19 +2538,7 @@ pub fn raft_on_request_vote<C: Clone>(
     core.do_vote(lst_log_idx, lst_log_term, can_id, can_term,
                  reply_term, vote_granted, grant, stopped, failover,
                  election_debug, out);
-    proof {
-            if on {
-                let stepped = crate::coupling::vote_steps(stopped, candidate_is_current_voter,
-                    can_term, lst_log_term, pre.current_term_);
-                core.g_log_@ = crate::coupling::vote_group(pre.g_log_@, src, msg, stepped,
-                    *vote_granted != 0, *reply_term as int, pre.my_rank());
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_vote_group(&pre, core, can_id, can_term, lst_log_idx,
-                    lst_log_term, stepped, *vote_granted != 0, *reply_term);
-            }
-        }
+
 }
 
 // ==========================================================================
@@ -2615,6 +2713,10 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
         (leader_current_term as int) < raft_index_limit(),
         has_cmd == wire.spec_has_payload(),
     ensures
+        crate::append_refinement::native_wf(old(core)) && leader_site_id != old(core).site_id_ ==>
+            crate::append_refinement::effect(old(core),final(core),wire.spec_entries(),
+                leader_current_term,leader_prev_log_index,leader_prev_log_term,leader_commit_index,
+                *final(follower_append_ok) != 0,*final(follower_current_term),*final(follower_last_log_index)),
         // [M12] P2: the log from the first write on is the batch's, the rest kept
         old(out).unmarked() ==> crate::coupling::log_fold(old(core), final(core), final(out).spec_log_from(), final(out).spec_snap()),
         final(out).spec_snap() == old(out).spec_snap(),
@@ -2635,12 +2737,79 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
         },
 {
     let ghost pre = *core;
+    let report = append_entries_effect(core,wire,stopped,sender_is_current_voter,has_cmd,
+        leader_current_term,leader_site_id,leader_prev_log_index,leader_prev_log_term,leader_commit_index,
+        follower_append_ok,follower_current_term,follower_last_log_index,failover,out);
+    proof {
+        let physical = *core;
+        let es = wire.spec_entries();
+        let f0 = choose|f:int| crate::append_refinement::accepted_entries(pre.raft_log_.view(),physical.raft_log_.view(),pre.snapidx_,pre.raft_log_.spec_last_index(),pre.commit_index_,es,leader_prev_log_index as int,f);
+        if pre.ginv() && pre.gated_ && leader_site_id != pre.site_id_ {
+            let x = crate::coupling::ae_view(&pre,wire,leader_site_id,leader_current_term,
+                leader_prev_log_index,leader_prev_log_term,leader_commit_index);
+            let accepted = *follower_append_ok != 0;
+            let stepped = core.current_term_ > pre.current_term_;
+            let aside = !stepped && !accepted && pre.role_view() is Candidate
+                && core.role_view() is Follower;
+            core.g_log_@ = crate::coupling::ae_log(pre.g_log_@,x,stepped,aside,accepted,
+                pre.log_view(),pre.commit_index_ as int,core.current_term_ as int);
+            if stepped || aside {core.g_votes_@ = Set::<int>::empty();}
+            if accepted { assert(crate::append_refinement::accepted_log(&pre,core,es,leader_prev_log_index as int,f0)); }
+            crate::append_refinement::fixed_bridge(&pre,core,x,accepted,*follower_current_term,*follower_last_log_index);
+        }
+        if crate::append_refinement::native_wf(&pre) && leader_site_id != pre.site_id_ && *follower_append_ok != 0 {
+            assert(crate::append_refinement::accepted_log(&pre,core,es,leader_prev_log_index as int,f0));
+        }
+    }
+    report
+}
+
+#[allow(clippy::too_many_arguments, clippy::unnecessary_unwrap)]
+#[verifier::rlimit(120)]
+#[verifier::spinoff_prover]
+fn append_entries_effect<C: Clone, W: InboundBatch<C>>(
+    core: &mut RaftCore<C>,
+    wire: &W,  // [move, M5] [move, M11]
+    stopped: bool,
+    sender_is_current_voter: bool,
+    has_cmd: bool,
+    leader_current_term: u64,
+    leader_site_id: u16,
+    leader_prev_log_index: u64,
+    leader_prev_log_term: u64,
+    leader_commit_index: u64,
+    follower_append_ok: &mut u64,
+    follower_current_term: &mut u64,
+    follower_last_log_index: &mut u64,
+    failover: bool,  // [move, M5]
+    out: &mut CoreOutput,  // [move, M3]
+) -> AppendReport
+    requires
+        old(core).inv(),
+        // the host contract: a term off the wire is below the ceiling, and
+        // has_cmd is the flag the batch was built from
+        (leader_current_term as int) < raft_index_limit(),
+        has_cmd == wire.spec_has_payload(),
+    ensures
+        crate::append_refinement::native_wf(old(core)) && leader_site_id != old(core).site_id_ ==>
+            crate::append_refinement::effect(old(core),final(core),wire.spec_entries(),
+                leader_current_term,leader_prev_log_index,leader_prev_log_term,leader_commit_index,
+                *final(follower_append_ok) != 0,*final(follower_current_term),*final(follower_last_log_index)),
+        // [M12] P2: the log from the first write on is the batch's, the rest kept
+        old(out).unmarked() ==> crate::coupling::log_fold(old(core), final(core), final(out).spec_log_from(), final(out).spec_snap()),
+        final(out).spec_snap() == old(out).spec_snap(),
+        final(out).spec_persist() == old(out).spec_persist(),
+        final(core).inv(),
+        final(core).g_log_ == old(core).g_log_,
+        final(core).g_votes_ == old(core).g_votes_,
+        final(core).g_match_ == old(core).g_match_,
+        final(core).g_next_ == old(core).g_next_,
+
+{
+    let ghost pre = *core;
     proof {  // [M12] P2: a path that writes nothing keeps all
         crate::coupling::lemma_fold_same(pre.raft_log_, pre.raft_log_, (pre.snapidx_, pre.snapterm_));
     }
-    let ghost on = pre.ginv() && pre.gated_ && leader_site_id != pre.site_id_;
-    let ghost x = crate::coupling::ae_view(&pre, wire, leader_site_id, leader_current_term,
-        leader_prev_log_index, leader_prev_log_term, leader_commit_index);
     let mut report = AppendReport {
         accepted_: false,
         term_ok_: false,
@@ -2657,11 +2826,7 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
         *follower_current_term = core.current_term_;
         *follower_last_log_index = core.raft_log_.last_index();
         proof {
-            if on {
-                core.g_log_@ = crate::coupling::ae_log(pre.g_log_@, x, false, false, false, pre.log_view(),
-                    pre.commit_index_ as int, *follower_current_term as int);
-                crate::coupling::lemma_append_entries(&pre, core, x, false, false, false, 0);
-            }
+
         }
         return report;
     }
@@ -2688,11 +2853,7 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
         *follower_current_term = core.current_term_;
         *follower_last_log_index = core.raft_log_.last_index();
         proof {
-            if on {
-                core.g_log_@ = crate::coupling::ae_log(pre.g_log_@, x, false, false, false, pre.log_view(),
-                    pre.commit_index_ as int, *follower_current_term as int);
-                crate::coupling::lemma_append_entries(&pre, core, x, false, false, false, 0);
-            }
+
         }
         return report;
     }
@@ -2784,14 +2945,7 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
         *follower_current_term = core.current_term_;
         *follower_last_log_index = core.raft_log_.last_index();
         proof {
-            if on {
-                core.g_log_@ = crate::coupling::ae_log(pre.g_log_@, x, stepped, false, false, pre.log_view(),
-                    pre.commit_index_ as int, *follower_current_term as int);
-                if stepped {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_append_entries(&pre, core, x, stepped, false, false, 0);
-            }
+
         }
         return report;
     }
@@ -2816,95 +2970,8 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
     // payload is already identical through its end, the follower must keep
     // any newer suffix it has since accepted. Only the first missing or
     // term-conflicting slot starts an overwrite.
-    let mut have_first_write = false;
-    let mut truncate_suffix = false;
-    let mut first_write_index: u64 = 0;
-    let mut i: u64 = 0;
-    while i < decoded_count
-        invariant_except_break
-            !have_first_write,
-            !truncate_suffix,
-            // every slot passed so far is held, so the first write comes at
-            // most one past the old tail: the log never gets a hole
-            leader_prev_log_index as int + i <= old_last_log_index,
-        invariant
-            out.notes() == old(out).notes(),  // [M12] P2
-            core.inv(),
-            decoded_count == core.decoded_terms_@.len(),
-            leader_prev_log_index as int + decoded_count < raft_index_limit(),
-            old_last_log_index == core.raft_log_.spec_last_index(),
-            i <= decoded_count,
-            // [M12] the log is the handler's entry log; the batch's terms are
-            // terms (F4); the slots passed so far hold them
-            core.raft_log_ == pre.raft_log_,
-            forall|j: int| 0 <= j < decoded_count ==> #[trigger] core.decoded_terms_@[j] >= 1,
-            pre.ginv() ==> forall|j: int| 0 <= j < i ==> #[trigger] core.decoded_terms_@[j]
-                == pre.raft_log_.view()[leader_prev_log_index as int + j + 1 - pre.raft_log_.spec_base()].spec_term(),
-            // [Part B] a slot passed is held: the first is at or past the base
-            pre.ginv() && i > 0 ==> leader_prev_log_index as int + 1 >= pre.raft_log_.spec_base(),
-        ensures
-            !have_first_write ==> leader_prev_log_index as int + decoded_count <= old_last_log_index,
-            !have_first_write ==> !truncate_suffix,
-            have_first_write ==> {
-                &&& leader_prev_log_index < first_write_index
-                &&& first_write_index as int <= leader_prev_log_index as int + decoded_count
-                &&& first_write_index as int <= old_last_log_index as int + 1
-                &&& truncate_suffix == (first_write_index <= old_last_log_index)
-            },
-            // [M12] the first write is at slot i: absent, without a value, or
-            // of another term; none when the scan ran through
-            !have_first_write ==> i == decoded_count,
-            have_first_write ==> {
-                &&& first_write_index as int == leader_prev_log_index as int + i + 1
-                &&& leader_prev_log_index as int + i <= old_last_log_index
-                &&& !(pre.raft_log_.spec_holds(leader_prev_log_index as int + i + 1)
-                    && pre.raft_log_.view()[leader_prev_log_index as int + i + 1 - pre.raft_log_.spec_base()].spec_has_value()
-                    && pre.raft_log_.view()[leader_prev_log_index as int + i + 1 - pre.raft_log_.spec_base()].spec_term()
-                        == core.decoded_terms_@[i as int])
-            },
-        decreases decoded_count - i,
-    {
-        let index = leader_prev_log_index + i + 1;
-        // ONE lookup per entry, as the original had. The lookup itself is
-        // Rust -- the log is a Rust type -- and only "does this slot hold a
-        // payload" crosses, because janus::Command is opaque here.
-        let mut local_exists: bool = false;
-        let mut local_term: i64 = 0;
-        let slot = core.raft_log_.get(index);
-        if slot.is_some() {
-            let entry: &RaftEntry<C> = slot.unwrap();
-            local_exists = entry.has_value();  // [move, M6]
-            if local_exists {
-                local_term = entry.term();
-            }
-        }
-        // In bounds by construction: decoded_count IS decoded_terms_.len(),
-        // the loop condition is i < decoded_count, and nothing in the body
-        // touches the vector. The kernel this replaces needed a verify only
-        // because i arrived across the language boundary.
-        let incoming_term: i64 = core.decoded_terms_[i as usize];  // [move, M1]
-        if raft_server_append_entry_conflicts(local_exists, local_term as u64,
-                                              incoming_term as u64) {
-            have_first_write = true;
-            first_write_index = index;
-            truncate_suffix = index <= old_last_log_index;
-            break;
-        }
-        proof {
-            // [M12] no conflict: the slot holds the incoming term (both terms
-            // are non-negative, so their u64 casts are the terms)
-            if pre.ginv() {
-                pre.raft_log_.lemma_wf_bounds();
-                let q = index as int - pre.raft_log_.spec_base();
-                assert(0 <= q < pre.raft_log_.view().len());
-                assert(leader_prev_log_index as int + 1 >= pre.raft_log_.spec_base());  // [Part B]
-                assert(pre.raft_log_.view()[q].spec_term() >= 0);
-                assert(local_term >= 0);
-                assert(local_term == incoming_term);
-            }
-        }
-        i += 1;
-    }
+    let (have_first_write,truncate_suffix,first_write_index,_matched) =
+        crate::append_scan::first_conflict(core,leader_prev_log_index);
 
     if truncate_suffix
         && first_write_index <= (if core.commit_index_ > core.execute_index_ {
@@ -2922,17 +2989,7 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
         *follower_current_term = core.current_term_;
         *follower_last_log_index = core.raft_log_.last_index();
         proof {
-            if on {
-                // the handler made this server a follower before refusing: a
-                // candidate of the RPC's term steps aside
-                let aside = !stepped && pre.role_view() is Candidate;
-                core.g_log_@ = crate::coupling::ae_log(pre.g_log_@, x, stepped, aside, false, pre.log_view(),
-                    pre.commit_index_ as int, *follower_current_term as int);
-                if stepped || aside {
-                    core.g_votes_@ = Set::<int>::empty();
-                }
-                crate::coupling::lemma_append_entries(&pre, core, x, stepped, aside, false, 0);
-            }
+
         }
         return report;
     }
@@ -3029,77 +3086,40 @@ pub fn raft_on_append_entries<C: Clone, W: InboundBatch<C>>(
     *follower_last_log_index = accepted_through;
     report.accepted_ = true;
     proof {
-        if on {
-            // [M12] the accepted RPC: its components, from the first write
+
+
+        if crate::append_refinement::native_wf(&pre) {
             let es = wire.spec_entries();
-            let m = es.len() as int;
-            let pv = leader_prev_log_index as int;
-            let f0: int = if have_first_write { first_write_index as int - pv - 1 } else { m };
-            let ov = pre.raft_log_.view();
+            let f0 = if have_first_write {first_write_index as int-leader_prev_log_index as int-1} else {es.len() as int};
+            let offset = leader_prev_log_index as int-pre.snapidx_;
+            let old_entries = pre.raft_log_.view();
             pre.raft_log_.lemma_wf_bounds();
-            // [Part B] live positions: view index i is ov[i - b]; with entries,
-            // the accepted prev is at or past the boundary b - 1 (prev 0 below
-            // a compacted base conflicts at the committed slot 1, refused)
-            let b = pre.raft_log_.spec_base();
-            let pl = pv - (b - 1);
-            let lv = pre.log_view();
-            crate::coupling::lemma_view_len(&pre);
-            assert(count as int == m);
-            if m > 0 {
-                assert(pl >= 0);
-                assert forall|p: int| pl <= p < pl + f0 implies #[trigger] ov[p].spec_term() == es[p - pl].spec_term() by {
-                    assert(core.decoded_terms_@[p - pl] == es[p - pl].spec_term());
+            if have_first_write { assert(trunc =~= old_entries.take(offset+f0)); }
+            if es.len() > 0 {
+                assert(offset >= 0);
+                assert forall|j:int| 0 <= j < f0 implies #[trigger] es[j].spec_term()
+                    == old_entries[offset+j].spec_term() by {
+                    assert(core.decoded_terms_@[j] == es[j].spec_term());
                 }
-                if have_first_write && pl + f0 < ov.len() {
-                    assert(ov[pl + f0].spec_has_value());
-                }
-                // the log after: unchanged, or cut and refilled
-                if have_first_write {
-                    assert(trunc =~= ov.subrange(0, pl + f0));
-                }
-                crate::coupling::lemma_ae_result(ov, core.raft_log_.view(), es, pl, f0);
-                // the whole view: the prefix stays in front
-                if b != 1 {
-                    crate::coupling::lemma_comp_logs_shift(pre.raft_log_.spec_prefix(),
-                        ov.map_values(|e: RaftEntry<C>| crate::coupling::entry_view(e)), pl, es, m);
-                }
-                // the scan's facts on the whole view
-                assert forall|p: int| pv <= p < pv + f0 implies #[trigger] lv[p].term == es[p - pv].spec_term() as int by {
-                    crate::coupling::lemma_view_at(&pre, p + 1);
-                    assert(ov[p - (b - 1)].spec_term() == es[p - pv].spec_term());
-                }
-                if f0 < m && pv + f0 < lv.len() {
-                    crate::coupling::lemma_view_at(&pre, pv + f0 + 1);
-                }
-            } else {
-                assert(core.raft_log_.view() =~= ov);
-            }
-            // every entry still has a value and a term
-            let nv = core.raft_log_.view();
-            assert forall|q: int| 0 <= q < nv.len()
-                implies (#[trigger] nv[q]).spec_has_value() && nv[q].spec_term() >= 0 by {
-                if m > 0 && have_first_write && q >= pl + f0 {
-                    assert(nv[q] == es[f0 + (q - (pl + f0))]);
-                    assert(core.decoded_terms_@[f0 + (q - (pl + f0))] >= 1);
-                } else {
-                    assert(nv[q] == ov[q]);
+                if have_first_write && offset+f0 < old_entries.len() {
+                    assert(old_entries[offset+f0].spec_has_value());
+                    assert(old_entries[offset+f0].spec_term() != es[f0].spec_term());
                 }
             }
-            // the prev entry, as the handler checked it: live, or the boundary
-            if pv > 0 {
-                if pv >= b {
-                    crate::coupling::lemma_view_at(&pre, pv);
-                    assert(ov[pv - b].spec_term() >= 0);
-                } else {
-                    assert(lv[pv - 1] == pre.raft_log_.spec_prefix()[pv - 1]);
-                }
+            assert(crate::append_refinement::accepted_log(&pre,core,es,leader_prev_log_index as int,f0));
+            assert(crate::append_refinement::accepted_entries(pre.raft_log_.view(),core.raft_log_.view(),pre.snapidx_,pre.raft_log_.spec_last_index(),pre.commit_index_,es,leader_prev_log_index as int,f0));
+            assert(exists|first:int| crate::append_refinement::accepted_entries(pre.raft_log_.view(),core.raft_log_.view(),pre.snapidx_,pre.raft_log_.spec_last_index(),pre.commit_index_,es,leader_prev_log_index as int,first));
+            assert forall|q:int| 0 <= q < es.len() implies (#[trigger] es[q]).spec_has_value() && es[q].spec_term() >= 1 by {
+                assert(core.decoded_terms_@[q] >= 1);
+                assert(core.decoded_terms_@[q] == es[q].spec_term());
             }
-            core.g_log_@ = crate::coupling::ae_log(pre.g_log_@, x, stepped, false, true, pre.log_view(),
-                pre.commit_index_ as int, *follower_current_term as int);
-            if stepped {
-                core.g_votes_@ = Set::<int>::empty();
+            let new_entries = core.raft_log_.view();
+            assert forall|q:int| 0 <= q < new_entries.len() implies
+                (#[trigger] new_entries[q]).spec_has_value() && new_entries[q].spec_term() >= 0 by {
+                if have_first_write && q >= offset+f0 {
+                    assert(new_entries[q] == es[q-offset]);
+                } else { assert(new_entries[q] == old_entries[q]); }
             }
-            crate::coupling::lemma_append_entries(&pre, core, x, stepped, false, true, f0);
         }
     }
     report

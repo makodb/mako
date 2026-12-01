@@ -77,7 +77,7 @@ impl NativeEngine {
         Ok(())
     }
     fn lock(&mut self, id: TransactionId, lease: u64, term: u32) -> Result<TransactionValue> {
-        if self.snapshot_only {
+        if !sto_core::protocol::verified::admission::historical_prepare(self.snapshot_only) {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot participant cannot prepare",
@@ -128,7 +128,7 @@ impl NativeEngine {
         transaction: &Transaction,
         receipt: Option<&GatewayReceipt>,
     ) -> Result<TransactionValue> {
-        if self.snapshot_only {
+        if !sto_core::protocol::verified::admission::historical_prepare(self.snapshot_only) {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot participant cannot prepare",
@@ -462,13 +462,16 @@ impl ParticipantEngine for NativeEngine {
             request.action,
             Action::SnapshotGet { .. } | Action::SnapshotScanPage { .. }
         );
-        if (historical && (self.wrote || !matches!(self.phase, Phase::Executing)))
-            || (self.snapshot_only
-                && matches!(
-                    request.action,
-                    Action::Stage { .. } | Action::Install { .. } | Action::Validate
-                ))
-        {
+        if !sto_core::protocol::verified::admission::historical_operation(
+            self.snapshot_only,
+            historical,
+            self.wrote,
+            matches!(self.phase, Phase::Executing),
+            matches!(
+                request.action,
+                Action::Stage { .. } | Action::Install { .. } | Action::Validate
+            ),
+        ) {
             self.abort_unprepared()?;
             return Err(Error::new(
                 ErrorCode::Invalid,

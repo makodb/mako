@@ -10,7 +10,7 @@ import json
 import os
 import subprocess
 
-NAMES = ('upper','components','masstree_tx','replication','srpc','integration','extended','miri')
+NAMES = ('upper','components','masstree_tx','replication','srpc','integration','extended','miri','raft_proofs')
 CONTRACTS = ('crates/sto-core/src/protocol/contracts.rs', 'crates/sto-core/src/protocol/wire.rs', 'crates/sto-core/src/protocol/verified/',
              'crates/sto-core/src/protocol/range_lock.rs', 'src/cluster/range_lock.rs',
              'crates/mako-storage-api/', 'crates/shard-host-core/',
@@ -35,13 +35,19 @@ def select(paths, event='pull_request'):
                               'src/cluster/wire', 'src/cluster/metadata', 'src/cluster/rocks_metadata',
                               'src/cluster/gateway_ffi', 'src/cluster/lib.rs', 'src/cluster/Cargo.')):
             gates['upper']=gates['integration']=True
+        elif path in ('scripts/upper_check.py', 'scripts/upper_protocol_proof.py'):
+            gates['upper']=gates['raft_proofs']=True
         elif path.startswith(('crates/sto-core/src/protocol/','crates/sto-core/verification/','src/cluster/','tla/mako/',
                               'scripts/upper_', 'scripts/check_sto_boundary.py', 'ci/upper.sh')):
             gates['upper']=True
         elif path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
             gates['upper']=gates['integration']=True
         elif path in ('src/deptran/raft/core/src/retention.rs', 'src/deptran/raft/core/src/lib.rs'):
-            gates['upper']=gates['replication']=gates['integration']=True
+            gates['upper']=gates['replication']=gates['integration']=gates['raft_proofs']=True
+        elif path.startswith(('src/deptran/raft/', 'crates/raft-host/')):
+            gates['replication']=gates['integration']=gates['raft_proofs']=True
+        elif path.startswith(('scripts/raft_membership_proof.py', 'scripts/verus/')):
+            gates['raft_proofs']=True
         elif path.startswith(('src/srpc/','third-party/rusty-cpp/','third-party/lion/')):
             gates['srpc']=gates['integration']=True
         elif path.startswith(('src/deptran/raft/','crates/raft-host/','crates/sto-rocksdb/',

@@ -437,6 +437,18 @@ impl<C: Clone> RaftCore<C> {
         out: &mut CoreOutput) -> (r: Option<Reply<C>>)
         requires old(self).inv(), old(self).admits(&ev),
         ensures final(self).inv(),
+            r is Some ==> match &ev {
+                Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
+                    leader_prev_log_term,leader_commit_index,..} =>
+                    crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>
+                        (r.unwrap() matches Reply::Append {ok,term,last_log_index,..} && crate::append_refinement::effect(old(self),final(self),wire.spec_entries(),
+                            *leader_current_term,*leader_prev_log_index,*leader_prev_log_term,*leader_commit_index,ok != 0,term,last_log_index)),
+                Event::RecvRequestVote { stopped,candidate_is_current_voter,can_id,can_term,
+                    lst_log_idx,lst_log_term,.. } => r.unwrap() matches Reply::Vote {term,granted}
+                    && crate::membership_coupling::vote_effect(old(self),final(self),*stopped,
+                        *candidate_is_current_voter,*can_id,*can_term,*lst_log_idx,*lst_log_term,granted != 0,term),
+                _ => true,
+            },
     {
         let valid = match &ev {
             Event::RecvAppendEntries { sender_is_current_voter, leader_current_term,
@@ -464,6 +476,34 @@ impl<C: Clone> RaftCore<C> {
             old(self).inv(),
             old(self).admits(&ev),
         ensures
+            r is Some ==> match &ev {
+                Event::TickHeartbeat {batching,max_batch_entries,..} => r.unwrap() matches Reply::Tick(tick)
+                    && crate::send_refinement::commit_effect(old(self),final(self))
+                    && ((!*batching || *max_batch_entries>0) ==> crate::send_refinement::tick_selected(final(self),tick)),
+                Event::RoundEnd {..} => crate::send_refinement::commit_effect(old(self),final(self)),
+                Event::CreateSnapshot {index,term} => r.unwrap() matches Reply::Created(taken)
+                    && crate::snapshot_refinement::created(old(self),final(self),*index,*term,taken),
+                Event::InstallSnapshot {index,term,..} => r.unwrap() matches Reply::Installed {taken,retain}
+                    && crate::snapshot_refinement::installed(old(self),final(self),*index,*term,taken,retain),
+                Event::RecvInstallSnapshot {term,last_included_index,..} => r.unwrap() matches Reply::InstallContact {reply_term,contact,install}
+                    && crate::snapshot_refinement::contact(old(self),final(self),*term,*last_included_index,(reply_term,contact,install)),
+                Event::RecvSnapshotReply {site_id,snap_last_idx,send_term,follower_term,..} =>
+                    (*follower_term>=*send_term ==> (r.unwrap() matches Reply::SnapshotReply(taken)
+                        && crate::response_refinement::reply_effect(old(self),final(self),*site_id,*follower_term,*snap_last_idx,taken))),
+                Event::RecvAppendReply {ord,status,term,last_log_index,is_leader,..} =>
+                    (*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status),
+                Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
+                    leader_prev_log_term,leader_commit_index,..} =>
+                    crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>
+                        (r.unwrap() matches Reply::Append {ok,term,last_log_index,..} && crate::append_refinement::effect(old(self),final(self),wire.spec_entries(),
+                            *leader_current_term,*leader_prev_log_index,*leader_prev_log_term,*leader_commit_index,ok != 0,term,last_log_index)),
+                Event::RecvRequestVote { stopped,candidate_is_current_voter,can_id,can_term,
+                    lst_log_idx,lst_log_term,.. } => r.unwrap() matches Reply::Vote {term,granted}
+                    && crate::membership_coupling::vote_effect(old(self),final(self),*stopped,
+                        *candidate_is_current_voter,*can_id,*can_term,*lst_log_idx,*lst_log_term,granted != 0,term),
+                _ => true,
+            },
             final(self).inv(),
             r is None ==> *final(self) == *old(self),
             // [M12] the coupling kept (F9's admission and reply bound are
@@ -605,6 +645,39 @@ impl<C: Clone> RaftCore<C> {
             old(self).inv(),
             old(self).admits(&ev),
         ensures
+            match &ev {
+                Event::TickHeartbeat {batching,max_batch_entries,..} => r matches Reply::Tick(tick)
+                    && crate::send_refinement::commit_effect(old(self),final(self))
+                    && ((!*batching || *max_batch_entries>0) ==> crate::send_refinement::tick_selected(final(self),tick)),
+                Event::RoundEnd {..} => crate::send_refinement::commit_effect(old(self),final(self)),
+                Event::CreateSnapshot {index,term} => r matches Reply::Created(taken)
+                    && crate::snapshot_refinement::created(old(self),final(self),*index,*term,taken),
+                Event::InstallSnapshot {index,term,..} => r matches Reply::Installed {taken,retain}
+                    && crate::snapshot_refinement::installed(old(self),final(self),*index,*term,taken,retain),
+                Event::RecvInstallSnapshot {term,last_included_index,..} => r matches Reply::InstallContact {reply_term,contact,install}
+                    && crate::snapshot_refinement::contact(old(self),final(self),*term,*last_included_index,(reply_term,contact,install)),
+                Event::RecvSnapshotReply {site_id,snap_last_idx,send_term,follower_term,..} =>
+                    (*follower_term>=*send_term ==> (r matches Reply::SnapshotReply(taken)
+                        && crate::response_refinement::reply_effect(old(self),final(self),*site_id,*follower_term,*snap_last_idx,taken))),
+                Event::RecvAppendReply {ord,status,term,last_log_index,is_leader,..} =>
+                    (*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status),
+                Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
+                    leader_prev_log_term,leader_commit_index,..} =>
+                    crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>
+                        (r matches Reply::Append {ok,term,last_log_index,..} && crate::append_refinement::effect(old(self),final(self),wire.spec_entries(),
+                            *leader_current_term,*leader_prev_log_index,*leader_prev_log_term,*leader_commit_index,ok != 0,term,last_log_index)),
+                Event::StartElection {..} => r matches Reply::Campaign(result)
+                    && crate::election_refinement::started(old(self),final(self),result),
+                Event::SettleElection {voters,granted,reply_terms,term,n_total,failover,..} =>
+                    *failover ==> crate::election_refinement::settled(old(self),final(self),voters@,granted@,reply_terms@,*term,*n_total),
+                Event::RecvRequestVote { stopped,candidate_is_current_voter,can_id,can_term,
+                    lst_log_idx,lst_log_term,.. } => r matches Reply::Vote {term,granted}
+                    && crate::membership_coupling::vote_effect(old(self),final(self),*stopped,
+                        *candidate_is_current_voter,*can_id,*can_term,*lst_log_idx,*lst_log_term,granted != 0,term),
+                Event::Propose {cmd,..} => crate::membership_coupling::append_effect(old(self),final(self),*cmd),
+                _ => true,
+            },
             final(self).inv(),
             old(self).ginv() && old(self).coupled(&ev) ==> final(self).ginv(),
             match ev {
@@ -840,6 +913,39 @@ impl<C: Clone> RaftCore<C> {
             old(self).inv(),
             old(self).admits(&ev),
         ensures
+            match &ev {
+                Event::TickHeartbeat {batching,max_batch_entries,..} => r matches Reply::Tick(tick)
+                    && crate::send_refinement::commit_effect(old(self),final(self))
+                    && ((!*batching || *max_batch_entries>0) ==> crate::send_refinement::tick_selected(final(self),tick)),
+                Event::RoundEnd {..} => crate::send_refinement::commit_effect(old(self),final(self)),
+                Event::CreateSnapshot {index,term} => r matches Reply::Created(taken)
+                    && crate::snapshot_refinement::created(old(self),final(self),*index,*term,taken),
+                Event::InstallSnapshot {index,term,..} => r matches Reply::Installed {taken,retain}
+                    && crate::snapshot_refinement::installed(old(self),final(self),*index,*term,taken,retain),
+                Event::RecvInstallSnapshot {term,last_included_index,..} => r matches Reply::InstallContact {reply_term,contact,install}
+                    && crate::snapshot_refinement::contact(old(self),final(self),*term,*last_included_index,(reply_term,contact,install)),
+                Event::RecvSnapshotReply {site_id,snap_last_idx,send_term,follower_term,..} =>
+                    (*follower_term>=*send_term ==> (r matches Reply::SnapshotReply(taken)
+                        && crate::response_refinement::reply_effect(old(self),final(self),*site_id,*follower_term,*snap_last_idx,taken))),
+                Event::RecvAppendReply {ord,status,term,last_log_index,is_leader,..} =>
+                    (*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status),
+                Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
+                    leader_prev_log_term,leader_commit_index,..} =>
+                    crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>
+                        (r matches Reply::Append {ok,term,last_log_index,..} && crate::append_refinement::effect(old(self),final(self),wire.spec_entries(),
+                            *leader_current_term,*leader_prev_log_index,*leader_prev_log_term,*leader_commit_index,ok != 0,term,last_log_index)),
+                Event::StartElection {..} => r matches Reply::Campaign(result)
+                    && crate::election_refinement::started(old(self),final(self),result),
+                Event::SettleElection {voters,granted,reply_terms,term,n_total,failover,..} =>
+                    *failover ==> crate::election_refinement::settled(old(self),final(self),voters@,granted@,reply_terms@,*term,*n_total),
+                Event::RecvRequestVote { stopped,candidate_is_current_voter,can_id,can_term,
+                    lst_log_idx,lst_log_term,.. } => r matches Reply::Vote {term,granted}
+                    && crate::membership_coupling::vote_effect(old(self),final(self),*stopped,
+                        *candidate_is_current_voter,*can_id,*can_term,*lst_log_idx,*lst_log_term,granted != 0,term),
+                Event::Propose {cmd,..} => crate::membership_coupling::append_effect(old(self),final(self),*cmd),
+                _ => true,
+            },
             final(self).inv(),
             // [M12] the coupling kept, under each event's premise
             old(self).ginv() && old(self).coupled(&ev) ==> final(self).ginv(),
@@ -903,6 +1009,7 @@ impl<C: Clone> RaftCore<C> {
         let commit0: u64 = self.commit_index_;  // [fix, F21]
         let restoring: bool = matches!(ev, Event::Restore { .. });  // [fix, F21]
         let r: Reply<C> = self.step_arm(ev, out);  // [M12] the arms, apart
+        let ghost arm_state=*self;
         // [fix, F21] the note: the hard state if it moved, the log's lowest
         // write; Restore loads state the store already holds, so none
         let hard: bool = !restoring && (self.current_term_ != term0 || self.vote_for_ != vote0
@@ -923,6 +1030,14 @@ impl<C: Clone> RaftCore<C> {
                 self.g_log_@ = mid.g_log_@.push(
                     glr::protocol::Raft::ghost_log::Entry::Mark(mid.ready_now(seq1 as u64)));
                 crate::coupling::lemma_ready_step(&mid, self, s0.g_log_@, seq1);
+            }
+            match &r {
+                Reply::Tick(tick) => {
+                    if crate::send_refinement::tick_selected(&arm_state,*tick) {
+                        crate::send_refinement::tick_frame(&arm_state,self,*tick);
+                    }
+                },
+                _=>{},
             }
             // [M12] P2: the note is exact
             if !restoring && s0_out.unmarked() {

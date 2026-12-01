@@ -142,8 +142,9 @@ impl DB {
         }
         let boundary = token.boundary.clone()?;
         let mut session = self.backend.begin()?;
-        let result = session
-            .set_read_snapshot(boundary)
+        let result = self
+            .check_admission(&*session)
+            .and_then(|()| session.set_read_snapshot(boundary))
             .and_then(|()| body(&mut *session));
         let cleanup = session.rollback();
         self.remember(&cleanup);

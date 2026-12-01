@@ -1,7 +1,7 @@
 //! Immutable transaction identities and the journal shared by 2PC adapters.
 //! A journal acknowledgement means the selected durability policy is met.
 //! Errors may follow a saved record: resolve by reading or repeating that record.
-use crate::protocol::verified::two_phase::{self as core, Decision};
+use crate::protocol::verified::{journal as policy, two_phase::Decision};
 use crate::protocol::{
     redo::Row,
     wire::{Error, ErrorCode, Result},
@@ -138,6 +138,19 @@ pub struct Entry {
     pub participant: Option<Participant>,
 }
 impl Entry {
+    fn policy_state(&self) -> policy::State {
+        policy::State {
+            begun: self.begun,
+            intent: self.participant.as_ref().is_some_and(|p| p.rows.is_some()),
+            decision: self.decision.map_or(Decision::Pending, Outcome::decision),
+            outcome: self
+                .participant
+                .as_ref()
+                .and_then(|p| p.outcome)
+                .map_or(Decision::Pending, Outcome::decision),
+        }
+    }
+
     pub fn unresolved(&self) -> bool {
         self.participant
             .as_ref()
@@ -224,54 +237,70 @@ pub fn transition(
         decision: None,
         participant: None,
     });
+    // Payload/schema validation stays at the adapter boundary. All temporal
+    // transition policy below is the canonical executable Verus implementation.
+    if let Record::Prepare { rows, receipt, .. } = record {
+        if let Some(receipt) = receipt {
+            receipt.validate()?;
+            if transaction.members.len() != 1
+                || transaction.id.coordinator != owner
+                || receipt
+                    .request
+                    .target
+                    .as_ref()
+                    .is_none_or(|target| target.owner != owner)
+            {
+                return Err(invalid(
+                    "gateway receipt requires its single owning participant",
+                ));
+            }
+        }
+        let mut keys = BTreeMap::new();
+        for row in rows {
+            row.validate()?;
+            if row.commit_time != transaction.commit_time
+                || keys.insert((row.table, &row.key), ()).is_some()
+            {
+                return Err(invalid(
+                    "prepared rows have repeated keys or a different decision timestamp",
+                ));
+            }
+        }
+    }
+    let command = match record {
+        Record::Begin(_) => policy::Command::Begin,
+        Record::Prepare { .. } => policy::Command::Prepare,
+        Record::Decide { outcome, .. } => policy::Command::Decide(outcome.decision()),
+        Record::Complete { outcome, .. } => policy::Command::Complete(outcome.decision()),
+    };
+    let exact_intent = match record {
+        Record::Prepare { rows, receipt, .. } => entry
+            .participant
+            .as_ref()
+            .is_some_and(|p| p.rows.as_ref() == Some(rows) && p.receipt == *receipt),
+        _ => false,
+    };
+    let before = entry.policy_state();
+    let change = policy::transition(
+        before,
+        command,
+        owner == transaction.id.coordinator,
+        exact_intent,
+    )
+    .ok_or_else(|| match record {
+        Record::Begin(_) if owner != transaction.id.coordinator => {
+            invalid("Begin sent to non-coordinator")
+        }
+        Record::Decide { .. } if owner != transaction.id.coordinator || !entry.begun => {
+            invalid("decision has no registered coordinator")
+        }
+        _ => conflict("journal transition conflicts with saved intent or terminal outcome"),
+    })?;
     let mut published = Vec::new();
     match record {
-        Record::Begin(_) => {
-            if owner != transaction.id.coordinator {
-                return Err(invalid("Begin sent to non-coordinator"));
-            }
-            entry.begun = true;
-        }
+        Record::Begin(_) => entry.begun = change.next.begun,
         Record::Prepare { rows, receipt, .. } => {
-            if let Some(receipt) = receipt {
-                receipt.validate()?;
-                if transaction.members.len() != 1
-                    || transaction.id.coordinator != owner
-                    || receipt
-                        .request
-                        .target
-                        .as_ref()
-                        .is_none_or(|target| target.owner != owner)
-                {
-                    return Err(invalid(
-                        "gateway receipt requires its single owning participant",
-                    ));
-                }
-            }
-            let mut keys = BTreeMap::new();
-            for row in rows {
-                row.validate()?;
-                if row.commit_time != transaction.commit_time
-                    || keys.insert((row.table, &row.key), ()).is_some()
-                {
-                    return Err(invalid(
-                        "prepared rows have repeated keys or a different decision timestamp",
-                    ));
-                }
-            }
-            if let Some(participant) = &entry.participant {
-                if participant.rows.as_ref() != Some(rows) || participant.receipt != *receipt {
-                    return Err(conflict(
-                        "prepared intent changed or transaction was aborted",
-                    ));
-                }
-                if participant.outcome == Some(Outcome::Abort) {
-                    return Err(conflict("transaction was aborted"));
-                }
-            } else {
-                if entry.decision == Some(Outcome::Abort) {
-                    return Err(conflict("coordinator has aborted this transaction"));
-                }
+            if !before.intent {
                 entry.participant = Some(Participant {
                     rows: Some(rows.clone()),
                     outcome: None,
@@ -280,54 +309,25 @@ pub fn transition(
             }
         }
         Record::Decide { outcome, .. } => {
-            if owner != transaction.id.coordinator || !entry.begun {
-                return Err(invalid("decision has no registered coordinator"));
-            }
-            if entry.decision.is_some_and(|saved| saved != *outcome)
-                || entry
-                    .participant
-                    .as_ref()
-                    .and_then(|p| p.outcome)
-                    .is_some_and(|saved| saved != *outcome)
-            {
-                return Err(conflict("transaction decision is immutable"));
-            }
             entry.decision = Some(*outcome);
         }
         Record::Complete { outcome, .. } => {
-            if owner == transaction.id.coordinator && entry.decision != Some(*outcome) {
-                return Err(conflict("local completion lacks its coordinator decision"));
-            }
             let participant = entry.participant.get_or_insert(Participant {
                 rows: None,
                 outcome: None,
                 receipt: None,
             });
-            if let Some(saved) = participant.outcome {
-                if saved != *outcome {
-                    return Err(conflict("participant outcome is immutable"));
-                }
-            } else {
-                let phase = if participant.rows.is_some() {
-                    core::Phase::Prepared
-                } else {
-                    core::Phase::Executing
-                };
-                let finished = core::finish(phase, outcome.decision(), true, true);
-                if core::retains_protection(finished) {
-                    return Err(conflict("Commit has no prepared intent"));
-                }
-                if *outcome == Outcome::Commit {
-                    published = participant
-                        .rows
-                        .as_ref()
-                        .expect("checked prepared intent")
-                        .clone();
-                }
-                participant.outcome = Some(*outcome);
+            if change.publish {
+                published = participant
+                    .rows
+                    .as_ref()
+                    .expect("checked prepared intent")
+                    .clone();
             }
+            participant.outcome = Some(*outcome);
         }
     }
+    debug_assert_eq!(entry.policy_state(), change.next);
     let changed = prior != Some(&entry);
     Ok(Transition {
         entry,

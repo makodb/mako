@@ -6,7 +6,6 @@
 # Exits non-zero on the first failure, so `core_check.sh && git commit`
 # cannot commit a crate that plain cargo or Verus rejects.
 set -uo pipefail
-: "${VERUS_PIN:?source ~/mako-verus-env.sh first}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT/src/deptran/raft" || exit 2
 # Cargo's output stays out of the source tree (and the NFS home).

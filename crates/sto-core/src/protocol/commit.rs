@@ -1,10 +1,10 @@
 //! Distributed OCC preparation and two-phase commit over named adapter effects.
 //! No backend supplies an assumed whole-transaction commit operation.
+use crate::protocol::verified::{driver, two_phase::Decision};
 use crate::protocol::{
     journal::{Outcome, Transaction},
     wire::{Error, ErrorCode, Result},
 };
-use crate::protocol::verified::two_phase::{Coordinator, Decision};
 
 /// Membership is fixed for the lifetime of this driver. Each index identifies
 /// the same participant for locking, preparation and completion, including the
@@ -50,91 +50,159 @@ fn unknown(error: Error) -> Error {
     )
 }
 
-fn abort_unprepared<E: Effects>(effects: &mut E, count: usize, cause: Error) -> Error {
-    let mut failure = None;
-    for member in 0..count {
-        if let Err(error) = effects.abort_unprepared(member) {
-            failure.get_or_insert(error);
+/// Representation adapter for the verified driver. The descriptor stays owned
+/// here and is passed unchanged to each later effect. Error conversion never
+/// chooses the next protocol action; verified::driver owns that ordering.
+struct Adapter<'a, E> {
+    effects: &'a mut E,
+    count: usize,
+    transaction: Option<Transaction>,
+    early_failure: Option<Error>,
+    cleanup_failure: Option<Error>,
+    decision_failure: Option<Error>,
+    failure: Option<Error>,
+    delivery_failure: Option<Error>,
+}
+
+fn terminal(decision: Decision) -> Outcome {
+    match decision {
+        Decision::Commit => Outcome::Commit,
+        Decision::Abort => Outcome::Abort,
+        Decision::Pending => unreachable!("verified driver requires a terminal decision"),
+    }
+}
+
+impl<E: Effects> driver::Effects for Adapter<'_, E> {
+    fn start(&mut self, count: usize) {
+        debug_assert_eq!(self.count, count);
+    }
+
+    fn lock(&mut self, member: usize) -> bool {
+        match self.effects.lock(member) {
+            Ok(()) => true,
+            Err(error) => {
+                self.early_failure = Some(error);
+                false
+            }
         }
     }
-    failure.map_or(cause, unknown)
+
+    fn register(&mut self) -> bool {
+        let registered = self.effects.register().and_then(|transaction| {
+            transaction.validate()?;
+            if transaction.members.len() != self.count {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "registered membership differs from lock barrier",
+                ));
+            }
+            Ok(transaction)
+        });
+        match registered {
+            Ok(transaction) => {
+                self.transaction = Some(transaction);
+                true
+            }
+            Err(error) => {
+                self.early_failure = Some(error);
+                false
+            }
+        }
+    }
+
+    fn prepare(&mut self, member: usize) -> bool {
+        match self.effects.prepare(
+            member,
+            self.transaction.as_ref().expect("verified registration"),
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                self.failure = Some(error);
+                false
+            }
+        }
+    }
+
+    fn decide(&mut self, proposed: Decision) -> Decision {
+        match self.effects.decide(
+            self.transaction.as_ref().expect("verified registration"),
+            terminal(proposed),
+        ) {
+            Ok(outcome) => outcome.decision(),
+            Err(error) => {
+                self.decision_failure = Some(error);
+                Decision::Pending
+            }
+        }
+    }
+
+    fn complete(&mut self, member: usize, decision: Decision) -> bool {
+        match self.effects.complete(
+            member,
+            self.transaction.as_ref().expect("verified registration"),
+            terminal(decision),
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                self.delivery_failure.get_or_insert_with(|| {
+                    Error::new(
+                        error.code,
+                        format!("participant {member} completion: {error}"),
+                    )
+                });
+                self.failure.get_or_insert(error);
+                false
+            }
+        }
+    }
+
+    fn abort_unprepared(&mut self, member: usize) {
+        if let Err(error) = self.effects.abort_unprepared(member) {
+            self.cleanup_failure.get_or_insert(error);
+        }
+    }
 }
 
 /// Completion reports an irrevocable outcome separately from delivery failure.
 /// The caller must not retry the transaction body after Commit or Unknown.
 pub fn coordinate<E: Effects>(effects: &mut E) -> Result<Completion> {
     let count = effects.participants();
-    let mut coordinator = Coordinator::new(count)
-        .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid 2PC participant count"))?;
-    for member in 0..count {
-        if let Err(error) = effects.lock(member) {
-            return Err(abort_unprepared(effects, count, error));
-        }
-        assert!(coordinator.record_locked(member));
-    }
-    assert!(coordinator.all_locked());
-    let transaction = match effects.register() {
-        Ok(transaction) => transaction,
-        Err(error) => return Err(abort_unprepared(effects, count, error)),
+    let mut adapter = Adapter {
+        effects,
+        count,
+        transaction: None,
+        early_failure: None,
+        cleanup_failure: None,
+        decision_failure: None,
+        failure: None,
+        delivery_failure: None,
     };
-    // Invalid registration is an adapter failure, never authorization to send
-    // Prepare using a different membership than the lock barrier covered.
-    if let Err(error) = transaction.validate() {
-        return Err(abort_unprepared(effects, count, error));
-    }
-    if transaction.members.len() != count {
-        return Err(abort_unprepared(
-            effects,
-            count,
-            Error::new(
-                ErrorCode::Invalid,
-                "registered membership differs from lock barrier",
-            ),
-        ));
-    }
-    let mut failure = None;
-    for member in 0..count {
-        if let Err(error) = effects.prepare(member, &transaction) {
-            coordinator.refuse();
-            failure = Some(error);
-            break;
-        }
-        assert!(coordinator.record_prepared(member));
-    }
-    let proposed = match coordinator.proposed() {
-        Decision::Commit => Outcome::Commit,
-        Decision::Abort => Outcome::Abort,
-        Decision::Pending => unreachable!("verified proposal is terminal"),
-    };
-    let outcome = effects.decide(&transaction, proposed).map_err(unknown)?;
-    if !coordinator.record_decision(outcome.decision(), true) {
-        return Err(unknown(Error::new(
+    match driver::coordinate(&mut adapter, count) {
+        driver::RunResult::InvalidCount => Err(Error::new(
+            ErrorCode::Invalid,
+            "invalid 2PC participant count",
+        )),
+        driver::RunResult::UnpreparedFailure => Err(adapter
+            .cleanup_failure
+            .map(unknown)
+            .or(adapter.early_failure)
+            .expect("verified failed lock or registration")),
+        driver::RunResult::DecisionUnknown => Err(unknown(
+            adapter.decision_failure.expect("unknown decision reply"),
+        )),
+        driver::RunResult::DecisionConflict => Err(unknown(Error::new(
             ErrorCode::Invalid,
             "decision conflicts with retained votes",
-        )));
+        ))),
+        driver::RunResult::Completed {
+            decision,
+            acknowledged,
+        } => Ok(Completion {
+            transaction: adapter.transaction.expect("verified registration"),
+            outcome: terminal(decision),
+            acknowledged,
+            failure: adapter.failure,
+            delivery_failure: adapter.delivery_failure,
+        }),
     }
-    let mut delivery_failure = None;
-    for member in 0..count {
-        match effects.complete(member, &transaction, outcome) {
-            Ok(()) => {
-                assert!(coordinator.acknowledge(member, outcome.decision()));
-            }
-            Err(error) => {
-                delivery_failure.get_or_insert_with(|| {
-                    Error::new(
-                        error.code,
-                        format!("participant {member} completion: {error}"),
-                    )
-                });
-                failure.get_or_insert(error);
-            }
-        }
-    }
-    Ok(Completion {
-        transaction,
-        outcome,
-        acknowledged: coordinator.complete(),
-        failure,
-        delivery_failure,
-    })
 }

@@ -346,6 +346,9 @@ pub(crate) struct ScanSegment {
     pub route: Route,
 }
 impl Protection {
+    pub(crate) fn authority(&self) -> Option<u64> {
+        self.permit.authority()
+    }
     pub(crate) fn routing_version(&self) -> Option<u64> {
         self.snapshot.as_ref().map(|s| s.routing().version)
     }

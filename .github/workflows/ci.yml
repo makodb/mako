@@ -26,6 +26,7 @@ jobs:
       integration: ${{ steps.select.outputs.integration }}
       extended: ${{ steps.select.outputs.extended }}
       miri: ${{ steps.select.outputs.miri }}
+      raft_proofs: ${{ steps.select.outputs.raft_proofs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -289,6 +290,34 @@ jobs:
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
       - name: Test copied Rust, Lion and C kernel tree with CXX disabled
         run: bash ci/native_rust.sh srpc
+
+  raft-proofs:
+    needs: gates
+    if: needs.gates.outputs.raft_proofs == 'true'
+    name: Raft concrete effects, dynamic histories and semantic controls
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 30
+    env:
+      BUILD_DIR: build
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned Rust toolchain
+        run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
+      - name: Fetch immutable specification and verifier inputs
+        run: python3 scripts/raft_membership_proof.py --bootstrap
+      - name: Rebuild and verify specification, production core, host policy and negative controls
+        run: python3 scripts/raft_membership_proof.py --cpus 4 --timeout 600
+      - name: Keep source fingerprints and proof diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: raft-membership-proof
+          path: build/raft-membership/runs/
 
   native-proofs:
     needs: gates

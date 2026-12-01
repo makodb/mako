@@ -31,6 +31,24 @@ pub enum Claim { Existing(u64), New, Invalid, Unknown, Busy, Collision }
 pub open spec fn active_spec(phase: Phase) -> bool {
     phase == Phase::Active || phase == Phase::Sealed
 }
+
+/// Historical handles carry a routing generation, not a closed timestamp.
+pub fn historical_route(saved: Option<u64>, current: Option<u64>) -> (allowed: bool)
+    ensures allowed <==> saved == current,
+{ match (saved, current) { (Some(a), Some(b)) => a == b, (None, None) => true, _ => false } }
+
+pub fn historical_attempt(wrote: bool, valid_time: bool, same_handle: bool) -> (allowed: bool)
+    ensures allowed <==> !wrote && valid_time && same_handle,
+{ !wrote && valid_time && same_handle }
+
+pub fn historical_operation(snapshot_only: bool, historical: bool, wrote: bool,
+    executing: bool, mutating: bool) -> (allowed: bool)
+    ensures allowed <==> (!historical || (!wrote && executing)) && (!snapshot_only || !mutating),
+{ (!historical || (!wrote && executing)) && (!snapshot_only || !mutating) }
+
+pub fn historical_prepare(snapshot_only: bool) -> (allowed: bool)
+    ensures allowed <==> !snapshot_only,
+{ !snapshot_only }
 pub fn active(phase: Phase) -> (yes: bool)
     ensures yes == active_spec(phase),
 { matches!(phase, Phase::Active | Phase::Sealed) }

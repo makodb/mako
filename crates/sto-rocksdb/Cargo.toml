@@ -13,6 +13,7 @@ test-hooks = []
 sto-core = { path = "../sto-core", default-features = false, features = ["distributed"] }
 mako-rocksdb-store = { path = "../mako-rocksdb-store", default-features = false }
 sha2 = "0.10"
+vstd = "=0.0.0-2026-08-02-0125"
 
 [dev-dependencies]
 tempfile = "3"

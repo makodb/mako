@@ -19,6 +19,8 @@ import sys
 import tempfile
 import time
 import zipfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get('BUILD_DIR', ROOT/'build_docker')).resolve()
@@ -57,11 +59,15 @@ def audit_tree(output):
 def source_inputs():
     files=set()
     for directory in ('src/cluster','tla/mako/src','crates/sto-core',
-                      'crates/shard-host-core','crates/mako-storage-api','crates/mako-rocksdb'):
+                      'crates/shard-host-core','crates/mako-storage-api','crates/mako-rocksdb',
+                      'crates/sto-rocksdb/verification'):
         files.update(p for p in (ROOT/directory).rglob('*') if p.is_file() and p.suffix in ('.rs','.toml','.lock'))
     import upper_protocol_proof as core
     files.update(ROOT/p for p in core.ADAPTERS)
     files.add(core.RETENTION)
+    files.add(core.HISTORY_ROOT/'src/history_core.rs')
+    files.add(core.HISTORY_ROOT/'src/lib.rs')
+    files.add(core.HISTORY_ROOT/'Cargo.toml')
     files.add(ROOT/'crates/mako-runtime/tests/support/gateway_contract.rs')
     files.update(ROOT/p for p in ('crates/Cargo.toml','crates/Cargo.lock','scripts/upper_check.py',
         'scripts/upper_protocol_proof.py','scripts/check_sto_boundary.py','scripts/native_sharding_proof_sources.py',
@@ -94,8 +100,14 @@ def main():
     print(f'upper: using {workers} logical CPUs; requested {args.cpus}', flush=True)
     env = {k:v for k,v in os.environ.items() if not k.startswith('MAKO_MTREE')}
     env.update(CC='/bin/false',CXX='/bin/false',CARGO_BUILD_JOBS=str(workers), CARGO_TARGET_DIR=str(BUILD/'upper/target'))
+    stage_lock = threading.Lock()
+    next_stage = 0
 
     def run(name, command, cwd=ROOT, expected=0, machine=False):
+        nonlocal next_stage
+        with stage_lock:
+            stage_index = next_stage
+            next_stage += 1
         begin=time.monotonic(); print(f'upper: {name}',flush=True)
         remaining=budget-(begin-started)
         if remaining<=0: raise TimeoutError('upper wall deadline exhausted')
@@ -108,10 +120,12 @@ def main():
             (output/'timeout.log').write_text(stdout+(stderr or ''))
             raise TimeoutError(f'{name}: upper wall deadline exhausted')
         result=subprocess.CompletedProcess(command,process.returncode,stdout)
-        log=output/(str(len(report['stages']))+'-'+re.sub('[^a-zA-Z0-9_-]+','-',name)+'.log')
+        log=output/(str(stage_index)+'-'+re.sub('[^a-zA-Z0-9_-]+','-',name)+'.log')
         log.write_text(result.stdout+(stderr or ''))
-        report['stages'].append({'name':name,'seconds':round(time.monotonic()-begin,3),'exit':result.returncode,'log':log.name})
-        print(f"upper: {name}: {report['stages'][-1]['seconds']}s",flush=True)
+        stage = {'name':name,'seconds':round(time.monotonic()-begin,3),'exit':result.returncode,'log':log.name}
+        with stage_lock:
+            report['stages'].append(stage)
+        print(f"upper: {name}: {stage['seconds']}s",flush=True)
         if expected is not None and result.returncode!=expected:
             raise RuntimeError(f'{name} failed; {log}\n{result.stdout[-5000:]}')
         return result
@@ -200,23 +214,28 @@ def main():
             result=run(name,command,cwd=cwd,expected=None)
             validate_proof(result,reject,minimum)
             print(SUMMARY.search(result.stdout)[0],flush=True)
-        proof('production-sharding','src/cluster/lib.rs',minimum=1495)
+        proof('production-sharding','src/cluster/lib.rs',minimum=1654)
         proof('storage-host-core',host.ENTRY,minimum=40)
-        # The former 53 obligations: 42 production decisions + 10 historical + 1 retention.
-        proof('distributed-sto-decisions',core.ENTRY,minimum=42)
+        # Includes journal policy and its arbitrary finite-history theorems.
+        proof('distributed-sto-decisions',core.ENTRY,minimum=129)
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
-        core.controls(proof)
+        proof('historical-version-policy',core.HISTORY_ENTRY,minimum=12)
+        core.history_controls(proof, workers=min(4, workers))
+        core.controls(proof, workers=min(4, workers))
         core.registry_controls(proof)
         # Reuse existing semantic mutants, with full positives already checked.
         tree=ast.parse((ROOT/'tla/mako/scripts/verify_controls.py').read_text())
         native=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='NATIVE_CONTROLS' for t in n.targets))
-        selected=[('sharding',native[i]) for i in (0,8)]+[('host',host.CONTROLS[i]) for i in (0,3)]
-        for family,(name,filename,before,after,(module,function)) in selected:
+        selected=([('sharding',native[i]) for i in (0,8)]
+                  + [('sharding', control) for control in core.RANGE_BRIDGE_CONTROLS]
+                  + [('host',host.CONTROLS[i]) for i in (0,3)])
+        def existing_control(control):
+            family,(name,filename,before,after,(module,function)) = control
             with tempfile.TemporaryDirectory(prefix='upper-existing-control-') as tmp:
                 dest=Path(tmp)
                 if family=='sharding':
-                    for path in ('src/cluster','crates/shard-host-core/src','tla/mako/src'):
+                    for path in ('src/cluster','crates/shard-host-core/src','crates/sto-core/src/protocol/verified','tla/mako/src'):
                         shutil.copytree(ROOT/path,dest/path)
                     entry='src/cluster/lib.rs'; path=dest/filename
                 else:
@@ -226,6 +245,8 @@ def main():
                 if source.count(before)!=1: raise RuntimeError(f'{name}: mutation site changed')
                 path.write_text(source.replace(before,after))
                 proof(name,entry,cwd=dest,reject=True,module=module,function=function)
+        with ThreadPoolExecutor(max_workers=min(2,workers)) as pool:
+            list(pool.map(existing_control, selected))
         if time.monotonic()-started>budget: raise TimeoutError('upper wall deadline exceeded')
         if source_inputs()!=report['source_inputs']: raise RuntimeError('checked inputs changed during verification')
         report['passed']=True

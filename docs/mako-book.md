@@ -238,6 +238,71 @@ target and publication-order mutation control. The gateway's engine-free test
 harness includes the canonical runtime source and shares the runtime's test
 cases, so moving ownership does not replace it with a model.
 
+The [protocol composition proof plan](plans/protocol-composition-proofs.md)
+extends that coverage. The production journal calls the verified transition
+policy in `verified/journal.rs`. Its history proof prevents terminal decisions
+from changing and prevents a repeated completion from emitting effects again.
+`verified/commit_history.rs` composes named participants under the journal and
+coordinator-effect contracts. It proves terminal agreement, exact-intent effects,
+acknowledgement only after completion, and restoration from a complete checkpoint
+plus the contiguous committed suffix. Crashes and lost replies preserve the
+durable projection; they do not certify restored physical locks or serving
+authority. Payload decoding, atomic persistence and the ordinary Rust effect
+adapters remain explicit obligations. The complete coordinator loop now executes
+from `verified/driver.rs`; it verifies the lock barrier, votes, decision handling
+and completion delivery. `verified/occ.rs` constructs a serial ordering of all
+committed transactions under the storage contract, including absent-key/range
+predicates and partial physical installation. `transaction_range_bridge.rs`
+connects transaction pins and range guards to sharding's selected-range drain
+predicate and proves that certified migration preserves logical values and
+writer identity. These are component composition results under documented
+contracts; they do not verify RocksDB, Masstree or RPC implementations.
+The RocksDB wrapper's separate history-policy proof covers the newest available
+committed version at/below an HLC, including tombstones and late completion.
+Conditional progress connects fair completion and old-pin release to manager
+reconciliation. `verified/replica.rs` supplies the linked application's actual
+recovery sequence and readiness gate. The RocksDB facade checks that gate using
+the immutable log authority captured by each transaction, including historical
+reads. A previous readiness observation cannot authorize an attempt in a new
+term.
+
+Dynamic Raft membership now has an arbitrary-history safety theorem connected to
+physical core effects and message production. It proves at most one leader per
+term and agreement on interpreted committed entries across serialized one-voter
+changes, learner promotion, delayed/repeated messages, snapshots and restart.
+The bridges use permanent server identities, preserve configuration payloads and
+bind acknowledgements to earlier sends. Learner/outgoing-peer batches are captured
+by executable verified code. Term-only replies confer no log-prefix credit.
+Membership-history recovery preserves a durable vote after the candidate leaves
+the voter set. The original fixed-membership theorem remains verified.
+
+These guarantees depend on explicit serialized-host, atomic-persistence,
+identity-preserving-transport and command/codec/snapshot contracts. They do not
+prove the ordinary Rust host queue, RocksDB, SRPC, physical row application,
+dynamic read-index linearizability or unconditional progress. The detailed
+[production-to-proof mapping and assumptions](developer/upper-layer-contracts.md#dynamic-raft-histories-and-production-correspondence)
+separate checked physical effects from the remaining adapter obligations.
+
+The isolated gate is `python3 scripts/raft_membership_proof.py --cpus 32` after
+`--bootstrap`, inside the container. It reconstructs a checksummed MIT-licensed
+source baseline plus reviewed patches and verifies the pure specification before
+importing it. No unverified export cache or access to a private repository is
+required. CI selects this gate on Raft changes, independently of the five-minute
+upper check. Qualification on four CPUs took 157.134 seconds: 617 specification,
+543 concrete-core and 18 host obligations, plus 33 semantic negative controls.
+The controls include fabricated delivery, wrong routing, false no-op histories,
+incorrect learner copies and a reject-all capture. No new trusted body was added.
+The
+[qualification record](testing/protocol-composition-2026-11-30/README.md) identifies
+the source snapshot and checks for each completed proof batch.
+
+Final upper qualification passed in 197.118 seconds on 32 CPUs and 291.855
+seconds on four CPUs, under the unchanged 300-second limit. Both runs passed all
+87 upper semantic controls and 231 isolated scenarios. The four-CPU run has about
+eight seconds of margin on this machine. The separate final Raft run passed in
+132.379 seconds on 32 CPUs. Full timings and source fingerprints are retained in
+the qualification record.
+
 Run the fast protocol checks in the container with
 `python3 scripts/upper_check.py --cpus 32`. Run full STO component tests with
 `cargo test --locked --manifest-path crates/Cargo.toml -p sto-core --all-features`.
@@ -247,19 +312,19 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 33 accounting units across 1,069 owned source files:
-**304,200 nonblank lines**
-and 325,553 physical lines including blanks. Excluded
+Counted 33 accounting units across 1,102 owned source files:
+**309,840 nonblank lines**
+and 331,559 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-rocksdb` | 4,613 | 2,339 | 2,245 | 0 | 29 | 0 | 3 / 0 | 158 |
+| `mako-rocksdb` | 4,740 | 2,385 | 2,326 | 0 | 29 | 0 | 3 / 0 | 161 |
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
-| `mako-runtime` | 25,656 | 15,518 | 9,697 | 0 | 441 | 0 | 9 / 2 | 304 |
-| `mako-sharding` | 32,611 | 17,430 | 2,228 | 12,847 | 106 | 0 | 0 / 1 | 1,086 |
+| `mako-runtime` | 25,668 | 15,530 | 9,697 | 0 | 441 | 0 | 9 / 2 | 305 |
+| `mako-sharding` | 32,814 | 17,439 | 2,228 | 13,041 | 106 | 0 | 0 / 1 | 1,089 |
 | `mako-storage-api` | 1,421 | 411 | 1,010 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 254 | 254 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,017 | 1,017 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
@@ -269,25 +334,25 @@ and 325,553 physical lines including blanks. Excluded
 | `native-masstree` | 33,937 | 24,931 | 7,983 | 0 | 1,023 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
-| `protocol-models` | 18,907 | 0 | 0 | 18,242 | 665 | 0 | 0 / 0 | 0 |
-| `raft-core` | 14,372 | 9,112 | 1,061 | 4,199 | 0 | 0 | 0 / 2 | 441 |
-| `raft-host` | 6,753 | 5,091 | 1,662 | 0 | 0 | 0 | 3 / 1 | 62 |
+| `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
+| `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
+| `raft-host` | 7,021 | 5,078 | 1,693 | 250 | 0 | 0 | 3 / 1 | 70 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,613 | 0 | 1,387 | 0 | 20,226 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 22,093 | 0 | 1,396 | 0 | 20,697 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 35,212 | 22,032 | 12,074 | 201 | 905 | 0 | 0 / 9 | 716 |
+| `sto-core` | 37,068 | 22,805 | 12,174 | 1,184 | 905 | 0 | 0 / 9 | 794 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 5,080 | 3,672 | 1,408 | 0 | 0 | 0 | 2 / 2 | 114 |
+| `sto-rocksdb` | 5,242 | 3,718 | 1,408 | 116 | 0 | 0 | 2 / 2 | 121 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **304,200** | **154,132** | **75,766** | **46,778** | **27,408** | **116** | | |
+| **Total** | **309,840** | **155,897** | **76,036** | **49,910** | **27,881** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -334,8 +399,9 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
 | [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 10 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 9 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 10 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
+| [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 16 |
@@ -368,7 +434,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
-| [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,003 |
+| [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
@@ -376,9 +442,9 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,037 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,029 |
+| [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
-| [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,884 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
 | [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,572 |
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
@@ -397,19 +463,19 @@ The same protocol handles one participant and many participants.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,032 | 35,212 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,200 | 28,348 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,672 | 5,080 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,805 | 37,068 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,212 | 28,360 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,718 | 5,242 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,440 | 8,661 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,339 | 4,613 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,324 | 33,505 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,740 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,333 | 33,708 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,989 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,808 |
-| **Total** | | 154,132 | 304,200 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 71,290 |
+| **Total** | | 155,897 | 309,840 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -417,6 +483,11 @@ concrete storage/RPC/log effects, services and recovery I/O. `sto-rocksdb` owns
 the separate RocksDB transaction component. Both integration adapters,
 `mako-storage-rocksdb` and `mako-storage-masstree`, remain with the runtime.
 The separation follows backend-independent engine behavior versus node wiring.
+
+The inventory excludes the imported Raft specification archive, as it excludes
+external RocksDB. Its baseline, license and file checksums are recorded separately
+in `src/deptran/raft/verus/spec`. Separate proof files count as Proofs; executable
+Verus files containing inline proofs remain Source.
 
 The inventory counts inline tests as Source. Distributed STO still contains
 large inline test modules. Moving tests would change classification without

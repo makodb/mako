@@ -622,6 +622,8 @@ for name, filename, before, after, (module, function) in (NATIVE_CONTROLS if NAT
             shutil.copytree(REPOSITORY / "src" / "cluster", dest / "src" / "cluster")
             shutil.copytree(REPOSITORY / "crates" / "shard-host-core" / "src",
                             dest / "crates" / "shard-host-core" / "src")
+            shutil.copytree(REPOSITORY / "crates" / "sto-core" / "src" / "protocol" / "verified",
+                            dest / "crates" / "sto-core" / "src" / "protocol" / "verified")
             shutil.copytree(ROOT / "src", dest / "tla" / "mako" / "src")
             path = dest / filename
         else:

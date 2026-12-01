@@ -114,9 +114,12 @@ def audit_configuration(crate):
 
 # These are the attributes used in this verified crate. A new attribute
 # needs review because it can change which implementation cargo compiles.
+# Bare `trigger` only selects SMT quantifier instantiation; it cannot remove a
+# Rust item or skip verification. No trigger arguments or other attributes are
+# accepted. History proofs use it to instantiate the indexed state they visit.
 DERIVE = r"(?:Clone|Copy|Debug|Eq|PartialEq)"
 CORE_ATTRIBUTE = re.compile(
-    rf"\#\s*\[\s*derive\s*\(\s*{DERIVE}(?:\s*,\s*{DERIVE})*\s*,?\s*\)\s*\]"
+    rf"\#\s*\[\s*(?:derive\s*\(\s*{DERIVE}(?:\s*,\s*{DERIVE})*\s*,?\s*\)|trigger)\s*\]"
 )
 
 
@@ -138,7 +141,9 @@ def audit_controls():
     site = "pub const fn map_engine("
     if source.count(site) != 1:
         raise SystemExit("Configuration audit control site missing or ambiguous")
-    for attr in ("#[cfg(verus_keep_ghost)]", "# [ /* guard */ cfg_attr(test, inline) ]"):
+    for attr in ("#[cfg(verus_keep_ghost)]", "# [ /* guard */ cfg_attr(test, inline) ]",
+                 "#[trigger] #[cfg(verus_keep_ghost)]", "#[trigger(cfg(test))]",
+                 "#[verifier::external_body]"):
         variant = source.replace(site, attr + "\n" + site)
         try:
             audit_core_tokens(path, core_code(variant))
