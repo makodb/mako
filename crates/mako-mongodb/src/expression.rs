@@ -12,6 +12,8 @@ mod comparison;
 mod control;
 #[path = "expression_type.rs"]
 mod inspection;
+#[path = "expression_paths.rs"]
+mod paths;
 
 pub(crate) const MAX_RESULT_BYTES: usize = crate::MAX_BSON_BYTES + 16 * 1024;
 

@@ -7,6 +7,48 @@ use std::collections::{HashMap, HashSet};
 type Memo = HashMap<(usize, usize), Option<Value>>;
 
 impl Projection {
+    pub fn plain_pipeline_projection(&self) -> bool {
+        !self.root.has_computed()
+    }
+
+    pub fn source_projection(&self, expressions: bool) -> bool {
+        self.plain_pipeline_projection() || (expressions && self.include)
+    }
+
+    pub fn renames_fields(&self) -> bool {
+        fn renames(node: &Node) -> bool {
+            matches!(&node.action, Some(Action::Computed(Expression::Field(source))) if source.len() == 1)
+                || node.children.iter().any(|(_, child)| renames(child))
+        }
+        renames(&self.root)
+    }
+
+    /// Return the input path providing an unchanged projected value. A simple
+    /// source-field rename can preserve a suffix; a dotted source expression
+    /// may traverse arrays and is not interchangeable with a query path.
+    pub fn input_path(&self, path: &[String]) -> Option<Vec<String>> {
+        if self.root.children.is_empty() && !self.include {
+            return Some(path.to_vec());
+        }
+        let mut node = &self.root;
+        for (index, name) in path.iter().enumerate() {
+            let Some(child) = node.child(name) else {
+                return (!self.include).then(|| path.to_vec());
+            };
+            match &child.action {
+                Some(Action::Include) => return Some(path.to_vec()),
+                Some(Action::Computed(Expression::Field(source))) if source.len() == 1 => {
+                    let mut result = source.clone();
+                    result.extend_from_slice(&path[index + 1..]);
+                    return Some(result);
+                }
+                Some(_) => return None,
+                None => node = child,
+            }
+        }
+        None
+    }
+
     pub fn parse_pipeline(
         document: &Document,
         add_fields: bool,

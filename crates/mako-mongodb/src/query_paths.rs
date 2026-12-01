@@ -1,0 +1,129 @@
+//! Split movable match clauses and rewrite field aliases before evaluation.
+use super::{Expression, Query};
+
+impl Query {
+    pub fn and(self, other: Self) -> Self {
+        let mut children = match self.root {
+            Expression::And(children) => children,
+            root => vec![root],
+        };
+        match other.root {
+            Expression::And(next) => children.extend(next),
+            next => children.push(next),
+        }
+        Self {
+            root: Expression::And(children),
+            bytes: self.bytes.saturating_add(other.bytes),
+            literal_id: false,
+        }
+    }
+
+    pub fn match_all(&self) -> bool {
+        matches!(&self.root, Expression::Always(true))
+            || matches!(&self.root, Expression::And(children) if children.is_empty())
+    }
+
+    pub fn split_for_transform(
+        self,
+        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        renames: bool,
+    ) -> (Option<Self>, Option<Self>) {
+        let (before, after) = self.root.split(translate);
+        let literal_id = self.literal_id && !(before.is_some() && (renames || after.is_some()));
+        // Retain a conservative original-plan allowance for each split clause.
+        // No BSON literals or compiled regexes are copied by the split itself.
+        (
+            before.map(|root| Self {
+                root,
+                bytes: self.bytes,
+                literal_id,
+            }),
+            after.map(|root| Self {
+                root,
+                bytes: self.bytes,
+                literal_id,
+            }),
+        )
+    }
+}
+
+impl Expression {
+    fn split(
+        mut self,
+        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+    ) -> (Option<Self>, Option<Self>) {
+        if self.rewrite_paths(translate, false) {
+            self.rewrite_paths(translate, true);
+            return (Some(self), None);
+        }
+        match self {
+            Self::And(children) => {
+                let (mut before, mut after) = (Vec::new(), Vec::new());
+                for child in children {
+                    let (left, right) = child.split(translate);
+                    before.extend(left);
+                    after.extend(right);
+                }
+                (
+                    (!before.is_empty()).then_some(Self::And(before)),
+                    (!after.is_empty()).then_some(Self::And(after)),
+                )
+            }
+            Self::Nor(children) => {
+                let (mut before, mut after) = (Vec::new(), Vec::new());
+                for mut child in children {
+                    if child.rewrite_paths(translate, false) {
+                        child.rewrite_paths(translate, true);
+                        before.push(child);
+                    } else {
+                        after.push(child);
+                    }
+                }
+                (
+                    (!before.is_empty()).then_some(Self::Nor(before)),
+                    (!after.is_empty()).then_some(Self::Nor(after)),
+                )
+            }
+            other => (None, Some(other)),
+        }
+    }
+
+    fn rewrite_paths(
+        &mut self,
+        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        apply: bool,
+    ) -> bool {
+        match self {
+            Self::And(children) | Self::Or(children) | Self::Nor(children) => children
+                .iter_mut()
+                .all(|child| child.rewrite_paths(translate, apply)),
+            Self::Always(_) => true,
+            Self::Computed(expression) => expression.rewrite_fields(translate, apply),
+            Self::Field(path, _) => {
+                // A canonical numeric component can select an array position.
+                // Its dependency includes that entire parent, unlike an $expr
+                // field path or a name with leading zeroes.
+                let end = path
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find_map(|(index, part)| {
+                        (part == "0"
+                            || (!part.starts_with('0')
+                                && !part.is_empty()
+                                && part.bytes().all(|byte| byte.is_ascii_digit())))
+                        .then_some(index)
+                    })
+                    .unwrap_or(path.len());
+                let Some(mut replacement) = translate(&path[..end]) else {
+                    return false;
+                };
+                if apply {
+                    replacement.extend_from_slice(&path[end..]);
+                    *path = replacement.into();
+                }
+                true
+            }
+        }
+    }
+}

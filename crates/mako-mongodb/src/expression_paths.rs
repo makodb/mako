@@ -1,0 +1,77 @@
+//! Field dependencies and rewrites for moving aggregation match expressions.
+use super::{arrays::Function, control::Control, Expression};
+
+impl Expression {
+    pub fn rewrite_fields(
+        &mut self,
+        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        apply: bool,
+    ) -> bool {
+        let mut valid = true;
+        self.visit_fields(&mut |path| {
+            if let Some(replacement) = translate(path) {
+                if apply {
+                    *path = replacement;
+                }
+            } else {
+                valid = false;
+            }
+        });
+        valid
+    }
+
+    fn visit_fields(&mut self, visitor: &mut impl FnMut(&mut Vec<String>)) {
+        match self {
+            Self::Field(path) => visitor(path),
+            Self::Constant(_) | Self::Remove | Self::ClusterTime => (),
+            Self::Array(values) | Self::Slice(values) => {
+                for value in values {
+                    value.visit_fields(visitor);
+                }
+            }
+            Self::Object(fields) => {
+                for (_, value) in fields {
+                    value.visit_fields(visitor);
+                }
+            }
+            Self::Compare(_, parts) => {
+                for part in parts.iter_mut() {
+                    part.visit_fields(visitor);
+                }
+            }
+            Self::Inspect(_, operand) => operand.visit_fields(visitor),
+            Self::ArrayFunction(function) => match function {
+                Function::At(parts) | Function::In(parts) => {
+                    for part in parts.iter_mut() {
+                        part.visit_fields(visitor);
+                    }
+                }
+                Function::First(part) | Function::Last(part) | Function::Size(part) => {
+                    part.visit_fields(visitor)
+                }
+            },
+            Self::Control(control) => match control {
+                Control::Boolean { operands, .. } | Control::IfNull(operands) => {
+                    for operand in operands {
+                        operand.visit_fields(visitor);
+                    }
+                }
+                Control::Not(operand) => operand.visit_fields(visitor),
+                Control::Cond(parts) => {
+                    for part in parts.iter_mut() {
+                        part.visit_fields(visitor);
+                    }
+                }
+                Control::Switch { branches, default } => {
+                    for (case, then) in branches {
+                        case.visit_fields(visitor);
+                        then.visit_fields(visitor);
+                    }
+                    if let Some(default) = default {
+                        default.visit_fields(visitor);
+                    }
+                }
+            },
+        }
+    }
+}

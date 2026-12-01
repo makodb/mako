@@ -38,6 +38,16 @@ for (const address of addresses) {
         { batchSize: 1, allowDiskUse: false }).toArray(), [{ n: 1 }]);
       assert.deepEqual((await collection.aggregate([], { batchSize: 1 }).toArray())
         .map(row => row._id).sort(), ['a', 'b', 'c']);
+      assert.deepEqual(await collection.aggregate([
+        { $set: { pair: ['$value', '$value'] } },
+        { $match: { value: { $gte: 2 }, $expr: { $eq: [{ $size: '$pair' }, 2] } } },
+        { $project: { _id: 0, value: { $first: '$pair' } } },
+      ], { batchSize: 1 }).toArray(), [{ value: 2 }, { value: 3 }]);
+      assert.deepEqual(await collection.aggregate([
+        { $addFields: { nested: { label: '$_id' } } },
+        { $unset: 'value' }, { $replaceRoot: { newRoot: '$nested' } },
+        { $match: { label: 'b' } }, { $replaceWith: { found: '$label' } },
+      ], { batchSize: 1 }).toArray(), [{ found: 'b' }]);
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })
         .sort({ value: -1 }).skip(1).limit(2).batchSize(1).allowDiskUse(false).toArray())
         .map(row => row._id), ['b', 'a']);

@@ -771,7 +771,8 @@ impl Context {
             ));
         }
         let batch_size = find_count(options, "batchSize", 101)?.min(MAX_BATCH);
-        let pipeline = crate::aggregate::Pipeline::parse(values)?;
+        let pipeline =
+            crate::aggregate::Pipeline::parse(values, &self.engine.store.expression_context())?;
         let collection = collection.ok_or_else(|| {
             Error::new(
                 73,

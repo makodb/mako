@@ -13,6 +13,35 @@ pub(crate) enum Transform {
 }
 
 impl Transform {
+    pub fn optimize(&mut self) -> Result<()> {
+        match self {
+            Self::Project(projection) => projection.optimize(),
+            Self::Replace(expression) => {
+                *expression = std::mem::replace(expression, Expression::Remove).optimize()?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn source_projection(&self, expressions: bool) -> bool {
+        matches!(self, Self::Project(projection) if projection.source_projection(expressions))
+    }
+
+    pub fn renames_fields(&self) -> bool {
+        matches!(self, Self::Project(projection) if projection.renames_fields())
+    }
+
+    pub fn input_path(&self, path: &[String]) -> Option<Vec<String>> {
+        match self {
+            Self::Project(projection) => projection.input_path(path),
+            Self::Replace(_) => None,
+        }
+    }
+
+    pub fn permits_match_movement(&self) -> bool {
+        matches!(self, Self::Project(_))
+    }
+
     pub fn parse(name: &str, operand: &Bson, context: &Context) -> Result<Option<Self>> {
         Ok(Some(match name {
             "$set" | "$addFields" | "$project" => {

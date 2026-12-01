@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, three aggregate stages and 24 expressions have partial support; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, ten aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -672,11 +672,36 @@ Mako operation has actually completed.
   consumer errors and unchanged read-only commit positions. Fourteen commands
   and nine pipeline stages now have partial support; the completeness gate
   remains false.
-- Current next work: aggregate transforms and `$match`, reusing the extracted
-  transform stages and shared query views with dependency-aware stage movement.
-  Reference probes already cover command parsing, constant folding, stage
-  reordering, zero-size first batches, missing collections and cursor behavior
-  across collection changes. Continue the remaining expressions and stages,
+- Added aggregate `$match` and the six shared transform stages. Independent
+  filters move before projections, with field renames and split conjunctions
+  preserving the tested runtime and constant-folding error order. Numeric query
+  paths retain their broader parent dependency; expression paths keep literal
+  numeric components. Adjacent matches merge without building a deeply nested
+  optimizer tree at the 1,000-stage limit.
+- Aggregate source queries now buffer separately from residual stages. Source
+  batches begin at 32 rows and grow on count boundaries; a pushed limit removes
+  the count cap. Source EOF releases collection dependencies while buffered
+  results remain readable. Computed projections, simple projections and original
+  versus rewritten identifier filters preserve their tested cursor differences.
+  See the pinned [source cursor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_cursor.cpp)
+  and [source planning](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/pipeline_d.cpp).
+- Final aggregate output accepts the additional 16 KiB BSON allowance and 200
+  nesting levels. Oversized BSON, builder overflow and nesting overflow have
+  separate errors. Shared 24 MiB intermediates can be matched and reduced before
+  serialization. One `$$NOW` binding survives all stages and cursor batches.
+- The full container suite passes 56 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, 6,331 new aggregate transform/filter checks, all 3,448 earlier
+  aggregate checks and every previous differential matrix. Four Node driver
+  scenarios include composed transforms and filters under ordinary and Stable
+  API connections. Formatting and Clippy pass. Ten aggregation stages now have
+  partial support; the inventory remains unaudited and the completeness gate
+  remains false.
+- Current next work: source dependency projections and empty-document buffering.
+  Reference probes show that pruning unused large fields changes the number of
+  buffered rows that survive a collection drop. Constant projections with no
+  input dependencies also retain a residual stage and different cursor behavior.
+  Source byte accounting still uses an estimate; its exact memory-layout audit
+  remains open. Continue the remaining expressions and stages,
   native identifier ordering and broader index support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

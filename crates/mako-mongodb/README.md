@@ -117,13 +117,22 @@ no logical session timeout. This negotiation does not claim full API support.
   folding, and find folds the filter before the projection. Catalog filters
   retain runtime evaluation. Upserts, nested element matches, positional find
   projections and array filters enforce their tested expression restrictions.
-- `aggregate` supports collection scans and composed `$skip`, `$limit` and
-  `$count` stages. Source rows stream through a native visitor; counts do not
-  retain their input. Cursors preserve counters and at most one output deferred
-  by a batch's byte limit. First batches, `getMore`, zero-size initial batches,
-  missing sources and collection changes follow the tested reference behavior.
-  A drained count source no longer depends on its collection's incarnation.
-  Aggregation transforms, filters, sorts and other stages remain pending.
+- `aggregate` supports collection scans, `$match`, `$skip`, `$limit`, `$count`,
+  `$set`, `$addFields`, `$project`, `$unset`, `$replaceRoot` and `$replaceWith`.
+  Transforms use shared values, so large intermediates can be filtered or reduced
+  before final BSON serialization. Independent filters move before projections,
+  including supported field renames and split conjunctions. Parsing precedes
+  expression folding; one clock snapshot applies across stages and cursor batches.
+  Source queries and residual stages have separate execution state. Residual
+  pipelines buffer source batches with an initial 32-row allowance that doubles
+  on each full source batch, subject to a 4 MiB byte estimate. Source limits
+  remove the count allowance. Drained sources release their collection dependency
+  while buffered rows remain readable. Counts do not retain their entire input.
+  Cursors also retain one output deferred by the response byte limit. Tests cover
+  first batches, `getMore`, zero-size initial batches, collection changes, output
+  size and depth errors, and several identifier access plans. Exact source memory
+  accounting, dependency pruning, remaining optimizer rewrites, sorts and other
+  stages remain pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten
   documents or 2 MiB before committing. Predicate errors discard that batch;

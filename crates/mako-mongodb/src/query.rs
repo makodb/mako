@@ -13,6 +13,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[path = "query_paths.rs"]
+mod paths;
 #[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;
@@ -20,6 +22,9 @@ mod tests;
 pub(crate) struct Query {
     root: Expression,
     pub bytes: usize,
+    // Aggregation's legacy identifier shortcut also depends on the original
+    // filter shape. Split or renamed matches use a serialized predicate.
+    pub literal_id: bool,
 }
 
 pub(crate) struct ElementMatcher {
@@ -251,7 +256,14 @@ impl Query {
             .map_err(|error| Error::bad_value(error.to_string()))?
             .len()
             .saturating_add(root.regex_bytes());
-        Ok(Self { root, bytes })
+        let literal_id = document.len() == 1 && document.get("_id").is_some_and(|value| {
+            !matches!(value, Bson::Document(fields) if fields.keys().any(|key| key.starts_with('$')))
+        });
+        Ok(Self {
+            root,
+            bytes,
+            literal_id,
+        })
     }
 
     pub fn optimize(&mut self) -> Result<()> {
@@ -288,10 +300,13 @@ impl Query {
     }
 
     pub fn point_id(&self) -> Option<&Bson> {
-        let root = match &self.root {
-            Expression::And(expressions) if expressions.len() == 1 => &expressions[0],
-            root => root,
-        };
+        let mut root = &self.root;
+        while let Expression::And(expressions) = root {
+            if expressions.len() != 1 {
+                return None;
+            }
+            root = &expressions[0];
+        }
         let Expression::Field(path, condition) = root else {
             return None;
         };

@@ -2,11 +2,18 @@
 //! the one unreturned output survive between cursor batches.
 use crate::{
     error::{Error, Result},
+    expression::Context,
     expression_value::Value,
+    pipeline_stage::Transform,
+    query::Query,
     storage::DocumentTransaction,
     MAX_BSON_BYTES,
 };
 use bson::{Bson, Document};
+use std::collections::VecDeque;
+
+#[path = "aggregate_source.rs"]
+mod source;
 
 pub(crate) struct Pipeline {
     stages: Vec<Stage>,
@@ -17,10 +24,16 @@ pub(crate) struct Pipeline {
     finish: usize,
     done: bool,
     first: bool,
+    query_plan: bool,
+    source_end: usize,
+    source_batch: VecDeque<Value>,
+    source_batch_count: usize,
     pub bytes: usize,
 }
 
 enum Stage {
+    Transform(Box<Transform>),
+    Match(Query),
     Skip(u64),
     Limit(u64),
     Count { field: String, count: u64 },
@@ -33,6 +46,86 @@ struct Batch {
     reserve: usize,
 }
 
+fn source_end(stages: &[Stage]) -> usize {
+    let mut source = true;
+    let mut projected = false;
+    let mut cardinality = false;
+    for (index, stage) in stages.iter().enumerate() {
+        match stage {
+            Stage::Match(_) if source => (),
+            Stage::Skip(count) | Stage::Limit(count) if !projected => {
+                source = false;
+                cardinality |= *count != 0;
+            }
+            Stage::Transform(transform)
+                if !projected && transform.source_projection(!cardinality) =>
+            {
+                source = false;
+                projected = true;
+            }
+            _ => return index,
+        }
+    }
+    stages.len()
+}
+
+/// Move independent matches and cardinality stages before transforms. Parsing
+/// has already visited every operand; expression folding happens afterward.
+fn reorder(stages: &mut Vec<Stage>) {
+    let mut index = 0;
+    while index + 1 < stages.len() {
+        if matches!(&stages[index], Stage::Transform(_))
+            && matches!(&stages[index + 1], Stage::Skip(_) | Stage::Limit(_))
+        {
+            stages.swap(index, index + 1);
+            index = index.saturating_sub(1);
+            continue;
+        }
+        if matches!(&stages[index], Stage::Match(_))
+            && matches!(&stages[index + 1], Stage::Match(_))
+        {
+            let Stage::Match(next) = stages.remove(index + 1) else {
+                unreachable!()
+            };
+            let Stage::Match(previous) = stages.remove(index) else {
+                unreachable!()
+            };
+            stages.insert(index, Stage::Match(previous.and(next)));
+            index = index.saturating_sub(1);
+            continue;
+        }
+        if (matches!(&stages[index], Stage::Transform(transform) if transform.permits_match_movement())
+            || matches!(&stages[index], Stage::Count { .. }))
+            && matches!(&stages[index + 1], Stage::Match(_))
+        {
+            let Stage::Match(query) = stages.remove(index + 1) else {
+                unreachable!()
+            };
+            let renames =
+                matches!(&stages[index], Stage::Transform(transform) if transform.renames_fields());
+            let (before, after) = query.split_for_transform(
+                &|path| match &stages[index] {
+                    Stage::Transform(transform) => transform.input_path(path),
+                    // Count replaces every input field; only clauses with no field
+                    // dependencies can cross its grouping operation.
+                    Stage::Count { .. } => None,
+                    _ => unreachable!(),
+                },
+                renames,
+            );
+            if let Some(after) = after {
+                stages.insert(index + 1, Stage::Match(after));
+            }
+            if let Some(before) = before {
+                stages.insert(index, Stage::Match(before));
+                index = index.saturating_sub(1);
+                continue;
+            }
+        }
+        index += 1;
+    }
+}
+
 impl Batch {
     fn full(&self) -> bool {
         self.rows.len() == self.limit
@@ -40,7 +133,7 @@ impl Batch {
 }
 
 impl Pipeline {
-    pub fn parse(values: &[Bson]) -> Result<Self> {
+    pub fn parse(values: &[Bson], context: &Context) -> Result<Self> {
         crate::pipeline_stage::validate_envelope(values)?;
         if values.len() > 1000 {
             return Err(Error::new(
@@ -53,7 +146,20 @@ impl Pipeline {
         let mut bytes = 0;
         for value in values {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
+            if let Some(transform) = Transform::parse(name, operand, context)? {
+                bytes += crate::codec::encode(value.as_document().unwrap())?.len();
+                stages.push(Stage::Transform(Box::new(transform)));
+                continue;
+            }
             let stage = match name.as_str() {
+                "$match" => {
+                    let document = operand.as_document().ok_or_else(|| {
+                        Error::new(15959, "Location15959", "$match needs an object")
+                    })?;
+                    let query = Query::parse_unoptimized(document, context)?;
+                    bytes += query.bytes;
+                    Stage::Match(query)
+                }
                 "$skip" | "$limit" => {
                     let count = crate::key::numeric_integer(operand)?
                         .filter(|value| *value >= 0)
@@ -138,6 +244,32 @@ impl Pipeline {
             };
             stages.push(stage);
         }
+        reorder(&mut stages);
+        for stage in &mut stages {
+            match stage {
+                Stage::Transform(transform) => transform.optimize()?,
+                Stage::Match(query) => query.optimize()?,
+                _ => (),
+            }
+        }
+        stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
+        reorder(&mut stages);
+        for stage in &mut stages {
+            if let Stage::Match(query) = stage {
+                query.optimize()?;
+            }
+        }
+        stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
+        let source_end = source_end(&stages);
+        let query_plan = source_end == stages.len();
+        let source_batch_count = if stages[..source_end]
+            .iter()
+            .any(|stage| matches!(stage, Stage::Limit(_)))
+        {
+            0
+        } else {
+            32
+        };
         bytes += stages.capacity() * std::mem::size_of::<Stage>();
         Ok(Self {
             stages,
@@ -148,6 +280,10 @@ impl Pipeline {
             finish: 0,
             done: false,
             first: true,
+            query_plan,
+            source_end,
+            source_batch: VecDeque::new(),
+            source_batch_count,
             bytes,
         })
     }
@@ -157,11 +293,22 @@ impl Pipeline {
             .as_ref()
             .map_or(0, Vec::len)
             .saturating_add(self.pending.as_ref().map_or(0, Value::memory))
+            .saturating_add(self.source_batch.iter().map(Value::memory).sum::<usize>())
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {
-        for (index, stage) in self.stages.iter_mut().enumerate().skip(start) {
+        self.apply_range(value, start, self.stages.len())
+    }
+
+    fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
+        for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             match stage {
+                Stage::Transform(transform) => value = transform.apply(&value)?,
+                Stage::Match(query) => {
+                    if !query.matches(&value)? {
+                        return Ok(None);
+                    }
+                }
                 Stage::Skip(remaining) if *remaining != 0 => {
                     *remaining -= 1;
                     return Ok(None);
@@ -188,6 +335,20 @@ impl Pipeline {
     }
 
     fn emit(&mut self, value: Value, batch: &mut Batch) -> Result<()> {
+        if value.depth() > 200 {
+            return Err(Error::new(
+                15,
+                "Overflow",
+                "aggregate result exceeds the BSON nesting limit",
+            ));
+        }
+        if value.bytes() > 125 * 1024 * 1024 {
+            return Err(Error::new(
+                13548,
+                "Location13548",
+                "aggregate result exceeds the BSON buffer limit",
+            ));
+        }
         value.check_size(Some(crate::expression::MAX_RESULT_BYTES))?;
         if !batch.rows.is_empty() && batch.bytes + value.bytes() + batch.reserve > MAX_BSON_BYTES {
             self.pending = Some(value);
@@ -213,13 +374,9 @@ impl Pipeline {
         // Pure skip/limit pipelines run as a source query on the reference.
         // getMore can observe that query's exhausted limit without reading
         // another row. The initial aggregate batch does not make this check.
-        if !first
-            && self.pending.is_none()
-            && self.cutoff.is_some()
-            && self
-                .stages
-                .iter()
-                .all(|stage| matches!(stage, Stage::Skip(_) | Stage::Limit(_)))
+        let plain = self.stages.iter().all(|stage| !matches!(stage, Stage::Transform(transform) if !transform.source_projection(false)));
+        let unique = matches!(self.stages.first(), Some(Stage::Match(query)) if query.point_id().is_some() && (plain || query.literal_id));
+        if !first && self.pending.is_none() && (self.cutoff.is_some() || unique) && self.query_plan
         {
             self.close_source(self.stages.len());
             self.done = true;
@@ -238,7 +395,8 @@ impl Pipeline {
         let first = std::mem::replace(&mut self.first, false);
         // A source missing at cursor creation remains empty after later creates.
         // A drained source no longer depends on the collection's incarnation.
-        if !self.source_done
+        if self.query_plan
+            && !self.source_done
             && generation.is_some()
             && tx.collection_generation(database, collection)? != generation
         {
@@ -267,7 +425,12 @@ impl Pipeline {
         if batch.full() {
             return Ok(self.full_batch(batch, first));
         }
-        if !self.source_done {
+        if !self.query_plan {
+            self.consume_source(tx, database, collection, generation, &mut batch)?;
+            if batch.full() || self.pending.is_some() {
+                return Ok(self.full_batch(batch, first));
+            }
+        } else if !self.source_done {
             if let Some(cutoff) = self.cutoff {
                 self.close_source(cutoff + 1);
             } else if generation.is_none() {
@@ -283,6 +446,11 @@ impl Pipeline {
                         self.after = Some(key.to_vec());
                         if let Some(value) = output {
                             self.emit(value, &mut batch)?;
+                        }
+                        if !self.query_plan {
+                            if let Some(cutoff) = self.cutoff {
+                                self.close_source(cutoff + 1);
+                            }
                         }
                         Ok(!batch.full() && self.pending.is_none() && self.cutoff.is_none())
                     },
@@ -345,7 +513,11 @@ mod tests {
                 Bson::Double((i64::MAX as u64 + 1) as f64),
             ),
         ] {
-            let mut pipeline = Pipeline::parse(&[Bson::Document(doc! { "$count": "n" })]).unwrap();
+            let mut pipeline = Pipeline::parse(
+                &[Bson::Document(doc! { "$count": "n" })],
+                &Context::default(),
+            )
+            .unwrap();
             let Stage::Count {
                 count: accumulated, ..
             } = &mut pipeline.stages[0]
