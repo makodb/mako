@@ -6,7 +6,7 @@ use crate::{
     error::{Error, Result},
     ordered_key,
 };
-use bson::{oid::ObjectId, Document};
+use bson::{doc, oid::ObjectId, Bson, Document};
 use std::cmp::Ordering;
 use sto_rocksdb::Transaction;
 
@@ -16,6 +16,7 @@ const PREFIX: usize = 8192;
 const VERSION: u8 = 1;
 pub(crate) const NODE_KIND: u8 = 5;
 pub(crate) const ENTRY_KIND: u8 = 6;
+pub(crate) const MULTIKEY_KIND: u8 = 10;
 
 pub(crate) struct Root {
     id: Id,
@@ -133,7 +134,63 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             after: None,
         };
         self.save_root(&root)?;
+        if let Some(pattern) = &self.pattern {
+            self.save_multikey_paths(&pattern.empty_paths())?;
+        }
         Ok(root)
+    }
+
+    /// Absence means an older secondary tree whose array history is unknown.
+    /// It must not be treated as proof that the index has only scalar keys.
+    pub fn multikey_paths(&mut self) -> Result<Option<crate::index_key::MultikeyPaths>> {
+        let Some(bytes) = self.get(&self.key(MULTIKEY_KIND, None))? else {
+            return Ok(None);
+        };
+        let value = crate::codec::decode(&bytes)?;
+        if value.len() != 2 || value.get_i32("v") != Ok(1) {
+            return Err(invalid());
+        }
+        let mut paths = Vec::new();
+        for field in value.get_array("paths").map_err(|_| invalid())? {
+            let values = field.as_array().ok_or_else(invalid)?;
+            let mut offsets = std::collections::BTreeSet::new();
+            for value in values {
+                let offset = value
+                    .as_i32()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(invalid)?;
+                if !offsets.insert(offset) {
+                    return Err(invalid());
+                }
+            }
+            paths.push(offsets);
+        }
+        if !self
+            .pattern
+            .as_ref()
+            .is_some_and(|pattern| pattern.valid_paths(&paths))
+        {
+            return Err(invalid());
+        }
+        Ok(Some(paths))
+    }
+
+    fn save_multikey_paths(&mut self, paths: &crate::index_key::MultikeyPaths) -> Result<()> {
+        let paths: Vec<_> = paths
+            .iter()
+            .map(|field| {
+                Bson::Array(
+                    field
+                        .iter()
+                        .map(|offset| Bson::Int32(*offset as i32))
+                        .collect(),
+                )
+            })
+            .collect();
+        let bytes = crate::codec::encode(&doc! {"v":1,"paths":paths})?;
+        self.transaction
+            .put(self.table, &self.key(MULTIKEY_KIND, None), &bytes)?;
+        Ok(())
     }
 
     fn node(&mut self, id: Id) -> Result<Node> {
@@ -306,12 +363,27 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         if locator.len() != 25 || locator[0] != crate::storage::RECORD_LOCATOR_KIND {
             return Err(invalid());
         }
-        let keys = self.pattern.as_ref().ok_or_else(invalid)?.keys(document)?;
-        if keys.is_empty() {
+        let keys = self
+            .pattern
+            .as_ref()
+            .ok_or_else(invalid)?
+            .keys_with_paths(document)?;
+        if let Some(mut paths) = self.multikey_paths()? {
+            let mut changed = false;
+            for (previous, generated) in paths.iter_mut().zip(keys.multikey) {
+                for offset in generated {
+                    changed |= previous.insert(offset);
+                }
+            }
+            if changed {
+                self.save_multikey_paths(&paths)?;
+            }
+        }
+        if keys.values.is_empty() {
             return Ok(());
         }
         let mut root = self.root()?.ok_or_else(invalid)?;
-        for (ordinal, mut key) in keys.into_iter().enumerate() {
+        for (ordinal, mut key) in keys.values.into_iter().enumerate() {
             // The root is published within this transaction after each key so
             // duplicate checks and resumable builds see earlier staged entries.
             if unique && self.conflicting_record(&key, locator)? {

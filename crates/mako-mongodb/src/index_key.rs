@@ -4,6 +4,13 @@ use crate::error::{Error, Result};
 use bson::{Bson, Document};
 use std::collections::BTreeSet;
 
+pub(crate) type MultikeyPaths = Vec<BTreeSet<usize>>;
+
+pub(crate) struct Keys {
+    pub values: BTreeSet<Vec<u8>>,
+    pub multikey: MultikeyPaths,
+}
+
 pub(crate) struct Pattern {
     fields: Vec<(Vec<String>, bool)>,
     sparse: bool,
@@ -41,8 +48,27 @@ impl Pattern {
     }
 
     pub fn keys(&self, document: &Document) -> Result<BTreeSet<Vec<u8>>> {
+        Ok(self.keys_with_paths(document)?.values)
+    }
+
+    pub fn empty_paths(&self) -> MultikeyPaths {
+        vec![BTreeSet::new(); self.fields.len()]
+    }
+
+    pub fn valid_paths(&self, paths: &MultikeyPaths) -> bool {
+        paths.len() == self.fields.len()
+            && paths
+                .iter()
+                .zip(&self.fields)
+                .all(|(paths, (field, _))| paths.iter().all(|offset| *offset < field.len()))
+    }
+
+    pub fn keys_with_paths(&self, document: &Document) -> Result<Keys> {
         let cursors = vec![Cursor::Object(Some(document), 0); self.fields.len()];
-        let mut keys = BTreeSet::new();
+        let mut keys = Keys {
+            values: BTreeSet::new(),
+            multikey: self.empty_paths(),
+        };
         self.expand(cursors, &mut keys)?;
         Ok(keys)
     }
@@ -68,11 +94,12 @@ impl Pattern {
         Cursor::Value(None)
     }
 
-    fn expand(&self, mut cursors: Vec<Cursor<'_>>, keys: &mut BTreeSet<Vec<u8>>) -> Result<()> {
+    fn expand(&self, mut cursors: Vec<Cursor<'_>>, keys: &mut Keys) -> Result<()> {
         let mut array: Option<&Vec<Bson>> = None;
         for (field, cursor) in cursors.iter_mut().enumerate() {
             *cursor = self.resolve(field, *cursor);
             if let Cursor::Array(values, offset) = cursor {
+                keys.multikey[field].insert(*offset - 1);
                 if array.is_some_and(|other| !std::ptr::eq(other, *values)) {
                     return Err(Error::new(
                         171,
@@ -113,7 +140,7 @@ impl Pattern {
                 }
                 key.extend(component);
             }
-            keys.insert(key);
+            keys.values.insert(key);
             return Ok(());
         };
         // An empty terminal array has an undefined key; an empty array before
@@ -147,6 +174,59 @@ impl Pattern {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn array_path_metadata_matches_reference_explain() {
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/index_multikey.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let (number, text) = line.split_once('\t').unwrap();
+            let bytes: Vec<_> = text
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            let case = crate::codec::decode(&bytes).unwrap();
+            let key = case.get_document("pattern").unwrap();
+            let pattern =
+                Pattern::new(&doc! {"key":key,"sparse":case.get_bool("sparse").unwrap()}).unwrap();
+            let generated = pattern.keys_with_paths(case.get_document("document").unwrap());
+            if let Ok(code) = case.get_i32("error") {
+                assert_eq!(generated.err().unwrap().code, code, "case {number}");
+                assert_eq!(case.get_document("before"), case.get_document("after"));
+            } else {
+                let generated = generated.unwrap();
+                let expected = case.get_document("after").unwrap();
+                let paths = expected.get_document("multiKeyPaths").unwrap();
+                for (field, (name, _)) in key.iter().enumerate() {
+                    let expected: BTreeSet<_> = paths
+                        .get_array(name)
+                        .unwrap()
+                        .iter()
+                        .map(|value| value.as_str().unwrap().split('.').count() - 1)
+                        .collect();
+                    assert_eq!(
+                        generated.multikey[field], expected,
+                        "case {number} field {name}"
+                    );
+                }
+                assert_eq!(
+                    generated.multikey.iter().any(|path| !path.is_empty()),
+                    expected.get_bool("isMultiKey").unwrap(),
+                    "case {number}"
+                );
+                assert_eq!(
+                    case.get_document("after"),
+                    case.get_document("deleted"),
+                    "case {number}"
+                );
+            }
+            count += 1;
+        }
+        assert_eq!(count, 180);
+    }
 
     #[test]
     fn key_counts_and_unique_collisions_match_reference() {

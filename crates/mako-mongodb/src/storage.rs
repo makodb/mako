@@ -23,6 +23,8 @@ use sto_rocksdb::{
 
 mod index_build;
 mod index_drop;
+#[cfg(test)]
+mod index_multikey;
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
@@ -133,6 +135,7 @@ impl Store {
                     for kind in [
                         identifier_index::NODE_KIND,
                         identifier_index::ENTRY_KIND,
+                        identifier_index::MULTIKEY_KIND,
                         RECORD_GENERATION_KIND,
                         RECORD_LOCATOR_ID_KIND,
                         RECORD_LOCATOR_KIND,

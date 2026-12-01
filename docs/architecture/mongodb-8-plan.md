@@ -1254,6 +1254,16 @@ Mako operation has actually completed.
   all six Node scenarios, formatting and all-target Clippy pass. Registration
   of these test modules still awaits
   completion of the preceding full run. Both index commands remain partial.
+- Secondary trees now persist the path components that have encountered arrays.
+  Key generation matches 180 independent reference `explain` observations,
+  including nested/shared arrays, sparse paths with no stored key and rejected
+  parallel arrays. Metadata changes share the key transaction, survive deletion
+  and restart, and are reclaimed when the index is dropped. Recreating an index
+  starts new history. Older trees without metadata retain an explicit unknown
+  state; their past array history cannot be reconstructed from surviving rows.
+- The three new library tests and all 90 prior tests pass, along with 20 native
+  integration tests, all 637 create/drop reference comparisons, formatting and all-target
+  Clippy. Existing index entries and root formats remain readable.
 - Current next work: connect secondary query hints, bounds and access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
