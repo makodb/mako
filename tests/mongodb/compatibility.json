@@ -30,8 +30,19 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshardtozone/"
     },
     "aggregate": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aggregate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aggregate/",
+      "gaps": [
+        "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
+        "collectionless sources, views, time series, collation and full namespace validation",
+        "explain, hint, let, concerns, bypassDocumentValidation and remaining command options",
+        "sessions, transactions, authorization, cancellation, distributed execution and full resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/aggregate_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs"
+      ]
     },
     "analyzeShardKey": {
       "status": "pending",
@@ -2396,8 +2407,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/collstats/"
     },
     "$count": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/count/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/count/",
+      "gaps": [
+        "composition and optimizer behavior with remaining aggregation stages and indexed sources",
+        "nested pipelines, collectionless sources, views and distributed execution",
+        "complete command-option, cancellation, concurrency and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/aggregate_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs"
+      ]
     },
     "$currentOp": {
       "status": "pending",
@@ -2436,8 +2457,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexstats/"
     },
     "$limit": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/limit/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/limit/",
+      "gaps": [
+        "composition and optimizer behavior with remaining aggregation stages and indexed sources",
+        "nested pipelines, collectionless sources, views and distributed execution",
+        "complete command-option, cancellation, concurrency and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/aggregate_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs"
+      ]
     },
     "$listClusterCatalog": {
       "status": "pending",
@@ -2576,8 +2607,18 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardeddatadistribution/"
     },
     "$skip": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/skip/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/skip/",
+      "gaps": [
+        "composition and optimizer behavior with remaining aggregation stages and indexed sources",
+        "nested pipelines, collectionless sources, views and distributed execution",
+        "complete command-option, cancellation, concurrency and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/aggregate_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/aggregate.rs"
+      ]
     },
     "$sort": {
       "status": "pending",

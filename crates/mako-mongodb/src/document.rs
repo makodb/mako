@@ -42,6 +42,7 @@ struct Cursor {
 }
 
 enum CursorSource {
+    Aggregate(Box<crate::aggregate::Pipeline>),
     Data {
         query: Query,
         projection: Box<Projection>,
@@ -66,6 +67,7 @@ impl Cursor {
     fn retained_bytes(&self) -> usize {
         self.bytes
             + match &self.source {
+                CursorSource::Aggregate(pipeline) => pipeline.retained_bytes(),
                 CursorSource::Data { after, .. } => after.as_ref().map_or(0, Vec::len),
                 CursorSource::Catalog { snapshot } => snapshot.retained_bytes(),
                 CursorSource::Sorted { rows, .. } => rows.retained_bytes(),
@@ -77,6 +79,15 @@ impl Cursor {
         tx: &mut DocumentTransaction<'_>,
         batch_size: usize,
     ) -> Result<(Vec<Document>, bool)> {
+        if let CursorSource::Aggregate(pipeline) = &mut self.source {
+            return pipeline.page(
+                tx,
+                &self.database,
+                &self.collection,
+                self.generation,
+                batch_size,
+            );
+        }
         if tx.collection_generation(&self.database, &self.collection)? != self.generation {
             return Err(Error::new(
                 175,
@@ -270,6 +281,7 @@ impl Context {
             "insert" => self.insert(command),
             "update" => self.update(command),
             "find" => self.find(command),
+            "aggregate" => self.aggregate(command),
             "getMore" => self.get_more(command),
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
@@ -699,6 +711,90 @@ impl Context {
             }
         }
         Ok(write_response(removed, errors))
+    }
+
+    fn aggregate(&mut self, command: &Document) -> Result<Document> {
+        validate_fields(
+            command,
+            &["aggregate", "pipeline", "cursor", "explain", "allowDiskUse"],
+        )?;
+        let database = string(command, "$db")?;
+        let collection = match command.get("aggregate") {
+            Some(Bson::String(name)) => Some(name.as_str()),
+            Some(value) if crate::compare::rank(value) == 10 => {
+                if crate::compare::compare(value, &Bson::Int32(1))? != std::cmp::Ordering::Equal {
+                    return Err(Error::bad_value(
+                        "aggregate requires a collection name or 1",
+                    ));
+                }
+                None
+            }
+            _ => return Err(type_error("aggregate", "collection name")),
+        };
+        let values = command
+            .get("pipeline")
+            .ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?
+            .as_array()
+            .ok_or_else(|| type_error("pipeline", "array"))?;
+        if values.iter().any(|value| value.as_document().is_none()) {
+            return Err(type_error("pipeline stage", "object"));
+        }
+        for field in ["explain", "allowDiskUse"] {
+            if command
+                .get(field)
+                .is_some_and(|value| !matches!(value, Bson::Boolean(_)))
+            {
+                return Err(type_error(field, "boolean"));
+            }
+        }
+        if command.get_bool("explain").unwrap_or(false) {
+            return Err(Error::unsupported("aggregation explain is not implemented"));
+        }
+        let empty = Document::new();
+        let options = match command.get("cursor") {
+            Some(Bson::Document(options)) => options,
+            None if command.contains_key("explain") => &empty,
+            None => {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "aggregate requires a cursor option",
+                ))
+            }
+            _ => return Err(type_error("cursor", "object")),
+        };
+        if options.keys().any(|name| name != "batchSize") {
+            return Err(Error::new(
+                40415,
+                "IDLUnknownField",
+                "unknown aggregate cursor option",
+            ));
+        }
+        let batch_size = find_count(options, "batchSize", 101)?.min(MAX_BATCH);
+        let pipeline = crate::aggregate::Pipeline::parse(values)?;
+        let collection = collection.ok_or_else(|| {
+            Error::new(
+                73,
+                "InvalidNamespace",
+                "collectionless aggregation requires a source stage",
+            )
+        })?;
+        let bytes = pipeline.bytes;
+        let mut cursor = Cursor {
+            database: database.into(),
+            collection: collection.into(),
+            generation: None,
+            source: CursorSource::Aggregate(Box::new(pipeline)),
+            bytes,
+            remaining: None,
+            skip: 0,
+            touched: Instant::now(),
+        };
+        let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
+            cursor.generation = tx.collection_generation(database, collection)?;
+            cursor.data_page(tx, batch_size)
+        })?;
+        self.first_batch(cursor, batch, more)
     }
 
     fn find(&mut self, command: &Document) -> Result<Document> {

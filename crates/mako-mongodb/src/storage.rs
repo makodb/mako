@@ -609,6 +609,50 @@ impl DocumentTransaction<'_> {
         result
     }
 
+    /// Visit from an exclusive continuation without buffering a source batch.
+    /// False means the consumer stopped; no lookahead is performed after that row.
+    pub(crate) fn visit_documents_after(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(true);
+        };
+        let (start, upper) = scan_range(&namespace, after)?;
+        let mut exhausted = true;
+        let mut error = None;
+        self.inner
+            .visit_read_only(self.table, &start, Some(&upper), false, |key, value| {
+                let result = (|| {
+                    if value.len() > MAX_BSON_BYTES {
+                        return Err(Error::new(
+                            1,
+                            "InternalError",
+                            "stored document exceeds 16 MiB",
+                        ));
+                    }
+                    visitor(key, decode_document(value)?)
+                })();
+                match result {
+                    Ok(keep_going) => {
+                        exhausted = keep_going;
+                        keep_going
+                    }
+                    Err(problem) => {
+                        error = Some(problem);
+                        false
+                    }
+                }
+            })?;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        Ok(exhausted)
+    }
+
     pub(crate) fn scan_batch_with(
         &mut self,
         database: &str,
@@ -935,6 +979,51 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 mod tests {
     use super::*;
     use crate::codec;
+
+    #[test]
+    fn aggregation_source_stops_without_lookahead_and_preserves_read_only_position() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for id in 0..4 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("test", "rows", &doc! { "_id": id })
+                })
+                .unwrap();
+        }
+        let position = store.database.applied().unwrap().index;
+        let mut continuation = None;
+        let mut seen = Vec::new();
+        let exhausted = store
+            .transaction(&mut worker, |tx| {
+                tx.visit_documents_after("test", "rows", None, |key, document| {
+                    continuation = Some(key.to_vec());
+                    seen.push(document.get_i32("_id").unwrap());
+                    Ok(false)
+                })
+            })
+            .unwrap();
+        assert!(!exhausted);
+        assert_eq!(seen, [0]);
+        let failed: Result<bool> = store.transaction(&mut worker, |tx| {
+            tx.visit_documents_after("test", "rows", continuation.as_deref(), |_, _| {
+                Err(Error::bad_value("consumer failed"))
+            })
+        });
+        assert_eq!(failed.unwrap_err().code, 2);
+        let exhausted = store
+            .transaction(&mut worker, |tx| {
+                tx.visit_documents_after("test", "rows", continuation.as_deref(), |_, document| {
+                    seen.push(document.get_i32("_id").unwrap());
+                    Ok(true)
+                })
+            })
+            .unwrap();
+        assert!(exhausted);
+        assert_eq!(seen, [0, 1, 2, 3]);
+        assert_eq!(store.database.applied().unwrap().index, position);
+    }
 
     #[test]
     fn filtered_array_updates_rollback_noops_and_reopen() {

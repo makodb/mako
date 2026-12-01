@@ -34,6 +34,10 @@ for (const address of addresses) {
       assert.deepEqual(await collection.findOne({ _id: 'b' }, { projection: { _id: 0, renamed: '$value' } }), { renamed: 2 });
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } }).batchSize(1).toArray()).map(row => row._id).sort(), ['a', 'b', 'c']);
       assert.equal((await collection.find({}).batchSize(1).toArray()).length, 3);
+      assert.deepEqual(await collection.aggregate([{ $skip: 1 }, { $limit: 1 }, { $count: 'n' }],
+        { batchSize: 1, allowDiskUse: false }).toArray(), [{ n: 1 }]);
+      assert.deepEqual((await collection.aggregate([], { batchSize: 1 }).toArray())
+        .map(row => row._id).sort(), ['a', 'b', 'c']);
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })
         .sort({ value: -1 }).skip(1).limit(2).batchSize(1).allowDiskUse(false).toArray())
         .map(row => row._id), ['b', 'a']);

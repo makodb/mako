@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages and 24 expressions have partial support; aggregate command and remaining features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, three aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -646,9 +646,34 @@ Mako operation has actually completed.
   paths and predicate errors, and cover shared objects larger than addressable
   BSON. The full container suite passes 54 MongoDB-crate tests, 16 STO tests,
   28 RocksDB tests, all differential matrices and four Node driver scenarios.
-  Formatting and Clippy pass. Aggregate command execution is still pending.
-- Current next work: the aggregate command, with reusable transform stages,
-  matching over shared intermediate values and a streaming pipeline cursor.
+  Formatting and Clippy pass.
+- Added the collection-backed `aggregate` command with `$skip`, `$limit` and
+  `$count`. A bounded native visitor passes each source row through the stage
+  counters. The cursor retains its continuation and at most one deferred output.
+  Count stages drain and release their source before emitting a result; repeated
+  counts and intervening skips/limits preserve empty-input behavior.
+- Aggregate cursors track source and output exhaustion separately. A zero-size
+  first batch retains a cursor even for a missing collection. Existing sources
+  enforce collection incarnation checks until drained; missing sources do not
+  begin reading a later recreation. First-batch and getMore limit exhaustion
+  preserve the different behavior of simple skip/limit plans.
+- The focused aggregate matrix passes 3,448 differential checks covering
+  parsing, numeric boundaries, composed stages, Stable API drivers, collection
+  changes, explicit cursor removal, 16 MiB output and batch byte limits. Deferred outputs
+  retain their fetched contents across intervening document updates/deletes.
+  Boundary probes distinguish the initial batch's response-buffer accounting
+  from getMore's additional empty resume-token reservation. See the pinned
+  [aggregate batch implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/run_aggregate.cpp)
+  and [cursor appender](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/find_common.h).
+- The full container suite passes 56 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, all 3,448 aggregate checks, every earlier differential
+  matrix and four Node driver scenarios. Formatting and Clippy pass. Native
+  cases cover count type promotion, single emission, bounded source stopping,
+  consumer errors and unchanged read-only commit positions. Fourteen commands
+  and nine pipeline stages now have partial support; the completeness gate
+  remains false.
+- Current next work: aggregate transforms and `$match`, reusing the extracted
+  transform stages and shared query views with dependency-aware stage movement.
   Reference probes already cover command parsing, constant folding, stage
   reordering, zero-size first batches, missing collections and cursor behavior
   across collection changes. Continue the remaining expressions and stages,

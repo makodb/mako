@@ -31,6 +31,7 @@ from comparison_cases import comparison_cases
 from query_expression_cases import query_expression_cases
 from type_expression_cases import type_expression_cases
 from array_expression_cases import array_expression_cases
+from aggregate_cases import aggregate_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -410,6 +411,7 @@ def main():
                     query_expressions = query_expression_cases(addresses, client)
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
+                    aggregations = aggregate_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -439,10 +441,11 @@ def main():
                               "python_query_expression_cases": query_expressions,
                               "python_type_expression_cases": type_expressions,
                               "python_array_expression_cases": array_expressions,
+                              "python_aggregate_cases": aggregations,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans and pagination, update operators and pipelines, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans and pagination, update operators and pipelines, aggregate scans and count stages, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

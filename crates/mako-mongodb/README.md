@@ -117,6 +117,13 @@ no logical session timeout. This negotiation does not claim full API support.
   folding, and find folds the filter before the projection. Catalog filters
   retain runtime evaluation. Upserts, nested element matches, positional find
   projections and array filters enforce their tested expression restrictions.
+- `aggregate` supports collection scans and composed `$skip`, `$limit` and
+  `$count` stages. Source rows stream through a native visitor; counts do not
+  retain their input. Cursors preserve counters and at most one output deferred
+  by a batch's byte limit. First batches, `getMore`, zero-size initial batches,
+  missing sources and collection changes follow the tested reference behavior.
+  A drained count source no longer depends on its collection's incarnation.
+  Aggregation transforms, filters, sorts and other stages remain pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten
   documents or 2 MiB before committing. Predicate errors discard that batch;
@@ -174,7 +181,7 @@ no logical session timeout. This negotiation does not claim full API support.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, index hints,
-remaining pipeline expressions/options, secondary indexes, aggregation,
+remaining pipeline expressions/options, secondary indexes, remaining aggregation stages,
 sessions, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
@@ -204,7 +211,7 @@ applies to new SST blocks; reopening a database does not rewrite its old blocks.
 Other STO users retain the existing block policy.
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.
-User documents remain limited to 16 MiB. Cursor reads budget 16 MiB of projected
+User documents remain limited to 16 MiB. Find cursor reads budget 16 MiB of projected
 document bytes and use one native snapshot iterator per batch, leaving an
 unreturned row for the next batch. A shared collector applies the same size
 checks to public storage scans that also support staged writes. A single projected result may use MongoDB's additional
@@ -213,6 +220,13 @@ they grow, and oversized output returns an error without changing stored data.
 Command BSON permits 32 KiB of envelope overhead.
 Raft transport limits are separate and still need work before distributed
 full-size document support can be claimed.
+
+Aggregation batches account for the partially built response buffer and array
+field names. `getMore` also reserves the pinned server's empty resume-token
+size. A source row fetched beyond the batch byte boundary remains in the cursor,
+so intervening updates and deletes cannot change that deferred output. Aggregate
+scans and counts hold the local storage gate while consuming their source;
+cancellation, yielding and distributed execution remain pending.
 
 Catalog records contain a persistent UUID, a data identifier and an incarnation
 identifier. The reader also accepts the original 12-byte catalog format. Renaming
