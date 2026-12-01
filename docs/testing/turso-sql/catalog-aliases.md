@@ -296,12 +296,15 @@ catalog publication allowance. Sibling aliases retain their original bases and
 receive no allowance for another alias's writes. Alias cursors preserve their
 position across confirmed completion.
 
-The frozen shared-session candidate has 387 source inputs. Development checks
-pass 20 new KV histories and four export histories on each engine, 184 protocol
-tests, 57 staging models and strict core/runtime/KV Clippy. The full runtime and
-KV regression gate is still running; its final record must exist before this
-checkpoint is promoted. Alias-aware reader exclusion and joint retained
-successors remain incomplete. These results do not qualify Turso ATTACH.
+The full shared-session gate passes 184 protocol tests, 57 staging models,
+219 runtime histories and 120 KV histories per engine, plus strict core/runtime/KV
+Clippy. Its runtime suites include four new immutable-export histories; its KV
+suites include 20 new alias histories. The 387-input record is
+`/build/logs/sql-alias-sessions-qualified-01.json`, including source, native archive,
+binary and log hashes. Mainline fetch25 finds `8fbd65013` already included.
+Alias-aware reader exclusion and joint retained successors remain incomplete.
+These results do not qualify Turso ATTACH; the full SQL composition gate remains
+bound to `224e2e862`.
 
 Run these component gates inside the development container:
 
