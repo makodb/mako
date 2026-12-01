@@ -24,14 +24,23 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline fetch28 confirms that `origin/mako-dev` at `8fbd65013` is already included.
+Mainline `ad12db5ee` is merged in `736ef5ce0`. The merged core passes 630 tests,
+19 RocksDB facade models and strict Clippy. All 171 upper stages pass in
+258.507 seconds under the unchanged 300-second limit; dynamic Raft proofs and
+33 rejection controls also pass. Native composition on both engines is running.
+The records are `sql-temp-schema-mainline-29.json` and
+`sql-mainline29-proofs-qualified-01.json`.
 
 The next checkpoints are:
 
 1. Complete the running two-engine SQL gate for main-catalog alias routing.
-   Its 685 inputs are frozen; seven successor/journal histories and strict SQL
-   Clippy already pass. This gate includes replication, distributed execution
-   and SQLite differential cases.
+   Its 685 inputs are frozen. An initial large-transaction timeout exposed
+   repeated range timestamp scans for catalog aliases. The fix caches one
+   containing range per exact immutable alias, retains lifetime and OCC checks,
+   and passes 92 RocksDB component tests plus strict Clippy. The same large SQL
+   case now passes in 262.660 seconds within its original 600-second limit.
+   Full SQL composition, replication, distributed execution and SQLite
+   differential cases are running against both engines.
 2. Implement persistent ATTACH through configured Mako catalog identities.
    Preserve lazy reads, duplicate aliases, per-catalog schemas and journal
    settings, DETACH lifetimes, and one transaction/savepoint owner. All 32 pinned
@@ -40,7 +49,11 @@ The next checkpoints are:
    performance/package gates. Full SQLite compatibility remains incomplete.
 
 Turso's separate catalog interface and a read-only retained continuation are
-being integrated in the ATTACH checkout while the frozen SQL suite runs.
+qualified in the ATTACH checkout. The next change adds configured catalog names
+and per-catalog connection state under the shared transaction owner. Attachment
+schema probes must finish independently without changing the parent SQL attempt
+or capturing attached data early. The registry draft passes strict SQL Clippy;
+focused native tests are running. ATTACH execution remains unimplemented.
 
 ## Architecture and ownership
 
