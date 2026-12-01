@@ -635,6 +635,18 @@ Mako operation has actually completed.
   differential matrix and four Node driver scenarios. Formatting and Clippy
   pass. Twenty-four expressions have partial support; the complete-support gate
   remains false.
+- Query predicates now use borrowed views of BSON and shared pipeline values.
+  The same walkers preserve array positions, dotted paths, type bracketing and
+  runtime expression errors. Object element matches inspect an indexed array
+  view without copying its elements. Query operands remain bounded BSON trees,
+  so comparing them with a shared input does not expand repeated subtrees.
+- Update pipeline transforms now share their parser and value-level execution
+  in `pipeline_stage.rs`. Update validation order and lazy expression evaluation
+  remain unchanged. Native tests compare both matcher inputs across BSON types,
+  paths and predicate errors, and cover shared objects larger than addressable
+  BSON. The full container suite passes 54 MongoDB-crate tests, 16 STO tests,
+  28 RocksDB tests, all differential matrices and four Node driver scenarios.
+  Formatting and Clippy pass. Aggregate command execution is still pending.
 - Current next work: the aggregate command, with reusable transform stages,
   matching over shared intermediate values and a streaming pipeline cursor.
   Reference probes already cover command parsing, constant folding, stage

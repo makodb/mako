@@ -13,6 +13,7 @@ pub mod error;
 mod expression;
 mod expression_value;
 mod key;
+mod pipeline_stage;
 mod predicate;
 mod projection;
 mod query;
@@ -24,6 +25,7 @@ mod update;
 mod update_array;
 mod update_pipeline;
 mod update_value;
+mod value_view;
 pub mod wire;
 
 pub const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;

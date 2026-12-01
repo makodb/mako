@@ -7,10 +7,15 @@ use crate::expression_value::Value;
 use crate::key::numeric_integer;
 use crate::predicate::{Bits, Modulo, Types};
 use crate::regex::Regex;
+use crate::value_view::{DocumentView, ValueView};
 use bson::{Bson, Document};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+#[cfg(test)]
+#[path = "query_tests.rs"]
+mod tests;
 
 pub(crate) struct Query {
     root: Expression,
@@ -140,10 +145,10 @@ impl PullMatcher {
         match &self.condition {
             PullKind::Literal(operand) => Ok(compare(value, operand)? == Ordering::Equal),
             PullKind::Object(expression) => match value {
-                Bson::Document(document) => expression.matches(document),
+                Bson::Document(document) => expression.matches(document.into()),
                 _ => Ok(false),
             },
-            PullKind::Value(condition) => condition.matches_value(value),
+            PullKind::Value(condition) => condition.matches_value(ValueView::Bson(value)),
         }
     }
 }
@@ -166,7 +171,7 @@ impl ElementMatcher {
 
     pub fn first<'a>(&self, values: &'a [Bson]) -> Result<Option<&'a Bson>> {
         for value in values {
-            if self.condition.matches_element(value)? {
+            if self.condition.matches_element(ValueView::Bson(value))? {
                 return Ok(Some(value));
             }
         }
@@ -256,8 +261,8 @@ impl Query {
         Ok(())
     }
 
-    pub fn matches(&self, document: &Document) -> Result<bool> {
-        self.root.matches(document)
+    pub fn matches<'a>(&self, document: impl Into<DocumentView<'a>>) -> Result<bool> {
+        self.root.matches(document.into())
     }
 
     pub fn uses_expression(&self) -> bool {
@@ -662,7 +667,9 @@ impl Expression {
                 }
                 Ok(negate)
             }
-            Self::Field(path, condition) => condition.matches_relative(value, &path[1..]),
+            Self::Field(path, condition) => {
+                condition.matches_relative(ValueView::Bson(value), &path[1..])
+            }
             Self::Always(value) => Ok(*value),
             Self::Computed(_) => unreachable!("array filters reject expressions"),
         }
@@ -767,7 +774,7 @@ impl Expression {
                 }
             }
             Self::Field(path, condition) if !matches!(condition, Condition::Not(_)) => {
-                visit_document(document, path, None, &mut |value, expand, outer| {
+                visit_document(document.into(), path, None, &mut |value, expand, outer| {
                     let matched = condition.leaf_position(value, expand)?;
                     if let Some(inner) = matched {
                         if let Some(index) = outer.or(inner) {
@@ -795,16 +802,20 @@ impl Expression {
         }
     }
 
-    fn matches(&self, document: &Document) -> Result<bool> {
+    fn matches(&self, document: DocumentView<'_>) -> Result<bool> {
         self.matches_cached(document, &mut None)
     }
 
-    fn matches_cached(&self, document: &Document, value: &mut Option<Value>) -> Result<bool> {
+    fn matches_cached(
+        &self,
+        document: DocumentView<'_>,
+        value: &mut Option<Value>,
+    ) -> Result<bool> {
         match self {
             Self::Always(value) => Ok(*value),
             Self::Computed(expression) => {
                 if value.is_none() {
-                    *value = Some(Value::from_document(document.clone())?);
+                    *value = Some(document.to_value()?);
                 }
                 expression.evaluate_bool(value.as_ref().unwrap())
             }
@@ -837,7 +848,7 @@ fn path_bytes(path: &[String]) -> impl Iterator<Item = u8> + '_ {
 }
 
 impl Condition {
-    fn matches_relative(&self, value: &Bson, path: &[String]) -> Result<bool> {
+    fn matches_relative(&self, value: ValueView<'_>, path: &[String]) -> Result<bool> {
         if path.is_empty() {
             return self.matches_value(value);
         }
@@ -857,7 +868,7 @@ impl Condition {
         }
     }
 
-    fn matches_value(&self, value: &Bson) -> Result<bool> {
+    fn matches_value(&self, value: ValueView<'_>) -> Result<bool> {
         match self {
             Self::And(conditions) => {
                 for condition in conditions {
@@ -899,8 +910,12 @@ impl Condition {
 
     // The outer Option records whether a candidate matched; the inner one
     // records whether that match identified an array element.
-    fn leaf_position(&self, value: Option<&Bson>, expand: bool) -> Result<Option<Option<usize>>> {
-        if let Some(Bson::Array(values)) = value {
+    fn leaf_position(
+        &self,
+        value: Option<ValueView<'_>>,
+        expand: bool,
+    ) -> Result<Option<Option<usize>>> {
+        if let Some(values) = value.and_then(ValueView::array) {
             if matches!(self, Self::ElemValue(_) | Self::ElemObject(_)) {
                 for (index, value) in values.iter().enumerate() {
                     if self.matches_element(value)? {
@@ -934,7 +949,7 @@ impl Condition {
         }
     }
 
-    fn matches_path(&self, document: &Document, path: &[String]) -> Result<bool> {
+    fn matches_path(&self, document: DocumentView<'_>, path: &[String]) -> Result<bool> {
         match self {
             Self::And(conditions) => {
                 for condition in conditions {
@@ -951,7 +966,7 @@ impl Condition {
         }
     }
 
-    fn matches_leaf(&self, value: Option<&Bson>, expand: bool) -> Result<bool> {
+    fn matches_leaf(&self, value: Option<ValueView<'_>>, expand: bool) -> Result<bool> {
         if self.matches_single(value)? {
             return Ok(true);
         }
@@ -966,8 +981,8 @@ impl Condition {
                     | Self::Bits(_)
             )
         {
-            if let Some(Bson::Array(values)) = value {
-                for value in values {
+            if let Some(values) = value.and_then(ValueView::array) {
+                for value in values.iter() {
                     if self.matches_single(Some(value))? {
                         return Ok(true);
                     }
@@ -977,7 +992,7 @@ impl Condition {
         Ok(false)
     }
 
-    fn matches_single(&self, value: Option<&Bson>) -> Result<bool> {
+    fn matches_single(&self, value: Option<ValueView<'_>>) -> Result<bool> {
         match self {
             Self::Compare(operator, operand) => compare_predicate(value, *operator, operand),
             Self::In(operands) => {
@@ -989,22 +1004,24 @@ impl Condition {
                 Ok(false)
             }
             Self::Exists => Ok(value.is_some()),
-            Self::Regex(regex) => match value {
+            Self::Regex(regex) => match value.and_then(ValueView::scalar) {
                 Some(value) => regex.matches(value),
                 None => Ok(false),
             },
-            Self::Types(types) => Ok(value.is_some_and(|value| types.matches(value))),
-            Self::Modulo(modulo) => match value {
+            Self::Types(types) => {
+                Ok(value.is_some_and(|value| types.matches_code(value.type_code())))
+            }
+            Self::Modulo(modulo) => match value.and_then(ValueView::scalar) {
                 Some(value) => modulo.matches(value),
                 None => Ok(false),
             },
-            Self::Bits(bits) => match value {
+            Self::Bits(bits) => match value.and_then(ValueView::scalar) {
                 Some(value) => bits.matches(value),
                 None => Ok(false),
             },
-            Self::Size(size) => {
-                Ok(matches!(value, Some(Bson::Array(values)) if values.len() == *size))
-            }
+            Self::Size(size) => Ok(value
+                .and_then(ValueView::array)
+                .is_some_and(|values| values.len() == *size)),
             Self::Never => Ok(false),
             Self::And(conditions) => {
                 for condition in conditions {
@@ -1016,8 +1033,8 @@ impl Condition {
             }
             Self::Not(condition) => Ok(!condition.matches_single(value)?),
             Self::ElemValue(_) | Self::ElemObject(_) => {
-                if let Some(Bson::Array(values)) = value {
-                    for value in values {
+                if let Some(values) = value.and_then(ValueView::array) {
+                    for value in values.iter() {
                         if self.matches_element(value)? {
                             return Ok(true);
                         }
@@ -1028,38 +1045,38 @@ impl Condition {
         }
     }
 
-    fn matches_element(&self, value: &Bson) -> Result<bool> {
+    fn matches_element(&self, value: ValueView<'_>) -> Result<bool> {
         match self {
             Self::ElemValue(condition) => condition.matches_single(Some(value)),
-            Self::ElemObject(expression) => match value {
-                Bson::Document(document) => expression.matches(document),
-                Bson::Array(values) => {
-                    let document = values
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| (i.to_string(), v.clone()))
-                        .collect();
-                    expression.matches(&document)
-                }
-                _ => Ok(false),
+            Self::ElemObject(expression) => match value
+                .document()
+                .or_else(|| value.array().map(DocumentView::Indexed))
+            {
+                Some(document) => expression.matches(document),
+                None => Ok(false),
             },
             _ => unreachable!(),
         }
     }
 }
 
-fn compare_predicate(value: Option<&Bson>, operator: Comparison, operand: &Bson) -> Result<bool> {
+fn compare_predicate(
+    value: Option<ValueView<'_>>,
+    operator: Comparison,
+    operand: &Bson,
+) -> Result<bool> {
     let missing = Bson::Null;
-    let value = value.unwrap_or(&missing);
-    if rank(value) != rank(operand) && !matches!(operand, Bson::MinKey | Bson::MaxKey) {
+    let value = value.unwrap_or(ValueView::Bson(&missing));
+    if value.rank() != rank(operand) && !matches!(operand, Bson::MinKey | Bson::MaxKey) {
         return Ok(false);
     }
-    if rank(operand) == 10 && (is_nan(value) || is_nan(operand)) {
-        return Ok(is_nan(value)
+    let value_nan = value.scalar().is_some_and(is_nan);
+    if rank(operand) == 10 && (value_nan || is_nan(operand)) {
+        return Ok(value_nan
             && is_nan(operand)
             && matches!(operator, Comparison::Eq | Comparison::Lte | Comparison::Gte));
     }
-    let order = compare(value, operand)?;
+    let order = value.compare_bson(operand)?;
     Ok(match operator {
         Comparison::Eq => order == Ordering::Equal,
         Comparison::Lt => order == Ordering::Less,
@@ -1070,10 +1087,10 @@ fn compare_predicate(value: Option<&Bson>, operator: Comparison, operand: &Bson)
 }
 
 fn visit_document(
-    document: &Document,
+    document: DocumentView<'_>,
     path: &[String],
     position: Option<usize>,
-    visitor: &mut impl FnMut(Option<&Bson>, bool, Option<usize>) -> Result<bool>,
+    visitor: &mut impl FnMut(Option<ValueView<'_>>, bool, Option<usize>) -> Result<bool>,
 ) -> Result<bool> {
     let Some(value) = document.get(&path[0]) else {
         return visitor(None, false, position);
@@ -1086,38 +1103,38 @@ fn visit_document(
 }
 
 fn visit_value(
-    value: &Bson,
+    value: ValueView<'_>,
     path: &[String],
     outer: Option<usize>,
-    visitor: &mut impl FnMut(Option<&Bson>, bool, Option<usize>) -> Result<bool>,
+    visitor: &mut impl FnMut(Option<ValueView<'_>>, bool, Option<usize>) -> Result<bool>,
 ) -> Result<bool> {
-    match value {
-        Bson::Document(document) => visit_document(document, path, outer, visitor),
-        Bson::Array(values) => {
-            let index = path[0]
-                .parse::<usize>()
-                .ok()
-                .filter(|index| index.to_string() == path[0]);
-            for (position, value) in values.iter().enumerate() {
-                if let Bson::Document(document) = value {
-                    if visit_document(document, path, outer.or(Some(position)), visitor)? {
-                        return Ok(true);
-                    }
-                }
-                if index == Some(position) {
-                    if path.len() == 1 {
-                        if visitor(Some(value), false, outer)? {
-                            return Ok(true);
-                        }
-                    } else if matches!(value, Bson::Document(_) | Bson::Array(_))
-                        && visit_value(value, &path[1..], outer, visitor)?
-                    {
-                        return Ok(true);
-                    }
+    if let Some(document) = value.document() {
+        visit_document(document, path, outer, visitor)
+    } else if let Some(values) = value.array() {
+        let index = path[0]
+            .parse::<usize>()
+            .ok()
+            .filter(|index| index.to_string() == path[0]);
+        for (position, value) in values.iter().enumerate() {
+            if let Some(document) = value.document() {
+                if visit_document(document, path, outer.or(Some(position)), visitor)? {
+                    return Ok(true);
                 }
             }
-            Ok(false)
+            if index == Some(position) {
+                if path.len() == 1 {
+                    if visitor(Some(value), false, outer)? {
+                        return Ok(true);
+                    }
+                } else if (value.document().is_some() || value.array().is_some())
+                    && visit_value(value, &path[1..], outer, visitor)?
+                {
+                    return Ok(true);
+                }
+            }
         }
-        _ => visitor(None, false, outer),
+        Ok(false)
+    } else {
+        visitor(None, false, outer)
     }
 }

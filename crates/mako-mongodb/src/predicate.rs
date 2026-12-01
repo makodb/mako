@@ -72,8 +72,8 @@ impl Types {
         Ok(Self(mask))
     }
 
-    pub fn matches(&self, value: &Bson) -> bool {
-        let bit = match value.element_type() as u8 {
+    pub fn matches_code(&self, code: u8) -> bool {
+        let bit = match code {
             255 => 0,
             127 => 20,
             code => u32::from(code),
