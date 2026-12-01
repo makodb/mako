@@ -776,7 +776,7 @@ impl ParticipantEngine for NativeEngine {
                         if let Some(held) = self.writer_claims.iter().find(|held| held.claim.scope == claim.scope) {
                             if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
                         } else {
-                            self.writer_claims.push(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, connection_exclusion: None, connection_source: None });
+                            self.writer_claims.push(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, exclusion_alias: None, connection_exclusion: None, connection_source: None });
                         }
                     }
                     protection.check()?;

@@ -20,6 +20,8 @@ mod reader_set;
 pub(crate) use reader_set::Readers;
 #[path = "claim_guard_set.rs"]
 mod claim_guard_set;
+#[path = "alias_reader_claim.rs"]
+mod alias_reader_claim;
 #[path = "scoped_connection.rs"]
 mod scoped_connection;
 pub(crate) use scoped_connection::ConnectionClaim;
@@ -40,6 +42,7 @@ pub(crate) struct Held {
     pub claim: Claim,
     pub promotion_pending: bool,
     pub exclusion: Option<GateId>,
+    pub exclusion_alias: Option<u64>,
     pub exclusion_source: Option<sto_core::protocol::read_lease::Id>,
     pub connection_exclusion: Option<GateId>,
     pub connection_source: Option<ConnectionLeaseId>,
@@ -169,6 +172,7 @@ impl Claims {
                     claim,
                     promotion_pending: false,
                     exclusion,
+                    exclusion_alias: None,
                     exclusion_source: None,
                     connection_exclusion,
                     connection_source: None,
@@ -263,6 +267,28 @@ impl Claims {
         reader: Option<&Reader>,
         protection: &Protection,
     ) -> Result<reader_exclusion::Admission> {
+        self.exclude_owner(held, origin, None, (source, reader), protection)
+    }
+
+    pub(crate) fn exclude_alias(
+        &self,
+        held: &mut Held,
+        origin: Origin,
+        alias: u64,
+        source: (Option<sto_core::protocol::read_lease::Id>, Option<&Reader>),
+        protection: &Protection,
+    ) -> Result<reader_exclusion::Admission> {
+        self.exclude_owner(held, origin, Some(alias), source, protection)
+    }
+
+    fn exclude_owner(
+        &self,
+        held: &mut Held,
+        origin: Origin,
+        alias: Option<u64>,
+        (source, reader): (Option<sto_core::protocol::read_lease::Id>, Option<&Reader>),
+        protection: &Protection,
+    ) -> Result<reader_exclusion::Admission> {
         use reader_exclusion::{Admission, Exclusion};
         protection.check()?;
         self.with_state(|state, now| {
@@ -279,7 +305,7 @@ impl Claims {
                 .writers
                 .check_reserved(held.id, origin, &held.claim.scope, now, true)?;
             let result = if let Some(gate) = held.exclusion {
-                if held.exclusion_source != source {
+                if held.exclusion_source != source || held.exclusion_alias != alias {
                     return Err(Error::new(
                         ErrorCode::Invalid,
                         "reader exclusion source changed",
@@ -299,14 +325,20 @@ impl Claims {
                         ))
                     }
                 };
-                state
-                    .readers
-                    .request(origin, held.claim.scope.clone(), exemption, true, true)?
+                match alias {
+                    Some(alias) => state.readers.request_alias(
+                        origin, alias, held.claim.scope.clone(), exemption, true, true,
+                    )?,
+                    None => state.readers.request(
+                        origin, held.claim.scope.clone(), exemption, true, true,
+                    )?,
+                }
             };
             match result {
                 Exclusion::Pending(gate) | Exclusion::Granted(gate) => {
                     // Own partial admission before any later check or reply.
                     held.exclusion = Some(gate);
+                    held.exclusion_alias = alias;
                     held.exclusion_source = source;
                     Ok(if matches!(result, Exclusion::Granted(_)) {
                         Admission::Granted

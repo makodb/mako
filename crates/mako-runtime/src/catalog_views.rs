@@ -20,6 +20,7 @@ struct Slot {
     descriptor: Descriptor,
     log_id: u16,
     view: Arc<dyn sto::CatalogReadViewBackend>,
+    reader: Arc<crate::writer_claims::Reader>,
     checked: bool,
     alias: Option<sto::CatalogAlias>,
     writer: Option<WriterRound>,
@@ -113,6 +114,9 @@ impl NativeEngine {
             .ok_or_else(invalid)?;
         reader.check(&protection)?;
         let serial = descriptor.serial();
+        let reader = self.catalog_views.slots.get(&serial)
+            .map(|slot| slot.reader.clone()).unwrap_or(reader);
+        reader.check(&protection)?;
         if self
             .catalog_views
             .slots
@@ -145,10 +149,15 @@ impl NativeEngine {
                             table: descriptor.scope().table(),
                             warehouse: 0,
                         })?;
-                        match store
-                            .database
-                            .capture_catalog_read_view(&table.tree, descriptor.scope().prefix())
-                        {
+                        let (admission, reader) = store.writer_claims.try_capture_alias_reader(
+                            self.writer_origin(), serial, descriptor.scope(), &protection,
+                        )?;
+                        match reader {
+                            None => Reply::Admission(admission),
+                            Some(reader) => match store
+                                .database
+                                .capture_catalog_read_view(&table.tree, descriptor.scope().prefix())
+                            {
                             Ok(view) => {
                                 view.check_lifetime().map_err(engine)?;
                                 self.catalog_views.bytes += descriptor.bytes();
@@ -158,6 +167,7 @@ impl NativeEngine {
                                         descriptor: descriptor.clone(),
                                         log_id: table.log_id,
                                         view,
+                                        reader,
                                         checked: false,
                                         alias: None,
                                         writer: None,
@@ -173,6 +183,7 @@ impl NativeEngine {
                                 Reply::Admission(Admission::Blocked)
                             }
                             Err(error) => return Err(engine(error)),
+                            },
                         }
                     }
                 }
@@ -233,6 +244,27 @@ impl NativeEngine {
                     slot.alias = Some(bound?);
                 }
                 Reply::Done
+            }
+            Operation::ExcludeReaders { source } => {
+                if self.catalog_views.pending() { return Err(invalid()); }
+                let slot = self.catalog_views.slots.get(&serial).ok_or_else(invalid)?;
+                if !slot.alias.as_ref().is_some_and(sto::CatalogAlias::is_writable) {
+                    return Err(invalid());
+                }
+                let origin = self.writer_origin();
+                let held = self.writer_claims.iter_mut()
+                    .find(|held| held.claim.scope == *descriptor.scope()).ok_or_else(invalid)?;
+                // Borrow the source before taking Claims. A retained gate keeps
+                // the exact source even when that completed lease later closes.
+                let view = if held.exclusion.is_none() {
+                    source.map(|id| store.read_views.get(id)).transpose()?
+                } else { None };
+                let source_reader = view.as_ref()
+                    .map(|view| view.completed_reader(descriptor.scope())).transpose()?;
+                let admission = store.writer_claims.exclude_alias(
+                    held, origin, serial, (*source, source_reader.as_deref()), &protection,
+                )?;
+                Reply::ReaderExclusion(admission)
             }
             Operation::Export => {
                 if self.catalog_views.pending() { return Err(invalid()); }
@@ -301,6 +333,9 @@ impl NativeEngine {
             }
         };
         reader.check(&protection)?;
+        if let Some(slot) = self.catalog_views.slots.get(&serial) {
+            slot.reader.check(&protection)?;
+        }
         self.catalog_view_authority(store)?;
         let value = Value::CatalogView {
             view: descriptor.clone(),

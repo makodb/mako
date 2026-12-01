@@ -36,7 +36,7 @@ impl Registry {
             if let Some((&serial, _)) = self
                 .readers
                 .iter()
-                .find(|(_, reader)| reader.origin == origin && reader.scope == *scope)
+                .find(|(_, reader)| reader.origin == origin && reader.scope == *scope && reader.alias.is_none())
             {
                 acquired.push(AcquiredReader {
                     id: self.reader_id(serial),
@@ -45,7 +45,7 @@ impl Registry {
                 continue;
             }
             let blocked = self.gates.values().any(|gate| {
-                core::blocks_new_reader(overlap(&gate.scope, scope), gate.origin == origin)
+                core::blocks_new_alias_reader(overlap(&gate.scope, scope), gate.origin == origin, 0, gate.alias.unwrap_or(0))
             });
             if !core::may_capture(self.is_ready(), healthy, blocked) {
                 return Ok(ReadSetAdmission::Blocked);
@@ -69,6 +69,7 @@ impl Registry {
                     Reader {
                         origin,
                         scope: scope.clone(),
+                        alias: None,
                     },
                 );
             }

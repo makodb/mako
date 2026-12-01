@@ -281,6 +281,23 @@ to a scoped thread fixed the fixture; no native ownership rule changed.
 Shared-KV alias sessions, retained exports, sibling-reader exclusion and Turso
 ATTACH still require their own integration work and qualification.
 
+The core reader registry now distinguishes aliases of the same original
+transaction. Exact retries retain one reader identity. An alias writer exempts
+its own alias and original capture authority, while a sibling alias keeps its
+gate pending. Pending and granted gates block new sibling captures. Completed
+source exemptions name one exact reader, so they cannot exempt the source's
+other aliases. Durable exclusion still waits for physical completion; recovery
+drains old alias borrowers before reopening admission.
+
+This core-only checkpoint passes 31 reader-exclusion histories, including eight
+new cases, 183 protocol library tests and strict protocol Clippy. The complete
+protocol decision proof verifies 92 obligations. Two new registered semantic
+controls reject sibling exemption and fresh capture through a sibling's gate.
+`/build/logs/sql-alias-readers-core-qualified-01.json` binds these sources and
+results. Runtime capture and exclusion do not yet call the alias registry API.
+The full upper adapter source audit still needs its mappings updated after
+earlier catalog module splits. The isolated proof result does not replace that
+audit or qualify SQL DELETE-mode sibling blocking.
 Shared KV sessions now carry alias handles bound to the original transaction,
 monotone capture serial and exact catalog scope. The runtime checks these
 identities before dispatch. One staged map distinguishes alias targets while
@@ -305,6 +322,50 @@ binary and log hashes. Mainline fetch25 finds `8fbd65013` already included.
 Alias-aware reader exclusion and joint retained successors remain incomplete.
 These results do not qualify Turso ATTACH; the full SQL composition gate remains
 bound to `224e2e862`.
+
+Runtime capture now acquires a distinct reader guard for each alias before
+creating its physical catalog view. Exact retries borrow that guard; cancellation
+releases only the unconfirmed alias. Confirmed aliases and immutable exports
+share the guard until their final borrower releases it. The Claims mutex protects
+registry admission and weak-guard lookup, while temporary Arc owners outlive the
+mutex guard so final cleanup cannot reenter the locked registry.
+
+Reader exclusion now identifies the exact Reserved writer alias on every owner.
+It exempts that alias and the original capture authority, while same-transaction
+siblings keep the gate pending. Pending and granted gates reject fresh sibling
+captures. A completed source exemption names one exact reader; its sibling
+exports remain blockers. Partial gates and private effects survive typed refusal.
+A lost or mismatched response fences the original attempt. Durable writer records
+retain per-catalog exclusion flags until confirmed physical completion.
+
+Shared KV sessions check alias identity and Reserved admission before dispatching
+exclusion. Staged sessions promote that alias and retain pending gates through
+global savepoint undo. The full 412-input gate passes 185 protocol tests,
+31 reader-registry tests, 57 staging models, 230 runtime histories and 126 KV
+histories per engine, plus strict core/runtime/KV Clippy. The runtime suites
+include 63 catalog histories, including nine alias reader/exclusion cases and
+two durable exclusion cases after lost prepare and commit replies. The KV suites
+include 26 alias histories. Source, archive, binary and log hashes are recorded
+in `/build/logs/sql-alias-reader-integration-qualified-01.json`.
+
+The tracked upper audit now maps all 60 moved call sites and checks 771 sites
+across 75 adapter files. Its complete 118-stage gate passes in 211.673 seconds,
+including the alias proof controls. The report is
+`/build/mako-upper/upper/runs/20261201T212611-bc_7s_g6/report.json`; its audit identity
+is recorded in `/build/logs/sql-alias-upper-qualified-01.json`. Fetch26 finds
+mainline `8fbd65013` already included. Joint retained alias successors, alias-aware
+connection exclusion and Turso ATTACH integration remain required.
+
+Eight additional SQLite 3.50.4 reference histories cover duplicate-alias
+connection membership and explicit BEGIN. DELETE-to-WAL succeeds with an idle
+duplicate; its journal cache still reports DELETE until its next real read.
+WAL-to-DELETE returns SQLITE_BUSY while that duplicate or a foreign peer retains
+membership, then succeeds after the last member detaches or reopens. Duplicate
+aliases also make BEGIN IMMEDIATE and BEGIN EXCLUSIVE return SQLITE_BUSY in both
+journal modes without leaving autocommit. Detaching the duplicate allows the same
+BEGIN, write and COMMIT to succeed. The pinned reference and exact result checks
+are `/build/sql-alias-connection-modes-probe-01/{reference,validated}.json`.
+These eight cases supplement the earlier 24; they are not Mako qualifications.
 
 Run these component gates inside the development container:
 

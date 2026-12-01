@@ -88,10 +88,12 @@ pub enum Operation {
         value: Vec<u8>,
     },
     Export,
+    ExcludeReaders { source: Option<super::read_lease::Id> },
 }
 impl Operation {
     pub fn valid(&self) -> bool {
         match self {
+            Self::ExcludeReaders { source } => source.is_none_or(|id| id.incarnation != 0 && id.serial != 0),
             Self::Get { key, .. } => key.len() <= MAX_KEY,
             Self::ScanPage { request, .. } => request.len() <= SCAN_REQUEST_CAPACITY,
             Self::StageWriter { attempt, .. }
@@ -142,11 +144,33 @@ pub enum Reply {
         changed: bool,
     },
     Exported(super::read_lease::Id),
+    ReaderExclusion(super::reader_exclusion::Admission),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alias_exclusion_round_trips_identity_and_validates_source_owner() {
+        let id = super::super::read_lease::Id { owner: 7, incarnation: 19, serial: 23 };
+        let operation = Operation::ExcludeReaders { source: Some(id) };
+        let bytes = bincode::serialize(&operation).unwrap();
+        assert_eq!(&bytes[..4], &12u32.to_le_bytes());
+        assert_eq!(bincode::deserialize::<Operation>(&bytes).unwrap(), operation);
+        let reply = Reply::ReaderExclusion(super::super::reader_exclusion::Admission::Pending);
+        let bytes = bincode::serialize(&reply).unwrap();
+        assert_eq!(&bytes[..4], &9u32.to_le_bytes());
+        assert_eq!(bincode::deserialize::<Reply>(&bytes).unwrap(), reply);
+        for owner in [7, 8] {
+            assert_eq!(Action::CatalogView { owner,
+                view: Descriptor::new(1, Scope::new(1, vec![]).unwrap()).unwrap(),
+                operation: operation.clone() }.valid(), owner == 7);
+        }
+        for id in [super::super::read_lease::Id { incarnation: 0, ..id },
+            super::super::read_lease::Id { serial: 0, ..id }] {
+            assert!(!Operation::ExcludeReaders { source: Some(id) }.valid());
+        }
+    }
     #[test]
     fn alias_export_appends_wire_tags_and_round_trips_exact_lease_identity() {
         let operation = bincode::serialize(&Operation::Export).unwrap();

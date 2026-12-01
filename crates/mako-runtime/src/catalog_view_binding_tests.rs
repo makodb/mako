@@ -1,6 +1,6 @@
 use super::*;
 
-fn confirm(actor: &mut Actor<'_>, descriptor: &Descriptor) {
+pub(super) fn confirm(actor: &mut Actor<'_>, descriptor: &Descriptor) {
     assert_eq!(
         actor.view(descriptor, Operation::Capture).unwrap(),
         ViewReply::Admission(CaptureAdmission::Admitted)

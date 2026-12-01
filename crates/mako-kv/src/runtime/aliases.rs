@@ -74,10 +74,20 @@ impl NativeSession {
         mode: WriteMode,
     ) -> Result<WriteAdmission> {
         let view = self.checked_alias(alias)?;
-        match self.call(Command::AdmitAlias(view, mode))? {
-            Response::Admission(admission) => Ok(admission),
-            _ => unreachable!(),
+        let Response::Admission(admission) = self.call(Command::AdmitAlias(view, mode))? else {
+            unreachable!()
+        };
+        if admission == WriteAdmission::Admitted {
+            self.alias_modes
+                .entry(alias.serial())
+                .and_modify(|prior| {
+                    if mode == WriteMode::Reserved {
+                        *prior = mode;
+                    }
+                })
+                .or_insert(mode);
         }
+        Ok(admission)
     }
 
     pub(super) fn mutate_alias(

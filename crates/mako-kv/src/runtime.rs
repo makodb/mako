@@ -565,6 +565,7 @@ fn begin_access(
             admitted: None,
             aliases: std::collections::BTreeMap::new(),
             alias_exports: std::collections::BTreeMap::new(),
+            alias_modes: std::collections::BTreeMap::new(),
         })),
         failure => {
             drop(send);
@@ -598,6 +599,7 @@ enum Command {
     MutateAlias(client::CatalogReadView, w::Mutation, Vec<u8>, Vec<u8>),
     ScanAlias(client::CatalogReadView, Bound, Bound, bool),
     ExportAlias(client::CatalogReadView),
+    ExcludeAliasReaders(client::CatalogReadView),
     CheckReadView,
     AdmitWrite,
     AdmitCatalogs(sto_core::protocol::write_reservations::ClaimSet),
@@ -643,6 +645,7 @@ struct NativeSession {
     captured: bool,
     admitted: Option<SqlWriteModes>,
     aliases: std::collections::BTreeMap<u64, client::CatalogReadView>,
+    alias_modes: std::collections::BTreeMap<u64, WriteMode>,
     alias_exports: std::collections::BTreeMap<u64, Arc<NativeReadView>>,
 }
 impl NativeSession {
@@ -732,6 +735,17 @@ impl Session for NativeSession {
     }
     fn admit_alias_write(&mut self, alias: &crate::CatalogAlias, mode: WriteMode) -> Result<WriteAdmission> {
         self.admit_alias(alias, mode)
+    }
+    fn exclude_alias_readers(&mut self, alias: &crate::CatalogAlias) -> Result<crate::ReaderExclusion> {
+        let view = self.checked_alias(alias)?;
+        if self.alias_modes.get(&alias.serial()) != Some(&WriteMode::Reserved) {
+            return Err(Error::invalid("alias exclusion requires its Reserved writer")
+                .with_transaction(self.id));
+        }
+        match self.call(Command::ExcludeAliasReaders(view))? {
+            Response::Exclusion(admission) => Ok(admission),
+            _ => unreachable!(),
+        }
     }
     fn get_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let view = self.alias_point(alias, key)?;
@@ -1142,6 +1156,7 @@ fn serve(
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
             Command::AdmitCatalogs(claims) => tx.admit_catalog_writes(claims).map(Response::Admission),
             Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit),
+            Command::ExcludeAliasReaders(alias) => tx.exclude_catalog_alias_readers(&alias).map(Response::Exclusion),
             Command::ExcludeReaders(scope) => tx.exclude_catalog_readers(scope).map(Response::Exclusion),
             Command::BindConnectionSource(source) => tx.bind_connection_source(source).map(|()| Response::Unit),
             Command::ExcludeConnections(scope) => tx.exclude_catalog_connections(scope).map(Response::Exclusion),

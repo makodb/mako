@@ -282,11 +282,7 @@ impl NativeEngine {
             return Err(invalid());
         }
         let protection = self.protection.as_ref().ok_or_else(invalid)?;
-        self.reader_claim
-            .as_ref()
-            .and_then(|readers| readers.find(descriptor.scope()))
-            .ok_or_else(invalid)?
-            .point(access, key)?;
+        slot.reader.point(access, key)?;
         protection.point(access, key)?;
         let table = store.table(access.table)?;
         let bytes = self
@@ -359,7 +355,7 @@ fn stage_claim(
                     claim: claim.clone(),
                     promotion_pending: false,
                     exclusion: None,
-                    exclusion_source: None,
+                    exclusion_source: None, exclusion_alias: None,
                     connection_exclusion: None,
                     connection_source: None,
                 });
