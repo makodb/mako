@@ -29,6 +29,7 @@ pub(crate) struct Cursor {
     reverse: bool,
     seen: Option<RecordSet>,
     after: Option<Vec<u8>>,
+    bounds: crate::index_bounds::Bounds,
     pending: Option<Document>,
     plan_eof: bool,
 }
@@ -51,6 +52,7 @@ impl Cursor {
             reverse: false,
             seen: None,
             after: None,
+            bounds: crate::index_bounds::Bounds::empty(),
             pending: None,
             plan_eof,
         }
@@ -76,6 +78,7 @@ impl Cursor {
         {
             self.seen = Some(RecordSet::new());
         }
+        self.bounds = crate::secondary_bounds::leading(&index, &self.query)?;
         if let Some(sort) = &self.sort {
             if let Some(reverse) = index_order(&index, sort, &self.query)? {
                 self.reverse = reverse;
@@ -115,7 +118,7 @@ impl Cursor {
             let seen = &mut self.seen;
             let query = &self.query;
             let projection = &self.projection;
-            tx.visit_secondary_cursor(index, None, false, |key, document| {
+            tx.visit_secondary_cursor(index, &self.bounds, None, false, |key, document| {
                 if first_record(seen, key)? && query.matches(&document)? {
                     sorter.push(document, projection)?;
                 }
@@ -154,6 +157,7 @@ impl Cursor {
             let projection = &self.projection;
             exhausted = tx.visit_secondary_cursor(
                 index,
+                &self.bounds,
                 start.as_deref(),
                 self.reverse,
                 |key, document| {
@@ -210,12 +214,30 @@ fn index_order(index: &Index, sort: &Sort, query: &Query) -> Result<Option<bool>
                 if !multikey.is_empty()
                     && bounded_name.split('.').next() == name.split('.').next()
                     && query
-                        .secondary_field_bounds(bounded_name)?
-                        .is_some_and(|bounds| bounds != crate::index_bounds::Bounds::all())
+                        .secondary_scan_bounds(bounded_name, true)?
+                        .is_some_and(|bounds| {
+                            // isMinToMax in the reference checks the endpoint
+                            // values, including ranges open at MinKey/MaxKey.
+                            bounds.intervals.len() != 1
+                                || bounds.intervals[0].lower.key.as_ref() != [1]
+                                || bounds.intervals[0].upper.key.as_ref() != [129]
+                        })
                 {
                     return Ok(None);
                 }
             }
+        }
+        if paths[field].is_empty()
+            && query
+                .secondary_scan_bounds(name, false)?
+                .is_some_and(|bounds| {
+                    bounds.intervals.len() == 1
+                        && bounds.intervals[0].lower == bounds.intervals[0].upper
+                })
+        {
+            // A scalar equality supplies either sort direction. It does not
+            // reverse the remaining key components or record-id tie order.
+            continue;
         }
         let indexed_ascending =
             crate::compare::compare(direction, &Bson::Int32(0))? == std::cmp::Ordering::Greater;
@@ -225,13 +247,70 @@ fn index_order(index: &Index, sort: &Sort, query: &Query) -> Result<Option<bool>
         }
         reverse = Some(backwards);
     }
-    Ok(reverse)
+    Ok(Some(reverse.unwrap_or(false)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn ranges_visit_qualifying_array_keys_and_keep_separate_element_matches() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for document in [
+            doc! {"_id":0,"a":[1,10],"b":0},
+            doc! {"_id":1,"a":[5],"b":1},
+            doc! {"_id":2,"a":[3,8],"b":2},
+        ] {
+            store
+                .transaction(&mut worker, |tx| tx.insert("ranges", "rows", &document))
+                .unwrap();
+        }
+        let definition =
+            crate::index_spec::normalize(&doc! {"key":{"a":1,"b":-1},"name":"a"}).unwrap();
+        store
+            .create_indexes(&mut worker, "ranges", "rows", &[definition])
+            .unwrap();
+        let hint = Hint::Index(Bson::String("a".into()));
+        // MongoDB 8.0.38 visits keys 5,8,10 for the first query. Intersecting
+        // the second query's independent array predicates would lose record 0.
+        for (filter, expected) in [
+            (doc! {"a":{"$gt":4}}, vec![1, 2, 0]),
+            (doc! {"a":{"$gt":8,"$lt":2}}, vec![0]),
+            (doc! {"a":{"$elemMatch":{"$gt":8,"$lt":2}}}, vec![]),
+        ] {
+            let mut cursor = Cursor::new(
+                Query::parse(&filter).unwrap(),
+                Projection::parse(&doc! {"_id":1}).unwrap(),
+                None,
+                false,
+                false,
+            );
+            let mut skip = 0;
+            let mut remaining = None;
+            store
+                .transaction(&mut worker, |tx| {
+                    cursor.resolve(tx, "ranges", "rows", &hint)
+                })
+                .unwrap();
+            let mut ids = Vec::new();
+            loop {
+                let (rows, more) = store
+                    .transaction(&mut worker, |tx| {
+                        cursor.page(tx, "ranges", "rows", 1, false, &mut skip, &mut remaining)
+                    })
+                    .unwrap();
+                ids.extend(rows.iter().map(|row| row.get_i32("_id").unwrap()));
+                if !more {
+                    break;
+                }
+            }
+            assert_eq!(ids, expected);
+        }
+    }
 
     #[test]
     fn reopened_secondary_scan_preserves_history_and_rejects_replaced_index_identity() {

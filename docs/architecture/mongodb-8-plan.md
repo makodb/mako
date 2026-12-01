@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history and explicit find hints implemented; secondary range planning, additional index families/options and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find hints and leading-field ranges implemented; compound/multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -1291,7 +1291,35 @@ Mako operation has actually completed.
   archived before registering the 466 creation, 171 removal and 1,826 secondary
   cursor comparisons. The expanded run targets 133,670 Python checks and seven
   Node scenarios. Registration does not imply that this expanded run has passed.
-- Current next work: implement secondary range bounds and automatic query plans,
+- Explicit secondary scans now seek normalized leading-field intervals instead
+  of visiting the whole selected tree. Inclusive/exclusive endpoints account for
+  compound suffixes and the record incarnation; descending indexes reverse both
+  endpoints and bytes. Continuations retain the chosen bounds across writes.
+  Multikey records are encountered at their first qualifying key and retain
+  the deduplication decision made when the cursor opened.
+- Scalar conjunctions and same-element value predicates can intersect bounds.
+  Independent array predicates retain a full range until competing plan selection
+  is implemented. Null exclusions on multikey dotted paths remain fetch predicates
+  where excluding null keys would lose array documents. Array equality, typed
+  ranges, membership, negation, regex prefixes and MinKey/MaxKey cases use the
+  tested reference intervals. Sort eligibility uses those same bounds; scalar
+  equality fields do not reverse the remaining keys or record tie order.
+- All 18,094 new reference comparisons pass on the final range candidate: 17,352
+  typed/projection/batch cases, 54 array scan-order cases, 240 nested-path cases,
+  320 sorted range/limit cases, 96 concurrent mutation cases and 32 long-key cases.
+  Array sort comparisons include a unique tie breaker where values repeat,
+  following the documented [sort consistency contract](https://www.mongodb.com/docs/v8.0/reference/method/cursor.sort/#sort-consistency).
+  Separate fixtures with distinct sort keys check index-provided ordering and
+  cursor EOF timing. All 1,826 existing secondary cursor comparisons, 10,032 hint
+  checks, seven Node scenarios, 95 library tests, 20 native integration tests,
+  formatting and all-target Clippy pass.
+- The expanded full run on source `cbbc7f0cf` remains in progress at this checkpoint.
+  Its 598 Rust tests and documentation tests passed before Python execution.
+  The new range modules await registration to keep that run's imported inputs
+  stable. The prepared next run targets 151,764 Python checks. The inventory
+  remains 18 partial and 142 pending commands; full compatibility is incomplete.
+- Current next work: implement compound bounds and multikey candidate selection,
+  then automatic query plans,
   then connect aggregate/count/distinct access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

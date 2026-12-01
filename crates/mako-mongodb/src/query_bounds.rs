@@ -20,8 +20,11 @@ pub(crate) struct IdentifierBranches {
 }
 
 impl Query {
-    pub fn secondary_field_bounds(&self, field: &str) -> Result<Option<Bounds>> {
-        field_expression(&self.root, field)
+    /// Bounds for one index component. Separate predicates on a multikey path
+    /// can match different array elements. Their competing scans need plan
+    /// selection; until then, keep the full range rather than intersect them.
+    pub fn secondary_scan_bounds(&self, field: &str, multikey: bool) -> Result<Option<Bounds>> {
+        secondary_expression(&self.root, field, multikey)
     }
 
     /// Competing access paths for a bounded OR beneath common identifier
@@ -243,6 +246,112 @@ impl Query {
             }
         }
         expression(&self.root)
+    }
+}
+
+fn secondary_conjunction(
+    children: impl IntoIterator<Item = Result<Option<Bounds>>>,
+    multikey: bool,
+) -> Result<Option<Bounds>> {
+    let mut bounds: Option<Bounds> = None;
+    let mut competing = false;
+    for child in children {
+        if let Some(next) = child? {
+            // Unbounded predicates do not create an alternative index scan.
+            if next == Bounds::all() {
+                continue;
+            }
+            if let Some(previous) = &bounds {
+                if multikey && previous != &next {
+                    competing = true;
+                }
+                bounds = Some(previous.intersect(&next));
+            } else {
+                bounds = Some(next);
+            }
+        }
+    }
+    Ok(if competing {
+        Some(Bounds::all())
+    } else {
+        bounds
+    })
+}
+
+fn secondary_expression(value: &Expression, field: &str, multikey: bool) -> Result<Option<Bounds>> {
+    match value {
+        Expression::Field(path, predicate) if path.join(".") == field => {
+            secondary_condition(predicate, multikey)
+        }
+        Expression::And(children) => secondary_conjunction(
+            children
+                .iter()
+                .map(|child| secondary_expression(child, field, multikey)),
+            multikey,
+        ),
+        Expression::Or(children) => {
+            let mut bounds = Bounds::empty();
+            for child in children {
+                let Some(next) = secondary_expression(child, field, multikey)? else {
+                    return Ok(None);
+                };
+                bounds = bounds.union(next);
+            }
+            Ok(Some(bounds))
+        }
+        Expression::Always(false) => Ok(Some(Bounds::empty())),
+        _ => Ok(None),
+    }
+}
+
+fn secondary_condition(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
+    match single(value) {
+        Condition::And(children) => secondary_conjunction(
+            children
+                .iter()
+                .map(|child| secondary_condition(child, multikey)),
+            multikey,
+        ),
+        // Every inner predicate tests the same array element.
+        Condition::ElemValue(child) => secondary_condition(child, false),
+        Condition::Compare(Comparison::Lte | Comparison::Gte, Bson::Null) => {
+            Ok(Some(Bounds::point(encode(&Bson::Null)?)))
+        }
+        Condition::Compare(Comparison::Lt, Bson::MaxKey)
+        | Condition::Compare(Comparison::Gt, Bson::MinKey)
+            if multikey =>
+        {
+            Ok(Some(Bounds::all()))
+        }
+        // A multikey null exclusion cannot generally be answered by excluding
+        // null index keys. MongoDB keeps this as a fetch predicate.
+        Condition::Not(child)
+            if multikey
+                && matches!(
+                    single(child),
+                    Condition::Compare(Comparison::Eq, Bson::Null)
+                ) =>
+        {
+            Ok(None)
+        }
+        Condition::Not(child) if multikey => {
+            if let Condition::In(children) = single(child) {
+                let has_null = children.iter().any(|child| {
+                    matches!(
+                        single(child),
+                        Condition::Compare(Comparison::Eq, Bson::Null)
+                    )
+                });
+                let null_and_empty = children.len() == 2 && children.iter().any(|child| {
+                    matches!(single(child), Condition::Compare(Comparison::Eq, Bson::Array(values)) if values.is_empty())
+                });
+                if has_null && !null_and_empty {
+                    return Ok(None);
+                }
+            }
+            condition(value)
+        }
+        value => condition(value),
     }
 }
 

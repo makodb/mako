@@ -89,11 +89,12 @@ impl DocumentTransaction<'_> {
     pub(crate) fn visit_secondary_cursor(
         &mut self,
         index: &crate::secondary_scan::Index,
+        bounds: &crate::index_bounds::Bounds,
         after: Option<&[u8]>,
         reverse: bool,
         visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
         Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            .visit(after, reverse, visitor)
+            .visit_bounds(bounds, after, reverse, visitor)
     }
 }
