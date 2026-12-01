@@ -10,10 +10,13 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod atomic;
+pub use atomic::{BatchError, MAX_BATCH_ROWS};
+
 pub const MAX_SCOPES: usize = 128;
 pub const MAX_PINS: usize = 128;
 pub const MAX_SCOPE_BYTES: usize = 1024 * 1024;
-pub const MAX_WRITERS: usize = 65_536;
+pub const MAX_WRITERS: usize = MAX_BATCH_ROWS;
 pub const MAX_WRITER_BYTES: usize = crate::limits::MAX_TRANSACTION_BYTES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +100,7 @@ struct ScopeState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Phase {
     Preparing,
+    External,
     Installing,
     Published,
 }
@@ -128,6 +132,22 @@ pub struct Writer {
     domain: Arc<Domain>,
     id: u64,
     finished: bool,
+}
+
+/// A physical row lock whose publications go through `Registry::publish_atomic`.
+/// Retain it until confirmed lock release, including abort and replay cleanup.
+/// Dropping it without completion permanently fences the publication domain.
+#[must_use = "retain until the native row lock has been released"]
+pub struct ExternalWriter(Writer);
+impl ExternalWriter {
+    /// The physical lock is released. Any committed effects have already passed
+    /// through `publish_atomic`; do not also count them with `Writer::published`.
+    pub fn complete(mut self) -> Result<()> {
+        self.0.finish(Some(Phase::External))
+    }
+    pub fn resolve(self) -> Result<()> {
+        self.0.resolve()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -336,6 +356,21 @@ impl Drop for Lease {
     }
 }
 impl Writer {
+    /// Convert a preflight reservation after acquiring its native row lock.
+    /// The adapter must route every physical installation through
+    /// `Registry::publish_atomic`. An unsuccessful lock acquisition can instead
+    /// drop the original preflight writer without fencing.
+    pub fn retain_for_atomic_batch(self) -> Result<ExternalWriter> {
+        {
+            let mut state = self.domain.lock()?;
+            let writer = state.writers.get_mut(&self.id).ok_or(Error::Invalid)?;
+            if writer.phase != Phase::Preparing {
+                return Err(Error::Invalid);
+            }
+            writer.phase = Phase::External;
+        }
+        Ok(ExternalWriter(self))
+    }
     pub fn start_install(&mut self) -> Result<()> {
         let mut state = self.domain.lock()?;
         let writer = state.writers.get_mut(&self.id).ok_or(Error::Invalid)?;
@@ -345,7 +380,7 @@ impl Writer {
                 Ok(())
             }
             Phase::Installing => Ok(()),
-            Phase::Published => Err(Error::Invalid),
+            Phase::External | Phase::Published => Err(Error::Invalid),
         }
     }
     /// Call after successful physical publication, while its locks remain held.

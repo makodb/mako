@@ -250,9 +250,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 38 accounting units across 1,257 owned source files:
-**360,660 nonblank lines**
-and 383,563 physical lines including blanks. Excluded
+Counted 38 accounting units across 1,259 owned source files:
+**361,070 nonblank lines**
+and 383,989 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -289,13 +289,13 @@ and 383,563 physical lines including blanks. Excluded
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 45,191 | 26,317 | 17,768 | 201 | 905 | 0 | 0 / 10 | 969 |
+| `sto-core` | 45,601 | 26,430 | 18,065 | 201 | 905 | 0 | 0 / 10 | 977 |
 | `sto-masstree` | 7,755 | 3,650 | 3,788 | 0 | 317 | 0 | 2 / 1 | 149 |
 | `sto-masstree-api` | 2,644 | 1,478 | 1,155 | 0 | 11 | 0 | 3 / 1 | 70 |
 | `sto-rocksdb` | 6,406 | 4,073 | 2,333 | 0 | 0 | 0 | 2 / 2 | 133 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **360,660** | **173,113** | **110,311** | **46,778** | **30,342** | **116** | | |
+| **Total** | **361,070** | **173,226** | **110,608** | **46,778** | **30,342** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -411,7 +411,7 @@ The same protocol handles one participant and many participants.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 26,317 | 45,191 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 26,430 | 45,601 |
 | Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 26,239 | 52,645 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,073 | 6,406 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,964 | 11,235 |
@@ -424,7 +424,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,058 | 75,524 |
-| **Total** | | 173,113 | 360,660 |
+| **Total** | | 173,226 | 361,070 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns

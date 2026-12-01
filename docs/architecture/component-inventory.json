@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "9e785d48521d3338fec24f1d591f4276941c3b408e4b1aa879fe4c840d24bffc",
+  "source_sha256": "d1b26f6c9931e0684af4af8b4fdef73fc0739ec0d7779de58dcc3f8c3f5d4233",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -594,15 +594,15 @@
     "sto-core": {
       "path": "crates/sto-core",
       "kind": "cargo",
-      "source": 26317,
-      "tests": 17768,
+      "source": 26430,
+      "tests": 18065,
       "proofs": 201,
       "auxiliary": 905,
       "generated": 0,
-      "files": 125,
-      "lines": 48360,
-      "nloc": 45191,
-      "pub_hits": 969,
+      "files": 127,
+      "lines": 48786,
+      "nloc": 45601,
+      "pub_hits": 977,
       "out": [],
       "in": [
         "mako-kv",
@@ -3252,7 +3252,9 @@
     {"path": "crates/sto-core/clock-mutations/run.py", "component": "sto-core", "category": "auxiliary", "lines": 462, "nloc": 425, "pub_hits": 0},
     {"path": "crates/sto-core/src/bin/sto_core_array_bench.rs", "component": "sto-core", "category": "auxiliary", "lines": 520, "nloc": 480, "pub_hits": 0},
     {"path": "crates/sto-core/src/capability_contracts.rs", "component": "sto-core", "category": "tests", "lines": 208, "nloc": 201, "pub_hits": 0},
-    {"path": "crates/sto-core/src/catalog.rs", "component": "sto-core", "category": "source", "lines": 422, "nloc": 413, "pub_hits": 28},
+    {"path": "crates/sto-core/src/catalog/atomic.rs", "component": "sto-core", "category": "source", "lines": 84, "nloc": 80, "pub_hits": 3},
+    {"path": "crates/sto-core/src/catalog.rs", "component": "sto-core", "category": "source", "lines": 457, "nloc": 446, "pub_hits": 33},
+    {"path": "crates/sto-core/src/catalog_atomic_tests.rs", "component": "sto-core", "category": "tests", "lines": 307, "nloc": 297, "pub_hits": 0},
     {"path": "crates/sto-core/src/catalog_tests.rs", "component": "sto-core", "category": "tests", "lines": 445, "nloc": 430, "pub_hits": 0},
     {"path": "crates/sto-core/src/clock/distributed.rs", "component": "sto-core", "category": "source", "lines": 257, "nloc": 251, "pub_hits": 26},
     {"path": "crates/sto-core/src/clock/mod.rs", "component": "sto-core", "category": "source", "lines": 665, "nloc": 603, "pub_hits": 32},
