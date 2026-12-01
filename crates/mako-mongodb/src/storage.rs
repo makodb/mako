@@ -4,6 +4,7 @@
 use crate::{
     catalog::{Collection, Snapshot, SnapshotWriter},
     error::{Error, Result},
+    hint::ScanOrder,
     identifier_index::{self, Tree},
     key::{encode_id, validate_id},
     projection::Projection,
@@ -706,33 +707,16 @@ impl DocumentTransaction<'_> {
         collection: &str,
         query: &Query,
         projection: &Projection,
-        reverse: bool,
+        order: ScanOrder,
         sorter: &mut crate::sort::Sorter,
     ) -> Result<()> {
-        let Some(namespace) = self.collection(database, collection, false)? else {
-            return Ok(());
-        };
-        let (start, upper) = scan_range(&namespace, None)?;
-        let mut result = Ok(());
-        self.inner
-            .visit_read_only(self.table, &start, Some(&upper), reverse, |_, value| {
-                result = (|| {
-                    if value.len() > MAX_BSON_BYTES {
-                        return Err(Error::new(
-                            1,
-                            "InternalError",
-                            "stored document exceeds 16 MiB",
-                        ));
-                    }
-                    let document = decode_document(value)?;
-                    if query.matches(&document)? {
-                        sorter.push(document, projection)?;
-                    }
-                    Ok(())
-                })();
-                result.is_ok()
-            })?;
-        result
+        self.visit_documents_after(database, collection, None, order, |_, document| {
+            if query.matches(&document)? {
+                sorter.push(document, projection)?;
+            }
+            Ok(true)
+        })?;
+        Ok(())
     }
 
     /// Visit from an exclusive continuation without buffering a source batch.
@@ -742,16 +726,24 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
         after: Option<&[u8]>,
+        order: ScanOrder,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
+        if let ScanOrder::Identifier(reverse) = order {
+            return self.visit_identifier_after(database, collection, after, reverse, visitor);
+        }
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(true);
         };
-        let (start, upper) = scan_range(&namespace, after)?;
+        let (start, upper) = scan_direction_range(&namespace, after, order.reverse())?;
         let mut exhausted = true;
         let mut error = None;
-        self.inner
-            .visit_read_only(self.table, &start, Some(&upper), false, |key, value| {
+        self.inner.visit_read_only(
+            self.table,
+            &start,
+            Some(&upper),
+            order.reverse(),
+            |key, value| {
                 let result = (|| {
                     if value.len() > MAX_BSON_BYTES {
                         return Err(Error::new(
@@ -772,7 +764,8 @@ impl DocumentTransaction<'_> {
                         false
                     }
                 }
-            })?;
+            },
+        )?;
         if let Some(error) = error {
             return Err(error);
         }
@@ -1196,27 +1189,43 @@ mod tests {
         let mut seen = Vec::new();
         let exhausted = store
             .transaction(&mut worker, |tx| {
-                tx.visit_documents_after("test", "rows", None, |key, document| {
-                    continuation = Some(key.to_vec());
-                    seen.push(document.get_i32("_id").unwrap());
-                    Ok(false)
-                })
+                tx.visit_documents_after(
+                    "test",
+                    "rows",
+                    None,
+                    ScanOrder::Natural(false),
+                    |key, document| {
+                        continuation = Some(key.to_vec());
+                        seen.push(document.get_i32("_id").unwrap());
+                        Ok(false)
+                    },
+                )
             })
             .unwrap();
         assert!(!exhausted);
         assert_eq!(seen, [0]);
         let failed: Result<bool> = store.transaction(&mut worker, |tx| {
-            tx.visit_documents_after("test", "rows", continuation.as_deref(), |_, _| {
-                Err(Error::bad_value("consumer failed"))
-            })
+            tx.visit_documents_after(
+                "test",
+                "rows",
+                continuation.as_deref(),
+                ScanOrder::Natural(false),
+                |_, _| Err(Error::bad_value("consumer failed")),
+            )
         });
         assert_eq!(failed.unwrap_err().code, 2);
         let exhausted = store
             .transaction(&mut worker, |tx| {
-                tx.visit_documents_after("test", "rows", continuation.as_deref(), |_, document| {
-                    seen.push(document.get_i32("_id").unwrap());
-                    Ok(true)
-                })
+                tx.visit_documents_after(
+                    "test",
+                    "rows",
+                    continuation.as_deref(),
+                    ScanOrder::Natural(false),
+                    |_, document| {
+                        seen.push(document.get_i32("_id").unwrap());
+                        Ok(true)
+                    },
+                )
             })
             .unwrap();
         assert!(exhausted);

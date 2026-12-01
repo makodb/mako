@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal and restart backfills implemented; index commands, secondary indexes and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal, hints and restart backfills implemented; index commands, secondary indexes and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -845,7 +845,27 @@ Mako operation has actually completed.
   all 681 new ordered-index comparisons, every earlier differential matrix and
   four Node driver scenarios. Formatting and Clippy pass. The compatibility
   inventory remains unaudited and the complete-support gate remains false.
-- Current next work: add index hints and remaining index plans, grouping
+- Added `_id_` and `{_id: 1}` hints to find and aggregate, plus aggregate natural
+  hints in both directions. Input scan order is separate from output sorting.
+  Explicit hints disable point shortcuts; natural hints force collection scans
+  and blocking sorts. Missing collections skip index-name resolution while
+  still validating hint syntax and natural directions.
+- Corrected projection placement after source sorts and point-plan EOF with
+  explicit equality and projections. Computed projections remain residual after
+  any source sort; without sort, skip or limit they can execute in the source
+  query even under explicit index hints. Reference explain plans and the pinned
+  [pipeline planner](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/pipeline_d.cpp)
+  establish this distinction.
+- The new hint matrix contains 10,032 comparisons for typed hints, missing
+  collections, sort conflicts, point/range filters, projections, limits, live
+  mutations, predicate error order and large-sort resource behavior. Node tests
+  exercise identifier and natural hints under ordinary and Stable API clients.
+- Validation passes all 113 native tests, the complete differential suite
+  including the 10,032 hint cases, and four extended Node driver scenarios.
+  Formatting and Clippy pass. The inventory remains unaudited and the
+  complete-support gate remains false.
+- Current next work: correct identifier shortcut eligibility, add index catalog
+  commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

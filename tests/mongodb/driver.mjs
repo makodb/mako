@@ -250,6 +250,19 @@ for (const address of addresses) {
         { $set: { a: 9 } }, { $set: { selected: { $size: '$a' } } },
       ]), error => error.code === 17124);
       assert.equal((await collection.findOne({ _id: 'pipeline' })).a, 2);
+      const indexed = client.db(stable ? 'node_hints_stable' : 'node_hints_plain').collection('rows');
+      await indexed.insertMany([{ _id: 'z', rank: 2 }, { _id: 'aa', rank: 3 }, { _id: 'b', rank: 1 }]);
+      assert.deepEqual((await indexed.find({}).hint('_id_').batchSize(1).toArray()).map(row => row._id),
+        ['aa', 'b', 'z']);
+      assert.deepEqual((await indexed.find({}).hint({ _id: 1 }).sort({ _id: -1 }).toArray()).map(row => row._id),
+        ['z', 'b', 'aa']);
+      assert.deepEqual(await indexed.aggregate([
+        { $sort: { rank: 1 } }, { $project: { _id: 0, copy: '$_id' } },
+      ], { hint: '_id_', batchSize: 1 }).toArray(), [{ copy: 'b' }, { copy: 'z' }, { copy: 'aa' }]);
+      assert.deepEqual((await indexed.aggregate([{ $sort: { _id: 1 } }],
+        { hint: { $natural: -1 }, batchSize: 1 }).toArray()).map(row => row._id), ['aa', 'b', 'z']);
+      await assert.rejects(indexed.find({}).hint('missing').toArray(), error => error.code === 2);
+      await assert.rejects(indexed.aggregate([], { hint: { _id: -1 } }).toArray(), error => error.code === 2);
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
       assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);

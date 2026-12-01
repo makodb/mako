@@ -208,7 +208,7 @@ no logical session timeout. This negotiation does not claim full API support.
   durability claims.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
-projection metadata, remaining expressions, metadata sorts, index hints,
+projection metadata, remaining expressions, metadata sorts, secondary index hints,
 remaining pipeline expressions/options, secondary indexes, remaining aggregation stages,
 sessions, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
@@ -339,10 +339,16 @@ backfills from durable progress records. The index root records its format versi
 Find and aggregation source sorts on `_id` traverse this index in either
 direction. Each continuation reads a fresh snapshot, while rows already held at
 a byte boundary retain their original values. Computed aggregation projections
-remain residual after index scans, preserving the source cache's observed
-mutation behavior. Natural hints still select a blocking sort when one is needed.
-Index hints, predicate range planning, secondary index commands, collation and
-the full index concurrency/resource audit remain pending. Snapshot point reads
+remain residual after source sorts, preserving the source cache's observed
+mutation behavior. Computed projections without a source sort, skip or limit
+can run in the source query, including under explicit identifier hints.
+Find and aggregate accept `_id_` and `{_id: 1}` hints, and natural hints in
+either direction. Index hints select the actual ordered index and disable point
+lookup shortcuts. Natural hints force a collection scan and a blocking sort
+when one is needed. Missing collections bypass unknown-index resolution while
+still validating hint syntax and natural directions. Predicate range planning,
+secondary index commands, collation and the full index concurrency/resource
+audit remain pending. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.
 
 Each accepted connection owns its STO worker. Connection threads reserve

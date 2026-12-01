@@ -4,6 +4,7 @@ use crate::{
     error::{Error, Result},
     expression::Context,
     expression_value::Value,
+    hint::{Hint, ScanOrder},
     pipeline_stage::Transform,
     query::Query,
     storage::DocumentTransaction,
@@ -32,6 +33,9 @@ pub(crate) struct Pipeline {
     source_end: usize,
     source_sort: Option<usize>,
     source_sort_loaded: bool,
+    source_order: ScanOrder,
+    hinted: bool,
+    natural_hint: bool,
     source_projection: Option<Box<crate::projection::Projection>>,
     source_materialized: bool,
     source_batch: source::SourceBatch,
@@ -227,7 +231,12 @@ impl Batch {
 }
 
 impl Pipeline {
-    pub fn parse(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
+    pub fn parse(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        hint: &Hint,
+    ) -> Result<Self> {
         crate::pipeline_stage::validate_envelope(values)?;
         if values.len() > 1000 {
             return Err(Error::new(
@@ -360,6 +369,8 @@ impl Pipeline {
                 sort.validate()?;
             }
         }
+        let source_order = hint.order()?;
+        let natural_hint = hint.natural_direction()?.is_some();
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
         let query_plan = source_end == stages.len();
@@ -384,6 +395,9 @@ impl Pipeline {
             source_end,
             source_sort: source_plan.sort,
             source_sort_loaded: false,
+            source_order,
+            hinted: hint.explicit(),
+            natural_hint,
             source_projection: source_plan.projection,
             source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
@@ -513,10 +527,14 @@ impl Pipeline {
         // Pure skip/limit pipelines run as a source query on the reference.
         // getMore can observe that query's exhausted limit without reading
         // another row. The initial aggregate batch does not make this check.
-        let plain = self.stages.iter().all(|stage| !matches!(stage, Stage::Transform(transform) if !transform.source_projection(false)));
-        let unique = (self.source_sort.is_none() || self.point_sort_elided())
-            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.point_id().is_some() && (plain || query.literal_id));
-        let sorted_limit = self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
+        let unprojected = !self
+            .stages
+            .iter()
+            .any(|stage| matches!(stage, Stage::Transform(_)));
+        let unique = !self.hinted
+            && (self.source_sort.is_none() || self.point_sort_elided())
+            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.point_id().is_some() && (unprojected || query.literal_id));
+        let sorted_limit = !self.natural_hint && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
         if !first
             && self.pending.is_none()
             && (self.cutoff.is_some() || unique || sorted_limit)
@@ -585,6 +603,7 @@ impl Pipeline {
                     database,
                     collection,
                     after.as_deref(),
+                    self.source_order,
                     |key, document| {
                         let output = self.apply(Value::from_document(document)?, 0)?;
                         self.after = Some(key.to_vec());
@@ -676,6 +695,7 @@ mod tests {
                 &[Bson::Document(doc! { "$count": "n" })],
                 &Context::default(),
                 true,
+                &Hint::None,
             )
             .unwrap();
             let Stage::Count {

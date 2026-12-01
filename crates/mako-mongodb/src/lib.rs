@@ -14,6 +14,7 @@ pub mod document;
 pub mod error;
 mod expression;
 mod expression_value;
+mod hint;
 mod identifier_index;
 mod key;
 mod ordered_key;

@@ -3,9 +3,10 @@
 use crate::catalog::Snapshot;
 use crate::command::{self, validate_api, validate_fields};
 use crate::error::{Error, Result};
+use crate::hint::{Hint, ScanOrder};
 use crate::projection::Projection;
 use crate::query::Query;
-use crate::sort::{natural_direction, Sort, Sorted, Sorter};
+use crate::sort::{Sort, Sorted, Sorter};
 use crate::storage::{DocumentTransaction, Store};
 use crate::update::Update;
 use crate::MAX_WRITE_BATCH_SIZE;
@@ -46,9 +47,8 @@ enum CursorSource {
         pending: Option<crate::storage::BufferedRow>,
         sort: Option<Box<Sort>>,
         allow_disk: bool,
-        reverse: bool,
-        force_scan: bool,
-        identifier: bool,
+        order: ScanOrder,
+        disable_point: bool,
     },
     Sorted {
         rows: Sorted,
@@ -105,16 +105,16 @@ impl Cursor {
             query,
             projection,
             allow_disk,
-            reverse,
-            force_scan,
+            order,
+            disable_point,
             ..
         } = &mut self.source
         {
             if let Some(sort) = sort.take() {
                 // An identifier-ordered plan evaluates expressions as rows
                 // are consumed. Retain full rows until that deferred filter.
-                let filter = sort.sorts_identifier() && query.uses_expression() && !*force_scan;
-                let defer_limit_eof = !sort.sorts_identifier() || *force_scan;
+                let filter = sort.sorts_identifier() && query.uses_expression() && !*disable_point;
+                let defer_limit_eof = !sort.sorts_identifier() || *disable_point;
                 let top = self
                     .remaining
                     .and_then(|limit| limit.checked_add(self.skip))
@@ -127,7 +127,7 @@ impl Cursor {
                     &self.collection,
                     if filter { &all } else { query },
                     if filter { &full } else { projection },
-                    *reverse,
+                    *order,
                     &mut sorter,
                 )?;
                 let rows = sorter.finish()?;
@@ -174,15 +174,14 @@ impl Cursor {
             projection,
             after,
             pending,
-            reverse,
-            force_scan,
-            identifier,
+            order,
+            disable_point,
             ..
         } = &mut self.source
         else {
             unreachable!()
         };
-        if let Some(id) = query.point_id().filter(|_| !*force_scan) {
+        if let Some(id) = query.point_id().filter(|_| !*disable_point) {
             if self.skip != 0 {
                 return Ok((Vec::new(), false));
             }
@@ -206,9 +205,9 @@ impl Cursor {
                 limit: size,
                 budget: crate::cursor_batch::Budget::find(first),
                 pending: pending.take(),
-                identifier: *identifier,
+                identifier: order.identifier(),
             },
-            *reverse,
+            order.reverse(),
             |document| {
                 if !query.matches(&document)? {
                     return Ok(None);
@@ -724,7 +723,14 @@ impl Context {
     fn aggregate(&mut self, command: &Document) -> Result<Document> {
         validate_fields(
             command,
-            &["aggregate", "pipeline", "cursor", "explain", "allowDiskUse"],
+            &[
+                "aggregate",
+                "pipeline",
+                "cursor",
+                "explain",
+                "allowDiskUse",
+                "hint",
+            ],
         )?;
         let database = string(command, "$db")?;
         let collection = match command.get("aggregate") {
@@ -772,10 +778,12 @@ impl Context {
             _ => return Err(type_error("cursor", "object")),
         };
         let batch_size = cursor_batch_size(options, 101)?;
+        let hint = Hint::parse(command.get("hint"))?;
         let pipeline = crate::aggregate::Pipeline::parse(
             values,
             &self.engine.store.expression_context(),
             command.get_bool("allowDiskUse").unwrap_or(true),
+            &hint,
         )?;
         let collection = collection.ok_or_else(|| {
             Error::new(
@@ -795,6 +803,7 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
+            hint.validate_collection(cursor.generation.is_some())?;
             cursor.data_page(tx, batch_size, true)
         })?;
         self.first_batch(cursor, batch, more)
@@ -833,26 +842,13 @@ impl Context {
             _ => return Err(type_error("sort", "object")),
         };
         let natural_sort = sort.as_ref().and_then(|sort| sort.natural_reverse);
-        let natural_hint = match command.get("hint") {
-            None => None,
-            Some(Bson::Document(hint)) if hint.is_empty() => None,
-            Some(Bson::Document(hint)) if hint.contains_key("$natural") => natural_direction(hint)?,
-            Some(Bson::Document(_) | Bson::String(_)) => {
-                if natural_sort.is_some() {
-                    return Err(Error::bad_value(
-                        "index hint not allowed with $natural sort",
-                    ));
-                }
-                return Err(Error::unsupported("index hints are not implemented"));
-            }
-            _ => {
-                return Err(Error::new(
-                    9,
-                    "FailedToParse",
-                    "hint must be a string or an object",
-                ))
-            }
-        };
+        let hint = Hint::parse(command.get("hint"))?;
+        let natural_hint = hint.natural_direction()?;
+        if natural_sort.is_some() && hint.index() {
+            return Err(Error::bad_value(
+                "index hint not allowed with $natural sort",
+            ));
+        }
         if natural_sort
             .zip(natural_hint)
             .is_some_and(|(sort, hint)| sort != hint)
@@ -863,7 +859,7 @@ impl Context {
         }
         let direction = natural_sort.or(natural_hint);
         let reverse = direction.unwrap_or(false);
-        let force_scan = direction.is_some();
+        let disable_point = direction.is_some() || hint.explicit();
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let batch_size = find_count(command, "batchSize", 101)?;
         let single_batch = boolean(command, "singleBatch", false)?;
@@ -891,7 +887,7 @@ impl Context {
         let literal_id = filter.get("_id").is_some_and(
             |value| !matches!(value, Bson::Document(document) if document.contains_key("$eq")),
         );
-        let sort = if !force_scan
+        let sort = if !disable_point
             && skip == 0
             && filter.len() == 1
             && literal_id
@@ -901,13 +897,15 @@ impl Context {
         } else {
             sort
         };
-        let identifier = !force_scan && sort.as_ref().is_some_and(Sort::sorts_identifier);
-        let reverse = if identifier {
-            !sort.as_ref().unwrap().fields[0].1
+        let index_sort = direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
+        let order = if index_sort {
+            ScanOrder::Identifier(!sort.as_ref().unwrap().fields[0].1)
+        } else if hint.index() {
+            ScanOrder::Identifier(false)
         } else {
-            reverse
+            ScanOrder::Natural(reverse)
         };
-        let sort = sort.filter(|_| !identifier);
+        let sort = sort.filter(|_| !index_sort);
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
@@ -919,9 +917,8 @@ impl Context {
                 pending: None,
                 sort: sort.map(Box::new),
                 allow_disk,
-                reverse,
-                force_scan,
-                identifier,
+                order,
+                disable_point,
             },
             remaining: (limit > 0).then_some(limit),
             skip,
@@ -929,6 +926,7 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
+            hint.validate_collection(cursor.generation.is_some())?;
             cursor.data_page(tx, batch_size, true)
         })?;
         self.first_batch(cursor, batch, more && !single_batch)

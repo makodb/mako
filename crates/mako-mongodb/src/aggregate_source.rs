@@ -147,7 +147,9 @@ impl Pipeline {
             return Ok(());
         }
         let point = match self.stages.first() {
-            Some(Stage::Match(query)) if self.source_end != 0 => query.point_id().cloned(),
+            Some(Stage::Match(query)) if self.source_end != 0 && !self.hinted => {
+                query.point_id().cloned()
+            }
             _ => None,
         };
         if let Some(id) = point {
@@ -164,8 +166,12 @@ impl Pipeline {
         }
         let after = self.after.clone();
         let mut bytes = 0usize;
-        let exhausted =
-            tx.visit_documents_after(database, collection, after.as_deref(), |key, document| {
+        let exhausted = tx.visit_documents_after(
+            database,
+            collection,
+            after.as_deref(),
+            self.source_order,
+            |key, document| {
                 let output =
                     self.apply_range(Value::from_document(document)?, 0, self.source_end)?;
                 self.after = Some(key.to_vec());
@@ -176,7 +182,8 @@ impl Pipeline {
                     && bytes <= SOURCE_BYTES
                     && (self.source_batch_count == 0
                         || self.source_batch.len() < self.source_batch_count))
-            })?;
+            },
+        )?;
         if exhausted || self.cutoff.is_some() {
             self.close_source(self.source_end);
             // A source limit has finished loading its buffer. A later limit
@@ -190,7 +197,8 @@ impl Pipeline {
     }
 
     pub(super) fn point_sort_elided(&self) -> bool {
-        self.source_sort == Some(1)
+        !self.hinted
+            && self.source_sort == Some(1)
             && matches!(self.stages.first(), Some(Stage::Match(query)) if query.literal_id && query.point_id().is_some())
             && !self.stages[..self.source_end]
                 .iter()
@@ -198,7 +206,7 @@ impl Pipeline {
     }
 
     fn identifier_direction(&self, index: usize) -> Option<bool> {
-        if self.point_sort_elided() {
+        if self.natural_hint || self.point_sort_elided() {
             return None;
         }
         match &self.stages[index] {
@@ -315,45 +323,51 @@ impl Pipeline {
         if self.source_sort_loaded {
             return Ok(());
         }
-        tx.visit_documents_after(database, collection, None, |_, document| {
-            if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {
-                let Stage::Sort(sort) = &self.stages[index] else {
-                    unreachable!()
-                };
-                let key = if self.point_sort_elided() {
-                    Vec::new()
-                } else {
-                    sort.key(&row)?
-                };
-                let row = if matches!(self.source_batch, SourceBatch::Empty { .. }) {
-                    Value::object(Vec::new())
-                } else if let Some(projection) = &self.source_projection {
-                    projection.apply_pipeline(&row)?
-                } else if let Some(Stage::Transform(transform)) =
-                    self.stages.get(self.source_end.saturating_sub(1))
-                {
+        tx.visit_documents_after(
+            database,
+            collection,
+            None,
+            self.source_order,
+            |_, document| {
+                if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {
                     let Stage::Sort(sort) = &self.stages[index] else {
                         unreachable!()
                     };
-                    if transform.source_projection(false)
-                        && sort
-                            .paths()
-                            .all(|path| transform.input_path(path).as_deref() == Some(path))
+                    let key = if self.point_sort_elided() {
+                        Vec::new()
+                    } else {
+                        sort.key(&row)?
+                    };
+                    let row = if matches!(self.source_batch, SourceBatch::Empty { .. }) {
+                        Value::object(Vec::new())
+                    } else if let Some(projection) = &self.source_projection {
+                        projection.apply_pipeline(&row)?
+                    } else if let Some(Stage::Transform(transform)) =
+                        self.stages.get(self.source_end.saturating_sub(1))
                     {
-                        transform.apply(&row)?
+                        let Stage::Sort(sort) = &self.stages[index] else {
+                            unreachable!()
+                        };
+                        if transform.source_projection(false)
+                            && sort
+                                .paths()
+                                .all(|path| transform.input_path(path).as_deref() == Some(path))
+                        {
+                            transform.apply(&row)?
+                        } else {
+                            row
+                        }
                     } else {
                         row
-                    }
-                } else {
-                    row
-                };
-                let Stage::Sort(sort) = &mut self.stages[index] else {
-                    unreachable!()
-                };
-                sort.push_keyed(row, key)?;
-            }
-            Ok(true)
-        })?;
+                    };
+                    let Stage::Sort(sort) = &mut self.stages[index] else {
+                        unreachable!()
+                    };
+                    sort.push_keyed(row, key)?;
+                }
+                Ok(true)
+            },
+        )?;
         let Stage::Sort(sort) = &mut self.stages[index] else {
             unreachable!()
         };
