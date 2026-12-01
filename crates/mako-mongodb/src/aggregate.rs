@@ -533,7 +533,7 @@ impl Pipeline {
             .any(|stage| matches!(stage, Stage::Transform(_)));
         let unique = !self.hinted
             && (self.source_sort.is_none() || self.point_sort_elided())
-            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.point_id().is_some() && (unprojected || query.literal_id));
+            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some() && (unprojected || query.literal_id));
         let sorted_limit = !self.natural_hint && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
         if !first
             && self.pending.is_none()

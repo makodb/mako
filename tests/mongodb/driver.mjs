@@ -263,6 +263,20 @@ for (const address of addresses) {
         { hint: { $natural: -1 }, batchSize: 1 }).toArray()).map(row => row._id), ['aa', 'b', 'z']);
       await assert.rejects(indexed.find({}).hint('missing').toArray(), error => error.code === 2);
       await assert.rejects(indexed.aggregate([], { hint: { _id: -1 } }).toArray(), error => error.code === 2);
+      const points = client.db(stable ? 'node_points_stable' : 'node_points_plain');
+      // insertOne replaces a null _id in this driver; retain the wire value here.
+      assert.equal((await points.command({ insert: 'rows', documents: [{ _id: null, a: [1], b: [2] }] })).n, 1);
+      const pointCursor = (await points.command({ find: 'rows', filter: { _id: null }, batchSize: 1 })).cursor;
+      assert.notEqual(pointCursor.id.toString(), '0');
+      assert.equal(pointCursor.firstBatch.length, 1);
+      const pointEnd = (await points.command({ getMore: pointCursor.id, collection: 'rows', batchSize: 1 })).cursor;
+      assert.equal(pointEnd.id.toString(), '0');
+      assert.deepEqual(pointEnd.nextBatch, []);
+      await assert.rejects(points.collection('rows').find({ _id: null }).sort({ a: 1, b: 1 }).toArray(),
+        error => error.code === 2);
+      await assert.rejects(points.collection('rows').aggregate([
+        { $match: { _id: null } }, { $sort: { a: 1, b: 1 } },
+      ]).toArray(), error => error.code === 2);
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
       assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);

@@ -199,7 +199,7 @@ impl Pipeline {
     pub(super) fn point_sort_elided(&self) -> bool {
         !self.hinted
             && self.source_sort == Some(1)
-            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.literal_id && query.point_id().is_some())
+            && matches!(self.stages.first(), Some(Stage::Match(query)) if query.literal_id && query.fast_point_id().is_some())
             && !self.stages[..self.source_end]
                 .iter()
                 .any(|stage| matches!(stage, Stage::Skip(_)))

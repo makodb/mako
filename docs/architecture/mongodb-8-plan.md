@@ -864,8 +864,19 @@ Mako operation has actually completed.
   including the 10,032 hint cases, and four extended Node driver scenarios.
   Formatting and Clippy pass. The inventory remains unaudited and the
   complete-support gate remains false.
-- Current next work: correct identifier shortcut eligibility, add index catalog
-  commands and remaining index plans, grouping
+- Restricted identifier shortcuts to the reference's exact-bound BSON types.
+  Null, arrays, Symbol and DBPointer predicates retain ordinary cursor exhaustion
+  and sort validation. This restores deferred EOF, parallel-array sort errors
+  and the compound-sort field limit in find and aggregation. Original query
+  syntax and ordinary point lookups remain separate from shortcut eligibility.
+  See the pinned [indexability rules](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/indexability.h).
+- Added 5,904 differential cases covering 22 legal identifier values, explicit
+  equality, projections, sort shapes, hints, skips, limits and raw deprecated
+  BSON types. All 5,904 cases, 68 MongoDB native tests and four extended Node
+  driver scenarios pass, as do formatting and Clippy. The preceding full
+  regression run verified the hint increment; this correction has separate
+  focused validation. The complete-support gate remains false.
+- Current next work: add index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

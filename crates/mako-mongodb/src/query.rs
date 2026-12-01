@@ -309,6 +309,32 @@ impl Query {
             _ => None,
         }
     }
+
+    /// Shortcut plans require a value that produces exact index bounds. Null,
+    /// arrays, symbols and DBPointers still use an ordinary query plan, even
+    /// when the identifier lookup itself can find at most one stored document.
+    pub fn fast_point_id(&self) -> Option<&Bson> {
+        self.point_id().filter(|value| {
+            matches!(
+                value,
+                Bson::Int32(_)
+                    | Bson::Int64(_)
+                    | Bson::Double(_)
+                    | Bson::Decimal128(_)
+                    | Bson::String(_)
+                    | Bson::Document(_)
+                    | Bson::Binary(_)
+                    | Bson::ObjectId(_)
+                    | Bson::Boolean(_)
+                    | Bson::DateTime(_)
+                    | Bson::Timestamp(_)
+                    | Bson::JavaScriptCode(_)
+                    | Bson::JavaScriptCodeWithScope(_)
+                    | Bson::MinKey
+                    | Bson::MaxKey
+            )
+        })
+    }
 }
 
 fn depth_limit(depth: usize) -> Result<()> {

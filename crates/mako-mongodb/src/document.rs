@@ -190,8 +190,9 @@ impl Cursor {
                 .into_iter()
                 .map(|document| projection.apply(document, query))
                 .collect::<Result<Vec<_>>>()?;
-            let more =
-                !query.literal_id && batch.len() == size && self.remaining != Some(batch.len());
+            let more = (!query.literal_id || query.fast_point_id().is_none())
+                && batch.len() == size
+                && self.remaining != Some(batch.len());
             // The unique point lookup is consumed. Explicit equality uses an
             // ordinary plan that may need one more pull to report this EOF.
             self.remaining = Some(0);
@@ -891,7 +892,7 @@ impl Context {
             && skip == 0
             && filter.len() == 1
             && literal_id
-            && query.point_id().is_some()
+            && query.fast_point_id().is_some()
         {
             None
         } else {

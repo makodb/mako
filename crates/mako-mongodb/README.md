@@ -82,7 +82,9 @@ no logical session timeout. This negotiation does not claim full API support.
   Matching covers dotted
   paths, array elements, explicit array positions, null and missing fields.
   Cursors enforce document and byte batch limits, query limits, `getMore`,
-  and `killCursors`. Simple `_id` equality keeps its direct lookup path.
+  and `killCursors`. Eligible `_id` equality keeps its direct lookup shortcut.
+  Null, array, Symbol and DBPointer predicates use ordinary plan exhaustion and
+  sort validation, even when a stored identifier can match at most one document.
 - Ascending and descending sorts use exact BSON comparisons, compound keys,
   shared-array correlation and numeric array positions. `skip` counts matching
   rows before projection; query limits apply after sorting and skipping.

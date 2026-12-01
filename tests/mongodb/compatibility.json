@@ -55,7 +55,8 @@
         "tests/mongodb/cursor_resource_cases.py",
         "tests/mongodb/cursor_batch_cases.py",
         "tests/mongodb/identifier_index_cases.py",
-        "tests/mongodb/index_hint_cases.py"
+        "tests/mongodb/index_hint_cases.py",
+        "tests/mongodb/point_plan_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -340,7 +341,8 @@
         "tests/mongodb/cursor_resource_cases.py",
         "tests/mongodb/cursor_batch_cases.py",
         "tests/mongodb/identifier_index_cases.py",
-        "tests/mongodb/index_hint_cases.py"
+        "tests/mongodb/index_hint_cases.py",
+        "tests/mongodb/point_plan_cases.py"
       ]
     },
     "findAndModify": {
@@ -2715,7 +2717,8 @@
         "tests/mongodb/driver.mjs",
         "tests/mongodb/cursor_resource_cases.py",
         "tests/mongodb/identifier_index_cases.py",
-        "tests/mongodb/index_hint_cases.py"
+        "tests/mongodb/index_hint_cases.py",
+        "tests/mongodb/point_plan_cases.py"
       ]
     },
     "$sortByCount": {
