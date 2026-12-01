@@ -25,7 +25,7 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,051 | 8,878 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,562 | 4,178 |
-| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,768 | 15,877 |
+| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 4,090 | 16,447 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,351 | 33,532 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 17,623 | 25,762 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
@@ -33,7 +33,7 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,077 | 76,435 |
-| **Total** | | 180,409 | 378,776 |
+| **Total** | | 180,731 | 379,346 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.

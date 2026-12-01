@@ -4,6 +4,10 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/catalog_handles.rs"]
+mod catalog_handles;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

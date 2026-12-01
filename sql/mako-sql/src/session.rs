@@ -1,3 +1,5 @@
+#[path = "catalogs.rs"]
+mod catalogs;
 #[path = "journal.rs"]
 mod journal;
 #[path = "page_size.rs"]
@@ -189,6 +191,10 @@ impl Database {
                 catalogs: BTreeMap::from([(
                     0,
                     CatalogState {
+                        binding: Some(CatalogBinding {
+                            table: self.table,
+                            catalog: self.catalog,
+                        }),
                         format,
                         ..CatalogState::default()
                     },
@@ -296,6 +302,8 @@ impl RollbackMode {
 }
 #[derive(Default)]
 struct CatalogState {
+    binding: Option<CatalogBinding>,
+    alias: Option<mako_kv::CatalogAlias>,
     sql_write: bool,
     exclusion_requested: bool,
     rollback_mode: RollbackMode,
@@ -306,6 +314,8 @@ struct CatalogState {
 struct State {
     begun: bool,
     catalogs: BTreeMap<u64, CatalogState>,
+    #[cfg(feature = "test-hooks")]
+    next_catalog: u64,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
@@ -463,6 +473,11 @@ impl Session {
                 || !state.catalog(self.catalog_id).format.observed);
         let result = (|| -> mako_sql_storage::Result<_, Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
+            let aliases = if new_view {
+                Vec::new()
+            } else {
+                Self::successor_aliases(state, &writer.session).map_err(kv)?
+            };
             let policy = if new_view {
                 self.database.catalog.journal_policy(&mut writer)?
             } else {
@@ -505,15 +520,20 @@ impl Session {
                 .iter()
                 .map(|_| writer.session.savepoint().map_err(kv))
                 .collect::<mako_sql_storage::Result<Vec<_>, Failure>>()?;
-            Ok((policy, exclusive, membership, marks, format))
+            Ok((policy, exclusive, membership, marks, format, aliases))
         })();
-        let (policy, exclusive, membership, marks, format) = match result {
+        let (policy, exclusive, membership, marks, format, aliases) = match result {
             Ok(prepared) => prepared,
             Err(error) => return Err(self.cancel_candidate(state, writer, error)),
         };
         // Publish connection state only after admission and all private marks
         // succeed. Refusal preserves an earlier reader and completed lease.
+        let selected = writer.alias().clone();
         state.source = Source::Active(writer);
+        for (id, alias) in aliases {
+            state.catalog(id).alias = Some(alias);
+        }
+        state.catalog(self.catalog_id).alias = Some(selected);
         state.catalog(self.catalog_id).format = format;
         state.catalog(self.catalog_id).exclusion_requested = exclusive;
         state.catalog(self.catalog_id).journal.effective = Some(policy);
@@ -530,6 +550,9 @@ impl Session {
     }
     fn begin_storage_access(&self, access: Access) -> Result<()> {
         let mut state = self.state.lock().expect("SQL session");
+        self.begin_storage_access_locked(&mut state, access)
+    }
+    fn begin_storage_access_locked(&self, state: &mut State, access: Access) -> Result<()> {
         state.healthy()?;
         if self.readonly && access != Access::Read {
             return Err(LimboError::ReadOnly);
@@ -540,8 +563,9 @@ impl Session {
                     state.error(&e);
                     kv_error(e)
                 })?;
-                self.adopt_candidate(&mut state, candidate, access, true, true)?;
+                self.adopt_candidate(state, candidate, access, true, true)?;
             } else {
+                self.capture(state)?;
                 // New candidates and retained-reader successors prepare their
                 // format before publication. Only an already active reader
                 // still needs materialization after its writer admission.
@@ -552,12 +576,12 @@ impl Session {
                     .journal
                     .effective
                     .expect("captured SQL policy");
-                self.admit_mode(&mut state, access.mode(policy).expect("writer access"))?;
+                self.admit_mode(state, access.mode(policy).expect("writer access"))?;
                 if access.excludes(policy) && !state.catalog(self.catalog_id).sql_write {
-                    self.exclude(&mut state)?;
+                    self.exclude(state)?;
                 }
                 if needs_format {
-                    self.materialize_current_format(&mut state)?;
+                    self.materialize_current_format(state)?;
                 }
             }
             state.catalog(self.catalog_id).sql_write = true;
@@ -616,6 +640,16 @@ impl Session {
             })?;
             self.adopt_candidate(state, candidate, Access::Read, true, false)?;
         }
+        if state.catalog(self.catalog_id).alias.is_none() {
+            if matches!(state.source, Source::Retained(_)) {
+                self.continue_catalog_reader(state)?;
+            }
+            self.capture_added_catalog(state)?;
+        }
+        self.select_catalog(state)?;
+        if state.catalog(self.catalog_id).journal.effective.is_none() {
+            self.observe_added_catalog(state)?;
+        }
         Ok(())
     }
     pub fn read<T>(
@@ -665,7 +699,8 @@ impl Session {
         let pending_reader = state
             .catalogs
             .values()
-            .any(|catalog| catalog.exclusion_requested && !catalog.sql_write);
+            .any(|catalog| catalog.exclusion_requested)
+            && !state.catalogs.values().any(|catalog| catalog.sql_write);
         if pending_reader && keep {
             // Read-only completion does not release SQLite's pending lock
             // while an unfinished reader still uses it. Keep the private
@@ -724,6 +759,7 @@ impl Session {
             catalog.exclusion_requested = false;
             if empty {
                 catalog.journal.effective = None;
+                catalog.alias = None;
             }
             if commit && result.is_ok() && catalog.journal.schema_probe {
                 catalog.journal.schema_seen = true;
@@ -805,24 +841,35 @@ impl logical::Catalog for Session {
 
 impl logical::Session for Session {
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
-        if self.readonly {
-            let mut state = self.state.lock().expect("SQL session");
-            state.healthy()?;
-            state.begun = true;
-            return self.capture(&mut state);
+        let mut state = self.state.lock().expect("SQL session");
+        state.healthy()?;
+        let catalogs = self.registered_catalogs(&state);
+        for catalog in catalogs {
+            if self.readonly {
+                state.begun = true;
+                catalog.capture(&mut state)?;
+            } else {
+                catalog.begin_storage_access_locked(
+                    &mut state,
+                    match mode {
+                        ReservationMode::Immediate => Access::Immediate,
+                        ReservationMode::Exclusive => Access::Exclusive,
+                    },
+                )?;
+            }
         }
-        self.begin_storage_access(match mode {
-            ReservationMode::Immediate => Access::Immediate,
-            ReservationMode::Exclusive => Access::Exclusive,
-        })
+        Ok(())
     }
     fn prepare_commit(&self) -> Result<()> {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
-        if state.catalog(self.catalog_id).journal.effective == Some(JournalPolicy::Rollback)
-            && state.catalog(self.catalog_id).sql_write
-        {
-            self.exclude(&mut state)?;
+        let catalogs = self.registered_catalogs(&state);
+        for catalog in catalogs {
+            let cached = state.catalog(catalog.catalog_id);
+            if cached.journal.effective == Some(JournalPolicy::Rollback) && cached.sql_write {
+                catalog.select_catalog(&mut state)?;
+                catalog.exclude(&mut state)?;
+            }
         }
         Ok(())
     }
@@ -873,8 +920,10 @@ impl logical::Session for Session {
         if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
             s.session.rollback_to(token).map_err(kv_error)?;
         }
-        if state.catalog(self.catalog_id).format.materialized {
-            self.materialize_current_format(&mut state)?;
+        for catalog in self.registered_catalogs(&state) {
+            if state.catalog(catalog.catalog_id).format.materialized {
+                catalog.materialize_current_format(&mut state)?;
+            }
         }
         state.marks.truncate(i + 1);
         Ok(())

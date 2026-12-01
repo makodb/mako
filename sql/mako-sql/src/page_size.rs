@@ -75,6 +75,7 @@ impl Session {
     }
 
     pub(super) fn materialize_current_format(&self, state: &mut State) -> Result<()> {
+        self.select_catalog(state)?;
         let mut format = state.catalog(self.catalog_id).format;
         let Source::Active(writer) = &mut state.source else {
             unreachable!("format materialization needs an admitted writer");

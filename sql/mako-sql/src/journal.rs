@@ -106,8 +106,9 @@ impl Session {
         });
         // SQLite ignores recognized requests after a real modification, even
         // if that modification was later undone by a savepoint.
+        let alias = state.catalog(self.catalog_id).alias.clone();
         if requested.is_some()
-            && matches!(&state.source, Source::Active(writer) if writer.is_modified())
+            && matches!(&state.source, Source::Active(writer) if writer.is_modified(alias.as_ref()))
         {
             return Ok(unchanged(current));
         }
@@ -221,6 +222,7 @@ impl Session {
         if let Some(mode) = rollback {
             state.catalog(self.catalog_id).rollback_mode = mode;
         }
+        state.catalog(self.catalog_id).alias = Some(writer.alias().clone());
         state.source = Source::Active(writer);
         state.catalog(self.catalog_id).format = format;
         state.begun = true;
