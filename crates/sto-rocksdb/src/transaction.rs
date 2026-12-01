@@ -28,18 +28,31 @@ pub(crate) struct KeyMeta {
     pub generation: AtomicU64,
     held: AtomicBool,
     identity: u64,
+    table: u64,
+    key: Vec<u8>,
+    catalogs: sto_core::catalog::Registry,
 }
 impl KeyMeta {
-    pub fn new(generation: u64, identity: u64) -> Self {
+    pub fn new(
+        generation: u64,
+        identity: u64,
+        table: u64,
+        key: Vec<u8>,
+        catalogs: sto_core::catalog::Registry,
+    ) -> Self {
         Self {
             generation: AtomicU64::new(generation),
             held: AtomicBool::new(false),
             identity,
+            table,
+            key,
+            catalogs,
         }
     }
 }
 pub(crate) struct KeyGuard {
     before: u64,
+    publication: Option<sto_core::catalog::ExternalWriter>,
 }
 impl TransactionLock for KeyMeta {
     type Guard = KeyGuard;
@@ -48,15 +61,35 @@ impl TransactionLock for KeyMeta {
         _: &LockIdentity,
         _: &AcquireContext<'_>,
     ) -> std::result::Result<KeyGuard, AcquireError> {
+        let publication = self.catalogs.writer(self.table, &self.key)
+            .map_err(crate::catalog::acquire_error)?;
         self.held
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| AcquireError::from(Conflict::LockBusy))?;
+        let publication = match publication.retain_for_atomic_batch() {
+            Ok(publication) => publication,
+            Err(error) => {
+                self.held.store(false, Ordering::Release);
+                return Err(crate::catalog::acquire_error(error));
+            }
+        };
         Ok(KeyGuard {
             before: self.generation.load(Ordering::Acquire),
+            publication: Some(publication),
         })
     }
-    fn release(&self, _: &mut KeyGuard, _: LockDisposition, _: &ReleaseContext<'_>) {
+    fn release(&self, guard: &mut KeyGuard, disposition: LockDisposition, _: &ReleaseContext<'_>) {
         self.held.store(false, Ordering::Release);
+        if let Some(publication) = guard.publication.take() {
+            if matches!(disposition, LockDisposition::Indeterminate { .. }) {
+                self.catalogs.fence();
+                // Drop keeps uncertain metadata owned by the fenced domain.
+            } else if publication.complete().is_err() {
+                self.catalogs.fence();
+            }
+        } else {
+            self.catalogs.fence();
+        }
     }
 }
 const EXCLUSIVE: u64 = 1 << 63;

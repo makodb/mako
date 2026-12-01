@@ -3,6 +3,8 @@
 //! values exist only in RocksDB and transaction-local native snapshot leases.
 #![deny(unsafe_code)]
 mod checkpoint;
+mod catalog;
+pub use catalog::CatalogPin;
 mod command;
 mod database;
 mod directory;
