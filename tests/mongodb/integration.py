@@ -46,6 +46,11 @@ from identifier_index_cases import identifier_index_cases
 from index_hint_cases import index_hint_cases
 from point_plan_cases import point_plan_cases
 from index_catalog_cases import index_catalog_cases
+from create_index_cases import (create_index_cases, create_index_conflicts, create_index_atomicity,
+                                create_index_writes, create_index_limit)
+from drop_index_cases import drop_index_cases, drop_index_writes
+from secondary_hint_cases import (secondary_hint_cases, secondary_cursor_lifetimes, secondary_cursor_mutations,
+                                  secondary_cursor_batches, secondary_cursor_resources)
 from identifier_range_cases import identifier_range_cases
 from identifier_or_cases import identifier_or_cases
 from identifier_branch_filter_cases import identifier_branch_filter_cases
@@ -450,6 +455,17 @@ def main():
                     index_hints = index_hint_cases(addresses, client)
                     point_plans = point_plan_cases(addresses, client)
                     index_catalogs = index_catalog_cases(addresses, client)
+                    index_creates = (create_index_cases(addresses, client)
+                                     + create_index_conflicts(addresses, client)
+                                     + create_index_atomicity(addresses, client)
+                                     + create_index_writes(addresses, client)
+                                     + create_index_limit(addresses, client))
+                    index_drops = drop_index_cases(addresses, client) + drop_index_writes(addresses, client)
+                    secondary_hints = (secondary_hint_cases(addresses, client)
+                                       + secondary_cursor_lifetimes(addresses, client)
+                                       + secondary_cursor_mutations(addresses, client)
+                                       + secondary_cursor_batches(addresses, client)
+                                       + secondary_cursor_resources(addresses, client))
                     identifier_ranges = identifier_range_cases(addresses, client)
                     identifier_ors = identifier_or_cases(addresses, client)
                     identifier_branch_filters = identifier_branch_filter_cases(addresses, client)
@@ -462,8 +478,9 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    shutil.copy2(source / "driver.mjs", node_project / "driver.mjs")
-                    subprocess.run([paths["node"], str(node_project / "driver.mjs"), json.dumps(addresses)], check=True)
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs"]:
+                        shutil.copy2(source / driver, node_project / driver)
+                        subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
                               "python_protocol_cases": cases, "python_document_scenarios": document_checks,
                               "python_boundary_scenarios": boundary_checks,
@@ -501,6 +518,9 @@ def main():
                               "python_index_hint_cases": index_hints,
                               "python_point_plan_cases": point_plans,
                               "python_index_catalog_cases": index_catalogs,
+                              "python_create_index_cases": index_creates,
+                              "python_drop_index_cases": index_drops,
+                              "python_secondary_hint_cases": secondary_hints,
                               "python_identifier_range_cases": identifier_ranges,
                               "python_identifier_or_cases": identifier_ors,
                               "python_identifier_branch_filter_cases": identifier_branch_filters,
@@ -510,7 +530,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 3, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

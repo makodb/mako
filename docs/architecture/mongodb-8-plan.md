@@ -1286,6 +1286,11 @@ Mako operation has actually completed.
   compound bound combination, covered plans, full sort/error timing audits and
   automatic selection remain incomplete. Other command families still need
   secondary access integration. The compatibility inventory remains partial.
+- The full regression on secondary-storage source `ea2e6bd32` passed all
+  131,207 Python checks and four Node scenarios. Its result and binary hash were
+  archived before registering the 466 creation, 171 removal and 1,826 secondary
+  cursor comparisons. The expanded run targets 133,670 Python checks and seven
+  Node scenarios. Registration does not imply that this expanded run has passed.
 - Current next work: implement secondary range bounds and automatic query plans,
   then connect aggregate/count/distinct access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
