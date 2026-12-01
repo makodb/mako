@@ -436,6 +436,12 @@ Eligible point unions can merge up to 200 ordered scans to supply a suffix sort.
 Each merge branch advances through individual index entries and gap seeks. Its
 work-step, seek, deduplication and EOF behavior matches 288 pinned reference
 traces; secondary candidate trials are still pending.
+Single-plan conjunctions now retain predicate scopes while assigning bounds to
+index fields. Independent predicates on a trailing array field use the first
+compatible canonical predicate; predicates in the same array-element scope can
+combine. The single-index candidate family matches 707 reference assignments,
+including nested scopes, duplicate comparisons and the 64-plan cutoff. Execution
+trials for competing assignments and index-intersection candidates remain pending.
 These cursors retain the index identity, planning-time multikey decision and
 record incarnations across batches. Buffered merge heads check that their original
 index key still exists before fetching the current document. Removing that key

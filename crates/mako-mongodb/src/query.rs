@@ -23,6 +23,8 @@ mod membership;
 mod paths;
 #[path = "query_secondary.rs"]
 mod secondary;
+#[path = "query_secondary_assignments.rs"]
+mod secondary_assignments;
 #[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;

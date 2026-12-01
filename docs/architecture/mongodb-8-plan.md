@@ -1400,6 +1400,41 @@ Mako operation has actually completed.
   to source `6a6bedbe0`; its inputs and executable stay frozen. New fallback
   tests have a guarded registration prepared for the next full run, whose
   target will be 158,006 Python checks after adding these 2,128 cases.
+- Added single-index predicate assignment for conjunctions. The enumerator
+  preserves innermost array-element identities, groups compatible leading
+  predicates, then assigns trailing predicates in canonical order while tracking
+  shared array prefixes. Single-plan queries now use these assignments, fixing
+  trailing array bounds that previously fell back to an unrestricted scan.
+  Scope grouping uses a map and expression sorting caches path keys. Equivalent
+  comparison, membership, existence and type predicates in the same scope
+  coalesce; other canonicalization and predicate-tightness audits remain open.
+- The assignment fixture matches 707 MongoDB 8.0.38 reference cases, including
+  nested object and value arrays, separate element scopes, duplicate comparisons,
+  mixed index directions and both input orders at the 64-plan cutoff. The cutoff
+  follows the pinned server's
+  [indexed-solution limit](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/query_knobs.idl).
+  These fixtures exercise the single-index family. Intersection execution and
+  the ordering and ranking of runtime trial candidates remain unverified.
+- All 4,204 new driver cases pass: 4,140 sorted/unsorted cursor, limit and batch
+  comparisons, plus 64 between-batch mutations involving indexed moves,
+  delete/reinsert, payload changes and new records. The nested mutation cases
+  combine a scalar leading field with shared and deeper array paths. All 102
+  library tests, 20 native integration tests, formatting and all-target Clippy
+  pass. The 2,128 fallback comparisons and seven Node scenarios also pass.
+  Final-candidate regressions additionally pass 18,094 range, 10,032 hint,
+  4,106 compound, 1,826 secondary cursor and eight merge-resource checks,
+  bringing the focused Python total to 40,398.
+- The full regression on source `6a6bedbe0` remains active with frozen inputs.
+  Guarded registration for the fallback and assignment suites is prepared; it
+  adds 6,332 cases and raises the next full run's target to 162,210 Python checks.
+  Multiple leading assignments, runtime trials, assigned key/FETCH filters,
+  intersections, general OR, automatic and covered plans remain incomplete.
+- Forty-eight new pinned-reference lifetime observations distinguish single
+  scans from competing plans. Secondary trials run even with an initial
+  `batchSize: 0`, retaining projected rows across later updates and deletions;
+  a single scan defers reads and sees those mutations. The trial executor must
+  prepare during cursor creation and own its buffered results. These observations
+  guide the next implementation and are not differential conformance checks.
 - Current next work: implement independent multikey predicate candidate selection
   and general compound OR plans,
   then automatic query plans,

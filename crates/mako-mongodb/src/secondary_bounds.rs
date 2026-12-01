@@ -35,6 +35,11 @@ impl Plan {
     }
 
     pub fn new(index: &Index, query: &Query) -> Result<Self> {
+        if let Some(mut assignments) = query.secondary_assignments(index)? {
+            if assignments.len() == 1 {
+                return Self::from_logical(index, assignments.pop().expect("one assignment"));
+            }
+        }
         let key = index.spec.get_document("key").expect("normalized index");
         let names: Vec<_> = key.keys().cloned().collect();
         let mut candidates = names
@@ -84,11 +89,21 @@ impl Plan {
                 candidates[i].scope = None;
             }
         }
-        let mut components = Vec::with_capacity(names.len());
-        for ((name, direction), candidate) in key.iter().zip(candidates) {
+        Self::from_logical(
+            index,
+            candidates
+                .into_iter()
+                .map(|field| field.bounds.unwrap_or_else(Bounds::all))
+                .collect(),
+        )
+    }
+
+    pub fn from_logical(index: &Index, fields: Vec<Bounds>) -> Result<Self> {
+        let key = index.spec.get_document("key").expect("normalized index");
+        let mut components = Vec::with_capacity(key.len());
+        for ((name, direction), logical) in key.iter().zip(fields) {
             let descending =
                 crate::compare::compare(direction, &Bson::Int32(0))? == std::cmp::Ordering::Less;
-            let logical = candidate.bounds.unwrap_or_else(Bounds::all);
             components.push(Component {
                 name: name.clone(),
                 physical: physical(&logical, descending),
