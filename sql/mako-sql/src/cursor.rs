@@ -4,8 +4,8 @@ use crate::session::Session;
 use mako_sql_storage::{decode_rowid, rowid_key, Record, Seek};
 use std::sync::Arc;
 use turso_core::storage::logical::{
-    BTreeKey, CursorTrait, IOResult, IOResultOr, ImmutableRecord, IndexInfo, SeekKey, SeekOp,
-    SeekResult, Session as _, Tree,
+    BTreeKey, Catalog as _, CursorTrait, IOResult, IOResultOr, ImmutableRecord, IndexInfo, SeekKey,
+    SeekOp, SeekResult, Tree,
 };
 use turso_core::{LimboError, Register, Result, Value};
 

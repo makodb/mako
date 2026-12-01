@@ -146,6 +146,13 @@ The final frontend passes 168 logical models, 1,874 core tests, 24,150 native SQ
 cases with 873 declared skips and 644 PostgreSQL cases. Both Mako engines pass
 12 affected native histories, two opening-recovery histories and 40 new SQL
 controls. The combined 2,771-case selection and complete adapter gates are running.
+The forty-seventh separates per-catalog storage operations from connection-wide
+reservation, savepoints and completion. A catalog handle cannot commit on its
+own. The main session implements both interfaces. The prepared tree is
+`5ba2e815b6f41ad0ed2396e5628bbb06e7333673`; all 168 logical models, strict Mako SQL
+Clippy and seven native successor/journal histories pass. Mako also separates
+catalog format and journal settings from its shared transaction owner. Attached
+catalog dispatch, schema loading and lifetime handling remain in development.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

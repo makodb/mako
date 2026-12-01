@@ -43,7 +43,7 @@ impl Access {
         self == Self::Exclusive && policy == JournalPolicy::Rollback
     }
 }
-impl State {
+impl CatalogState {
     pub(super) fn journal_name(&self) -> &'static str {
         match self.journal.cached {
             JournalPolicy::Wal => "wal",
@@ -88,7 +88,7 @@ impl Session {
         use mako_sql_storage::Error as E;
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
-        let current = state.journal_name();
+        let current = state.catalog.journal_name();
         let unchanged = |mode| JournalMode {
             mode,
             transaction: JournalTransaction::Unchanged,
@@ -112,9 +112,9 @@ impl Session {
             return Ok(unchanged(current));
         }
         let rollback = requested.and_then(RollbackMode::parse);
-        if state.journal.cached == JournalPolicy::Rollback {
+        if state.catalog.journal.cached == JournalPolicy::Rollback {
             if let Some(mode) = rollback {
-                state.rollback_mode = mode;
+                state.catalog.rollback_mode = mode;
                 return Ok(unchanged(mode.name()));
             }
         }
@@ -150,7 +150,7 @@ impl Session {
             state.error(&error);
             kv_error(error)
         })?;
-        if let Some(member) = &state.journal.membership {
+        if let Some(member) = &state.catalog.journal.membership {
             if let Err(error) = writer.bind_connection(member.lease.clone()) {
                 return Err(self.cancel_candidate(
                     &mut state,
@@ -168,11 +168,11 @@ impl Session {
             // header. Correcting it owns a read transaction until normal Halt.
             self.adopt_candidate(&mut state, writer, Access::Read, true, false)?;
             if let Some(mode) = rollback {
-                state.rollback_mode = mode;
+                state.catalog.rollback_mode = mode;
             }
             state.begun = true;
             return Ok(JournalMode {
-                mode: state.journal_name(),
+                mode: state.catalog.journal_name(),
                 transaction: JournalTransaction::Read,
             });
         }
@@ -186,7 +186,7 @@ impl Session {
         if let Err(error) = state.advance() {
             return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Sql(error))));
         }
-        let mut format = state.format;
+        let mut format = state.catalog.format;
         let result = (|| -> mako_sql_storage::Result<(), Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
             writer.admit_write(WriteMode::Reserved).map_err(kv)?;
@@ -215,19 +215,19 @@ impl Session {
         // The bound writer owns the source membership through terminal
         // completion. A successful transition disengages the connection, even
         // if a later interrupt or explicit rollback undoes the header.
-        state.journal.membership.take();
-        state.journal.cached = target;
-        state.journal.effective = Some(JournalPolicy::Rollback);
+        state.catalog.journal.membership.take();
+        state.catalog.journal.cached = target;
+        state.catalog.journal.effective = Some(JournalPolicy::Rollback);
         if let Some(mode) = rollback {
-            state.rollback_mode = mode;
+            state.catalog.rollback_mode = mode;
         }
         state.source = Source::Active(writer);
-        state.format = format;
+        state.catalog.format = format;
         state.begun = true;
-        state.sql_write = true;
-        state.exclusion_requested = true;
+        state.catalog.sql_write = true;
+        state.catalog.exclusion_requested = true;
         Ok(JournalMode {
-            mode: state.journal_name(),
+            mode: state.catalog.journal_name(),
             transaction: JournalTransaction::Write,
         })
     }

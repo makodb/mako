@@ -992,6 +992,13 @@ composition remains pending. After this migration, extend per-catalog routing,
 schema snapshots, connection caches and DETACH lifetime checks while retaining
 one global transaction and savepoint stack. Resolve persistent ATTACH targets
 through Mako catalog identities within the same cluster.
+Turso now exposes catalog operations separately from its connection-wide session.
+Only the session owns reservations, savepoints and completion. Patch 0047 passes
+168 logical models; the matching Mako catalog-state refactor passes strict SQL
+Clippy and seven native successor/journal histories. The next implementation
+binds configured attachment names to catalog handles and routes every persistent
+database ID through the common owner. Schema preparation must keep attached
+catalog data snapshots lazy and preserve the connection's symbols and dialect.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin

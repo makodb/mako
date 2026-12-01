@@ -45,3 +45,4 @@
 0044-prepare-cached-page-size.patch
 0045-preserve-catalog-names.patch
 0046-inherit-temp-page-size-hint.patch
+0047-separate-logical-catalog-access.patch
