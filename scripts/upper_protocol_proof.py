@@ -80,14 +80,14 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
  'crates/mako-kv/src/runtime/alias_completion.rs': ['enum State { Pending, Ready(Outcome), Failed(Error), }',
                                                     'State::Pending => Err(Error::new(ErrorKind::Busy, '
                                                     '"inherited alias completion is '
-                                                    'pending").with_transaction(self.id))',
+                                                    'pending",).with_transaction(self.id))',
                                                     'State::Failed(error) => Err(error.clone())',
                                                     'if !matches!(*state, State::Failed(_)) { *state = '
                                                     'State::Failed(error); }',
                                                     'State::Pending => *state = State::Ready(outcome)',
                                                     'State::Ready(prior) if *prior != outcome',
                                                     'State::Failed(Error::new(ErrorKind::IOError, "inherited '
-                                                    'alias outcome changed").with_transaction(self.id))'],
+                                                    'alias outcome changed").with_transaction(self.id),)'],
  'crates/mako-kv/src/runtime/aliases.rs': ['alias.transaction_id() == self.id',
                                            'view.scope() == &alias.scope().claim(WriteMode::Shared).scope',
                                            'self.alias_modes.entry(alias.serial())',
