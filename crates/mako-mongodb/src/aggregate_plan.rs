@@ -1,0 +1,68 @@
+//! Separate the source query from residual stages and prune its output using
+//! every field read before an exhaustive projection or replacement.
+use super::Stage;
+use crate::{error::Result, expression::Dependencies, projection::Projection};
+
+pub(super) struct SourcePlan {
+    pub end: usize,
+    pub projection: Option<Box<Projection>>,
+    pub empty: bool,
+}
+
+impl SourcePlan {
+    pub fn build(stages: &mut [Stage]) -> Result<Self> {
+        let mut end = 0;
+        let mut initial_match = true;
+        let mut cardinality = false;
+        for stage in stages.iter() {
+            match stage {
+                Stage::Match(_) if initial_match => (),
+                Stage::Skip(count) | Stage::Limit(count) => {
+                    initial_match = false;
+                    cardinality |= *count != 0;
+                }
+                _ => break,
+            }
+            end += 1;
+        }
+        let mut plan = Self {
+            end,
+            projection: None,
+            empty: false,
+        };
+        if end == stages.len() {
+            return Ok(plan);
+        }
+        let mut dependencies = Dependencies::default();
+        let mut exhaustive = false;
+        for stage in &mut stages[end..] {
+            exhaustive = match stage {
+                Stage::Transform(transform) => transform.dependencies(&mut dependencies),
+                Stage::Match(query) => {
+                    query.dependencies(&mut dependencies);
+                    false
+                }
+                Stage::Count { .. } => true,
+                Stage::Skip(_) | Stage::Limit(_) => false,
+            };
+            if exhaustive {
+                break;
+            }
+        }
+        dependencies.whole |= !exhaustive;
+        if !dependencies.whole && dependencies.paths.is_empty() {
+            plan.empty = true;
+        } else if matches!(&stages[end], Stage::Transform(transform)
+            if transform.inclusion_projection() && transform.source_projection(!cardinality))
+        {
+            plan.end += 1;
+        } else if !dependencies.whole {
+            plan.projection = Some(Box::new(Projection::from_dependencies(dependencies)?));
+        } else if matches!(&stages[end], Stage::Transform(transform)
+            if transform.source_projection(false))
+        {
+            plan.end += 1;
+        }
+        Ok(plan)
+    }
+}

@@ -1,7 +1,7 @@
 //! Transform stages share parsing and execution over intermediate values.
 use crate::{
     error::{Error, Result},
-    expression::{Context, Expression},
+    expression::{Context, Dependencies, Expression},
     expression_value::Value,
     projection::Projection,
 };
@@ -13,6 +13,20 @@ pub(crate) enum Transform {
 }
 
 impl Transform {
+    pub fn dependencies(&mut self, dependencies: &mut Dependencies) -> bool {
+        match self {
+            Self::Project(projection) => projection.dependencies(dependencies),
+            Self::Replace(expression) => {
+                expression.dependencies(dependencies);
+                true
+            }
+        }
+    }
+
+    pub fn inclusion_projection(&self) -> bool {
+        matches!(self, Self::Project(projection) if projection.inclusion())
+    }
+
     pub fn optimize(&mut self) -> Result<()> {
         match self {
             Self::Project(projection) => projection.optimize(),

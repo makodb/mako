@@ -1,7 +1,12 @@
 //! Split movable match clauses and rewrite field aliases before evaluation.
 use super::{Expression, Query};
+use crate::expression::Dependencies;
 
 impl Query {
+    pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
+        self.root.dependencies(dependencies);
+    }
+
     pub fn and(self, other: Self) -> Self {
         let mut children = match self.root {
             Expression::And(children) => children,
@@ -48,6 +53,19 @@ impl Query {
 }
 
 impl Expression {
+    fn dependencies(&mut self, dependencies: &mut Dependencies) {
+        match self {
+            Self::And(children) | Self::Or(children) | Self::Nor(children) => {
+                for child in children {
+                    child.dependencies(dependencies);
+                }
+            }
+            Self::Always(_) => (),
+            Self::Computed(expression) => expression.dependencies(dependencies),
+            Self::Field(path, _) => dependencies.insert(&path[..numeric_parent(path)]),
+        }
+    }
+
     fn split(
         mut self,
         translate: &impl Fn(&[String]) -> Option<Vec<String>>,
@@ -103,18 +121,7 @@ impl Expression {
                 // A canonical numeric component can select an array position.
                 // Its dependency includes that entire parent, unlike an $expr
                 // field path or a name with leading zeroes.
-                let end = path
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .find_map(|(index, part)| {
-                        (part == "0"
-                            || (!part.starts_with('0')
-                                && !part.is_empty()
-                                && part.bytes().all(|byte| byte.is_ascii_digit())))
-                        .then_some(index)
-                    })
-                    .unwrap_or(path.len());
+                let end = numeric_parent(path);
                 let Some(mut replacement) = translate(&path[..end]) else {
                     return false;
                 };
@@ -126,4 +133,18 @@ impl Expression {
             }
         }
     }
+}
+
+fn numeric_parent(path: &[String]) -> usize {
+    path.iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, part)| {
+            (part == "0"
+                || (!part.starts_with('0')
+                    && !part.is_empty()
+                    && part.bytes().all(|byte| byte.is_ascii_digit())))
+            .then_some(index)
+        })
+        .unwrap_or(path.len())
 }

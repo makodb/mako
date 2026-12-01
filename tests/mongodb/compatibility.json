@@ -37,13 +37,16 @@
         "collectionless sources, views, time series, collation and full namespace validation",
         "explain, hint, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
-        "dependency pruning, exact source buffer memory estimates and remaining plan-specific cursor behavior"
+        "exact source buffer memory estimates and remaining plan-specific cursor behavior"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs"
       ]
     },
     "analyzeShardKey": {
@@ -2400,7 +2403,7 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, source projections and index plan behavior"
+        "remaining dependency rewrites, index plan behavior"
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -2408,7 +2411,8 @@
         "crates/mako-mongodb/src/update_pipeline.rs",
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$bucket": {
@@ -2442,7 +2446,8 @@
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$currentOp": {
@@ -2524,12 +2529,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/match/",
       "gaps": [
         "remaining query predicates, expressions, variables and collation",
-        "remaining stage movement, index plans, source dependency pruning and resource audit"
+        "remaining stage movement, index plans, resource audit"
       ],
       "evidence": [
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/query_paths.rs",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$merge": {
@@ -2550,7 +2556,7 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, source projections and index plan behavior"
+        "remaining dependency rewrites, index plan behavior"
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -2558,7 +2564,8 @@
         "crates/mako-mongodb/src/update_pipeline.rs",
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$querySettings": {
@@ -2583,7 +2590,7 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, source projections and index plan behavior"
+        "remaining dependency rewrites, index plan behavior"
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -2591,7 +2598,8 @@
         "crates/mako-mongodb/src/update_pipeline.rs",
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$replaceWith": {
@@ -2600,7 +2608,7 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, source projections and index plan behavior"
+        "remaining dependency rewrites, index plan behavior"
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -2608,7 +2616,8 @@
         "crates/mako-mongodb/src/update_pipeline.rs",
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$sample": {
@@ -2629,7 +2638,7 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, source projections and index plan behavior"
+        "remaining dependency rewrites, index plan behavior"
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -2637,7 +2646,8 @@
         "crates/mako-mongodb/src/update_pipeline.rs",
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$setWindowFields": {
@@ -2680,7 +2690,7 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, source projections and index plan behavior"
+        "remaining dependency rewrites, index plan behavior"
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -2688,7 +2698,8 @@
         "crates/mako-mongodb/src/update_pipeline.rs",
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/aggregate_source_cases.py"
       ]
     },
     "$unwind": {

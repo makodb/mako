@@ -124,6 +124,12 @@ no logical session timeout. This negotiation does not claim full API support.
   including supported field renames and split conjunctions. Parsing precedes
   expression folding; one clock snapshot applies across stages and cursor batches.
   Source queries and residual stages have separate execution state. Residual
+  stages contribute field dependencies before the source cursor is planned.
+  Source projections remove unused fields without discarding fields read by an
+  earlier expression. A source that needs no fields retains a count and one
+  shared empty document, including when a pushed limit removes the row cap.
+  Constant projections and empty added-field stages retain their residual
+  execution where required by the reference's cursor behavior. Residual
   pipelines buffer source batches with an initial 32-row allowance that doubles
   on each full source batch, subject to a 4 MiB byte estimate. Source limits
   remove the count allowance. Drained sources release their collection dependency
@@ -131,7 +137,7 @@ no logical session timeout. This negotiation does not claim full API support.
   Cursors also retain one output deferred by the response byte limit. Tests cover
   first batches, `getMore`, zero-size initial batches, collection changes, output
   size and depth errors, and several identifier access plans. Exact source memory
-  accounting, dependency pruning, remaining optimizer rewrites, sorts and other
+  accounting, remaining optimizer rewrites, sorts and other
   stages remain pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten

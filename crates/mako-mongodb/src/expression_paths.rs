@@ -1,7 +1,29 @@
 //! Field dependencies and rewrites for moving aggregation match expressions.
 use super::{arrays::Function, control::Control, Expression};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(crate) struct Dependencies {
+    pub whole: bool,
+    pub paths: BTreeSet<Vec<String>>,
+}
+
+impl Dependencies {
+    pub fn insert(&mut self, path: &[String]) {
+        if path.is_empty() {
+            self.whole = true;
+        } else if !self.paths.iter().any(|parent| path.starts_with(parent)) {
+            self.paths.retain(|child| !child.starts_with(path));
+            self.paths.insert(path.to_vec());
+        }
+    }
+}
 
 impl Expression {
+    pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
+        self.visit_fields(&mut |path| dependencies.insert(path));
+    }
+
     pub fn rewrite_fields(
         &mut self,
         translate: &impl Fn(&[String]) -> Option<Vec<String>>,

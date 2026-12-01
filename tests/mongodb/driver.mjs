@@ -48,6 +48,9 @@ for (const address of addresses) {
         { $unset: 'value' }, { $replaceRoot: { newRoot: '$nested' } },
         { $match: { label: 'b' } }, { $replaceWith: { found: '$label' } },
       ], { batchSize: 1 }).toArray(), [{ found: 'b' }]);
+      assert.deepEqual(await collection.aggregate([
+        { $match: { _id: 'b' } }, { $project: { _id: 0, r: { $literal: 1 } } },
+      ], { batchSize: 1 }).toArray(), [{ r: 1 }]);
       assert.deepEqual((await collection.find({}, { projection: { _id: 1 } })
         .sort({ value: -1 }).skip(1).limit(2).batchSize(1).allowDiskUse(false).toArray())
         .map(row => row._id), ['b', 'a']);

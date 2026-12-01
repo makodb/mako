@@ -1,10 +1,91 @@
 //! Buffer the source query separately from residual aggregation stages. Source
 //! EOF releases the collection dependency while buffered rows remain readable.
 use super::*;
+use std::collections::VecDeque;
 
 const SOURCE_BYTES: usize = 4 * 1024 * 1024;
 
+pub(super) enum SourceBatch {
+    Rows(VecDeque<Value>),
+    Empty { count: usize, value: Value },
+}
+
+impl SourceBatch {
+    pub fn new(empty: bool) -> Self {
+        if empty {
+            Self::Empty {
+                count: 0,
+                value: Value::object(Vec::new()),
+            }
+        } else {
+            Self::Rows(VecDeque::new())
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Rows(rows) => rows.len(),
+            Self::Empty { count, .. } => *count,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Return the source byte-budget charge. An empty-document source retains
+    /// only a count, regardless of the number of documents represented.
+    fn push(&mut self, value: Value) -> Result<usize> {
+        match self {
+            Self::Rows(rows) => {
+                let bytes = value.bytes();
+                rows.push_back(value);
+                Ok(bytes)
+            }
+            Self::Empty { count, .. } => {
+                *count = count
+                    .checked_add(1)
+                    .ok_or_else(|| Error::new(15, "Overflow", "source row count overflow"))?;
+                Ok(0)
+            }
+        }
+    }
+
+    pub fn pop_front(&mut self) -> Option<Value> {
+        match self {
+            Self::Rows(rows) => rows.pop_front(),
+            Self::Empty { count, value } if *count != 0 => {
+                *count -= 1;
+                Some(value.clone())
+            }
+            Self::Empty { .. } => None,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        match self {
+            Self::Rows(rows) => rows.clear(),
+            Self::Empty { count, .. } => *count = 0,
+        }
+    }
+
+    pub fn memory(&self) -> usize {
+        match self {
+            Self::Rows(rows) => rows.iter().map(Value::memory).sum(),
+            Self::Empty { value, .. } => value.memory(),
+        }
+    }
+}
+
 impl Pipeline {
+    fn push_source(&mut self, value: Value) -> Result<usize> {
+        let value = match &self.source_projection {
+            Some(projection) => projection.apply_pipeline(&value)?,
+            None => value,
+        };
+        self.source_batch.push(value)
+    }
+
     fn load_source(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -33,7 +114,7 @@ impl Pipeline {
                 if let Some(value) =
                     self.apply_range(Value::from_document(document)?, 0, self.source_end)?
                 {
-                    self.source_batch.push_back(value);
+                    self.push_source(value)?;
                 }
             }
             self.close_source(self.source_end);
@@ -48,8 +129,7 @@ impl Pipeline {
                     self.apply_range(Value::from_document(document)?, 0, self.source_end)?;
                 self.after = Some(key.to_vec());
                 if let Some(value) = output {
-                    bytes = bytes.saturating_add(value.bytes());
-                    self.source_batch.push_back(value);
+                    bytes = bytes.saturating_add(self.push_source(value)?);
                 }
                 Ok(self.cutoff.is_none()
                     && bytes <= SOURCE_BYTES
@@ -94,5 +174,29 @@ impl Pipeline {
                 return Ok(());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_source_retains_one_value_and_a_count() {
+        let mut batch = SourceBatch::new(true);
+        let memory = batch.memory();
+        let input = Value::from_bson(Bson::String("x".repeat(1024 * 1024))).unwrap();
+        for _ in 0..100_000 {
+            assert_eq!(batch.push(input.clone()).unwrap(), 0);
+        }
+        assert_eq!(batch.len(), 100_000);
+        assert_eq!(batch.memory(), memory);
+        let first = batch.pop_front().unwrap();
+        let second = batch.pop_front().unwrap();
+        assert_eq!(first.identity(), second.identity());
+        assert!(first.fields().unwrap().is_empty());
+        assert_eq!(batch.len(), 99_998);
+        batch.clear();
+        assert!(batch.pop_front().is_none());
     }
 }

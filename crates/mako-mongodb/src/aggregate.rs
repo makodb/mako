@@ -10,8 +10,9 @@ use crate::{
     MAX_BSON_BYTES,
 };
 use bson::{Bson, Document};
-use std::collections::VecDeque;
 
+#[path = "aggregate_plan.rs"]
+mod plan;
 #[path = "aggregate_source.rs"]
 mod source;
 
@@ -26,7 +27,8 @@ pub(crate) struct Pipeline {
     first: bool,
     query_plan: bool,
     source_end: usize,
-    source_batch: VecDeque<Value>,
+    source_projection: Option<Box<crate::projection::Projection>>,
+    source_batch: source::SourceBatch,
     source_batch_count: usize,
     pub bytes: usize,
 }
@@ -44,29 +46,6 @@ struct Batch {
     bytes: usize,
     limit: usize,
     reserve: usize,
-}
-
-fn source_end(stages: &[Stage]) -> usize {
-    let mut source = true;
-    let mut projected = false;
-    let mut cardinality = false;
-    for (index, stage) in stages.iter().enumerate() {
-        match stage {
-            Stage::Match(_) if source => (),
-            Stage::Skip(count) | Stage::Limit(count) if !projected => {
-                source = false;
-                cardinality |= *count != 0;
-            }
-            Stage::Transform(transform)
-                if !projected && transform.source_projection(!cardinality) =>
-            {
-                source = false;
-                projected = true;
-            }
-            _ => return index,
-        }
-    }
-    stages.len()
 }
 
 /// Move independent matches and cardinality stages before transforms. Parsing
@@ -260,7 +239,8 @@ impl Pipeline {
             }
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
-        let source_end = source_end(&stages);
+        let source_plan = plan::SourcePlan::build(&mut stages)?;
+        let source_end = source_plan.end;
         let query_plan = source_end == stages.len();
         let source_batch_count = if stages[..source_end]
             .iter()
@@ -271,6 +251,10 @@ impl Pipeline {
             32
         };
         bytes += stages.capacity() * std::mem::size_of::<Stage>();
+        bytes += source_plan
+            .projection
+            .as_ref()
+            .map_or(0, |projection| projection.bytes);
         Ok(Self {
             stages,
             after: None,
@@ -282,7 +266,8 @@ impl Pipeline {
             first: true,
             query_plan,
             source_end,
-            source_batch: VecDeque::new(),
+            source_projection: source_plan.projection,
+            source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
             bytes,
         })
@@ -293,7 +278,7 @@ impl Pipeline {
             .as_ref()
             .map_or(0, Vec::len)
             .saturating_add(self.pending.as_ref().map_or(0, Value::memory))
-            .saturating_add(self.source_batch.iter().map(Value::memory).sum::<usize>())
+            .saturating_add(self.source_batch.memory())
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {

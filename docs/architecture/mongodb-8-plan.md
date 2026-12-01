@@ -696,12 +696,30 @@ Mako operation has actually completed.
   API connections. Formatting and Clippy pass. Ten aggregation stages now have
   partial support; the inventory remains unaudited and the completeness gate
   remains false.
-- Current next work: source dependency projections and empty-document buffering.
-  Reference probes show that pruning unused large fields changes the number of
-  buffered rows that survive a collection drop. Constant projections with no
-  input dependencies also retain a residual stage and different cursor behavior.
-  Source byte accounting still uses an estimate; its exact memory-layout audit
-  remains open. Continue the remaining expressions and stages,
+- Source planning now collects dependencies through residual stages until an
+  exhaustive projection, replacement or count. It preserves fields read by
+  earlier expressions, merges overlapping paths and treats numeric query paths
+  differently from expression paths. Generated source projections prune unused
+  fields and validate paths only where the reference requires a projection.
+  Inclusion projections, exclusion projections and dependency projections follow
+  their tested planning order. See the pinned
+  [dependency rules](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/dependencies.cpp).
+- Sources that require no fields retain a count and one shared empty document.
+  They consume no source byte allowance and remain bounded when a pushed limit
+  removes the row cap. Constant projections and empty `$set` stages preserve
+  residual execution and its cursor behavior. Differential cases cover nested
+  values, numeric paths, parser errors, source pruning, and cursor mutations with
+  35 MiB source collections. A native test covers count-only retention and shared
+  empty values across 100,000 represented source rows.
+- The full container suite passes 57 MongoDB-crate tests, 16 STO tests and
+  28 RocksDB tests, 1,365 source-planning checks, all 6,331 transform/filter
+  checks and every earlier differential matrix. Four Node driver scenarios
+  include a constant projection after an identifier match. Formatting and Clippy
+  pass. The complete-support gate remains false.
+- Current next work: exact source buffer memory accounting and remaining source
+  plan rewrites. Boundary probes distinguish BSON-backed documents from computed
+  projections; the current byte allowance still uses BSON size alone. Continue
+  the remaining expressions and stages,
   native identifier ordering and broader index support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

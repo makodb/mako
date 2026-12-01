@@ -1,14 +1,54 @@
 //! Aggregation projections share the projection tree but have distinct parsing
 //! rules. Values remain shared until the pipeline's final document is written.
 use super::*;
+use crate::expression::Dependencies;
 use crate::expression_value::Data;
 use std::collections::{HashMap, HashSet};
 
 type Memo = HashMap<(usize, usize), Option<Value>>;
 
 impl Projection {
+    /// Internal dependency projections already have normalized, nonoverlapping
+    /// paths and must not add an implicit identifier dependency.
+    pub fn from_dependencies(dependencies: Dependencies) -> Result<Self> {
+        let mut root = Node::default();
+        let mut bytes = 0usize;
+        for path in dependencies.paths {
+            field_path(&path.join("."))?;
+            bytes += path.iter().map(|part| part.len() + 32).sum::<usize>();
+            root.insert(&path, Action::Include)?;
+        }
+        Ok(Self {
+            root,
+            include: true,
+            positional: None,
+            bytes,
+        })
+    }
+
+    pub fn inclusion(&self) -> bool {
+        self.include
+    }
+
+    pub fn dependencies(&mut self, dependencies: &mut Dependencies) -> bool {
+        fn visit(node: &mut Node, path: &mut Vec<String>, dependencies: &mut Dependencies) {
+            match &mut node.action {
+                Some(Action::Include) => dependencies.insert(path),
+                Some(Action::Computed(expression)) => expression.dependencies(dependencies),
+                _ => (),
+            }
+            for (name, child) in &mut node.children {
+                path.push(name.clone());
+                visit(child, path, dependencies);
+                path.pop();
+            }
+        }
+        visit(&mut self.root, &mut Vec::new(), dependencies);
+        self.include
+    }
+
     pub fn plain_pipeline_projection(&self) -> bool {
-        !self.root.has_computed()
+        !self.root.children.is_empty() && !self.root.has_computed()
     }
 
     pub fn source_projection(&self, expressions: bool) -> bool {
