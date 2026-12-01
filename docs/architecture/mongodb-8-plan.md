@@ -1435,8 +1435,39 @@ Mako operation has actually completed.
   a single scan defers reads and sees those mutations. The trial executor must
   prepare during cursor creation and own its buffered results. These observations
   guide the next implementation and are not differential conformance checks.
-- Current next work: implement independent multikey predicate candidate selection
-  and general compound OR plans,
+- Added cold secondary trials for eligible nonblocking FETCH/IXSCAN families.
+  Candidates complete each round, then rank by productivity, EOF, documents
+  examined and index-bound prefixes. Bound ranking retains assigned predicate
+  operands to distinguish BSON endpoint types; ambiguous endpoint provenance
+  keeps the existing scan path. Key-filter, intersection, blocking-sort, merge,
+  general Boolean and automatic/covered candidate families remain open.
+  Trial preparation precedes even an empty first batch. Projected rows share an
+  8 MiB cache and spill to an anonymous file; continuation keys use a separate
+  shared 8 MiB slot store. The winner resumes live index reads after draining
+  its owned rows, retaining planning-time deduplication and record incarnations.
+- New native fixtures check 254 complete candidate families against the pinned
+  reference: work, advances, EOF, fetches, examined keys, seeks, duplicate drops
+  and winner scores. Canonical comparison now includes sorted child shapes.
+  Fully tied object-scope candidates can swap order between reference runs:
+  the pinned [enumerator](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/plan_enumerator/plan_enumerator.cpp)
+  groups those scopes by expression address. The fixture therefore requires a
+  top-ranked winner rather than reproducing process-specific pointer order.
+  Ranking follows the pinned [ranker](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/plan_ranker.cpp)
+  and [tie-breakers](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/plan_ranker_util.h).
+- Final trial-candidate validation passes 44,674 focused Python comparisons:
+  4,276 new trial cases plus all 40,398 checks from the previous assignment
+  increment. The new cases cover ordering and pagination, BSON operand types,
+  owned rows across updates and deletion, live continuation after the 101-row
+  trial budget, nonblocking index sorts, spill/response boundaries and projection
+  error timing. All 103 library tests, 20 native integration tests, seven Node
+  scenarios, formatting, all-target Clippy and inventory validation pass.
+- The protected full run on `6a6bedbe0` finished successfully: 155,878 Python
+  checks, seven Node scenarios and 604 Rust tests/doctests, plus formatting,
+  Clippy and inventory validation. Its result and binary/source hashes are
+  archived. The next full run registers fallback, assignment and trial suites
+  for a target of 166,486 Python comparisons and seven Node scenarios.
+- Current next work: extend secondary trials to remaining key/FETCH predicates,
+  intersections, sort/merge candidates and general compound OR plans,
   then automatic query plans,
   then connect aggregate/count/distinct access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated

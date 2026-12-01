@@ -8,6 +8,12 @@ struct Leaf {
     field: usize,
     bounds: Bounds,
     scope: Option<Scope>,
+    predicate: Condition,
+}
+
+pub(super) struct Assignment {
+    pub fields: Vec<Bounds>,
+    pub predicates: Vec<Vec<Condition>>,
 }
 
 struct Collector<'a> {
@@ -21,6 +27,20 @@ impl Query {
     /// Return the single-index family for conjunctions. General OR and index
     /// intersections have their own enumeration and execution requirements.
     pub(crate) fn secondary_assignments(&self, index: &Index) -> Result<Option<Vec<Vec<Bounds>>>> {
+        Ok(self
+            .secondary_assignment_details(index)?
+            .map(|assignments| {
+                assignments
+                    .into_iter()
+                    .map(|assignment| assignment.fields)
+                    .collect()
+            }))
+    }
+
+    pub(super) fn secondary_assignment_details(
+        &self,
+        index: &Index,
+    ) -> Result<Option<Vec<Assignment>>> {
         let Some(paths) = &index.paths else {
             return Ok(None);
         };
@@ -42,7 +62,10 @@ impl Query {
             .filter_map(|(i, leaf)| (leaf.field == 0).then_some(i))
             .collect();
         if leading.is_empty() {
-            return Ok(Some(vec![vec![Bounds::all(); key.len()]]));
+            return Ok(Some(vec![Assignment {
+                fields: vec![Bounds::all(); key.len()],
+                predicates: vec![Vec::new(); key.len()],
+            }]));
         }
         let mut groups: Vec<Vec<usize>> = Vec::new();
         if paths[0].is_empty() {
@@ -79,20 +102,23 @@ impl Query {
         for leading in groups.into_iter().take(64) {
             let mut used = BTreeMap::new();
             let mut fields = vec![Bounds::all(); key.len()];
+            let mut predicates = vec![Vec::new(); key.len()];
             for i in leading {
                 let leaf = &collector.leaves[i];
                 let assigned = collector.assignable(leaf, &mut used);
                 debug_assert!(assigned);
                 fields[0] = fields[0].intersect(&leaf.bounds);
+                predicates[0].push(leaf.predicate.clone());
             }
             for (field, bounds) in fields.iter_mut().enumerate().skip(1) {
                 for leaf in collector.leaves.iter().filter(|leaf| leaf.field == field) {
                     if collector.assignable(leaf, &mut used) {
                         *bounds = bounds.intersect(&leaf.bounds);
+                        predicates[field].push(leaf.predicate.clone());
                     }
                 }
             }
-            output.push(fields);
+            output.push(Assignment { fields, predicates });
         }
         Ok(Some(output))
     }
@@ -174,7 +200,7 @@ impl Collector<'_> {
         match value {
             Condition::And(children) => {
                 let mut ordered: Vec<_> = children.iter().enumerate().collect();
-                ordered.sort_by_key(|(_, child)| condition_order(child));
+                ordered.sort_by_cached_key(|(_, child)| condition_shape(child, ""));
                 for (i, child) in ordered {
                     location.push(i);
                     let supported = self.condition(child, path, length, scope, location)?;
@@ -215,6 +241,7 @@ impl Collector<'_> {
                         field,
                         bounds,
                         scope: scope.clone(),
+                        predicate: value.clone(),
                     });
                 }
             }
@@ -267,15 +294,63 @@ fn condition_order(value: &Condition) -> u8 {
     }
 }
 
-fn expression_order(value: &Expression) -> (u8, String) {
-    match value {
-        Expression::Field(path, condition) => (condition_order(condition), path.join(".")),
-        Expression::And(_) => (0, String::new()),
-        Expression::Or(_) => (1, String::new()),
-        Expression::Nor(_) => (19, String::new()),
-        Expression::Computed(_) => (23, String::new()),
-        Expression::Always(value) => (if *value { 25 } else { 24 }, String::new()),
-    }
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Shape(u8, String, Vec<Shape>);
+
+// Canonical comparison includes the sorted child shapes after operator and
+// path. Literal operands do not order otherwise equal match-expression nodes.
+fn expression_order(value: &Expression) -> Shape {
+    let operator = match value {
+        Expression::Field(path, condition) => return condition_shape(condition, &path.join(".")),
+        Expression::And(_) => 0,
+        Expression::Or(_) => 1,
+        Expression::Nor(_) => 19,
+        Expression::Computed(_) => 23,
+        Expression::Always(value) => {
+            if *value {
+                25
+            } else {
+                24
+            }
+        }
+    };
+    let mut children = match value {
+        Expression::And(children) | Expression::Or(children) | Expression::Nor(children) => {
+            children.iter().map(expression_order).collect()
+        }
+        _ => Vec::new(),
+    };
+    children.sort();
+    Shape(operator, String::new(), children)
+}
+
+fn condition_shape(value: &Condition, path: &str) -> Shape {
+    let mut children = match value {
+        Condition::And(children) => children
+            .iter()
+            .map(|child| condition_shape(child, path))
+            .collect(),
+        Condition::Not(child) => vec![condition_shape(child, path)],
+        Condition::ElemObject(child) => vec![expression_order(&child.clone().normalize())],
+        Condition::ElemValue(child) => match child.as_ref() {
+            Condition::And(children) => children
+                .iter()
+                .map(|child| condition_shape(child, ""))
+                .collect(),
+            child => vec![condition_shape(child, "")],
+        },
+        _ => Vec::new(),
+    };
+    children.sort();
+    Shape(
+        condition_order(value),
+        if matches!(value, Condition::And(_) | Condition::Not(_)) {
+            String::new()
+        } else {
+            path.to_owned()
+        },
+        children,
+    )
 }
 
 #[cfg(test)]

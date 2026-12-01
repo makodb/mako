@@ -41,6 +41,7 @@ mod secondary_bounds;
 mod secondary_merge;
 mod secondary_scan;
 mod secondary_step;
+mod secondary_trial;
 pub mod server;
 mod sort;
 pub mod storage;

@@ -55,6 +55,11 @@ from secondary_range_cases import (secondary_typed_ranges, secondary_range_order
                                    secondary_range_mutations, secondary_large_range_keys)
 from secondary_nested_range_cases import secondary_nested_ranges, secondary_streaming_ranges
 from secondary_merge_resource_cases import secondary_merge_resources, secondary_merge_oversized_keys
+from secondary_fallback_cases import secondary_fallback_cases, secondary_fallback_scopes
+from secondary_assignment_cases import secondary_assignment_cases, secondary_assignment_mutations
+from secondary_trial_cases import (secondary_trial_cases, secondary_trial_lifetimes, secondary_trial_types,
+                                   secondary_trial_continuations, secondary_trial_resources,
+                                   secondary_trial_projection_errors, secondary_trial_sorts)
 from secondary_compound_cases import (secondary_compound_ranges, secondary_compound_scopes,
                                       secondary_compound_sorts, secondary_compound_mutations,
                                       secondary_merge_lifetimes, secondary_compound_typed_keys,
@@ -490,6 +495,17 @@ def main():
                                           + secondary_merge_boundaries(addresses, client)
                                           + secondary_compound_large_keys(addresses, client)
                                           + secondary_merge_typed_sort(addresses, client))
+                    secondary_trials = (secondary_trial_cases(addresses, client)
+                                        + secondary_trial_lifetimes(addresses, client)
+                                        + secondary_trial_types(addresses, client)
+                                        + secondary_trial_continuations(addresses, client)
+                                        + secondary_trial_resources(addresses, client)
+                                        + secondary_trial_projection_errors(addresses, client)
+                                        + secondary_trial_sorts(addresses, client))
+                    secondary_assignments = (secondary_assignment_cases(addresses, client)
+                                             + secondary_assignment_mutations(addresses, client))
+                    secondary_fallback = (secondary_fallback_cases(addresses, client)
+                                          + secondary_fallback_scopes(addresses, client))
                     secondary_merge_storage = (secondary_merge_resources(addresses, client)
                                                + secondary_merge_oversized_keys(addresses, client))
                     identifier_ranges = identifier_range_cases(addresses, client)
@@ -550,6 +566,9 @@ def main():
                               "python_secondary_range_cases": secondary_ranges,
                               "python_secondary_compound_cases": secondary_compound,
                               "python_secondary_merge_resource_cases": secondary_merge_storage,
+                              "python_secondary_fallback_cases": secondary_fallback,
+                              "python_secondary_assignment_cases": secondary_assignments,
+                              "python_secondary_trial_cases": secondary_trials,
                               "python_identifier_range_cases": identifier_ranges,
                               "python_identifier_or_cases": identifier_ors,
                               "python_identifier_branch_filter_cases": identifier_branch_filters,

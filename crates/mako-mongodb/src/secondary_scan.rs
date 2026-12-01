@@ -27,6 +27,7 @@ pub(crate) struct Cursor {
     sorted: Option<Sorted>,
     merge: Option<crate::secondary_merge::Merge>,
     merge_query: Option<Query>,
+    trial: Option<crate::secondary_trial::Executor>,
     allow_disk: bool,
     reverse: bool,
     seen: Option<RecordSet>,
@@ -52,6 +53,7 @@ impl Cursor {
             sorted: None,
             merge: None,
             merge_query: None,
+            trial: None,
             allow_disk,
             reverse: false,
             seen: None,
@@ -83,6 +85,34 @@ impl Cursor {
             self.seen = Some(RecordSet::new());
         }
         self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
+        if !self.plan_eof {
+            if let Some(plans) = self.query.secondary_trial_plans(&index)? {
+                let mut candidates = Vec::with_capacity(plans.len());
+                for (plan, prefix) in plans {
+                    let reverse = match &self.sort {
+                        Some(sort) => index_order(&index, sort, &plan)?,
+                        None => Some(false),
+                    };
+                    let Some(reverse) = reverse else {
+                        candidates.clear();
+                        break;
+                    };
+                    candidates.push((plan, prefix, reverse));
+                }
+                if !candidates.is_empty() {
+                    self.trial = Some(crate::secondary_trial::Executor::new(
+                        candidates,
+                        self.seen.is_some(),
+                        self.query.clone(),
+                        self.projection.clone(),
+                    ));
+                    self.seen = None;
+                    self.sort = None;
+                    self.index = Some(index);
+                    return Ok(());
+                }
+            }
+        }
         if let Some(sort) = &self.sort {
             if let Some(reverse) = index_order(&index, sort, &self.bounds)? {
                 self.reverse = reverse;
@@ -120,6 +150,15 @@ impl Cursor {
             sort.validate_collection()?;
         }
         let size = remaining.map_or(batch_size, |remaining| remaining.min(batch_size));
+        if let Some(trial) = &mut self.trial {
+            trial.prepare(tx, index, database, collection, *skip, *remaining)?;
+            *skip = 0;
+            let (batch, more) = trial.page(tx, index, size, Budget::find(first))?;
+            if let Some(remaining) = remaining {
+                *remaining -= batch.len();
+            }
+            return Ok((batch, more));
+        }
         if size == 0 {
             return Ok((Vec::new(), *remaining != Some(0)));
         }

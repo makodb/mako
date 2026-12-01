@@ -435,18 +435,28 @@ predicates with unrestricted bounds retain their array scope for compounding.
 Eligible point unions can merge up to 200 ordered scans to supply a suffix sort.
 Each merge branch advances through individual index entries and gap seeks. Its
 work-step, seek, deduplication and EOF behavior matches 288 pinned reference
-traces; secondary candidate trials are still pending.
+traces.
 Single-plan conjunctions now retain predicate scopes while assigning bounds to
 index fields. Independent predicates on a trailing array field use the first
 compatible canonical predicate; predicates in the same array-element scope can
 combine. The single-index candidate family matches 707 reference assignments,
-including nested scopes, duplicate comparisons and the 64-plan cutoff. Execution
-trials for competing assignments and index-intersection candidates remain pending.
+including nested scopes, duplicate comparisons and the 64-plan cutoff.
+Eligible competing FETCH/IXSCAN assignments now run cold trials, completing each
+round before ranking by productivity, EOF, fetched documents and BSON-aware
+index-bound prefixes. Trials prepare even for an empty first batch and own their
+projected results. Trial rows share an 8 MiB cache with anonymous-file spill;
+continuation keys use a separate shared 8 MiB slot cache. The winner resumes its
+live scan after consuming those rows. Native fixtures check all candidate work
+and winner scores against 254 reference trials. Equally ranked object-scope
+candidates can have different ordering across reference-server runs.
+Key-filter stages, intersections, blocking-sort and merge trials, ambiguous
+numeric endpoint provenance, broader canonicalization and automatic plans still
+need trial support. Those families retain the existing conservative scan path.
 These cursors retain the index identity, planning-time multikey decision and
 record incarnations across batches. Buffered merge heads check that their original
 index key still exists before fetching the current document. Removing that key
 invalidates the head; updates to unindexed fields remain visible at fetch time.
-Independent multikey predicate selection, general compound OR plans, covered and
+Remaining multikey predicate families, general compound OR plans, covered and
 automatic secondary plans, other command families and the remaining resource
 audit are incomplete. Exploded scans cap branch count and additional bound bytes.
 Retained continuation keys and physical record keys share an 8 MiB cache, spilling
