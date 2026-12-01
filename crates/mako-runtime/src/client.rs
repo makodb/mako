@@ -16,6 +16,8 @@ use sto_core::protocol::{
 pub use crate::wire::Target;
 #[path = "connection_exclusion_client.rs"]
 mod connection_exclusion_client;
+#[path = "catalog_extension_client.rs"]
+mod catalog_extension_client;
 #[path = "catalog_writers.rs"]
 mod catalog_writers;
 
@@ -184,6 +186,8 @@ impl Client {
             read_view_requested: false,
             exported_read_view: None,
             exported_connection: None,
+            prior_read_views: Vec::new(),
+            prior_connections: Vec::new(),
             last_read_view_heartbeat: Instant::now(),
             network: self.network.clone(),
             timeout: self.timeout,
@@ -326,6 +330,8 @@ pub struct Transaction<'client, 'worker> {
     last_read_view_heartbeat: Instant,
     exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
     exported_connection: Option<Arc<crate::retained_connection::RetainedConnection>>,
+    prior_read_views: Vec<Arc<crate::retained_client::RetainedReadView>>,
+    prior_connections: Vec<Arc<crate::retained_connection::RetainedConnection>>,
     network: Arc<Network>,
     timeout: Duration,
     read_snapshot: Option<ReadSnapshot>,
@@ -506,7 +512,8 @@ impl Transaction<'_, '_> {
                     "reader exclusion requires a certified view",
                 )
             })?;
-            let sources = this.exclusion_source.as_ref().map(|(_, sources)| sources);
+            let sources = this.exclusion_source.as_ref()
+                .filter(|(source, _)| source.contains_scope(&scope)).map(|(_, sources)| sources);
             let admission = this
                 .remotes
                 .exclude_readers(owners, &claim.scope, sources)?;
@@ -1033,30 +1040,28 @@ impl Transaction<'_, '_> {
                 result = result.map_err(|error| Error::new(ErrorCode::Unknown, error.to_string()));
             }
         }
-        if let Some(view) = &self.exported_read_view {
+        let mut export_failure = None;
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) {
             if let Some(outcome) = acknowledged {
                 if let Err(error) = view.activate(outcome) {
                     if result.is_ok() {
-                        // The write is known committed. Losing the reader must
-                        // not fence the transaction as Unknown or invite retry.
-                        return Err(Error::new(ErrorCode::CommittedFailure,
+                        export_failure.get_or_insert_with(|| Error::new(ErrorCode::CommittedFailure,
                             format!("transaction committed but its read view failed: {error}")));
                     }
                 }
-            } else {
-                view.abandon_pending();
-            }
+            } else { view.abandon_pending(); }
         }
-        if let Some(connection) = &self.exported_connection {
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) {
             if let Some(outcome) = acknowledged {
                 if let Err(error) = connection.activate(outcome) {
                     if result.is_ok() {
-                        return Err(Error::new(ErrorCode::CommittedFailure,
+                        export_failure.get_or_insert_with(|| Error::new(ErrorCode::CommittedFailure,
                             format!("transaction committed but its connection lease failed: {error}")));
                     }
                 }
             } else { connection.abandon_pending(); }
         }
+        if let Some(error) = export_failure { return Err(error); }
         result
     }
     pub fn abort(mut self) -> Result<()> {
@@ -1081,25 +1086,24 @@ impl Transaction<'_, '_> {
                 format!("transaction cleanup was not confirmed: {error}"),
             )
         });
-        if let Some(view) = &self.exported_read_view {
+        let mut export_failure = None;
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) {
             if result.is_ok() {
-                // Cleanup is known; a failed reader cannot make it uncertain.
                 if let Err(error) = view.activate(Outcome::Abort) {
-                    return Err(Error::new(ErrorCode::Closed,
+                    export_failure.get_or_insert_with(|| Error::new(ErrorCode::Closed,
                         format!("transaction aborted but its read view failed: {error}")));
                 }
-            } else {
-                view.abandon_pending();
-            }
+            } else { view.abandon_pending(); }
         }
-        if let Some(connection) = &self.exported_connection {
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) {
             if result.is_ok() {
                 if let Err(error) = connection.activate(Outcome::Abort) {
-                    return Err(Error::new(ErrorCode::Closed,
+                    export_failure.get_or_insert_with(|| Error::new(ErrorCode::Closed,
                         format!("transaction aborted but its connection lease failed: {error}")));
                 }
             } else { connection.abandon_pending(); }
         }
+        if let Some(error) = export_failure { return Err(error); }
         result
     }
 
@@ -1136,8 +1140,8 @@ impl Transaction<'_, '_> {
 }
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
-        if let Some(view) = &self.exported_read_view { view.abandon_pending(); }
-        if let Some(connection) = &self.exported_connection { connection.abandon_pending(); }
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) { view.abandon_pending(); }
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) { connection.abandon_pending(); }
         let _ = self.abort_inner();
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {

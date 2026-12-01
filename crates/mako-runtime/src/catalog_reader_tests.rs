@@ -1,5 +1,7 @@
 use super::*;
 use sto_core::protocol::{scope_set::ScopeSet, write_reservations::Scope};
+#[path = "catalog_extension_tests.rs"]
+mod extension;
 
 fn open(path: &Path, owner: u32) -> Node {
     let engine = std::env::var("MAKO_CATALOG_RECOVERY_ENGINE").unwrap_or_else(|_| "rocksdb".into());

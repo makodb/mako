@@ -1,7 +1,9 @@
 //! Bind one dropping guard to each registry identity under the Claims lock.
 use super::*;
 use sto_core::protocol::{
-    reader_exclusion::ReadSetAdmission, scope_set::ScopeSet, write_reservations::Scope,
+    reader_exclusion::ReadSetAdmission,
+    scope_set::{Admission, ScopeSet},
+    write_reservations::Scope,
 };
 
 /// `output` belongs to the caller and must outlive its Claims lock guard.
@@ -15,20 +17,31 @@ pub(super) fn capture<T>(
     output: &mut [Option<Arc<T>>],
     make: impl Fn(ReaderId, &Scope) -> T,
 ) -> Result<()> {
+    match try_capture(registry, guards, origin, scopes, output, make)? {
+        Admission::Admitted => Ok(()),
+        Admission::Blocked => Err(Error::new(
+            ErrorCode::Busy,
+            "SQL catalog excludes new admission",
+        )),
+        Admission::Capacity => Err(Error::new(
+            ErrorCode::Capacity,
+            "SQL catalog admission capacity exhausted",
+        )),
+    }
+}
+
+pub(super) fn try_capture<T>(
+    registry: &mut reader_exclusion::Registry,
+    guards: &mut BTreeMap<u64, Weak<T>>,
+    origin: Origin,
+    scopes: &ScopeSet,
+    output: &mut [Option<Arc<T>>],
+    make: impl Fn(ReaderId, &Scope) -> T,
+) -> Result<Admission> {
     let acquired = match registry.acquire_readers(origin, scopes, true)? {
         ReadSetAdmission::Granted(acquired) => acquired,
-        ReadSetAdmission::Blocked => {
-            return Err(Error::new(
-                ErrorCode::Busy,
-                "SQL catalog excludes new admission",
-            ))
-        }
-        ReadSetAdmission::Capacity => {
-            return Err(Error::new(
-                ErrorCode::Capacity,
-                "SQL catalog admission capacity exhausted",
-            ))
-        }
+        ReadSetAdmission::Blocked => return Ok(Admission::Blocked),
+        ReadSetAdmission::Capacity => return Ok(Admission::Capacity),
     };
     let mut refusal = None;
     for (reader, slot) in acquired.iter().zip(output.iter_mut()) {
@@ -79,5 +92,5 @@ pub(super) fn capture<T>(
             *slot = Some(guard);
         }
     }
-    Ok(())
+    Ok(Admission::Admitted)
 }

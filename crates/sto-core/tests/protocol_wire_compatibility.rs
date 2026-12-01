@@ -2,6 +2,35 @@
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
+fn catalog_extensions_append_tags_and_decode_only_strict_additive_transitions() {
+    use sto_core::protocol::{scope_set::{Admission, Extension, ScopeSet}, write_reservations::Scope};
+    let expected = ScopeSet::from(Scope::new(1, b"db/".to_vec()).unwrap());
+    let desired = ScopeSet::new(vec![Scope::new(1, b"db/".to_vec()).unwrap(), Scope::new(2, vec![]).unwrap()]).unwrap();
+    let extension = Extension::new(expected.clone(), desired.clone()).unwrap();
+    for (action, tag) in [
+        (wire::Action::PrepareCatalogExtension { owner: 3, extension: extension.clone() }, 25u32),
+        (wire::Action::ConfirmCatalogExtension { owner: 3, extension: extension.clone() }, 26),
+        (wire::Action::CancelCatalogExtension { owner: 3, extension: extension.clone() }, 27),
+    ] {
+        let bytes = wire::encode(&action).unwrap();
+        assert_eq!(&bytes[4..8], &tag.to_le_bytes());
+        assert_eq!(wire::decode::<wire::Action>(&bytes).unwrap(), action);
+        for (from, to) in [(expected.clone(), expected.clone()), (desired.clone(), expected.clone())] {
+            let malformed = wire::encode(&(tag, 3u32, (from, to))).unwrap();
+            assert!(wire::decode::<wire::Action>(&malformed).is_err());
+        }
+        for end in 0..bytes.len() { assert!(wire::decode::<wire::Action>(&bytes[..end]).is_err()); }
+    }
+    for admission in [Admission::Admitted, Admission::Blocked, Admission::Capacity] {
+        let value = wire::Value::CatalogExtension(admission);
+        let bytes = wire::encode(&value).unwrap();
+        assert_eq!(&bytes[4..8], &11u32.to_le_bytes());
+        assert_eq!(wire::decode::<wire::Value>(&bytes).unwrap(), value);
+    }
+    assert!(wire::decode::<wire::Value>(&wire::encode(&(11u32, 3u32)).unwrap()).is_err());
+}
+
+#[test]
 fn catalog_capture_appends_its_tag_and_validates_the_complete_scope_set() {
     use sto_core::protocol::{scope_set::ScopeSet, write_reservations::Scope};
     let scopes = ScopeSet::new(vec![

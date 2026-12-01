@@ -19,6 +19,9 @@ use sto_core::protocol::{
 
 pub(crate) const IDLE_MILLIS: u64 = 30_000;
 
+#[path = "catalog_extension.rs"]
+mod catalog_extension;
+
 pub(crate) struct NativeEngine {
     worker: sto::Worker,
     store: Weak<Store>,
@@ -38,6 +41,10 @@ pub(crate) struct NativeEngine {
     read_only_view: bool,
     exported_read_view: Option<sto_core::protocol::read_lease::Id>,
     exported_connection: Option<ConnectionLeaseId>,
+    prior_read_views: Vec<sto_core::protocol::read_lease::Id>,
+    prior_connections: Vec<ConnectionLeaseId>,
+    pending_extension: Option<(sto_core::protocol::scope_set::Extension, crate::writer_claims::Readers)>,
+    confirmed_extension: Option<sto_core::protocol::scope_set::Extension>,
     writer_claims: Vec<crate::writer_claims::Held>,
     reader_claim: Option<crate::writer_claims::Readers>,
     captured_view: bool,
@@ -65,6 +72,10 @@ impl NativeEngine {
             read_only_view: false,
             exported_read_view: None,
             exported_connection: None,
+            prior_read_views: Vec::new(),
+            prior_connections: Vec::new(),
+            pending_extension: None,
+            confirmed_extension: None,
             writer_claims: Vec::new(),
             reader_claim: None,
             captured_view: false,
@@ -89,6 +100,7 @@ impl NativeEngine {
         self.phase = Phase::Aborted;
         self.confirm_exports(Outcome::Abort);
         self.finish_writer()?;
+        self.pending_extension.take();
         self.reader_claim.take();
         self.protection.take();
         Ok(())
@@ -131,21 +143,24 @@ impl NativeEngine {
         Ok(())
     }
     fn confirm_exports(&self, outcome: Outcome) {
-        if let (Some(connection), Ok(store)) = (self.exported_connection, self.store()) {
-            let _ = store.connections.complete(connection, self.writer_origin(), outcome);
-        }
-        if let (Some(view), Some(transaction), Some(participant_lease), Some(term), Ok(store)) =
-            (self.exported_read_view, self.id, self.lease, self.term, self.store())
-        {
-            // Lease loss cannot change a known terminal transaction outcome.
-            // The client checks every retained handle before exposing the view.
-            let own_mutations = if outcome == Outcome::Commit {
-                u64::try_from(self.prepared_rows.as_ref().expect("committed export has frozen redo").len())
-                    .expect("prepared row count fits u64")
-            } else { 0 };
-            let _ = store.read_views.complete(view,
-                sto_core::protocol::read_lease::Origin { transaction, participant_lease, term },
-                outcome, own_mutations);
+        if self.exported_read_view.is_none() && self.exported_connection.is_none()
+            && self.prior_read_views.is_empty() && self.prior_connections.is_empty() { return; }
+        if let Ok(store) = self.store() {
+            let origin = self.writer_origin();
+            for connection in self.prior_connections.iter().copied().chain(self.exported_connection) {
+                let _ = store.connections.complete(connection, origin, outcome);
+            }
+            if !self.prior_read_views.is_empty() || self.exported_read_view.is_some() {
+                // An expired export does not change a known transaction outcome.
+                // Every surviving export retains its original scopes and base.
+                let own_mutations = if outcome == Outcome::Commit {
+                    u64::try_from(self.prepared_rows.as_ref().expect("committed export has frozen redo").len())
+                        .expect("prepared row count fits u64")
+                } else { 0 };
+                for view in self.prior_read_views.iter().copied().chain(self.exported_read_view) {
+                    let _ = store.read_views.complete(view, origin, outcome, own_mutations);
+                }
+            }
         }
     }
     fn lock(
@@ -155,6 +170,9 @@ impl NativeEngine {
         term: u32,
         read_only_view: bool,
     ) -> Result<TransactionValue> {
+        if self.pending_extension.is_some() {
+            return Err(Error::new(ErrorCode::Invalid, "catalog extension must confirm before prepare"));
+        }
         if self.snapshot_only {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -217,6 +235,7 @@ impl NativeEngine {
         // views retain their own Arc until every borrower finishes. Keeping an
         // otherwise unused read claim here would obstruct authority recovery
         // of the prepared writer that must resolve that very claim.
+        self.pending_extension.take();
         self.reader_claim.take();
         self.last_progress = Instant::now();
         Ok(TransactionValue::Locked {
@@ -411,7 +430,8 @@ impl NativeEngine {
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
             self.confirm_exports(outcome);
             self.finish_writer()?;
-            self.reader_claim.take();
+            self.pending_extension.take();
+        self.reader_claim.take();
             self.protection.take();
         }
         self.last_progress = Instant::now();
@@ -581,6 +601,10 @@ impl ParticipantEngine for NativeEngine {
             self.read_only_view = false;
             self.exported_read_view = None;
             self.exported_connection = None;
+            self.prior_read_views.clear();
+            self.prior_connections.clear();
+            self.pending_extension = None;
+            self.confirmed_extension = None;
             self.writer_claims.clear();
             self.reader_claim = None;
             self.captured_view = false;
@@ -613,6 +637,7 @@ impl ParticipantEngine for NativeEngine {
                     request.action,
                     Action::Stage { .. } | Action::Install { .. } | Action::Validate
                         | Action::CaptureReadView { .. } | Action::CaptureScopedReadView { .. } | Action::CaptureCatalogReadView { .. }
+                        | Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. }
                 ))
         {
             self.abort_unprepared()?;
@@ -624,6 +649,12 @@ impl ParticipantEngine for NativeEngine {
         self.snapshot_only |= historical;
         let origin = self.writer_origin();
         let preflight = (|| {
+            if self.pending_extension.is_some() && !matches!(request.action,
+                Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. }
+                | Action::CancelCatalogExtension { .. } | Action::Heartbeat { .. } | Action::CheckReadView { .. })
+            {
+                return Err(Error::new(ErrorCode::Invalid, "catalog extension is not confirmed"));
+            }
             if let Some(reader) = &self.reader_claim {
                 reader.check(self.protection.as_ref().expect("executing epoch"))?;
                 reader.action(&request.action)?;
@@ -664,6 +695,13 @@ impl ParticipantEngine for NativeEngine {
                 ));
             }
             self.staged_bytes = bytes;
+        }
+        if matches!(request.action, Action::PrepareCatalogExtension { .. }
+            | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. })
+        {
+            let result = self.catalog_extension(&store, origin, &request.action);
+            if result.is_err() { self.abort_unprepared()?; }
+            return result;
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let protection = self.protection.as_ref().expect("executing epoch");
@@ -820,11 +858,13 @@ impl ParticipantEngine for NativeEngine {
             execute(&store, protection, &mut participant, request.identity, &request.action)
                 .and_then(|value| {
                     if matches!(request.action, Action::CaptureReadView { .. }) { self.captured_view = true; }
-                    if let (Action::Heartbeat { .. }, Some(view)) = (&request.action, self.exported_read_view) {
-                        store.read_views.renew(view)?;
-                    }
-                    if let (Action::Heartbeat { .. }, Some(connection)) = (&request.action, self.exported_connection) {
-                        store.connections.renew(connection)?;
+                    if matches!(request.action, Action::Heartbeat { .. }) {
+                        for view in self.prior_read_views.iter().copied().chain(self.exported_read_view) {
+                            store.read_views.renew(view)?;
+                        }
+                        for connection in self.prior_connections.iter().copied().chain(self.exported_connection) {
+                            store.connections.renew(connection)?;
+                        }
                     }
                     Ok(value)
                 })
@@ -1224,6 +1264,7 @@ fn execute(
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
         Action::ExportConnectionLease { .. } => Err(Error::new(ErrorCode::Invalid, "connection export requires its owning participant")),
+        Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. } |
         Action::CaptureScopedReadView { .. } | Action::CaptureCatalogReadView { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
         Action::AcquireWriter { .. } | Action::CancelWriter { .. }
         | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }

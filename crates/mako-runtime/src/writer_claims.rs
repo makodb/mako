@@ -465,6 +465,18 @@ impl Claims {
         scopes: &sto_core::protocol::scope_set::ScopeSet,
         protection: &Protection,
     ) -> Result<Readers> {
+        let (admission, readers) = self.try_capture_readers(origin, scopes, protection)?;
+        match admission {
+            sto_core::protocol::scope_set::Admission::Admitted => Ok(readers.expect("admitted collection")),
+            sto_core::protocol::scope_set::Admission::Blocked => Err(Error::new(ErrorCode::Busy, "SQL catalog excludes new admission")),
+            sto_core::protocol::scope_set::Admission::Capacity => Err(Error::new(ErrorCode::Capacity, "SQL catalog admission capacity exhausted")),
+        }
+    }
+
+    pub(crate) fn try_capture_readers(
+        self: &Arc<Self>, origin: Origin,
+        scopes: &sto_core::protocol::scope_set::ScopeSet, protection: &Protection,
+    ) -> Result<(sto_core::protocol::scope_set::Admission, Option<Readers>)> {
         protection.check()?;
         let mut output: Vec<_> = scopes.as_slice().iter().map(|_| None).collect();
         let result = {
@@ -474,15 +486,19 @@ impl Claims {
                 return Err(Error::new(ErrorCode::Busy, "writer admission recovery incomplete"));
             }
             let State { readers, guards, .. } = &mut *state;
-            let result = claim_guard_set::capture(readers, guards, origin, scopes, &mut output,
+            let result = claim_guard_set::try_capture(readers, guards, origin, scopes, &mut output,
                 |id, scope| Reader::new(self.clone(), id, origin, scope.clone()));
             if let Err(error) = &result {
                 if error.code == ErrorCode::Fatal { state.failure = Some(error.clone()); }
             }
             result
         };
-        result?;
-        Ok(Readers { scopes: scopes.clone(), guards: output.into_iter().map(|guard| guard.expect("admitted reader")).collect() })
+        let admission = result?;
+        protection.check()?;
+        let readers = if admission == sto_core::protocol::scope_set::Admission::Admitted {
+            Some(Readers { scopes: scopes.clone(), guards: output.into_iter().map(|guard| guard.expect("admitted reader")).collect() })
+        } else { None };
+        Ok((admission, readers))
     }
 
     #[cfg(test)]

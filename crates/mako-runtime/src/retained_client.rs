@@ -145,6 +145,9 @@ impl RetainedReadView {
             }
         })
     }
+    pub(crate) fn contains_scope(&self, scope: &sto_core::protocol::write_reservations::Scope) -> bool {
+        self.scope.as_ref().is_some_and(|scopes| scopes.contains_scope(scope))
+    }
     pub(crate) fn exclusion_sources(
         &self,
         scope: &sto_core::protocol::scope_set::ScopeSet,

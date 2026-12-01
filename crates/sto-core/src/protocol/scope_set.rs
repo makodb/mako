@@ -4,6 +4,8 @@ use super::{
     write_reservations::Scope,
 };
 use serde::{Deserialize, Serialize};
+mod extension;
+pub use extension::{Admission, Extension};
 
 /// More than SQLite's maximum 125 attachments plus its main database.
 /// TEMP is connection-private and does not need a distributed scope.

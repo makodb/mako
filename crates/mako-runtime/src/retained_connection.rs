@@ -91,6 +91,9 @@ impl RetainedConnection {
             Err(error) => Err(Self::fail(&mut state, error)),
         }
     }
+    pub(crate) fn contains_scope(&self, scope: &sto_core::protocol::write_reservations::Scope) -> bool {
+        self.scope.contains_scope(scope)
+    }
     pub(crate) fn exclusion_sources(
         &self,
         scope: &ScopeSet,

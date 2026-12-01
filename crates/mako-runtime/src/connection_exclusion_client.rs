@@ -62,7 +62,8 @@ impl Transaction<'_, '_> {
                 .read_view
                 .as_ref()
                 .expect("reader exclusion checked owners");
-            let sources = this.connection_source.as_ref().map(|(_, sources)| sources);
+            let sources = this.connection_source.as_ref()
+                .filter(|(source, _)| source.contains_scope(&scope)).map(|(_, sources)| sources);
             let admission = this.remotes.exclude_connections(owners, &scope, sources)?;
             if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
                 return Err(Error::new(

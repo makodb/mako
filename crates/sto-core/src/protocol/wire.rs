@@ -308,6 +308,19 @@ pub enum Action {
         owner: u32,
         scopes: crate::protocol::scope_set::ScopeSet,
     },
+    /// Prepare authorization additions without exposing them to data access.
+    PrepareCatalogExtension {
+        owner: u32,
+        extension: crate::protocol::scope_set::Extension,
+    },
+    ConfirmCatalogExtension {
+        owner: u32,
+        extension: crate::protocol::scope_set::Extension,
+    },
+    CancelCatalogExtension {
+        owner: u32,
+        extension: crate::protocol::scope_set::Extension,
+    },
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -426,6 +439,7 @@ pub enum Value {
     ReaderExclusion(crate::protocol::reader_exclusion::Admission),
     ConnectionLease(ConnectionLeaseId),
     ConnectionExclusion(crate::protocol::reader_exclusion::Admission),
+    CatalogExtension(crate::protocol::scope_set::Admission),
 }
 
 /// A distinct identity domain from retained data views. Servers use a separate
