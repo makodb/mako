@@ -920,6 +920,12 @@ strict Clippy and the storage ownership doctest. Both engines also pass all
 183 runtime regression cases, including the existing 16 catalog-view histories.
 `sql-catalog-storage-qualified-01.json` binds 338 source inputs and their
 native artifacts. Fetch23 still finds mainline `8fbd65013` already included.
+Runtime alias reads now bind at successful capture confirmation and use the
+original native participant for points and scan pages. Both engines pass all
+18 alias histories with strict runtime Clippy; two new histories check bounded
+capture cancellation, repeated confirmation and pin release. The 339-input
+record is `sql-catalog-binding-qualified-01.json`. These reads retain native
+observations for writer adoption, which remains disabled at the runtime.
 Distributed multi-owner cancellation remains open.
 In particular, cancel every pending owner after a typed refusal and fence the
 original transaction on uncertain confirmation or cancellation. Qualify those

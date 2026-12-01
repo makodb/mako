@@ -168,19 +168,16 @@ pub fn produce(
     })
 }
 
-pub(crate) fn produce_catalog_view(
+pub(crate) fn produce_catalog_alias(
     store: &Store,
     protection: &Protection,
-    view: &dyn sto::CatalogReadViewBackend,
+    binding: (&mut sto::Participant<'_>, &sto::CatalogAlias),
     transaction: Identity,
     access: &Access,
     bytes: &[u8],
 ) -> Result<Value> {
     produce_with(store, protection, transaction, access, bytes, |lower, upper, reverse| {
-        Ok(sto::VersionedScan {
-            rows: view.scan(lower.as_ref(), upper.as_ref(), reverse, 1).map_err(engine)?,
-            read_dependency: MakoTimestamp::ZERO,
-        })
+        binding.0.catalog_scan(binding.1, lower.as_ref(), upper.as_ref(), reverse, 1).map_err(engine)
     })
 }
 

@@ -227,6 +227,23 @@ native archives, logs and test binaries. These adapter results do not qualify
 distributed alias writers or Turso ATTACH. The prior full SQL gate remains bound
 to its recorded source revision.
 
+Runtime confirmation now binds each certified capture to the original native
+participant. Point reads and scan pages resume that participant, preserving
+alias observations and full-range HLC dependencies. Canceled capture rounds
+never bind native aliases. Repeated confirmation retains the same binding and
+immutable base. Existing epoch, route, reader-claim and read-only completion
+checks remain in force while distributed writer admission is implemented.
+
+`/build/logs/sql-catalog-binding-qualified-01.json` binds 339 source inputs to
+18 runtime alias histories on each engine and strict runtime Clippy. Two new
+histories exhaust more cancellation/confirmation rounds than the native alias
+limit and check independent bases and complete pin release. The existing
+16 histories retain mixed-cut refusal, paging, capacity, logical table mapping
+and lost-response cleanup coverage. The development runner initially received
+a module prefix as an exact case name and selected no cases; that failed run
+is not counted. Qualification names all 18 exact cases. The broader 183-case
+runtime results remain bound to the preceding shared-storage checkpoint.
+
 Run these component gates inside the development container:
 
 ```sh

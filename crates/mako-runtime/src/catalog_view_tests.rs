@@ -441,3 +441,6 @@ fn alias_handles_cannot_cross_original_transaction_identities() {
 
 #[path = "catalog_view_interleaving_tests.rs"]
 mod interleaving;
+
+#[path = "catalog_view_binding_tests.rs"]
+mod binding;

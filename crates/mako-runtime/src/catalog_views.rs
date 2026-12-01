@@ -16,7 +16,7 @@ struct Slot {
     descriptor: Descriptor,
     view: Arc<dyn sto::CatalogReadViewBackend>,
     checked: bool,
-    confirmed: bool,
+    alias: Option<sto::CatalogAlias>,
 }
 impl Views {
     pub(super) fn clear(&mut self) {
@@ -26,7 +26,7 @@ impl Views {
         self.slots.is_empty()
     }
     pub(super) fn pending(&self) -> bool {
-        self.slots.values().any(|slot| !slot.confirmed)
+        self.slots.values().any(|slot| slot.alias.is_none())
     }
     pub(super) fn check(&self) -> Result<()> {
         for slot in self.slots.values() {
@@ -128,7 +128,7 @@ impl NativeEngine {
                                         descriptor: descriptor.clone(),
                                         view,
                                         checked: false,
-                                        confirmed: false,
+                                        alias: None,
                                     },
                                 );
                                 Reply::Admission(Admission::Admitted)
@@ -152,7 +152,7 @@ impl NativeEngine {
                     .catalog_views
                     .slots
                     .get(&serial)
-                    .is_some_and(|slot| slot.confirmed)
+                    .is_some_and(|slot| slot.alias.is_some())
                 {
                     return Err(invalid());
                 }
@@ -167,7 +167,7 @@ impl NativeEngine {
                     .slots
                     .get_mut(&serial)
                     .ok_or_else(invalid)?;
-                if slot.confirmed {
+                if slot.alias.is_some() {
                     return Err(invalid());
                 }
                 let facts = slot.view.read_view_facts().map_err(engine)?;
@@ -189,17 +189,27 @@ impl NativeEngine {
                 if !slot.checked {
                     return Err(invalid());
                 }
-                slot.confirmed = true;
+                if slot.alias.is_none() {
+                    // A refused capture must not consume the native frame's
+                    // bounded alias slots. Bind only after all owners checked.
+                    let mut participant = self.worker.resume_participant().map_err(engine)?;
+                    let bound = participant
+                        .bind_catalog_view(slot.view.clone())
+                        .map_err(engine);
+                    participant.retain();
+                    slot.alias = Some(bound?);
+                }
                 Reply::Done
             }
             Operation::Get { access, key } => {
                 let slot = self.catalog_views.slots.get(&serial).ok_or_else(invalid)?;
-                if !slot.confirmed {
-                    return Err(invalid());
-                }
+                let alias = slot.alias.as_ref().ok_or_else(invalid)?;
                 reader.point(access, key)?;
                 protection.point(access, key)?;
-                let value = slot.view.get(key).map_err(engine)?;
+                let mut participant = self.worker.resume_participant().map_err(engine)?;
+                let value = participant.catalog_get(alias, key).map_err(engine);
+                participant.retain();
+                let value = value?;
                 if value
                     .value
                     .as_ref()
@@ -217,9 +227,7 @@ impl NativeEngine {
             }
             Operation::ScanPage { access, request } => {
                 let slot = self.catalog_views.slots.get(&serial).ok_or_else(invalid)?;
-                if !slot.confirmed {
-                    return Err(invalid());
-                }
+                let alias = slot.alias.as_ref().ok_or_else(invalid)?;
                 let bounds = mako_sharding::full_scan_core::BoundRequest::decode(request)
                     .map_err(crate::storage::shard_error)?
                     .bounds;
@@ -228,15 +236,17 @@ impl NativeEngine {
                     &Bound::Included(bounds.lo),
                     &bounds.hi.map_or(Bound::Unbounded, Bound::Excluded),
                 )?;
-                let Value::Page { bytes, .. } = crate::scan::produce_catalog_view(
+                let mut participant = self.worker.resume_participant().map_err(engine)?;
+                let page = crate::scan::produce_catalog_alias(
                     store,
                     protection,
-                    slot.view.as_ref(),
+                    (&mut participant, alias),
                     identity,
                     access,
                     request,
-                )?
-                else {
+                );
+                participant.retain();
+                let Value::Page { bytes, .. } = page? else {
                     unreachable!("scan producer returns a page")
                 };
                 Reply::Page { bytes }
