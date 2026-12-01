@@ -1351,8 +1351,35 @@ Mako operation has actually completed.
   guarded registration prepared for the next run includes range and compound
   suites, bringing that run's target to 155,870 Python checks and seven Node
   scenarios. The inventory remains 18 partial and 142 pending commands.
-- Current next work: bound retained secondary merge keys by bytes, implement
-  independent multikey predicate candidate selection and general compound OR plans,
+- Retained secondary merge keys and physical record references now share an
+  8 MiB byte cache. Excess bytes use one anonymous file per cursor. Each slot's
+  capacity grows geometrically and is reused; disk growth depends on peak slot
+  sizes rather than the number of rows consumed. Spilled sort spans compare in
+  8 KiB chunks, and exhausting all branches closes the file. Cursor destruction
+  also releases it. A branch resume or fetch can temporarily materialize one
+  full key and record reference; this change does not claim a total process
+  memory bound or complete the transient-encoding and spill-failure audit.
+- The preceding full regression on source `cbbc7f0cf` completed successfully:
+  133,670 Python checks, seven Node scenarios and 598 Rust/documentation tests.
+  Its report, source commit and binary digest were verified and archived before
+  registering range, compound and merge-storage suites. The next full run's
+  target is 155,878 Python checks and seven Node scenarios.
+- All 100 library tests pass, including new byte-cache growth/reuse checks,
+  truncated spill errors and forced-spill cursor mutations after restart.
+  All-target Clippy, formatting and 20 native integration tests pass. Eight new
+  driver comparisons cover independent and combined key/record memory pressure,
+  indexed moves, late fetches, replacements, cancellation, index removal and
+  encoded compound keys larger than 16 MiB. The latter come from valid 5 MiB
+  documents with overlapping indexed paths. The existing 1,826 secondary cursor
+  comparisons, all 4,106 compound regressions (including the long-key suite),
+  and seven Node scenarios also pass.
+- Seventy-two pinned-reference observations confirm data-dependent selection
+  between independent array predicates, including explicit hints. Reversing the
+  predicate's document order does not select a fixed bound. These observations
+  guide the next candidate-enumeration/trial work; they are not conformance
+  checks and do not close that gap.
+- Current next work: implement independent multikey predicate candidate selection
+  and general compound OR plans,
   then automatic query plans,
   then connect aggregate/count/distinct access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated

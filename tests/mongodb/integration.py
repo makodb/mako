@@ -51,6 +51,15 @@ from create_index_cases import (create_index_cases, create_index_conflicts, crea
 from drop_index_cases import drop_index_cases, drop_index_writes
 from secondary_hint_cases import (secondary_hint_cases, secondary_cursor_lifetimes, secondary_cursor_mutations,
                                   secondary_cursor_batches, secondary_cursor_resources)
+from secondary_range_cases import (secondary_typed_ranges, secondary_range_order,
+                                   secondary_range_mutations, secondary_large_range_keys)
+from secondary_nested_range_cases import secondary_nested_ranges, secondary_streaming_ranges
+from secondary_merge_resource_cases import secondary_merge_resources, secondary_merge_oversized_keys
+from secondary_compound_cases import (secondary_compound_ranges, secondary_compound_scopes,
+                                      secondary_compound_sorts, secondary_compound_mutations,
+                                      secondary_merge_lifetimes, secondary_compound_typed_keys,
+                                      secondary_merge_boundaries, secondary_compound_large_keys,
+                                      secondary_merge_typed_sort)
 from identifier_range_cases import identifier_range_cases
 from identifier_or_cases import identifier_or_cases
 from identifier_branch_filter_cases import identifier_branch_filter_cases
@@ -466,6 +475,23 @@ def main():
                                        + secondary_cursor_mutations(addresses, client)
                                        + secondary_cursor_batches(addresses, client)
                                        + secondary_cursor_resources(addresses, client))
+                    secondary_ranges = (secondary_typed_ranges(addresses, client)
+                                        + secondary_range_order(addresses, client)
+                                        + secondary_range_mutations(addresses, client)
+                                        + secondary_large_range_keys(addresses, client)
+                                        + secondary_nested_ranges(addresses, client)
+                                        + secondary_streaming_ranges(addresses, client))
+                    secondary_compound = (secondary_compound_ranges(addresses, client)
+                                          + secondary_compound_scopes(addresses, client)
+                                          + secondary_compound_sorts(addresses, client)
+                                          + secondary_compound_mutations(addresses, client)
+                                          + secondary_merge_lifetimes(addresses, client)
+                                          + secondary_compound_typed_keys(addresses, client)
+                                          + secondary_merge_boundaries(addresses, client)
+                                          + secondary_compound_large_keys(addresses, client)
+                                          + secondary_merge_typed_sort(addresses, client))
+                    secondary_merge_storage = (secondary_merge_resources(addresses, client)
+                                               + secondary_merge_oversized_keys(addresses, client))
                     identifier_ranges = identifier_range_cases(addresses, client)
                     identifier_ors = identifier_or_cases(addresses, client)
                     identifier_branch_filters = identifier_branch_filter_cases(addresses, client)
@@ -521,6 +547,9 @@ def main():
                               "python_create_index_cases": index_creates,
                               "python_drop_index_cases": index_drops,
                               "python_secondary_hint_cases": secondary_hints,
+                              "python_secondary_range_cases": secondary_ranges,
+                              "python_secondary_compound_cases": secondary_compound,
+                              "python_secondary_merge_resource_cases": secondary_merge_storage,
                               "python_identifier_range_cases": identifier_ranges,
                               "python_identifier_or_cases": identifier_ors,
                               "python_identifier_branch_filter_cases": identifier_branch_filters,

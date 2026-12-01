@@ -2,6 +2,7 @@
 //! documents and residual filters are evaluated when a head is returned.
 use crate::{
     error::Result,
+    merge_slots::Slots,
     record_set::RecordSet,
     secondary_bounds::Plan,
     secondary_scan::Index,
@@ -9,16 +10,15 @@ use crate::{
     storage::{DocumentTransaction, RecordRef},
 };
 
-use std::{ops::Range, sync::Arc};
+use std::{cmp::Ordering, ops::Range};
 
 struct Head {
     sort: Range<usize>,
-    record: RecordRef,
+    generation: Option<[u8; 12]>,
 }
 
 struct Branch {
     plan: Plan,
-    after: Option<Arc<[u8]>>,
     head: Option<Head>,
     eof: bool,
 }
@@ -29,6 +29,7 @@ pub(crate) struct Merge {
     prefix: usize,
     fields: usize,
     seen: Option<RecordSet>,
+    slots: Slots,
 }
 
 impl Merge {
@@ -93,7 +94,7 @@ impl Merge {
             })
             .collect();
         let mut scan_budget = 8 * 1024 * 1024;
-        let branches = prefixes
+        let branches: Vec<_> = prefixes
             .into_iter()
             .map(|points| Branch {
                 plan: plan.point_prefix(
@@ -104,12 +105,12 @@ impl Merge {
                         .collect(),
                     &mut scan_budget,
                 ),
-                after: None,
                 head: None,
                 eof: false,
             })
             .collect();
         Some(Self {
+            slots: Slots::new(branches.len() * 2),
             branches,
             reverse: reverse.unwrap_or(false),
             prefix,
@@ -125,17 +126,21 @@ impl Merge {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         index: &Index,
-    ) -> Result<Option<(Arc<[u8]>, RecordRef)>> {
-        for branch in &mut self.branches {
+    ) -> Result<Option<(Vec<u8>, RecordRef)>> {
+        let records = self.branches.len();
+        for (i, branch) in self.branches.iter_mut().enumerate() {
             while branch.head.is_none() && !branch.eof {
-                let Some((key, record)) = tx.first_secondary_reference(
+                let after = self.slots.get(i)?;
+                let candidate = tx.first_secondary_reference(
                     index,
                     &branch.plan,
-                    branch.after.as_deref(),
+                    after.as_deref(),
                     self.reverse,
-                )?
-                else {
+                )?;
+                drop(after);
+                let Some((key, record)) = candidate else {
                     branch.eof = true;
+                    self.slots.remove(i);
                     break;
                 };
                 let accepted = if let Some(seen) = &mut self.seen {
@@ -148,42 +153,164 @@ impl Merge {
                 } else {
                     None
                 };
-                branch.after = Some(key.into());
+                self.slots.set(i, key)?;
                 if let Some(sort) = sort_span {
-                    branch.head = Some(Head { sort, record });
+                    let (key, generation) = record.into_parts();
+                    self.slots.set(records + i, key)?;
+                    branch.head = Some(Head { sort, generation });
                 }
             }
         }
-        let selected = self
-            .branches
-            .iter()
-            .enumerate()
-            .filter_map(|(i, branch)| {
-                branch.head.as_ref().map(|head| {
-                    (
-                        i,
-                        &branch.after.as_ref().expect("head continuation")[head.sort.clone()],
-                    )
-                })
-            })
-            .min_by(|a, b| {
-                if self.reverse {
-                    b.1.cmp(a.1)
-                } else {
-                    a.1.cmp(b.1)
-                }
-            })
-            .map(|(i, _)| i);
-        Ok(selected.map(|i| {
-            let head = self.branches[i].head.take().expect("selected merge head");
-            (
-                self.branches[i]
-                    .after
+        let mut selected: Option<usize> = None;
+        for (i, branch) in self.branches.iter().enumerate() {
+            let Some(head) = &branch.head else { continue };
+            let replace = if let Some(previous) = selected {
+                let old = self.branches[previous]
+                    .head
                     .as_ref()
-                    .expect("head continuation")
-                    .clone(),
-                head.record,
-            )
-        }))
+                    .expect("selected merge head");
+                let order = self
+                    .slots
+                    .compare(i, head.sort.clone(), previous, old.sort.clone())?;
+                order
+                    == if self.reverse {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    }
+            } else {
+                true
+            };
+            if replace {
+                selected = Some(i);
+            }
+        }
+        let Some(i) = selected else { return Ok(None) };
+        let head = self.branches[i].head.take().expect("selected merge head");
+        let key = self.slots.get(i)?.expect("head continuation");
+        let record = self.slots.take(records + i)?.expect("head record key");
+        Ok(Some((key, RecordRef::from_parts(record, head.generation))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{query::Query, storage::Store, update::Update};
+    use bson::{doc, Bson};
+
+    #[test]
+    fn spilled_keys_and_record_references_preserve_reopened_cursor_lifetimes() {
+        for multikey in [false, true] {
+            for direction in [1, -1] {
+                let directory = tempfile::tempdir().unwrap();
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                let prefix = "a\0".repeat(6000);
+                let identifier = |i| format!("{}:{i:02}", "id".repeat(1200));
+                for i in 0..16 {
+                    let a = if multikey {
+                        Bson::Array(vec![(i % 4).into(), 9.into()])
+                    } else {
+                        Bson::Int32(i % 4)
+                    };
+                    store
+                        .transaction(&mut worker, |tx| {
+                            tx.insert("spilled_merge", "rows",
+                        &doc! {"_id":identifier(i),"a":a,"b":format!("{prefix}{i:02}"),"ordinal":i})
+                        })
+                        .unwrap();
+                }
+                let definition =
+                    crate::index_spec::normalize(&doc! {"key":{"a":1,"b":1},"name":"candidate"})
+                        .unwrap();
+                store
+                    .create_indexes(&mut worker, "spilled_merge", "rows", &[definition])
+                    .unwrap();
+                drop(worker);
+                drop(store);
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                let (index, mut merge) = store
+                    .transaction(&mut worker, |tx| {
+                        let index = tx
+                            .resolve_secondary_hint(
+                                "spilled_merge",
+                                "rows",
+                                &Bson::String("candidate".into()),
+                            )?
+                            .unwrap();
+                        let query = Query::parse(&doc! {"a":{"$in":[0,1,2,3]}})?;
+                        let plan = Plan::new(&index, &query)?;
+                        let sort = Sort::parse(&doc! {"b":direction})?.unwrap();
+                        let mut merge = Merge::plan(&index, &plan, &sort).unwrap();
+                        // Both the ordered keys and physical document keys exceed
+                        // this cache, exercising their shared disk-backed lifetime.
+                        merge.slots = Slots::with_limit(merge.branches.len() * 2, 128);
+                        Ok((index, merge))
+                    })
+                    .unwrap();
+                let first = store
+                    .transaction(&mut worker, |tx| {
+                        let (key, record) = merge.next(tx, &index)?.unwrap();
+                        Ok(tx
+                            .fetch_secondary_reference(&index, &key, &record)?
+                            .unwrap()
+                            .get_i32("ordinal")
+                            .unwrap())
+                    })
+                    .unwrap();
+                assert_eq!(first, if direction == 1 { 0 } else { 15 });
+                let moved = if direction == 1 { 1 } else { 14 };
+                store
+                    .transaction(&mut worker, |tx| {
+                        let update = Update::parse(
+                            &Bson::Document(doc! {"$set":{"b":format!("{prefix}20")}}),
+                            false,
+                            &[],
+                        )?;
+                        tx.update_next(
+                            "spilled_merge",
+                            "rows",
+                            None,
+                            &Query::parse(&doc! {"_id":identifier(moved)})?,
+                            &update,
+                            false,
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
+                let mut actual = vec![first];
+                loop {
+                    let result = store
+                        .transaction(&mut worker, |tx| {
+                            let Some((key, record)) = merge.next(tx, &index)? else {
+                                return Ok(None);
+                            };
+                            Ok(Some(tx.fetch_secondary_reference(&index, &key, &record)?))
+                        })
+                        .unwrap();
+                    match result {
+                        None => break,
+                        Some(None) => (),
+                        Some(Some(row)) => actual.push(row.get_i32("ordinal").unwrap()),
+                    }
+                }
+                let mut expected: Vec<_> = (0..16).filter(|i| *i != moved).collect();
+                if direction == -1 {
+                    expected.reverse();
+                }
+                if direction == 1 && !multikey {
+                    expected.push(moved);
+                }
+                assert_eq!(
+                    actual, expected,
+                    "multikey={multikey}, direction={direction}"
+                );
+                for slot in 0..merge.branches.len() * 2 {
+                    assert_eq!(merge.slots.get(slot).unwrap(), None);
+                }
+            }
+        }
     }
 }

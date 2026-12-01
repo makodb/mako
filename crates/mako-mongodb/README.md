@@ -436,8 +436,11 @@ index key still exists before fetching the current document. Removing that key
 invalidates the head; updates to unindexed fields remain visible at fetch time.
 Independent multikey predicate selection, general compound OR plans, covered and
 automatic secondary plans, other command families and the remaining resource
-audit are incomplete. Exploded scans currently cap branch count and additional
-bound bytes; retained continuation keys still need a shared byte budget.
+audit are incomplete. Exploded scans cap branch count and additional bound bytes.
+Retained continuation keys and physical record keys share an 8 MiB cache, spilling
+excess bytes to one anonymous file with reusable slots. Sort comparisons read
+spilled spans in 8 KiB chunks. Fetching or resuming one branch can temporarily
+materialize its full key; the wider transient-allocation audit remains pending.
 
 Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener

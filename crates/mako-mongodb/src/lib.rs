@@ -26,6 +26,7 @@ mod index_key;
 mod index_scan;
 mod index_spec;
 mod key;
+mod merge_slots;
 mod ordered_key;
 mod pipeline_stage;
 mod plan_cache;

@@ -261,6 +261,14 @@ pub(crate) struct RecordRef {
 }
 
 impl RecordRef {
+    pub(crate) fn into_parts(self) -> (Vec<u8>, Option<[u8; 12]>) {
+        (self.key, self.generation)
+    }
+
+    pub(crate) fn from_parts(key: Vec<u8>, generation: Option<[u8; 12]>) -> Self {
+        Self { key, generation }
+    }
+
     pub(crate) fn dedup_key(&self) -> Vec<u8> {
         let mut key = Vec::with_capacity(self.key.len() + 13);
         key.push(u8::from(self.generation.is_some()));
