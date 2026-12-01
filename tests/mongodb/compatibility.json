@@ -81,7 +81,8 @@
         "crates/mako-mongodb/src/query_cache.rs",
         "crates/mako-mongodb/src/plan_trial.rs",
         "tests/mongodb/cursor_api_cases.py",
-        "tests/mongodb/cursor_api_lifetime_cases.py"
+        "tests/mongodb/cursor_api_lifetime_cases.py",
+        "tests/mongodb/insert_growth_read_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -465,7 +466,8 @@
         "tests/mongodb/reference_secondary_predicates.py",
         "tests/mongodb/secondary_predicate_cases.py",
         "tests/mongodb/secondary_type_boundary_cases.py",
-        "tests/mongodb/secondary_predicate_error_cases.py"
+        "tests/mongodb/secondary_predicate_error_cases.py",
+        "tests/mongodb/insert_growth_read_cases.py"
       ]
     },
     "findAndModify": {
@@ -551,7 +553,7 @@
         "write concern variants",
         "validation bypass",
         "document validation rules",
-        "full BSON nesting and generated-identifier size boundaries; current wire depth cap remains 128 versus reference default 200"
+        "full BSON nesting boundaries; current wire depth cap remains 128 versus reference default 200"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -559,7 +561,8 @@
         "tests/mongodb/identifier_index_cases.py",
         "crates/mako-mongodb/src/insert.rs",
         "tests/mongodb/timestamp_write_cases.py",
-        "tests/mongodb/timestamp_context_cases.py"
+        "tests/mongodb/timestamp_context_cases.py",
+        "tests/mongodb/insert_growth_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -957,7 +960,8 @@
         "tests/mongodb/identifier_index_cases.py",
         "crates/mako-mongodb/src/update_value.rs",
         "tests/mongodb/timestamp_write_cases.py",
-        "tests/mongodb/timestamp_context_cases.py"
+        "tests/mongodb/timestamp_context_cases.py",
+        "tests/mongodb/insert_growth_cases.py"
       ]
     },
     "updateRole": {
@@ -1043,7 +1047,8 @@
         "tests/mongodb/reference_secondary_predicates.py",
         "tests/mongodb/secondary_predicate_cases.py",
         "tests/mongodb/secondary_type_boundary_cases.py",
-        "tests/mongodb/secondary_predicate_error_cases.py"
+        "tests/mongodb/secondary_predicate_error_cases.py",
+        "tests/mongodb/insert_growth_read_cases.py"
       ]
     }
   },

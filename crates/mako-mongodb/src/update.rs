@@ -269,10 +269,13 @@ impl Update {
         old: &Document,
         query: &Query,
         inserting: bool,
+        upsert: bool,
         clock: &Clock,
     ) -> Result<Applied> {
         let old_id = old.get("_id");
+        let original = codec::encode(old)?;
         let mut force_write = false;
+        let mut in_place = false;
         let mut output = match self {
             Self::Replacement(_) | Self::Pipeline(_) => {
                 let mut output = match self {
@@ -280,13 +283,20 @@ impl Update {
                     Self::Pipeline(pipeline) => pipeline.apply(old)?,
                     _ => unreachable!(),
                 };
+                if matches!(self, Self::Replacement(_)) {
+                    // Rebuilding an otherwise identical replacement still counts
+                    // as a write when _id was omitted or fields were reordered.
+                    // Keeping the sole _id with an empty replacement is a no-op.
+                    force_write = codec::encode(&output)? != original
+                        && (!output.is_empty() || old.len() > 1);
+                }
                 if !output.contains_key("_id") {
                     if let Some(id) = old_id {
                         output.insert("_id", id.clone());
                     }
                 }
                 if matches!(self, Self::Pipeline(_)) {
-                    force_write = codec::encode(&output)? != codec::encode(old)?;
+                    force_write = codec::encode(&output)? != original;
                 }
                 if let Some(id) = output.get("_id") {
                     if inserting && matches!(id, Bson::Array(_)) {
@@ -334,6 +344,9 @@ impl Update {
                     inserting,
                     clock,
                     force_write: false,
+                    // In-place eligibility only affects the size limit when the
+                    // original document already exceeds it after generated _id.
+                    in_place: original.len() > MAX_BSON_BYTES,
                 };
                 if fields.dynamic {
                     fields.tree.apply(&mut Vec::new(), &mut execution)?;
@@ -368,6 +381,7 @@ impl Update {
                     }
                 }
                 force_write = execution.force_write;
+                in_place = execution.in_place;
                 let Bson::Document(output) = execution.output else {
                     unreachable!()
                 };
@@ -381,21 +395,28 @@ impl Update {
         let mut ordered = doc! { "_id": id };
         ordered.extend(output);
         let encoded = codec::encode(&ordered)?;
-        let modified = force_write || codec::encode(old)? != encoded;
+        let modified = force_write || original != encoded;
         if !inserting && modified && matches!(self, Self::Replacement(_)) {
             validate_root(&ordered, None, false, None)?;
         }
-        if encoded.len() > MAX_BSON_BYTES {
+        if encoded.len() > MAX_BSON_BYTES && (inserting || (modified && !in_place)) {
+            let positional = matches!(self, Self::Fields(fields) if fields.mutations.iter().any(|mutation| mutation.path.iter().any(|part| part == "$")));
+            let express =
+                !upsert && !positional && query.literal_id && query.fast_point_id().is_some();
             return Err(Error::new(
-                if matches!(self, Self::Pipeline(_)) {
-                    17419
-                } else {
+                if inserting {
+                    17420
+                } else if express {
                     10334
-                },
-                if matches!(self, Self::Pipeline(_)) {
-                    "Location17419"
                 } else {
+                    17419
+                },
+                if inserting {
+                    "Location17420"
+                } else if express {
                     "BSONObjectTooLarge"
+                } else {
+                    "Location17419"
                 },
                 "updated document exceeds 16 MiB",
             ));
@@ -416,6 +437,7 @@ struct Execution<'a> {
     inserting: bool,
     clock: &'a Clock,
     force_write: bool,
+    in_place: bool,
 }
 
 impl Execution<'_> {
@@ -427,6 +449,7 @@ impl Execution<'_> {
             let Some(value) = rename_source(&self.output, source)?.cloned() else {
                 return Ok(());
             };
+            self.in_place = false;
             rename_target(&self.output, path)?;
             mutate(&mut self.output, path, &Action::Set(value))?;
             self.force_write = true;
@@ -435,6 +458,11 @@ impl Execution<'_> {
             validate_field(&self.output, self.old, source, self.inserting, false, true)?;
             return Ok(());
         }
+        let before = if self.in_place {
+            encoded_at(&self.output, path)?
+        } else {
+            None
+        };
         let effects = if let Action::CurrentDate(kind) = action {
             // Consume ticks before path creation and its potential errors.
             mutate(
@@ -446,6 +474,20 @@ impl Execution<'_> {
         } else {
             mutate(&mut self.output, path, action)?
         };
+        if self.in_place {
+            let after = encoded_at(&self.output, path)?;
+            self.in_place = match (&before, &after) {
+                (None, None) => true,
+                (Some(before), Some(after)) => {
+                    if matches!(action, Action::Array(_)) {
+                        before == after && !effects.force_write
+                    } else {
+                        before.len() == after.len()
+                    }
+                }
+                _ => false,
+            };
+        }
         self.force_write |= effects.force_write;
         let storage_validation = !matches!(action, Action::Array(array) if array.removes());
         validate_field(
@@ -457,6 +499,25 @@ impl Execution<'_> {
             storage_validation,
         )
     }
+}
+
+fn encoded_at(root: &Bson, path: &[String]) -> Result<Option<Vec<u8>>> {
+    let mut value = root;
+    for part in path {
+        let child = match value {
+            Bson::Document(document) => document.get(part),
+            Bson::Array(values) => part
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| values.get(index)),
+            _ => None,
+        };
+        let Some(child) = child else {
+            return Ok(None);
+        };
+        value = child;
+    }
+    codec::encode(&doc! { "v": value }).map(Some)
 }
 
 fn path_components(name: &str) -> Result<Vec<String>> {

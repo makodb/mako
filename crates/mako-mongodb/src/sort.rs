@@ -508,7 +508,8 @@ impl Run {
         let Some(Bson::Array(key)) = key.remove("k") else {
             return Err(Error::new(1, "InternalError", "invalid sort run key"));
         };
-        let document = read_bson(&mut self.reader, crate::MAX_BSON_BYTES)?.into_boxed_slice();
+        let document =
+            read_bson(&mut self.reader, crate::expression::MAX_RESULT_BYTES)?.into_boxed_slice();
         self.remaining -= 1;
         Ok(Some(Record {
             key,

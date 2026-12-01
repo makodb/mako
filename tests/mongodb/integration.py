@@ -26,6 +26,10 @@ from field_update_cases import field_update_cases
 from array_update_cases import array_update_cases
 from array_filter_cases import array_filter_cases
 from pipeline_update_cases import pipeline_update_cases, pipeline_cold_clock_cases
+from timestamp_write_cases import timestamp_write_cases, timestamp_write_concurrency
+from timestamp_context_cases import timestamp_context_cases
+from insert_growth_cases import insert_growth_cases, insert_growth_updates
+from insert_growth_read_cases import insert_growth_reads
 from conditional_cases import conditional_cases
 from comparison_cases import comparison_cases
 from query_expression_cases import query_expression_cases
@@ -57,6 +61,9 @@ from secondary_nested_range_cases import secondary_nested_ranges, secondary_stre
 from secondary_merge_resource_cases import secondary_merge_resources, secondary_merge_oversized_keys
 from secondary_fallback_cases import secondary_fallback_cases, secondary_fallback_scopes
 from secondary_assignment_cases import secondary_assignment_cases, secondary_assignment_mutations
+from secondary_predicate_cases import secondary_predicate_cases
+from secondary_type_boundary_cases import secondary_type_boundaries
+from secondary_predicate_error_cases import secondary_predicate_errors, secondary_scoped_predicate_errors
 from secondary_trial_cases import (secondary_trial_cases, secondary_trial_lifetimes, secondary_trial_types,
                                    secondary_trial_continuations, secondary_trial_resources,
                                    secondary_trial_projection_errors, secondary_trial_sorts)
@@ -447,6 +454,12 @@ def main():
                     arrays = array_update_cases(addresses, client)
                     filters = array_filter_cases(addresses, client)
                     pipelines = cold_clock + pipeline_update_cases(addresses, client)
+                    timestamp_writes = (timestamp_write_cases(addresses, client)
+                                        + timestamp_write_concurrency(addresses, client)
+                                        + timestamp_context_cases(addresses, client))
+                    insert_growth = (insert_growth_cases(addresses, client)
+                                     + insert_growth_updates(addresses, client)
+                                     + insert_growth_reads(addresses, client))
                     conditionals = conditional_cases(addresses, client)
                     comparisons = comparison_cases(addresses, client)
                     query_expressions = query_expression_cases(addresses, client)
@@ -502,6 +515,10 @@ def main():
                                         + secondary_trial_resources(addresses, client)
                                         + secondary_trial_projection_errors(addresses, client)
                                         + secondary_trial_sorts(addresses, client))
+                    secondary_predicates = (secondary_predicate_cases(addresses, client)
+                                            + secondary_type_boundaries(addresses, client)
+                                            + secondary_predicate_errors(addresses, client)
+                                            + secondary_scoped_predicate_errors(addresses, client))
                     secondary_assignments = (secondary_assignment_cases(addresses, client)
                                              + secondary_assignment_mutations(addresses, client))
                     secondary_fallback = (secondary_fallback_cases(addresses, client)
@@ -542,6 +559,8 @@ def main():
                               "python_array_update_cases": arrays,
                               "python_array_filter_cases": filters,
                               "python_pipeline_update_cases": pipelines,
+                              "python_timestamp_write_cases": timestamp_writes,
+                              "python_insert_growth_cases": insert_growth,
                               "python_conditional_cases": conditionals,
                               "python_comparison_cases": comparisons,
                               "python_query_expression_cases": query_expressions,
@@ -569,6 +588,7 @@ def main():
                               "python_secondary_fallback_cases": secondary_fallback,
                               "python_secondary_assignment_cases": secondary_assignments,
                               "python_secondary_trial_cases": secondary_trials,
+                              "python_secondary_predicate_cases": secondary_predicates,
                               "python_identifier_range_cases": identifier_ranges,
                               "python_identifier_or_cases": identifier_ors,
                               "python_identifier_branch_filter_cases": identifier_branch_filters,

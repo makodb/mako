@@ -72,6 +72,10 @@ no logical session timeout. This negotiation does not claim full API support.
   exact numeric equality while the stored document retains its original BSON
   type. Exact 16 MiB documents pass storage, restart, and driver tests,
   including documents whose identifier occupies almost the entire document.
+  Insert size validation precedes generation of a missing `_id`, so an accepted
+  record may grow by 17 bytes. Scans, indexed reads, cursor batches and sort/merge
+  spill storage retain these records. No-op and fixed-width in-place updates
+  preserve them; rebuilding an oversized result returns the reference size error.
 - Object and JavaScript identifiers with scope, nested arrays, and DBRef field
   validation. Object field order participates in equality; nested numeric values
   use the same exact comparison as top-level identifiers.
@@ -257,7 +261,10 @@ applies to new SST blocks; reopening a database does not rewrite its old blocks.
 Other STO users retain the existing block policy.
 
 STO's encoded command allowance is 32 MiB, including record and catalog framing.
-User documents remain limited to 16 MiB. Find cursor batches account for projected
+Insert input documents remain limited to 16 MiB; generating a missing `_id` may
+add 17 bytes to the stored record. Other writes retain their final-size checks,
+except no-op and in-place updates of an already enlarged record. Find cursor
+batches account for projected
 documents, BSON array keys, response framing and the empty resume token. Reads
 use one native snapshot iterator per batch and retain a projected row that
 exceeds the batch budget. Intervening updates or deletes cannot change that

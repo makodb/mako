@@ -12,10 +12,22 @@ use bson::{doc, oid::ObjectId, Bson, Document};
 // boundary, or at an invalid document, before any documents in the group execute.
 pub(crate) const GROUP_DOCUMENTS: usize = 500;
 pub(crate) const GROUP_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_STORED_BYTES: usize = MAX_BSON_BYTES + 17;
 
 pub(crate) struct Prepared {
-    pub document: Document,
+    document: Document,
+    generated_id: bool,
     pub bytes: usize,
+}
+
+impl Prepared {
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub fn maximum_size(&self) -> usize {
+        MAX_BSON_BYTES + if self.generated_id { 17 } else { 0 }
+    }
 }
 
 pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Result<Prepared> {
@@ -37,7 +49,8 @@ pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Resul
         .get("_id")
         .cloned()
         .unwrap_or_else(|| Bson::ObjectId(ObjectId::new()));
-    let bytes = bytes + if document.contains_key("_id") { 0 } else { 17 };
+    let generated_id = !document.contains_key("_id");
+    let bytes = bytes + if generated_id { 17 } else { 0 };
     let mut document_with_id = doc! { "_id": id };
     document_with_id.extend(document.clone());
     if !bypass {
@@ -45,6 +58,7 @@ pub(crate) fn prepare(document: &Document, clock: &Clock, bypass: bool) -> Resul
     }
     Ok(Prepared {
         document: document_with_id,
+        generated_id,
         bytes,
     })
 }

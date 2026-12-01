@@ -554,7 +554,7 @@ impl Context {
                 match self.engine.store.prepare_insert(document, bypass) {
                     Ok(prepared) => {
                         bytes += prepared.bytes;
-                        group.push((index, prepared.document));
+                        group.push((index, prepared));
                     }
                     Err(error) => {
                         preparation_error = Some((index, error));
@@ -567,9 +567,9 @@ impl Context {
                     break;
                 }
             }
-            for (index, document) in group {
+            for (index, prepared) in group {
                 match self.engine.store.transaction(&mut self.worker, |tx| {
-                    tx.insert(database, collection, &document)
+                    tx.insert_prepared(database, collection, &prepared)
                 }) {
                     Ok(_) => inserted += 1,
                     Err(error) => {

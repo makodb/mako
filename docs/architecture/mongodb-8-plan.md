@@ -1541,16 +1541,42 @@ Mako operation has actually completed.
   replacement no-matches, upserts, bypass options, shared snapshots, concurrent
   connections and indexed generated values. An additional 38 boundary executions
   repeated cases already included in the update total and are not double-counted.
-- The protected full regression on `3d18fbccd` remains active. Combined registration
-  for the 16,320 predicate checks and 526 timestamp checks is prepared outside its
-  frozen inputs and guarded on verified completion. The next full target is
-  183,332 Python checks, 609 Rust tests/doctests and seven Node scenarios.
-  This expanded full run has not started.
+- The protected full regression on `3d18fbccd` completed and its frozen inputs
+  passed hash verification: 166,486 Python checks, 607 Rust tests/doctests and
+  seven Node scenarios, plus formatting, Clippy and inventory validation. Its
+  report, source and executable hashes are archived. The following increment
+  registers the prepared predicate and timestamp checks alongside its size cases.
 - Follow-up BSON probes confirm two remaining boundaries: the wire decoder's
   depth cap is 128 while the reference defaults to 200, with a storage limit of
   180 nonempty levels; and the reference accepts an input document up to 16 MiB
   before adding a missing `_id`, even if the stored result grows by 17 bytes.
-  Mako's storage insert still rejects that latter result. Both remain explicit
-  inventory gaps; the new preparation depth check alone does not close wire
-  nesting conformance. Continue these BSON audits and the secondary planning
+  The size increment below closes the generated-identifier allowance gap.
+  Wire nesting remains an explicit inventory gap; the preparation depth check
+  alone does not close wire nesting conformance. Continue these BSON audits and the secondary planning
   work above before advancing the remaining command and deployment stages.
+
+- Insert preparation now retains whether it generated `_id`. Storage accepts
+  those validated records up to 16 MiB plus 17 bytes without relaxing the limit
+  for caller-supplied identifiers or upserts. Read guards, sort runs and merge
+  spill slots retain the full accepted record.
+- Updates of enlarged records match the pinned server's no-op and in-place
+  behavior. Fixed-width field changes can succeed; structural array changes,
+  replacements and pipeline changes must fit the ordinary final-size limit.
+  Oversized upserts return 17420. Existing-document failures distinguish the
+  simple literal `_id` express path (10334) from ordinary updates (17419), as in
+  the pinned [express executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/express/express_plan.h)
+  and [update stage](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/update_stage.cpp).
+  Omitting `_id` in an otherwise unchanged nonempty replacement counts as a
+  write, matching the replacement executor's BSON comparison before retaining
+  the old identifier.
+- Size validation passes 260 new differential checks: 32 insert boundaries,
+  219 update/upsert cases and nine read/cursor scenarios, including indexed and
+  disk-backed sorted reads of 16 MiB plus 17-byte records. The final executable
+  also passes 9,308 existing update checks and 526 timestamp checks: 10,094
+  focused Python comparisons in total. All 107 library tests, formatting,
+  all-target Clippy and inventory validation pass. New native checks cover
+  rollback, reopen and nonoverlapping merge spill slots.
+- Registration now includes the earlier 16,320 predicate checks, 526 timestamp
+  checks and 260 size checks. The next full target is 183,592 Python checks,
+  611 Rust tests/doctests and seven Node scenarios. Completion of that full run
+  must be verified separately; focused checks do not establish full support.

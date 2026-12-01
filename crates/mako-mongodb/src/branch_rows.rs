@@ -28,7 +28,7 @@ impl Rows {
 
     pub fn push(&mut self, slot: usize, document: &Document) -> Result<Row> {
         let bytes = crate::codec::encode(document).map_err(invalid)?;
-        if bytes.len() > crate::MAX_BSON_BYTES {
+        if bytes.len() > crate::expression::MAX_RESULT_BYTES {
             return Err(invalid("merge head exceeds maximum document size"));
         }
         if bytes.len() <= self.limit.saturating_sub(self.memory) {
@@ -37,7 +37,7 @@ impl Rows {
         }
         let offset = u64::try_from(slot)
             .ok()
-            .and_then(|slot| slot.checked_mul(crate::MAX_BSON_BYTES as u64))
+            .and_then(|slot| slot.checked_mul(crate::expression::MAX_RESULT_BYTES as u64))
             .ok_or_else(|| invalid("merge slot offset overflow"))?;
         if self.file.is_none() {
             self.file = Some(tempfile::tempfile().map_err(invalid)?);
@@ -77,6 +77,26 @@ fn invalid(error: impl std::fmt::Display) -> Error {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn maximum_generated_identifier_rows_do_not_overlap_spill_slots() {
+        let mut document = doc! { "_id": bson::oid::ObjectId::new(), "payload": "" };
+        let overhead = crate::codec::encode(&document).unwrap().len();
+        document.insert(
+            "payload",
+            "x".repeat(crate::insert::MAX_STORED_BYTES - overhead),
+        );
+        let mut rows = Rows::new();
+        let first = rows.push(0, &document).unwrap();
+        document.insert("_id", bson::oid::ObjectId::new());
+        let second = rows.push(1, &document).unwrap();
+        assert!(matches!(&first, Row::Disk { .. }));
+        assert!(matches!(&second, Row::Disk { .. }));
+        assert_eq!(rows.take(second).unwrap(), document);
+        let original = rows.take(first).unwrap();
+        assert_ne!(original.get("_id"), document.get("_id"));
+        assert_eq!(original.get("payload"), document.get("payload"));
+    }
 
     #[test]
     fn heads_keep_exact_values_with_bounded_memory_and_reused_disk_slots() {
