@@ -178,6 +178,9 @@ impl<C: Clock> Registry<C> {
     pub fn fence(&self) {
         self.gate.fence();
     }
+    pub fn check(&self) -> Result<()> {
+        self.gate.check()
+    }
 }
 impl<C: Clock> Pin<C> {
     pub fn cut(&self) -> u64 {

@@ -237,10 +237,47 @@ impl Drop for BudgetOwner {
 }
 /// Shared bound for native row headers and retained keys. Payload and version
 /// history buffers are separate; this is not a process RSS limit.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Budget {
     native: Arc<BudgetOwner>,
     snapshots: Arc<snapshots::Registry<Arc<BudgetOwner>>>,
+    catalogs: sto_core::catalog::Registry,
+}
+impl std::fmt::Debug for Budget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Budget")
+            .field("native", &self.native)
+            .finish_non_exhaustive()
+    }
+}
+fn catalog_error(error: sto_core::catalog::Error) -> Error {
+    Error::Native(match error {
+        sto_core::catalog::Error::Invalid => NativeStatus::Invalid,
+        sto_core::catalog::Error::Capacity => NativeStatus::OutOfMemory,
+        sto_core::catalog::Error::Fenced => NativeStatus::Poisoned,
+    })
+}
+/// Catalog publication facts for one exact native table/prefix. Capture this
+/// marker before its physical `ReadCut`, then certify after all owners capture.
+/// The marker does not itself retain data or replace row/range validation.
+#[derive(Clone)]
+pub struct CatalogPin {
+    budget: Budget,
+    pin: sto_core::catalog::Pin,
+}
+impl CatalogPin {
+    pub fn prefix(&self) -> &[u8] {
+        self.pin.prefix()
+    }
+    pub fn belongs_to(&self, rows: &Rows) -> bool {
+        self.pin.belongs_to(&rows.0.budget.catalogs) && self.pin.table() == rows.0.identity
+    }
+    pub fn facts(&self) -> Result<sto_core::catalog::Facts, Error> {
+        self.budget.snapshots.check().map_err(snapshot_error)?;
+        let facts = self.pin.facts().map_err(catalog_error)?;
+        self.budget.snapshots.check().map_err(snapshot_error)?;
+        Ok(facts)
+    }
 }
 impl snapshots::Clock for Arc<BudgetOwner> {
     fn publication(&self) -> u64 {
@@ -288,20 +325,59 @@ impl ReadCut {
 /// Dropping an unfinished installation fences this publication domain.
 pub struct Publication {
     writer: snapshots::Writer,
+    catalog: Option<CatalogWriter>,
+}
+struct CatalogWriter {
+    registry: sto_core::catalog::Registry,
+    writer: sto_core::catalog::Writer,
+    published: bool,
 }
 impl Publication {
     pub fn start_install(&mut self) -> Result<(), Error> {
-        self.writer.start_install().map_err(snapshot_error)
+        self.writer.start_install().map_err(snapshot_error)?;
+        if let Some(catalog) = &mut self.catalog {
+            if let Err(error) = catalog.writer.start_install() {
+                catalog.registry.fence();
+                self.writer.fence();
+                return Err(catalog_error(error));
+            }
+        }
+        Ok(())
+    }
+    fn published(&mut self) -> Result<(), Error> {
+        if let Some(catalog) = &mut self.catalog {
+            if let Err(error) = catalog.writer.published() {
+                catalog.registry.fence();
+                self.writer.fence();
+                return Err(catalog_error(error));
+            }
+            catalog.published = true;
+        }
+        Ok(())
     }
     pub fn complete(self) {
-        self.writer.complete();
+        self.finish(true);
     }
     fn finish(self, confirmed: bool) {
-        if confirmed {
-            self.complete();
-        } else {
+        if !confirmed {
             self.writer.fence();
+            if let Some(catalog) = &self.catalog {
+                catalog.registry.fence();
+            }
+            return;
         }
+        if let Some(catalog) = self.catalog {
+            let result = if catalog.published {
+                catalog.writer.complete()
+            } else {
+                catalog.writer.cancel()
+            };
+            if result.is_err() {
+                catalog.registry.fence();
+                self.writer.fence();
+            }
+        }
+        self.writer.complete();
     }
 }
 impl Budget {
@@ -314,6 +390,7 @@ impl Budget {
         ));
         Ok(Self {
             snapshots: snapshots::Registry::new(Arc::clone(&native)),
+            catalogs: sto_core::catalog::Registry::default(),
             native,
         })
     }
@@ -332,10 +409,23 @@ impl Budget {
     fn writer_for(&self, owner: u32) -> Result<Publication, Error> {
         Ok(Publication {
             writer: self.snapshots.writer(owner).map_err(snapshot_error)?,
+            catalog: None,
         })
+    }
+    fn row_writer_for(&self, owner: u32, table: u64, key: &[u8]) -> Result<Publication, Error> {
+        // Register before native locking, even when no catalog pin exists yet.
+        let writer = self.catalogs.writer(table, key).map_err(catalog_error)?;
+        let mut publication = self.writer_for(owner)?;
+        publication.catalog = Some(CatalogWriter {
+            registry: self.catalogs.clone(),
+            writer,
+            published: false,
+        });
+        Ok(publication)
     }
     pub fn fence(&self) {
         self.snapshots.fence();
+        self.catalogs.fence();
     }
 }
 #[derive(Debug)]
@@ -360,6 +450,20 @@ impl Drop for Store {
 #[derive(Clone, Debug)]
 pub struct Rows(Arc<Store>);
 impl Rows {
+    pub fn capture_catalog_pin(&self, prefix: &[u8]) -> Result<CatalogPin, Error> {
+        self.0.budget.snapshots.check().map_err(snapshot_error)?;
+        let pin = self
+            .0
+            .budget
+            .catalogs
+            .capture(self.0.identity, prefix)
+            .map_err(catalog_error)?;
+        self.0.budget.snapshots.check().map_err(snapshot_error)?;
+        Ok(CatalogPin {
+            budget: self.0.budget.clone(),
+            pin,
+        })
+    }
     pub fn new(
         runtime: &Runtime,
         worker: &Worker,
@@ -612,6 +716,11 @@ impl Rows {
                 &mut raw,
                 &mut change,
             )
+        })
+        .inspect_err(|error| {
+            if matches!(error, Error::Native(NativeStatus::Poisoned)) {
+                self.0.budget.fence();
+            }
         })?;
         let inserted = (!change.before.leaf.is_null()).then(|| LeafChange {
             before: self.observation(change.before),
@@ -672,7 +781,10 @@ impl Rows {
     pub fn lock_ticket(&self, token: RowToken, owner: u32) -> Result<LockTicket, Error> {
         let row = self.borrow(token)?;
         let owner = owner_tag(Some(owner))?;
-        let publication = self.0.budget.writer_for(owner)?;
+        let publication = self
+            .0
+            .budget
+            .row_writer_for(owner, self.0.identity, row.key())?;
         status_result(unsafe { mako_row_lock(self.0.ptr(), row.ptr(), owner) })?;
         Ok(LockTicket {
             row: token,
@@ -705,8 +817,13 @@ impl Rows {
                 version,
                 time,
             )
-        })?;
-        Ok(())
+        })
+        .inspect_err(|_| self.0.budget.fence())?;
+        ticket
+            .publication
+            .as_mut()
+            .expect("retained writer fact")
+            .published()
     }
     pub fn release_ticket(&self, ticket: &mut LockTicket, disposition: u32) -> Result<(), Error> {
         if ticket.owner == 0 {
@@ -1127,7 +1244,11 @@ impl RowRef<'_> {
     }
     pub fn lock(&self, owner: u32) -> Result<Guard, Error> {
         let owner = owner_tag(Some(owner))?;
-        let publication = self.store.arc().budget.writer_for(owner)?;
+        let publication =
+            self.store
+                .arc()
+                .budget
+                .row_writer_for(owner, self.store.arc().identity, self.key())?;
         status_result(unsafe { mako_row_lock(self.store.arc().ptr(), self.ptr(), owner) })?;
         Ok(Guard {
             row: self.clone().into_owned(),
@@ -1292,8 +1413,12 @@ impl Guard {
                 version,
                 time,
             )
-        })?;
-        Ok(())
+        })
+        .inspect_err(|_| self.row.store.arc().budget.fence())?;
+        self.publication
+            .as_mut()
+            .expect("retained writer fact")
+            .published()
     }
     /// 0 abort, 1 committed, 2 indeterminate (fences the native table).
     pub fn release(&mut self, disposition: u32) -> Result<(), Error> {

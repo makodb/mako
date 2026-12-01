@@ -250,9 +250,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 38 accounting units across 1,259 owned source files:
-**361,070 nonblank lines**
-and 383,989 physical lines including blanks. Excluded
+Counted 38 accounting units across 1,260 owned source files:
+**361,445 nonblank lines**
+and 384,374 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -290,12 +290,12 @@ and 383,989 physical lines including blanks. Excluded
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
 | `sto-core` | 45,601 | 26,430 | 18,065 | 201 | 905 | 0 | 0 / 10 | 977 |
-| `sto-masstree` | 7,755 | 3,650 | 3,788 | 0 | 317 | 0 | 2 / 1 | 149 |
+| `sto-masstree` | 8,130 | 3,778 | 4,035 | 0 | 317 | 0 | 2 / 1 | 155 |
 | `sto-masstree-api` | 2,644 | 1,478 | 1,155 | 0 | 11 | 0 | 3 / 1 | 70 |
 | `sto-rocksdb` | 6,406 | 4,073 | 2,333 | 0 | 0 | 0 | 2 / 2 | 133 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **361,070** | **173,226** | **110,608** | **46,778** | **30,342** | **116** | | |
+| **Total** | **361,445** | **173,354** | **110,855** | **46,778** | **30,342** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -398,7 +398,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,581 |
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
 | [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,511 |
-| [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | 1,437 |
+| [`crates/sto-masstree/src/rows.rs`](../crates/sto-masstree/src/rows.rs) | 1,458 |
 
 <!-- component-inventory:end -->
 
@@ -414,7 +414,7 @@ The same protocol handles one participant and many participants.
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 26,430 | 45,601 |
 | Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 26,239 | 52,645 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,073 | 6,406 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 5,964 | 11,235 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 6,092 | 11,610 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,562 | 4,178 |
 | Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,367 | 13,903 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,351 | 33,532 |
@@ -424,7 +424,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,058 | 75,524 |
-| **Total** | | 173,226 | 361,070 |
+| **Total** | | 173,354 | 361,445 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
