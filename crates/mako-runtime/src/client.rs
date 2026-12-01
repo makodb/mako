@@ -632,6 +632,11 @@ impl Transaction<'_, '_> {
         Ok(())
     }
 
+    /// The immutable log authority retained for this attempt, independent of
+    /// the client stream term and of later replica-status observations.
+    pub fn authority(&self) -> Option<u64> {
+        self.protection.as_ref().expect("transaction epoch").authority()
+    }
     fn routed_target(
         &self,
         schema: &crate::migration::Schema,
@@ -660,24 +665,25 @@ impl Transaction<'_, '_> {
 
     /// Restrict this attempt to historical reads and rollback cleanup.
     pub fn set_read_snapshot(&mut self, snapshot: ReadSnapshot) -> Result<()> {
-        if self.writes
-            || self.read_view_requested
-            || self.accessed
-            || !snapshot.timestamp.is_valid()
-            || self.read_snapshot.is_some_and(|old| old != snapshot)
+        if self.read_view_requested || self.accessed
+            || !sto_core::protocol::verified::admission::historical_attempt(
+                self.writes,
+                snapshot.timestamp.is_valid(),
+                self.read_snapshot.is_none_or(|old| old == snapshot),
+            )
         {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot cannot join a read/write attempt",
             ));
         }
-        if self
-            .protection
-            .as_ref()
-            .expect("transaction epoch")
-            .routing_version()
-            != snapshot.routing_version
-        {
+        if !sto_core::protocol::verified::admission::historical_route(
+            snapshot.routing_version,
+            self.protection
+                .as_ref()
+                .expect("transaction epoch")
+                .routing_version(),
+        ) {
             return Err(Error::new(
                 ErrorCode::RouteChanged,
                 "snapshot routing generation changed; create a new snapshot",

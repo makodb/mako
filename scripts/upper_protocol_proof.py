@@ -5,6 +5,7 @@ The native adapters remain trusted. This checks their entry points, not their
 semantics. See docs/developer/upper-layer-contracts.md for that boundary.
 """
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import re
 import shutil
 import tempfile
@@ -18,7 +19,9 @@ RETENTION = ROOT / 'src/deptran/raft/core/src/retention.rs'
 ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
 LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
 RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
-# Renamed adapter calls must retain their explicit source correspondence.
+HISTORY_ROOT = ROOT / 'crates/sto-rocksdb'
+HISTORY_ENTRY = 'crates/sto-rocksdb/verification/history.rs'
+# Renamed adapter calls retain their explicit source correspondence.
 ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(1)',
                                          'ticket.disconnect_kind = ErrorKind::IOError',
                                          'thread.join()',
@@ -76,7 +79,9 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                    'return source.get(alias.scope().table(), key);',
                                    'return source.scan(alias.scope().table(), lower, upper, reverse, 1);',
                                    'tx.bind_catalog_read_source(&alias, source).map(|()| Response::Unit)',
-                                   'tx.check_catalog_read_source(&alias).map(|()| Response::Unit)'],
+                                   'tx.check_catalog_read_source(&alias).map(|()| Response::Unit)',
+                                   'tx.authority()',
+                                   'authority: Option<u64>'],
  'crates/mako-kv/src/runtime/alias_completion.rs': ['enum State { Pending, Ready(Outcome), Failed(Error), }',
                                                     'State::Pending => Err(Error::new(ErrorKind::Busy, '
                                                     '"inherited alias completion is '
@@ -377,7 +382,7 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                        'this.exclusion_source = Some((source, sources))',
                                        'pub fn exclude_readers(',
                                        'this.remotes.exclude_readers(owners, &claim.scope, sources)?',
-                                       '|| self.read_view_requested',
+                                       'if self.read_view_requested || self.accessed',
                                        'if this.read_snapshot.is_some()',
                                        'historical reads cannot capture a certified view',
                                        'this.remotes.export_connections(owners)?',
@@ -385,7 +390,9 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                        'connection.activate(Outcome::Abort)',
                                        'connection.abandon_pending()',
                                        'this.read_scopes.as_ref().is_none_or(|scopes| '
-                                       '!scopes.contains_scope(&claim.scope))'],
+                                       '!scopes.contains_scope(&claim.scope))',
+                                       'admission::historical_attempt(',
+                                       'admission::historical_route('],
  'crates/mako-runtime/src/connection_exclusion.rs': ['held.claim.mode != Mode::Reserved || '
                                                      'held.promotion_pending',
                                                      'state.readers.state(actual, origin)?',
@@ -523,7 +530,7 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                          'store.writer_claims.exclude(held, origin, *source, '
                                          'reader.as_deref(), protection)?',
                                          'self.staged_writes || self.captured_view',
-                                         'if self.snapshot_only',
+                                         'historical_prepare(self.snapshot_only)',
                                          'snapshot participant cannot prepare',
                                          'exported_connection: Option<ConnectionLeaseId>',
                                          'self.exported_connection = Some(connection)',
@@ -548,7 +555,9 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                          '!matches!(self.phase, Phase::Executing) || self.snapshot_only',
                                          'writer.excludes_readers(), writer.excludes_connections()',
                                          'connection.claim(scope)',
-                                         '.chain(self.catalog_views.connection_exports())'],
+                                         '.chain(self.catalog_views.connection_exports())',
+                                         'admission::historical_prepare(',
+                                         'admission::historical_operation('],
  'crates/mako-runtime/src/read_view.rs': ['reader.point(&access, &key)?',
                                           'reader.range(&access, &lower, &upper)?',
                                           'reader.check(&view.protection)?',
@@ -739,34 +748,41 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                                   'Self::ExcludeConnections { source } => '
                                                   'source.is_none_or(|id| id.incarnation != 0 && id.serial '
                                                   '!= 0)'],
- 'crates/sto-core/src/protocol/commit.rs': ['Coordinator::new(',
-                                            'coordinator.record_locked(',
-                                            'coordinator.record_prepared(',
-                                            'coordinator.record_decision(',
-                                            'coordinator.acknowledge('],
+ 'crates/sto-core/src/protocol/commit.rs': ['driver::coordinate(&mut adapter, count)',
+                                            'impl<E: Effects> driver::Effects for Adapter',
+                                            'self.effects.lock(',
+                                            'self.effects.register()',
+                                            'self.effects.prepare(',
+                                            'self.effects.decide(',
+                                            'self.effects.complete(',
+                                            'self.effects.abort_unprepared('],
  'crates/sto-core/src/protocol/journal.rs': ['mod participant_codec;',
                                              '#[serde(with = "participant_codec")]',
                                              'Record::PrepareWriter { rows, .. }',
                                              'Record::PrepareExclusive { rows, .. }',
                                              'p.reader_exclusion == record.excludes_readers()',
-                                             'participant.reader_exclusion != record.excludes_readers()',
+                                             'p.reader_exclusion == record.excludes_readers()',
                                              'reader_exclusion: record.excludes_readers()',
                                              'reader_exclusion: false',
                                              'writer.mode != '
                                              'crate::protocol::write_reservations::Mode::Reserved',
                                              'p.writer.as_ref() == record.writer()',
-                                             'participant.writer.as_ref() != record.writer()',
+                                             'p.writer.as_ref() == record.writer()',
                                              'writer: record.writer().cloned()',
                                              'writer: None',
-                                             'core::finish(',
-                                             'core::retains_protection(',
+                                             'policy::transition(',
+                                             'debug_assert_eq!(entry.policy_state(), change.next)',
                                              'Record::PrepareConnectionExclusive { rows, .. }',
                                              'p.connection_exclusion == record.excludes_connections()',
-                                             'participant.connection_exclusion != '
-                                             'record.excludes_connections()',
+                                             'p.connection_exclusion == record.excludes_connections()',
                                              'connection_exclusion: record.excludes_connections()',
                                              'connection_exclusion: false',
-                                             '!participant_codec::valid(p)'],
+                                             '!participant_codec::valid(p)',
+                                             'policy::transition(',
+                                             'p.rows.as_deref() == Some(rows) && p.receipt.as_ref() == '
+                                             'record.receipt()',
+                                             'if change.publish {',
+                                             'debug_assert_eq!(entry.policy_state(), change.next)'],
  'crates/sto-core/src/protocol/journal/participant_codec.rs': ['serializer.serialize_tuple(1)?',
                                                                'tuple.serialize_element(&0u8)?',
                                                                'if p.connection_exclusion { 4u8 } else if '
@@ -1055,7 +1071,30 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                     'w->publication = r->publication',
                                     'w->version = state >> 16',
                                     'snapshot_floor == UINT64_MAX',
-                                    'node->publication <= snapshot_floor']}
+                                    'node->publication <= snapshot_floor'],
+ 'crates/mako-rocksdb/src/lib.rs': ['self.db.check_admission(session)?',
+                                    'self.db.check_admission(&**session).err()',
+                                    'check(session.authority())'],
+ 'crates/mako-rocksdb/src/snapshot.rs': ['self.check_admission(&*session)', 'session.rollback()'],
+ 'crates/sto-core/src/protocol/epoch.rs': ['Epochs::new(1)',
+                                           'state.enter()',
+                                           '.cut()',
+                                           '.drained(cut)',
+                                           'state.release(self.epoch)'],
+ 'crates/sto-core/src/protocol/range_lock.rs': ['policy::ordinary_access(',
+                                                'policy::current(',
+                                                'policy::enter_io(',
+                                                'policy::exit_io(',
+                                                'policy::finishable(',
+                                                'policy::reset('],
+ 'crates/sto-rocksdb/src/history.rs': ['crate::history_core::compatible_version(',
+                                       'crate::history_core::at_or_before(',
+                                       'snapshot.scan(&start, Some(&end), true, 1,',
+                                       'encoded_key != key(table, raw, time.timestamp())'],
+ 'crates/sto-rocksdb/src/distributed.rs': ['crate::history::stage(',
+                                           'crate::history_core::install(',
+                                           'crate::history_core::Install::HistoryOnly => continue',
+                                           'shadow.insert(']}
 
 def audit_file(path, source):
     code = host.core_code(source)
@@ -1113,6 +1152,15 @@ def audit_configuration():
 
 def audit():
     audit_configuration()
+    if tomllib.loads((HISTORY_ROOT/'Cargo.toml').read_text())['dependencies']['vstd'] != '='+host.CRATES_VERSION:
+        raise SystemExit('Historical version policy pin drift')
+    if (ROOT/HISTORY_ENTRY).read_text() != '#[path = "../src/history_core.rs"]\npub mod history_core;\npub mod history_proofs;\n':
+        raise SystemExit('Historical version policy mapping changed')
+    if 'mod history_core;' not in (HISTORY_ROOT/'src/lib.rs').read_text():
+        raise SystemExit('Production omits historical version policy')
+    for name in ('src/history_core.rs', 'verification/history_proofs.rs'):
+        path = HISTORY_ROOT/name
+        audit_file(path, path.read_text())
     files = sorted(CORE.glob('*.rs'))
     declared = set(re.findall(r'pub mod (\w+);', (CORE/'mod.rs').read_text()))
     if declared != {p.stem for p in files if p.name != 'mod.rs'}:
@@ -1205,6 +1253,89 @@ CONTROLS = [
     ('writer reservation cancels a prepared claim as partial admission', 'write_reservation.rs',
      '&& matches!(l.phase, Phase::Active) && before_effects',
      '&& before_effects', 'write_reservation', 'may_cancel'),
+    ('replica admits a newly captured unrecovered term', 'replica.rs',
+     '(Some(term), None) => term != 0 && self.prepared == term,',
+     '(Some(term), None) => term != 0,', 'replica', 'Gate::allows'),
+    ('replica recovery view admits another term', 'replica.rs',
+     'term != 0 && term == target && self.recovering == Some(target),',
+     'term != 0 && self.recovering == Some(target),', 'replica', 'Gate::allows'),
+    ('replica ignores shutdown at admission', 'replica.rs',
+     'if self.stopped { return false; }', 'if false { return false; }', 'replica', 'Gate::allows'),
+    ('replica publishes a failed recovery', 'replica.rs',
+     'let ready = !self.stopped && self.recovering == Some(term) && term != 0 && recovered;',
+     'let ready = !self.stopped && self.recovering == Some(term) && term != 0;', 'replica', 'Gate::finish'),
+    ('replica recovery accepts a different final authority', 'replica.rs',
+     'matches!(effects.authority(), Some(current) if current == term)',
+     'matches!(effects.authority(), Some(current) if current != 0)', 'replica', 'recover'),
+    ('replica recovery skips sequencer repair', 'replica.rs',
+     '|| !effects.sequencers() { return false; }\n    matches!(effects.authority(), Some(current) if current == term)',
+     '{ return false; }\n    true', 'replica', 'recover'),
+    ('progress removes successful delivery fairness', 'progress.rs',
+     'forall|task: A, from: nat| tasks.contains(task) ==>\n            #[trigger] eventually_done(done, task, from),',
+     'true,', 'progress', 'finite_obligations_eventually_complete'),
+    ('progress only counts Commit completion', 'progress.rs',
+     's.journals[p].outcome != super::two_phase::Decision::Pending)', 's.journals[p].outcome == super::two_phase::Decision::Commit)',
+     'progress', 'saved_decision_eventually_finishes_every_member'),
+    ('progress admits new pins into the captured epoch', 'range_history.rs',
+     'Pin { epoch: s.current,', 'Pin { epoch: s.cut,',
+     'range_progress', 'no_new_pin_enters_an_old_cut'),
+    ('progress omits one retained pin from release fairness', 'range_progress.rs',
+     'forall|id: u64, from: nat| old_pins(states(0), cut).contains(id) ==>',
+     'forall|id: u64, from: nat| old_pins(states(0), cut).contains(id) && id != 0 ==>',
+     'range_progress', 'captured_epoch_eventually_drains'),
+    ('historical handle survives a routing generation change', 'admission.rs',
+     '{ match (saved, current) { (Some(a), Some(b)) => a == b, (None, None) => true, _ => false } }', '{ true }', 'admission', 'historical_route'),
+    ('historical attempt may already contain writes', 'admission.rs',
+     '{ !wrote && valid_time && same_handle }', '{ valid_time && same_handle }', 'admission', 'historical_attempt'),
+    ('historical participant accepts mutations', 'admission.rs',
+     '{ (!historical || (!wrote && executing)) && (!snapshot_only || !mutating) }',
+     '{ !historical || (!wrote && executing) }', 'admission', 'historical_operation'),
+    ('historical participant votes Prepare', 'admission.rs',
+     '{ !snapshot_only }', '{ true }', 'admission', 'historical_prepare'),
+    ('OCC validates before the global barrier', 'occ.rs',
+     '(o.read_at)(key) < h[t].barrier < (o.validated_at)(key)',
+     '(o.read_at)(key) < h[t].barrier && (o.read_at)(key) < (o.validated_at)(key)',
+     'occ', 'earlier_barrier_installed_before_read'),
+    ('OCC ignores a conflicting retained lock', 'occ.rs',
+     '&&& !held(h[w].writes[key], (o.validated_at)(key))', '&&& true',
+     'occ', 'earlier_barrier_installed_before_read'),
+    ('OCC ignores intervening installed versions', 'occ.rs',
+     '&&& !(h[w].writes[key].installed is Some\n            && (o.read_at)(key) <= h[w].writes[key].installed->Some_0 <= (o.validated_at)(key))',
+     '&&& true', 'occ', 'earlier_barrier_installed_before_read'),
+    ('OCC permits overlapping conflicting write locks', 'occ.rs',
+     'disjoint(#[trigger] h[a].writes[key], #[trigger] h[b].writes[key])',
+     'h[a].writes.contains_key(key) && h[b].writes.contains_key(key)',
+     'occ', 'conflicting_writes_follow_barriers'),
+    ('OCC reads an older installed version', 'occ.rs',
+     '&&& h[w].writes[key].installed->Some_0 <=\n            h[(o.observed)(key)->Some_0].writes[key].installed->Some_0',
+     '&&& true', 'occ', 'observed_version_is_serial'),
+    ('OCC only validates the present keys of a predicate', 'occ.rs',
+     '&& #[trigger] h[t].reads[r].region.contains(key) ==>\n        read_contract(h, t, h[t].reads[r], key)',
+     '&& #[trigger] h[t].reads[r].region.contains(key) && (h[t].reads[r].observed)(key) is Some ==>\n        read_contract(h, t, h[t].reads[r], key)',
+     'occ', 'earlier_barrier_installed_before_read'),
+    ('driver skips a write-lock effect', 'driver.rs', 'if !effects.lock(member) {', 'if false {', 'driver', 'coordinate'),
+    ('driver skips prepare effects', 'driver.rs', 'let prepared = effects.prepare(member);', 'let prepared = true;', 'driver', 'coordinate'),
+    ('driver proposes Commit after a No vote', 'driver.rs', 'let proposed = if all_yes { Decision::Commit } else { Decision::Abort };', 'let proposed = Decision::Commit;', 'driver', 'coordinate'),
+    ('driver aborts after an unknown decision', 'driver.rs', 'if matches!(saved, Decision::Pending) { return RunResult::DecisionUnknown; }', 'if matches!(saved, Decision::Pending) { cleanup(effects, count); return RunResult::DecisionUnknown; }', 'driver', 'coordinate'),
+    ('driver abandons later completion after one failure', 'driver.rs', 'acknowledged = acknowledged && ok;', 'if !ok { return RunResult::Completed { decision: saved, acknowledged: false }; }', 'driver', 'coordinate'),
+    ('driver withholds successful acknowledgement', 'driver.rs', 'let mut acknowledged = true;', 'let mut acknowledged = false;', 'driver', 'coordinate'),
+    ('range admits overlap after its epoch cut', 'ranges.rs', '{ !overlaps || epoch <= cut }', '{ true }', 'ranges', 'ordinary_access'),
+    ('range enters migration I/O before drain', 'ranges.rs', 'if *io || !drained { return false; }', 'if *io { return false; }', 'ranges', 'enter_io'),
+    ('range resets while migration I/O is live', 'ranges.rs', 'incarnation == u64::MAX || live_io { None }', 'incarnation == u64::MAX { None }', 'ranges', 'reset'),
+    ('range history permits migration before pins drain', 'range_history.rs', '&& !s.io && drained(s) {', '&& !s.io {', 'range_history', 'preserves_invariant'),
+    ('range history releases prepared pins', 'range_history.rs', '&& (s.pins[id].phase == Phase::Committed || s.pins[id].phase == Phase::Aborted) {', '&& true {', 'range_history', 'prepared_pin_cannot_be_released'),
+    ('range guard drop releases reservation', 'range_history.rs', 'Event::DropGuard => Some(s),', 'Event::DropGuard => Some(State { active: false, ..s }),', 'range_history', 'dropping_guard_retains_reservation'),
+    ('epoch cut forgets retained pins', 'epochs.rs', 'self.current += 1;', 'self.current += 1; self.active.clear();', 'epochs', 'Epochs::cut'),
+    ('epoch release discards another pin in the same epoch', 'epochs.rs', 'if count == 1 { self.active.remove(&epoch); }', 'if count > 0 { self.active.remove(&epoch); }', 'epochs', 'Epochs::release'),
+    ('epoch drain overlooks the cut itself', 'epochs.rs', 'if *first <= cut {', 'if *first < cut {', 'epochs', 'Epochs::drained'),
+    ('durable 2PC commits without every prepare', 'commit_history.rs', '&&& (command == j::Command::Decide(super::two_phase::Decision::Commit) ==> all_prepared(s))', '&&& true', 'commit_history', 'preserves_invariant'),
+    ('durable 2PC completes without authoritative decision', 'commit_history.rs', 'j::Command::Complete(d) => s.journals[0].decision == d,', 'j::Command::Complete(d) => true,', 'commit_history', 'preserves_invariant'),
+    ('durable 2PC acknowledges before participant completion', 'commit_history.rs', 'Event::Acknowledge => all_finished(s)', 'Event::Acknowledge => true', 'commit_history', 'preserves_invariant'),
+    ('journal repeats committed effects', 'journal.rs', 'publish = matches!(d, Decision::Commit) && matches!(s.outcome, Decision::Pending);', 'publish = matches!(d, Decision::Commit);', 'journal', 'transition'),
+    ('journal accepts changed prepared intent', 'journal.rs', 'if !exact_intent || matches!(s.outcome, Decision::Abort)', 'if matches!(s.outcome, Decision::Abort)', 'journal', 'transition'),
+    ('journal overwrites a saved decision', 'journal.rs', '|| !agrees(s.decision, d) || !agrees(s.outcome, d) { return None; }', '|| !agrees(s.outcome, d) { return None; }', 'journal', 'transition'),
+    ('journal rejects all valid operations', 'journal.rs', 'if !valid(s) { return None; }', 'if true { return None; }', 'journal', 'transition'),
+    ('journal completes before coordinator decision', 'journal.rs', 'matches!(d, Decision::Pending) || (coordinator && !same_decision(s.decision, d))', 'matches!(d, Decision::Pending)', 'journal', 'transition'),
     ('materialization skips a log position', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX\n        && first <= last && last <= applied\n}', 'recovery', 'materialization_batch'),
     ('materialization publishes unapplied effects', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last\n}', 'recovery', 'materialization_batch'),
     ('checkpoint accepts a lagging RocksDB image', 'recovery.rs', '    validated && materialized == applied\n}', '    validated && materialized <= applied\n}', 'recovery', 'materialized_checkpoint'),
@@ -1284,8 +1415,9 @@ CONTROLS = [
      'Some(next + 1)\n}', 'Some(next)\n}', 'read_lease', 'allocate'),
 ]
 
-def controls(run_proof):
-    for name, filename, before, after, module, function in CONTROLS:
+def controls(run_proof, workers=1):
+    def run_control(control):
+        name, filename, before, after, module, function = control
         with tempfile.TemporaryDirectory(prefix='mako-upper-control-') as tmp:
             dest = Path(tmp)
             if filename == 'coordinator.rs':
@@ -1304,6 +1436,10 @@ def controls(run_proof):
                 raise SystemExit(f'{name}: mutation site changed')
             path.write_text(source.replace(before,after))
             run_proof(name, 'src/mod.rs', cwd=dest, reject=True, module=module, function=function)
+    # Each mutant has its own tree and verifier process. Await every submitted
+    # result; parallel execution changes scheduling, never the required coverage.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(run_control, CONTROLS))
 
 
 REGISTRY_CONTROLS = [
@@ -1313,6 +1449,16 @@ REGISTRY_CONTROLS = [
     ('registry admits new coordinators while draining', '{ phase == ACTIVE }\npub fn can_participate', '{ phase == ACTIVE || phase == DRAINING }\npub fn can_participate', 'can_coordinate'),
     ('registry removes owned ranges', '{ phase == DRAINING && !owns_ranges && !migration_active }', '{ phase == DRAINING && !migration_active }', 'seal'),
     ('registry accepts conflicting equal versions', '{ new > old || (new == old && same) }', '{ new >= old }', 'accept_version'),
+]
+
+RANGE_BRIDGE_CONTROLS = [
+    ('range bridge forgets a selected transaction hold', 'src/cluster/transaction_range_bridge.rs',
+     'pins.contains_key(t) && range.pins.contains_key(pins[t]) && range.pins[pins[t]].holding',
+     'pins.contains_key(t)', ('transaction_range_bridge', 'selected_hold_has_pin')),
+    ('range bridge ignores absent-key registrations', 'src/cluster/transaction_range_bridge.rs',
+     '&& #[trigger] s.sessions[t].held.contains_key(key) ==>',
+     '&& #[trigger] s.sessions[t].held.contains_key(key) && s.logical[key].value is Some ==>',
+     ('transaction_range_bridge', 'selected_hold_has_pin')),
 ]
 
 def registry_controls(run_proof):
@@ -1326,3 +1472,45 @@ def registry_controls(run_proof):
             (dest/'registry.rs').write_text(source.replace(before,after))
             (dest/'lib.rs').write_text('pub mod registry;\n')
             run_proof(name,'lib.rs',cwd=dest,reject=True,module='registry',function=function)
+
+# The upper gate verifies the production policy source without compiling or
+# linking RocksDB. Concrete iterator/codec obligations have component tests.
+HISTORY_CONTROLS = [
+    ('history accepts conflicting replay', 'src/history_core.rs',
+     '{ !present || exact_payload }', '{ true }', 'history_core', 'compatible_version'),
+    ('history replaces current with a late older version', 'src/history_core.rs',
+     'if old_exists && at_or_before(new, old) {', 'if false {', 'history_core', 'install'),
+    ('history permits equal-time payload changes', 'src/history_core.rs',
+     'if new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && !exact_payload {',
+     'if false {', 'history_core', 'install'),
+    ('history rejects every new version', 'src/history_core.rs',
+     '} else { Install::Current }', '} else { Install::Conflict }', 'history_core', 'install'),
+    ('history current fast path lacks a maximum invariant', 'verification/history_proofs.rs',
+     '&& forall|t: Hlc| #[trigger] s.versions.contains_key(t) ==> le(t, c)',
+     '&& true', 'history_proofs', 'visible_current_is_latest'),
+    ('history overwrites an existing version payload', 'verification/history_proofs.rs',
+     '!s.versions.contains_key(time) || s.versions[time] == payload',
+     'true', 'history_proofs', 'insert_preserves_current_maximum'),
+    ('history skips tombstones before selecting a version', 'verification/history_proofs.rs',
+     '&& other != t ==> !le(t, other)',
+     '&& other != t && s.versions[other].value is Some ==> !le(t, other)',
+     'history_proofs', 'reverse_scan_is_latest'),
+]
+
+def history_controls(run_proof, workers=1):
+    def check(control):
+        name, filename, before, after, module, function = control
+        with tempfile.TemporaryDirectory(prefix='mako-history-control-') as tmp:
+            dest = Path(tmp)
+            (dest/'src').mkdir()
+            shutil.copy2(HISTORY_ROOT/'src/history_core.rs', dest/'src/history_core.rs')
+            shutil.copytree(HISTORY_ROOT/'verification', dest/'verification')
+            path = dest/filename
+            source = path.read_text()
+            if source.count(before) != 1:
+                raise SystemExit(f'{name}: mutation site changed')
+            path.write_text(source.replace(before,after))
+            run_proof(name, 'verification/history.rs', cwd=dest, reject=True,
+                      module=module, function=function)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(check, HISTORY_CONTROLS))

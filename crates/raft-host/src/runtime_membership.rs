@@ -1,6 +1,7 @@
-//! Membership is a host protocol extension. The core's fixed-configuration
-//! Verus refinement does not cover these transitions.
+//! Committed membership extension. Policy is executable Verus; the separate
+//! component proof connects these transitions to the pinned dynamic Raft model.
 use super::*;
+use crate::membership_core as policy;
 
 pub(super) fn membership_at(
     disk: &Disk,
@@ -86,30 +87,25 @@ impl Group {
         reply: AdmissionReply,
     ) -> Result<(), String> {
         let result = (|| {
-            if self.failure.is_some() || self.maintenance {
-                return Err(AdmissionError::Unavailable("host unavailable".into()));
-            }
-            if !self.core.is_leader_ || self.core.current_term_ != term {
-                return Err(AdmissionError::NotLeader {
+            let pending = (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).any(|index| {
+                self.core.raft_log_.get(index).is_some_and(|e| matches!(e.cmd(), Command::Membership(_)))
+            });
+            // The event loop supplies one stable observation. Descriptor checks
+            // below preserve their existing priority over learner readiness.
+            match policy::admit(policy::Admission {
+                healthy: self.failure.is_none(), maintenance: self.maintenance,
+                leader: self.core.is_leader_, current: self.core.current_term_, requested: term,
+                committed_term: self.position(self.core.commit_index_).term, pending,
+                promote: false, learner_term: 0, matched: 0, last: self.core.raft_log_.last_index(),
+            }) {
+                Some(policy::Refusal::Unavailable) => return Err(AdmissionError::Unavailable("host unavailable".into())),
+                Some(policy::Refusal::NotLeader) => return Err(AdmissionError::NotLeader {
                     term: self.core.current_term_,
-                    leader: (self.core.current_leader_id_ != u16::MAX)
-                        .then_some(self.core.current_leader_id_),
-                });
-            }
-            // Commit the new leader's no-op before making another change. This
-            // closes any configuration inherited from a previous leader.
-            if self.position(self.core.commit_index_).term != term {
-                return Err(AdmissionError::MembershipPending);
-            }
-            for index in self.core.commit_index_ + 1..=self.core.raft_log_.last_index() {
-                if self
-                    .core
-                    .raft_log_
-                    .get(index)
-                    .is_some_and(|e| matches!(e.cmd(), Command::Membership(_)))
-                {
-                    return Err(AdmissionError::MembershipPending);
-                }
+                    leader: (self.core.current_leader_id_ != u16::MAX).then_some(self.core.current_leader_id_),
+                }),
+                Some(policy::Refusal::Pending) => return Err(AdmissionError::MembershipPending),
+                Some(policy::Refusal::LearnerBehind) => return Err(AdmissionError::LearnerNotCaughtUp),
+                None => (),
             }
             let next = self
                 .membership
@@ -117,7 +113,7 @@ impl Group {
                 .map_err(AdmissionError::InvalidMembership)?;
             if let MembershipChange::Promote(id) = &change {
                 let caught_up = self.learners.get(id).is_some_and(|p| {
-                    p.term == term && p.matched >= self.core.raft_log_.last_index()
+                    policy::learner_ready(term, p.term, p.matched, self.core.raft_log_.last_index())
                 });
                 if !caught_up {
                     return Err(AdmissionError::LearnerNotCaughtUp);
@@ -159,28 +155,24 @@ impl Group {
 
     pub(super) fn install_membership(&mut self, next: Membership) -> Result<(), String> {
         next.validate()?;
-        if next.index < self.membership.index {
-            return Err("membership regressed".into());
-        }
-        if next == self.membership {
-            return Ok(());
-        }
-        if next.index == self.membership.index {
-            return Err("conflicting membership at the same index".into());
+        match policy::install(self.membership.index, next.index, next == self.membership) {
+            policy::Install::Replay => return Ok(()),
+            policy::Install::Reject => return Err("membership regressed or conflicts at the same index".into()),
+            policy::Install::Apply => (),
         }
         // Give outgoing peers the committed decision before retiring their
         // connections, including when this leader removes itself.
-        if self.core.is_leader_ {
-            let previous = self.position(self.core.commit_index_);
+        if let Some(notice) = raft_core::send_capture::notice(&self.core) {
+            let previous = Position { index: notice.previous, term: notice.previous_term };
             let old_peers = self.peers.keys().copied().collect::<Vec<_>>();
             for peer in old_peers {
                 self.send(
                     peer,
                     Job::Rpc {
                         request: Request::Append {
-                            term: self.core.current_term_,
+                            term: notice.term,
                             previous,
-                            commit: previous.index,
+                            commit: notice.commit,
                             batch: Batch(Vec::new()),
                         },
                         tag: Tag::Retired,
@@ -206,34 +198,15 @@ impl Group {
         // Preserve term, durable vote, log and commit. This is the sole runtime
         // write to the core's configuration. Replication and election quorums
         // use the new voter-only table; learners never enter it.
-        self.core.reset_round_state();
-        self.core.config_members_ = next.voters.iter().map(|p| p.id).collect();
-        self.core.gated_ = next.is_voter(self.cfg.node);
-        self.core
-            .rebuild_peer_tables(self.core.raft_log_.last_index() + 1);
-        for ordinal in 0..self.core.peers_.len() {
-            if let Some((next_index, matched)) = progress.get(&self.core.peer_site_at(ordinal)) {
-                self.core
-                    .peers_
-                    .accept_through(ordinal, *matched, true, *next_index);
-                self.core.peers_.set_next_index(ordinal, *next_index);
-            }
-        }
-        self.core.read_quorum_confirmed_term_ = 0;
-        self.core.read_quorum_confirmed_round_ = 0;
+        let progress = progress.into_iter().map(|(site, (next, matched))| {
+            raft_core::membership::MemberProgress { site, next, matched }
+        }).collect::<Vec<_>>();
+        self.core.install_voters(next.voters.iter().map(|p| p.id).collect(), &progress);
         for read in &mut self.reads {
             read.applied_through = None;
             read.minimum_round = self.core.heartbeat_round_;
         }
         self.campaign = None;
-        self.core.req_voting_ = false;
-        self.core.election_in_progress_ = false;
-        if !next.is_voter(self.cfg.node) {
-            self.core.is_leader_ = false;
-        }
-        if !next.is_voter(self.core.current_leader_id_) {
-            self.core.current_leader_id_ = u16::MAX;
-        }
         self.membership = next;
         self.refresh_transports();
         self.reset_timer();
@@ -277,45 +250,24 @@ impl Group {
                 }
                 continue;
             }
-            let previous_index = next - 1;
-            let previous_term = if previous_index == self.core.snapidx_ {
-                self.core.snapterm_ as u64
-            } else {
-                self.core
-                    .raft_log_
-                    .get(previous_index)
-                    .map_or(0, |e| e.term() as u64)
+            let Some(batch) = raft_core::send_capture::capture(
+                &self.core, next, 64, self.cfg.max_command_bytes as u64,
+            ) else {
+                continue;
             };
-            let mut entries = Vec::new();
-            let mut size = 0;
-            for index in next..=last {
-                let Some(entry) = self.core.raft_log_.get(index) else {
-                    break;
-                };
-                if !entries.is_empty()
-                    && size + entry.cmd().size() > self.cfg.max_command_bytes as u64
-                {
-                    break;
-                }
-                size += entry.cmd().size();
-                entries.push((entry.term() as u64, entry.cmd().clone()));
-                if entries.len() >= 64 {
-                    break;
-                }
-            }
-            let end = previous_index + entries.len() as u64;
+            let end = batch.previous + batch.entries.len() as u64;
             progress.inflight = true;
             jobs.push((
                 peer,
                 Job::Rpc {
                     request: Request::Append {
-                        term,
+                        term: batch.term,
                         previous: Position {
-                            index: previous_index,
-                            term: previous_term,
+                            index: batch.previous,
+                            term: batch.previous_term,
                         },
-                        commit: self.core.commit_index_,
-                        batch: Batch(entries),
+                        commit: batch.commit,
+                        batch: Batch(batch.entries),
                     },
                     tag: Tag::LearnerAppend { peer, term, end },
                 },
@@ -341,20 +293,14 @@ impl Group {
             return;
         }
         progress.inflight = false;
-        let accepted = match result {
-            Ok(Response::Append {
-                term: reply_term,
-                accepted,
-                ..
-            }) if !snapshot => accepted && reply_term == term,
-            Ok(Response::Snapshot {
-                term: reply_term,
-                accepted,
-            }) if snapshot => accepted && reply_term == term,
-            Ok(Response::SnapshotCurrent { term: reply_term }) if snapshot => reply_term == term,
-            _ => false,
+        let (reply_term, accepted) = match result {
+            Ok(Response::Append { term: reply_term, accepted, .. }) if !snapshot => (reply_term, accepted),
+            Ok(Response::Snapshot { term: reply_term, accepted }) if snapshot => (reply_term, accepted),
+            Ok(Response::SnapshotCurrent { term: reply_term }) if snapshot => (reply_term, true),
+            _ => (term, false),
         };
-        if accepted && end <= self.core.raft_log_.last_index() {
+        if policy::learner_reply(self.core.is_leader_, term, self.core.current_term_,
+            reply_term, accepted, end, self.core.raft_log_.last_index()) {
             progress.matched = progress.matched.max(end);
             progress.next = progress.matched + 1;
         } else if !snapshot {

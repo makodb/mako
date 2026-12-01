@@ -245,8 +245,16 @@ pub fn prepared(phase: Phase, saved: bool) -> (out: Phase)
 
 /// A confirmed decision must come from this transaction's coordinator journal.
 /// Failed/unknown application keeps the old protection; retry the same decision.
+pub open spec fn finish_result(phase: Phase, decision: Decision, confirmed: bool, applied: bool) -> Phase {
+    if phase == Phase::Committed || phase == Phase::Aborted || !confirmed || !applied { phase }
+    else if decision == Decision::Abort { Phase::Aborted }
+    else if phase == Phase::Prepared && decision == Decision::Commit { Phase::Committed }
+    else { phase }
+}
+
 pub fn finish(phase: Phase, decision: Decision, confirmed: bool, applied: bool) -> (out: Phase)
     ensures
+        out == finish_result(phase, decision, confirmed, applied),
         matches!(phase, Phase::Committed) || matches!(phase, Phase::Aborted) ==> out == phase,
         matches!(out, Phase::Committed) && !matches!(phase, Phase::Committed) ==>
             matches!(phase, Phase::Prepared) && matches!(decision, Decision::Commit) && confirmed && applied,

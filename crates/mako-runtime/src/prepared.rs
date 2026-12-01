@@ -191,7 +191,7 @@ impl NativeEngine {
             return Err(Error::new(ErrorCode::Invalid, "catalog capture must confirm before prepare"));
         }
         self.catalog_views.check()?;
-        if self.snapshot_only {
+        if !sto_core::protocol::verified::admission::historical_prepare(self.snapshot_only) {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot participant cannot prepare",
@@ -267,7 +267,7 @@ impl NativeEngine {
         transaction: &Transaction,
         receipt: Option<&GatewayReceipt>,
     ) -> Result<TransactionValue> {
-        if self.snapshot_only {
+        if !sto_core::protocol::verified::admission::historical_prepare(self.snapshot_only) {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot participant cannot prepare",
@@ -651,15 +651,19 @@ impl ParticipantEngine for NativeEngine {
             request.action,
             Action::SnapshotGet { .. } | Action::SnapshotScanPage { .. }
         );
-        if (historical && (self.staged_writes || self.captured_view || !matches!(self.phase, Phase::Executing)))
-            || (self.snapshot_only
-                && matches!(
-                    request.action,
-                    Action::Stage { .. } | Action::Install { .. } | Action::Validate
-                        | Action::CaptureReadView { .. } | Action::CaptureScopedReadView { .. } | Action::CaptureCatalogReadView { .. }
-                        | Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. }
-                ))
-        {
+        if !sto_core::protocol::verified::admission::historical_operation(
+            self.snapshot_only,
+            historical,
+            self.staged_writes || self.captured_view,
+            matches!(self.phase, Phase::Executing),
+            matches!(
+                request.action,
+                Action::Stage { .. } | Action::Install { .. } | Action::Validate
+                    | Action::CaptureReadView { .. } | Action::CaptureScopedReadView { .. }
+                    | Action::CaptureCatalogReadView { .. } | Action::PrepareCatalogExtension { .. }
+                    | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. }
+            ),
+        ) {
             self.abort_unprepared()?;
             return Err(Error::new(
                 ErrorCode::Invalid,

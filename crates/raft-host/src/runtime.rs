@@ -445,20 +445,12 @@ fn recover(cfg: &Config, machine: &dyn StateMachine) -> Result<Recovered, String
         .rev()
         .map(|(term, cmd)| cmd.entry(*term))
         .collect();
-    if !core
-        .step::<Batch>(
-            Event::Restore {
-                term: saved.hard.term,
-                vote: saved.hard.vote,
-                commit: saved.hard.commit,
-                d: disk.sequence,
-                snap_index: saved.snap_index,
-                snap_term: saved.snap_term as i64,
-                entries_rev,
-            },
-            &mut CoreOutput::new(),
-        )
-        .into_restored()
+    // The authoritative WAL vote remains binding even if its candidate has
+    // since left the committed voter set. Keep the exact vote and term.
+    if !core.restore_with_membership_history(
+        saved.hard.term, saved.hard.vote, saved.hard.commit,
+        saved.snap_index, saved.snap_term as i64, entries_rev, &mut CoreOutput::new(),
+    )
     {
         return Err("core refused recovered Raft state".into());
     }

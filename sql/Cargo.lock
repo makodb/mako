@@ -2141,6 +2141,7 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "srpc",
+ "vstd",
 ]
 
 [[package]]
@@ -2708,6 +2709,7 @@ dependencies = [
  "mako-rocksdb-store",
  "sha2",
  "sto-core",
+ "vstd",
 ]
 
 [[package]]

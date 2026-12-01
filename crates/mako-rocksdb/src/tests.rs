@@ -20,6 +20,7 @@ struct Model {
     unknown_abort: Arc<AtomicBool>,
     fail_scan: Arc<AtomicBool>,
     fail_snapshot: Arc<AtomicBool>,
+    authority: Arc<AtomicU64>,
 }
 impl Backend for Model {
     fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
@@ -51,6 +52,10 @@ impl Backend for Model {
         state.calls.push("begin");
         Ok(Box::new(Attempt {
             model: self.clone(),
+            authority: match self.authority.load(Ordering::Acquire) {
+                0 => None,
+                term => Some(term),
+            },
             id: TransactionId {
                 coordinator: 0,
                 worker: 0,
@@ -77,6 +82,7 @@ impl Backend for Model {
 }
 struct Attempt {
     model: Model,
+    authority: Option<u64>,
     id: TransactionId,
     rows: Rows,
     version: u64,
@@ -101,6 +107,9 @@ impl Attempt {
     }
 }
 impl Session for Attempt {
+    fn authority(&self) -> Option<u64> {
+        self.authority
+    }
     fn set_read_snapshot(
         &mut self,
         snapshot: sto_core::protocol::wire::ReadSnapshot,
@@ -627,4 +636,46 @@ fn paged_raw_iterator_walks_large_ranges_and_preserves_page_errors() {
     assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::TryAgain);
     raw.seek_to_first();
     assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::TryAgain);
+}
+
+#[test]
+fn application_admission_uses_captured_term_and_keeps_cleanup() {
+    let model = Model::default();
+    model.authority.store(7, Ordering::Release);
+    let base = DB::from_backend(Arc::new(model.clone())).unwrap();
+    let prepared = Arc::new(AtomicU64::new(7));
+    let ready = prepared.clone();
+    let db = base.with_transaction_admission(Arc::new(move |term| {
+        if term == Some(ready.load(Ordering::Acquire)) {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::TryAgain, "unrecovered term"))
+        }
+    }));
+    db.put(b"key", b"old").unwrap();
+    // An observation from term 7 cannot admit a new attempt in term 8.
+    model.authority.store(8, Ordering::Release);
+    assert_eq!(
+        db.put(b"key", b"new").unwrap_err().kind(),
+        ErrorKind::TryAgain
+    );
+    assert_eq!(
+        db.snapshot().get(b"key").unwrap_err().kind(),
+        ErrorKind::TryAgain
+    );
+    assert_eq!(base.get(b"key").unwrap(), Some(b"old".to_vec()));
+    prepared.store(8, Ordering::Release);
+    let tx = db.transaction();
+    tx.put(b"key", b"staged").unwrap();
+    prepared.store(0, Ordering::Release);
+    assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::TryAgain);
+    assert_eq!(base.get(b"key").unwrap(), Some(b"old".to_vec()));
+    // Failed cleanup still keeps the identity shared by all views.
+    model.unknown_abort.store(true, Ordering::Release);
+    assert_eq!(
+        db.snapshot().get(b"key").unwrap_err().kind(),
+        ErrorKind::UnknownCommit
+    );
+    assert_eq!(db.pending_transactions(), base.pending_transactions());
+    assert_eq!(base.pending_transactions().len(), 1);
 }
