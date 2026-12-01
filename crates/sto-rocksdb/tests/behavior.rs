@@ -677,3 +677,48 @@ fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
         Err(Error::InvalidState(_))
     ));
 }
+
+#[test]
+fn snapshot_point_reads_release_values_and_certify_missing_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "snapshot_points");
+    let mut worker = db.attach_worker().unwrap();
+    let value = vec![9; 9 * 1024 * 1024];
+    for index in 0..4u8 {
+        let mut txn = worker.begin().unwrap();
+        txn.put(table, &[index], &value).unwrap();
+        commit(&db, txn, u64::from(index) + 2, u64::from(index) + 2);
+    }
+    let mut txn = worker.begin().unwrap();
+    for index in 0..4u8 {
+        assert_eq!(txn.get_read_only(table, &[index]).unwrap().unwrap(), value);
+    }
+    assert!(txn.get_read_only(table, b"missing").unwrap().is_none());
+    let mut prepared = txn.prepare(request(6)).unwrap();
+    assert!(prepared.is_read_only());
+    prepared.certify().unwrap();
+    prepared.complete_read_only().unwrap();
+    drop(prepared);
+    let mut txn = worker.begin().unwrap();
+    assert!(txn.get_read_only(table, b"missing").unwrap().is_none());
+    on_worker(&db, |worker| {
+        let mut writer = worker.begin().unwrap();
+        writer.put(table, b"missing", b"new").unwrap();
+        commit(&db, writer, 7, 6);
+    });
+    assert!(txn.get_read_only(table, b"missing").unwrap().is_none());
+    let mut prepared = txn.prepare(request(8)).unwrap();
+    assert!(matches!(prepared.certify(), Err(Error::Conflict)));
+    drop(prepared);
+    let mut txn = worker.begin().unwrap();
+    txn.put(table, b"staged", b"write").unwrap();
+    assert!(matches!(
+        txn.get_read_only(table, &[0]),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(matches!(
+        txn.prepare(request(9)),
+        Err(Error::InvalidState(_))
+    ));
+}

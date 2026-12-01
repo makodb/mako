@@ -48,6 +48,7 @@ enum CursorSource {
         allow_disk: bool,
         reverse: bool,
         force_scan: bool,
+        identifier: bool,
     },
     Sorted {
         rows: Sorted,
@@ -175,6 +176,7 @@ impl Cursor {
             pending,
             reverse,
             force_scan,
+            identifier,
             ..
         } = &mut self.source
         else {
@@ -204,6 +206,7 @@ impl Cursor {
                 limit: size,
                 budget: crate::cursor_batch::Budget::find(first),
                 pending: pending.take(),
+                identifier: *identifier,
             },
             *reverse,
             |document| {
@@ -898,6 +901,13 @@ impl Context {
         } else {
             sort
         };
+        let identifier = !force_scan && sort.as_ref().is_some_and(Sort::sorts_identifier);
+        let reverse = if identifier {
+            !sort.as_ref().unwrap().fields[0].1
+        } else {
+            reverse
+        };
+        let sort = sort.filter(|_| !identifier);
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
@@ -911,6 +921,7 @@ impl Context {
                 allow_disk,
                 reverse,
                 force_scan,
+                identifier,
             },
             remaining: (limit > 0).then_some(limit),
             skip,

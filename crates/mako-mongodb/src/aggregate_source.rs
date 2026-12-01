@@ -111,6 +111,9 @@ impl Pipeline {
             ));
         }
         if let Some(index) = self.source_sort {
+            if let Some(reverse) = self.identifier_direction(index) {
+                return self.load_identifier_source(tx, database, collection, index, reverse);
+            }
             self.prepare_sort_source(tx, database, collection, index)?;
             let mut bytes = 0usize;
             loop {
@@ -194,6 +197,114 @@ impl Pipeline {
                 .any(|stage| matches!(stage, Stage::Skip(_)))
     }
 
+    fn identifier_direction(&self, index: usize) -> Option<bool> {
+        if self.point_sort_elided() {
+            return None;
+        }
+        match &self.stages[index] {
+            Stage::Sort(sort) => sort.identifier_direction(),
+            _ => None,
+        }
+    }
+
+    fn identifier_row(&mut self, document: Document, index: usize) -> Result<Option<Value>> {
+        if matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()) {
+            self.close_source(self.source_end);
+            return Ok(None);
+        }
+        let Some(value) = self.apply_range(Value::from_document(document)?, 0, index)? else {
+            return Ok(None);
+        };
+        let Stage::Sort(sort) = &mut self.stages[index] else {
+            unreachable!();
+        };
+        if !sort.accept_identifier() {
+            self.close_source(self.source_end);
+            return Ok(None);
+        }
+        Ok(Some(value))
+    }
+
+    fn load_identifier_source(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        index: usize,
+        reverse: bool,
+    ) -> Result<()> {
+        let after = self.after.clone();
+        let mut bytes = 0usize;
+        let exhausted = tx.visit_identifier_after(
+            database,
+            collection,
+            after.as_deref(),
+            reverse,
+            |key, document| {
+                self.after = Some(key.to_vec());
+                if let Some(row) = self.identifier_row(document, index)? {
+                    if let Some(row) = self.apply_range(row, index + 1, self.source_end)? {
+                        bytes = bytes.saturating_add(self.push_source(row)?);
+                    }
+                }
+                Ok(!self.source_done
+                    && self.cutoff.is_none()
+                    && bytes <= SOURCE_BYTES
+                    && (self.source_batch_count == 0
+                        || self.source_batch.len() < self.source_batch_count))
+            },
+        )?;
+        if exhausted || self.cutoff.is_some() || self.source_done {
+            self.close_source(self.source_end);
+            self.cutoff = None;
+        } else if self.source_batch_count != 0 && self.source_batch.len() >= self.source_batch_count
+        {
+            self.source_batch_count = self.source_batch_count.checked_mul(2).unwrap_or(0);
+        }
+        Ok(())
+    }
+
+    fn consume_identifier_query(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        index: usize,
+        reverse: bool,
+        batch: &mut Batch,
+    ) -> Result<()> {
+        if matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()) {
+            self.close_source(self.source_end);
+            return Ok(());
+        }
+        let after = self.after.clone();
+        let exhausted = tx.visit_identifier_after(
+            database,
+            collection,
+            after.as_deref(),
+            reverse,
+            |key, document| {
+                self.after = Some(key.to_vec());
+                if let Some(row) = self.identifier_row(document, index)? {
+                    if let Some(row) = self.apply(row, index + 1)? {
+                        self.emit(row, batch)?;
+                    }
+                }
+                Ok(!self.source_done
+                    && !batch.full()
+                    && self.pending.is_none()
+                    && self.cutoff.is_none())
+            },
+        )?;
+        if !batch.full()
+            && self.pending.is_none()
+            && (exhausted || self.cutoff.is_some() || self.source_done)
+        {
+            self.close_source(self.source_end);
+        }
+        Ok(())
+    }
+
     fn prepare_sort_source(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -264,6 +375,9 @@ impl Pipeline {
             return Ok(());
         }
         let index = self.source_sort.unwrap();
+        if let Some(reverse) = self.identifier_direction(index) {
+            return self.consume_identifier_query(tx, database, collection, index, reverse, batch);
+        }
         self.prepare_sort_source(tx, database, collection, index)?;
         loop {
             let Stage::Sort(sort) = &mut self.stages[index] else {

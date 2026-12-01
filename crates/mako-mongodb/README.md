@@ -276,7 +276,8 @@ Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original
 Int64 key format for exactly representable integers. Other numbers use an exact
 coefficient and powers of two and five. This encoding supports equality only;
-ordered index keys remain a separate task.
+the ordered identifier index uses a separate, prefix-free encoding. It compares
+normalized decimal significands and exponents without converting through f64.
 
 Predicate comparisons apply BSON type bracketing. Nested objects use ordered
 field comparison and arrays compare lexicographically. Numeric ordering uses
@@ -297,10 +298,8 @@ Regex matching uses UTF mode. Unicode character classes follow PCRE2 pattern
 options. Stored BSON regexes match the original pattern and option text exactly;
 explicit `$eq` compares them as BSON values. Match/depth-limit failures return
 nonmatches. Successful matches with a capture boundary inside a UTF-8 character
-return error 12407700, as in MongoDB 8.0.38. Cursor accounting includes a
-conservative allowance for compiled patterns and capture storage in filters
-and `$elemMatch` projections. Query cancellation, optimizer error ordering,
-exact error messages and the full regex resource audit remain open.
+return error 12407700, as in MongoDB 8.0.38. Query cancellation, optimizer error
+ordering, exact error messages and the full regex resource audit remain open.
 The shared BSON codec preserves regex option order in nested values, identifiers,
 JavaScript scopes, sort files and responses, overriding the BSON library's
 automatic option sorting.
@@ -312,8 +311,8 @@ storage before returning code 292. These estimates do not reproduce MongoDB's
 allocator accounting. Small limits prune each run and merge to `skip + limit`
 rows. Simple field projections can discard unused top-level fields when they
 preserve every sort field. Other projections keep the original row and execute
-only as results are requested. Dotted/computed projection planning, index-backed
-sorts and sort memory/error behavior still need an audit. Individual large
+only as results are requested. Dotted/computed projection planning, secondary
+indexed sorts and sort memory/error behavior still need an audit. Individual large
 records, key generation and merge inputs add working memory beyond the run
 budget. Retained find-sort BSON buffers are compacted so spare encoding capacity
 does not prematurely exhaust that budget.
@@ -327,6 +326,24 @@ slot. Lookups compare the complete canonical identifier within that bucket,
 and insert/delete share the same storage transaction. A forced-collision test
 checks that distinct identifiers cannot alias. Smaller identifiers retain their
 existing inline key format, including keys exactly at the storage limit.
+
+A persistent AVL index orders `_id` values using small tree links and separate
+records containing document references and at most 8 KiB of comparison bytes.
+Equal long prefixes compare the complete stored identifier. Balancing rewrites
+small links, so even maximum-size identifiers fit the existing STO key and redo
+limits. Inserts and deletes maintain the index in the document transaction;
+rollback, rename, collection cleanup and database cleanup preserve consistency.
+Startup backfills older collections in bounded transactions and resumes interrupted
+backfills from durable progress records. The index root records its format version.
+
+Find and aggregation source sorts on `_id` traverse this index in either
+direction. Each continuation reads a fresh snapshot, while rows already held at
+a byte boundary retain their original values. Computed aggregation projections
+remain residual after index scans, preserving the source cache's observed
+mutation behavior. Natural hints still select a blocking sort when one is needed.
+Index hints, predicate range planning, secondary index commands, collation and
+the full index concurrency/resource audit remain pending. Snapshot point reads
+retain only a range observation in STO and preserve conflict certification.
 
 Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener

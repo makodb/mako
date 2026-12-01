@@ -4,6 +4,7 @@
 use crate::{
     catalog::{Collection, Snapshot, SnapshotWriter},
     error::{Error, Result},
+    identifier_index::{self, Tree},
     key::{encode_id, validate_id},
     projection::Projection,
     query::Query,
@@ -47,12 +48,45 @@ impl Store {
             .lookup_table(TABLE)?
             .ok_or_else(|| Error::new(1, "InternalError", "missing document storage table"))?
             .id;
-        Ok(Arc::new(Self {
+        let store = Arc::new(Self {
             database,
             table,
             gate: Mutex::new(()),
             clock: Arc::new(Clock::default()),
-        }))
+        });
+        store.prepare_identifier_indexes()?;
+        Ok(store)
+    }
+
+    fn prepare_identifier_indexes(&self) -> Result<()> {
+        let mut worker = self.attach_worker()?;
+        let mut start = vec![0];
+        loop {
+            let next = self.transaction(&mut worker, |tx| {
+                let Some((key, value)) = tx.inner.scan(tx.table, &start, Some(&[1]), 1)?.pop()
+                else {
+                    return Ok(None);
+                };
+                let metadata = Collection::decode(&value)?;
+                let database_end =
+                    key[1..].iter().position(|byte| *byte == 0).ok_or_else(|| {
+                        Error::new(1, "InternalError", "invalid catalog namespace")
+                    })? + 1;
+                let database = std::str::from_utf8(&key[1..database_end])
+                    .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
+                let active = metadata.database_epoch == tx.database_epoch(database)?;
+                Ok(Some((key, active.then_some(metadata.id))))
+            })?;
+            let Some((key, namespace)) = next else {
+                break;
+            };
+            start = exclusive_after(&key);
+            let Some(namespace) = namespace else {
+                continue;
+            };
+            while !self.transaction(&mut worker, |tx| tx.build_identifier_index(namespace))? {}
+        }
+        Ok(())
     }
 
     pub(crate) fn expression_context(&self) -> crate::expression::Context {
@@ -81,12 +115,31 @@ impl Store {
                 })?;
             let (mut start, upper) = scan_range(&id, None)?;
             for _ in 0..4 {
-                let Some((key, _)) = tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop() else {
+                let next = tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop();
+                let next = if next.is_some() {
+                    next
+                } else {
+                    let mut next = None;
+                    for kind in [identifier_index::NODE_KIND, identifier_index::ENTRY_KIND] {
+                        let prefix = identifier_index::prefix(kind, &id);
+                        next = tx
+                            .inner
+                            .scan(tx.table, &prefix, Some(&prefix_successor(&prefix)), 1)?
+                            .pop();
+                        if next.is_some() {
+                            break;
+                        }
+                    }
+                    next
+                };
+                let Some((key, _)) = next else {
                     tx.inner.delete(tx.table, &marker)?;
                     return Ok(true);
                 };
                 tx.inner.delete(tx.table, &key)?;
-                start = exclusive_after(&key);
+                if key.starts_with(&document_key(&id, &[])) {
+                    start = exclusive_after(&key);
+                }
             }
             Ok(true)
         })
@@ -170,6 +223,7 @@ pub(crate) struct CursorScan {
     pub limit: usize,
     pub budget: crate::cursor_batch::Budget,
     pub pending: Option<BufferedRow>,
+    pub identifier: bool,
 }
 
 struct BatchCollector<F> {
@@ -231,6 +285,36 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
 }
 
 impl DocumentTransaction<'_> {
+    fn build_identifier_index(&mut self, namespace: [u8; 12]) -> Result<bool> {
+        let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
+        let root = match tree.root()? {
+            Some(root) => root,
+            None => tree.initialize(false)?,
+        };
+        if root.ready {
+            return Ok(true);
+        }
+        let (mut start, upper) = scan_range(&namespace, root.after.as_deref())?;
+        for _ in 0..4 {
+            let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
+            else {
+                let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
+                let mut root = tree.root()?.expect("index build root");
+                root.ready = true;
+                root.after = None;
+                tree.save_root(&root)?;
+                return Ok(true);
+            };
+            let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
+            tree.insert(&decode_document(&value)?, &key)?;
+            let mut root = tree.root()?.expect("index build root");
+            root.after = Some(key.clone());
+            tree.save_root(&root)?;
+            start = exclusive_after(&key);
+        }
+        Ok(false)
+    }
+
     pub fn create_collection(&mut self, database: &str, collection: &str) -> Result<()> {
         self.metadata(database, collection, true)?;
         Ok(())
@@ -259,6 +343,7 @@ impl DocumentTransaction<'_> {
         let mut metadata = Collection::new();
         metadata.database_epoch = epoch;
         self.inner.put(self.table, &key, &metadata.encode()?)?;
+        Tree::new(&mut self.inner, self.table, metadata.id, false).initialize(true)?;
         Ok(Some(metadata))
     }
 
@@ -474,7 +559,26 @@ impl DocumentTransaction<'_> {
             };
             return Err(Error::new(11000, "DuplicateKey", format!("E11000 duplicate key error collection: {database}.{collection} index: _id_ dup key: {{ _id: {preview} }}")));
         }
+        if Tree::new(&mut self.inner, self.table, namespace, false)
+            .root()?
+            .is_none()
+        {
+            let (start, upper) = scan_range(&namespace, None)?;
+            if !self
+                .inner
+                .scan(self.table, &start, Some(&upper), 1)?
+                .is_empty()
+            {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "identifier index requires startup backfill",
+                ));
+            }
+            Tree::new(&mut self.inner, self.table, namespace, false).initialize(true)?;
+        }
         self.inner.insert(self.table, &key, &value)?;
+        Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
         Ok(id)
     }
 
@@ -495,9 +599,11 @@ impl DocumentTransaction<'_> {
             return Ok(false);
         };
         let (key, existing) = self.locate(&namespace, &encoded_id)?;
-        if existing.is_none() {
+        let Some(existing) = existing else {
             return Ok(false);
-        }
+        };
+        Tree::new(&mut self.inner, self.table, namespace, false)
+            .remove(&decode_document(existing)?)?;
         self.inner.delete(self.table, &key)?;
         Ok(true)
     }
@@ -682,6 +788,10 @@ impl DocumentTransaction<'_> {
         reverse: bool,
         transform: impl FnMut(Document) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
+        if request.identifier {
+            return self
+                .scan_identifier_batch(database, collection, after, request, reverse, transform);
+        }
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok((
                 ScanBatch {
@@ -719,6 +829,59 @@ impl DocumentTransaction<'_> {
         if let Some(error) = error {
             return Err(error);
         }
+        Ok((collector.batch, collector.pending))
+    }
+
+    pub(crate) fn visit_identifier_after(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        reverse: bool,
+        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        let Some(namespace) = self.collection(database, collection, false)? else {
+            return Ok(true);
+        };
+        Tree::new(&mut self.inner, self.table, namespace, true).visit(after, reverse, visitor)
+    }
+
+    pub(crate) fn scan_identifier_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        request: CursorScan,
+        reverse: bool,
+        transform: impl FnMut(Document) -> Result<Option<Document>>,
+    ) -> Result<(ScanBatch, Option<BufferedRow>)> {
+        let after = request
+            .pending
+            .as_ref()
+            .map(|(key, _)| key.clone())
+            .or_else(|| after.map(<[u8]>::to_vec));
+        let mut collector = BatchCollector::new(request.limit, request.budget, transform);
+        if let Some((key, document)) = request.pending {
+            collector.append(&key, document)?;
+        }
+        if collector.batch.rows.len() < collector.limit {
+            self.visit_identifier_after(
+                database,
+                collection,
+                after.as_deref(),
+                reverse,
+                |key, document| {
+                    let Some(document) = (collector.transform)(document)? else {
+                        return Ok(true);
+                    };
+                    if !collector.append(key, document)? {
+                        return Ok(false);
+                    }
+                    Ok(collector.batch.rows.len() < collector.limit)
+                },
+            )?;
+        }
+        collector.batch.has_more |= collector.batch.rows.len() == collector.limit;
         Ok((collector.batch, collector.pending))
     }
 
@@ -879,6 +1042,8 @@ impl DocumentTransaction<'_> {
             let Some(value) = value else {
                 return Ok(None);
             };
+            Tree::new(&mut self.inner, self.table, metadata.id, false)
+                .remove(&decode_document(&value)?)?;
             self.inner.delete(self.table, &key)?;
             return Ok(Some((key, value.len())));
         }
@@ -886,6 +1051,9 @@ impl DocumentTransaction<'_> {
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
             let size = value.len();
             if query.matches(&decode_document(value)?)? {
+                let document = self.inner.get(self.table, &key)?.expect("scanned record");
+                Tree::new(&mut self.inner, self.table, metadata.id, false)
+                    .remove(&decode_document(document)?)?;
                 self.inner.delete(self.table, &key)?;
                 return Ok(Some((key, size)));
             }
@@ -2127,5 +2295,193 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+    fn indexed_ids(
+        store: &Store,
+        worker: &mut Worker,
+        after: Option<&Bson>,
+        reverse: bool,
+    ) -> Vec<Bson> {
+        let after = after.map(|id| crate::ordered_key::encode(id).unwrap());
+        let position = store.database.applied().unwrap();
+        let ids = store
+            .transaction(worker, |tx| {
+                let mut ids = Vec::new();
+                assert!(tx.visit_identifier_after(
+                    "indexed",
+                    "rows",
+                    after.as_deref(),
+                    reverse,
+                    |_, document| {
+                        ids.push(document.get("_id").unwrap().clone());
+                        Ok(true)
+                    }
+                )?);
+                Ok(ids)
+            })
+            .unwrap();
+        assert_eq!(store.database.applied().unwrap(), position);
+        ids
+    }
+
+    #[test]
+    fn identifier_tree_balances_mutations_rolls_back_and_reopens() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for start in (0..512).step_by(16) {
+            store
+                .transaction(&mut worker, |tx| {
+                    for id in start..start + 16 {
+                        tx.insert("indexed", "rows", &doc! {"_id": id})?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            indexed_ids(&store, &mut worker, None, false),
+            (0..512).map(Bson::Int32).collect::<Vec<_>>()
+        );
+        for start in (0..512).step_by(32) {
+            store
+                .transaction(&mut worker, |tx| {
+                    for id in start..(start + 32).min(512) {
+                        if id % 3 != 0 {
+                            assert!(tx.delete("indexed", "rows", &Bson::Int32(id))?);
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let expected = (0..512)
+            .filter(|id| id % 3 == 0)
+            .map(Bson::Int32)
+            .collect::<Vec<_>>();
+        assert_eq!(indexed_ids(&store, &mut worker, None, false), expected);
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.delete("indexed", "rows", &Bson::Int32(255))?;
+            tx.insert("indexed", "rows", &doc! {"_id": -1})?;
+            Err(Error::bad_value("abort index mutations"))
+        });
+        assert!(aborted.is_err());
+        assert_eq!(
+            indexed_ids(&store, &mut worker, None, true),
+            expected.iter().rev().cloned().collect::<Vec<_>>()
+        );
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            indexed_ids(&store, &mut worker, Some(&Bson::Int32(250)), false),
+            expected
+                .iter()
+                .filter(|id| id.as_i32().unwrap() > 250)
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            indexed_ids(&store, &mut worker, Some(&Bson::Int32(250)), true),
+            expected
+                .iter()
+                .rev()
+                .filter(|id| id.as_i32().unwrap() < 250)
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                tx.drop_collection("indexed", "rows")?;
+                Ok(())
+            })
+            .unwrap();
+        while store.reclaim_batch(&mut worker).unwrap() {}
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.inner.scan(tx.table, &[5], Some(&[7]), 1)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn identifier_backfill_resumes_after_interruption_and_rollback() {
+        let directory = tempfile::tempdir().unwrap();
+        let namespace = ObjectId::new().bytes();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.inner
+                        .insert(tx.table, &catalog_key("indexed", "rows")?, &namespace)?;
+                    // Reproduce the old on-disk format without index records.
+                    for id in (0..137).rev() {
+                        let key = document_key(&namespace, &encode_id(&Bson::Int32(id))?);
+                        tx.inner.insert(
+                            tx.table,
+                            &key,
+                            &crate::codec::encode(&doc! {"_id": id})?,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert!(!store
+                .transaction(&mut worker, |tx| tx.build_identifier_index(namespace))
+                .unwrap());
+            let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+                tx.build_identifier_index(namespace)?;
+                Err(Error::bad_value("interrupt migration"))
+            });
+            assert!(aborted.is_err());
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            indexed_ids(&store, &mut worker, None, false),
+            (0..137).map(Bson::Int32).collect::<Vec<_>>()
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                let root = Tree::new(&mut tx.inner, tx.table, namespace, false)
+                    .root()?
+                    .unwrap();
+                assert!(root.ready && root.after.is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn identifier_index_orders_maximum_documents_with_common_prefixes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let overhead = crate::codec::encode(&doc! {"_id": ""}).unwrap().len();
+        let prefix = "\0".repeat(MAX_BSON_BYTES - overhead - 1);
+        let ids = [format!("{prefix}b"), format!("{prefix}a")];
+        for id in &ids {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("indexed", "rows", &doc! {"_id": id})?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let wanted = vec![Bson::String(ids[1].clone()), Bson::String(ids[0].clone())];
+        assert_eq!(indexed_ids(&store, &mut worker, None, false), wanted);
+        store
+            .transaction(&mut worker, |tx| {
+                tx.delete("indexed", "rows", &wanted[0])?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            indexed_ids(&store, &mut worker, Some(&wanted[0]), false),
+            vec![wanted[1].clone()]
+        );
     }
 }

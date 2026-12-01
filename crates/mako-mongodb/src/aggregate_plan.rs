@@ -39,6 +39,10 @@ impl SourcePlan {
             empty: false,
             materialized: false,
         };
+        // The reference's identifier index plan keeps computed projections in
+        // the residual pipeline, including projections covered by that index.
+        // Its source cache therefore remains observable across getMore calls.
+        let indexed = plan.sort.is_some_and(|index| matches!(&stages[index], Stage::Sort(sort) if sort.identifier_direction().is_some()));
         if end == stages.len() {
             return Ok(plan);
         }
@@ -75,7 +79,7 @@ impl SourcePlan {
         if !dependencies.whole && dependencies.paths.is_empty() {
             plan.empty = true;
         } else if matches!(&stages[end], Stage::Transform(transform)
-            if transform.inclusion_projection() && transform.source_projection(!cardinality))
+            if transform.inclusion_projection() && transform.source_projection(!cardinality && !indexed))
         {
             plan.materialized = matches!(&stages[end], Stage::Transform(transform)
                 if !transform.source_projection(false));

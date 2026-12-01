@@ -548,6 +548,31 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.scan_impl(table, start, end, limit, false)
     }
+    /// Read one snapshot value without retaining it in the transaction's row
+    /// set. As with streaming scans, a global range observation certifies the
+    /// snapshot and the transaction must not contain staged writes.
+    pub fn get_read_only(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let result = (|| {
+            if self.failed || self.writes {
+                return Err(Error::InvalidState(
+                    "snapshot read requires no staged writes",
+                ));
+            }
+            if key.len() > MAX_KEY_BYTES {
+                return Err(Error::TooLarge);
+            }
+            if self.snapshot.get(&table_key(table))?.is_none() {
+                return Err(Error::UnknownTable(table));
+            }
+            self.range(true, false)?;
+            self.snapshot.get(&data_key(table, key)).map_err(Into::into)
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
     /// Stream `[start, end)` in either direction without retaining values. The transaction
     /// must have no staged writes; ordinary scans merge those writes instead.
     /// The callback can stop early by returning false. Range validation still

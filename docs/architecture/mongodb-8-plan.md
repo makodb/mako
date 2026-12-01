@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal and restart backfills implemented; index commands, secondary indexes and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -824,7 +824,28 @@ Mako operation has actually completed.
   the full differential suite including all 749 new cursor batch comparisons,
   and four Node driver scenarios. Formatting and Clippy pass. The compatibility
   inventory remains unaudited and the complete-support gate remains false.
-- Current next work: extend native identifier ordering, index plans, grouping
+- Added a durable ordered `_id` index using an AVL tree with small link records
+  and separate document references. An 8 KiB comparison prefix handles ordinary
+  keys; matching long prefixes compare the complete stored identifier. Exact
+  numeric keys preserve equality across BSON number types, signed zero, NaN and
+  decimal cohorts. Tree balancing does not duplicate large keys in redo records.
+- Inserts and deletes update index records atomically with documents. Startup
+  backfills older collections in bounded transactions, retaining durable progress
+  across interruption. Index records participate in collection/database cleanup.
+  Snapshot point reads avoid retaining document values in STO while preserving
+  conflict certification. Native tests exercise balancing, rollback, reopen,
+  interrupted backfill, cleanup and exact 16 MiB identifiers with shared prefixes.
+- Find and aggregation source sorts on `_id` now traverse the live ordered index.
+  Natural hints retain their blocking-sort behavior. Computed projections remain
+  residual after identifier index scans, preserving source-cache visibility.
+  The new matrix contains 681 comparisons for mutations, mixed BSON/numeric
+  ordering, source-cache boundaries, deferred byte-limited rows and 120 MiB sorts
+  without disk use. Explicit index hints and secondary index plans remain pending.
+- Validation passes 68 MongoDB-crate tests, 17 STO tests and 28 RocksDB tests,
+  all 681 new ordered-index comparisons, every earlier differential matrix and
+  four Node driver scenarios. Formatting and Clippy pass. The compatibility
+  inventory remains unaudited and the complete-support gate remains false.
+- Current next work: add index hints and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

@@ -38,6 +38,7 @@ from aggregate_unwind_cases import aggregate_unwind_cases
 from aggregate_sort_cases import aggregate_sort_cases
 from cursor_resource_cases import cursor_resource_cases
 from cursor_batch_cases import cursor_batch_cases
+from identifier_index_cases import identifier_index_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -424,6 +425,7 @@ def main():
                     aggregate_sorts = aggregate_sort_cases(addresses, client)
                     cursor_resources = cursor_resource_cases(addresses, client)
                     cursor_batches = cursor_batch_cases(addresses, client)
+                    identifier_indexes = identifier_index_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -460,10 +462,11 @@ def main():
                               "python_aggregate_sort_cases": aggregate_sorts,
                               "python_cursor_resource_cases": cursor_resources,
                               "python_cursor_batch_cases": cursor_batches,
+                              "python_identifier_index_cases": identifier_indexes,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, database and collection lifecycle, catalog filters and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

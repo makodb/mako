@@ -136,6 +136,52 @@ pub(crate) fn encode_id(id: &Bson) -> Result<Vec<u8>> {
     encode_value(id, 0)
 }
 
+pub(crate) fn ordered_number(value: &Bson, output: &mut Vec<u8>) -> Result<()> {
+    let number = match value {
+        Bson::Int32(value) => Number::integer(i64::from(*value)),
+        Bson::Int64(value) => Number::integer(*value),
+        Bson::Double(value) => Number::double(*value),
+        Bson::Decimal128(value) => Number::decimal(value)?,
+        _ => {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "expected a numeric index key",
+            ))
+        }
+    };
+    match number {
+        Number::Nan => output.push(0),
+        Number::Infinity(negative) => output.push(if negative { 1 } else { 5 }),
+        Number::Finite { coefficient: 0, .. } => output.push(3),
+        Number::Finite {
+            negative,
+            coefficient,
+            two,
+            five,
+        } => {
+            // Every BSON number has a finite decimal expansion. Align its
+            // powers of two and five exactly, without rounding through f64.
+            let power = two.min(five);
+            let magnitude = (BigUint::from(coefficient) << (two - power) as usize)
+                * BigUint::from(5u8).pow((five - power) as u32);
+            let digits = magnitude.to_str_radix(10);
+            let exponent = digits.len() as i32 + power;
+            output.push(if negative { 2 } else { 4 });
+            let start = output.len();
+            output.extend(((exponent as u32) ^ (1 << 31)).to_be_bytes());
+            output.extend(digits.trim_end_matches('0').as_bytes());
+            output.push(0);
+            if negative {
+                for byte in &mut output[start..] {
+                    *byte = !*byte;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn encode_value(id: &Bson, depth: usize) -> Result<Vec<u8>> {
     if depth > 128 {
         return Err(Error::bad_value(

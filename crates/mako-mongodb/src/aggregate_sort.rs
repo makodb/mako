@@ -365,6 +365,18 @@ impl Sorting {
             && self.top.is_some_and(|top| self.returned >= top)
     }
 
+    pub fn identifier_direction(&self) -> Option<bool> {
+        (!self.has_metadata && self.pattern.sorts_identifier()).then(|| !self.pattern.fields[0].1)
+    }
+
+    pub fn accept_identifier(&mut self) -> bool {
+        if self.identifier_limit_exhausted() {
+            return false;
+        }
+        self.returned += 1;
+        true
+    }
+
     pub fn clear(&mut self) {
         self.rows = Vec::new();
         self.runs = Vec::new();
