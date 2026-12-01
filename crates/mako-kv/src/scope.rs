@@ -96,7 +96,13 @@ impl SqlScopes {
         }
     }
 
-    #[cfg(feature = "rocksdb-engine")]
+    pub(crate) fn check_extension_of(&self, prior: &Self) -> Result<()> {
+        if self == prior { return Ok(()); }
+        sto_core::protocol::scope_set::Extension::new(prior.native(), self.native())
+            .map(|_| ())
+            .map_err(|error| Error::invalid(error.to_string()))
+    }
+
     pub(crate) fn native(&self) -> sto_core::protocol::scope_set::ScopeSet {
         sto_core::protocol::scope_set::ScopeSet::new(
             self.0.iter().map(|scope| scope.0.clone()).collect(),

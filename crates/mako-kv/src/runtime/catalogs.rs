@@ -1,6 +1,50 @@
 use super::*;
 
 impl NativeSession {
+    pub(super) fn extend_catalog_access(
+        &mut self,
+        desired: SqlScopes,
+    ) -> Result<crate::CatalogAdmission> {
+        let TableScope::Sql(prior) = &self.access else {
+            return Err(Error::unsupported("catalog extension requires SQL scopes")
+                .with_transaction(self.id));
+        };
+        desired
+            .check_extension_of(prior)
+            .map_err(|e| e.with_transaction(self.id))?;
+        for scope in desired.as_slice() {
+            let spec = self
+                .shared
+                .node
+                .schema
+                .spec(scope.table())
+                .map_err(|e| convert(e).with_transaction(self.id))?;
+            if spec.access != TableAccess::Sql {
+                return Err(Error::invalid("SQL requires configured SQL-owned tables")
+                    .with_transaction(self.id));
+            }
+        }
+        let changed = prior != &desired;
+        self.ensure_sql_read_view()?;
+        let response = self.call(Command::ExtendCatalogs(desired.native()));
+        let response = response.inspect_err(|_| {
+            self.invalidate_exports();
+        })?;
+        let Response::CatalogAdmission(admission) = response else {
+            unreachable!()
+        };
+        if admission == crate::CatalogAdmission::Admitted && changed {
+            if let Some(view) = self.exported.take() {
+                self.prior_views.push(view);
+            }
+            if let Some(connection) = self.connection.take() {
+                self.prior_connections.push(connection);
+            }
+            self.access = TableScope::Sql(desired);
+        }
+        Ok(admission)
+    }
+
     pub(super) fn single_sql_scope(&self) -> Result<SqlScope> {
         let TableScope::Sql(scopes) = &self.access else {
             return Err(Error::unsupported("catalog exclusion requires SQL scopes")

@@ -19,6 +19,7 @@ pub mod staged;
 
 pub use error::{Error, ErrorKind, Result};
 pub use scope::{SqlScope, SqlScopes};
+pub use sto_core::protocol::scope_set::Admission as CatalogAdmission;
 pub use write_modes::SqlWriteModes;
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::reader_exclusion::Admission as ReaderExclusion;
@@ -142,6 +143,14 @@ pub trait Session: Send {
     /// inherit the exact singleton reported by sql_scope.
     fn sql_scopes(&self) -> Option<SqlScopes> {
         self.sql_scope().map(SqlScopes::from)
+    }
+    /// Add exact SQL catalogs to this original captured attempt. This only
+    /// extends authorization: it does not refresh any physical snapshot. A
+    /// typed refusal preserves ownership, writer modes and existing exports.
+    /// Old exported handles never gain access to the new catalogs. Errors
+    /// require cleanup using this attempt's original identity.
+    fn extend_catalog_scopes(&mut self, _desired: SqlScopes) -> Result<CatalogAdmission> {
+        Err(Error::unsupported("live SQL catalog extension is unsupported"))
     }
     /// Capture a common retained view before any data access. Implementations
     /// that cannot provide this guarantee must refuse. Repetition cannot refresh

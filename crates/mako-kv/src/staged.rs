@@ -174,6 +174,29 @@ impl StagedSession {
         })
     }
 
+    /// Add catalog ownership without changing private rows, savepoints or
+    /// cursor generations. A refusal leaves the old exact set usable.
+    pub fn extend_catalog_scopes(&mut self, desired: SqlScopes) -> Result<crate::CatalogAdmission> {
+        self.healthy()?;
+        let prior = self.scope.clone().ok_or_else(|| {
+            Error::unsupported("catalog extension requires SQL scopes").with_transaction(self.id)
+        })?;
+        desired.check_extension_of(&prior).map_err(|e| e.with_transaction(self.id))?;
+        let admission = self.call(|inner| {
+            if inner.sql_scopes().as_ref() != Some(&prior) {
+                return Err(Error::invalid("provider changed catalog ownership before extension"));
+            }
+            let admission = inner.extend_catalog_scopes(desired.clone())?;
+            let expected = if admission == crate::CatalogAdmission::Admitted { &desired } else { &prior };
+            if inner.sql_scopes().as_ref() != Some(expected) {
+                return Err(Error::invalid("provider changed catalog ownership during extension"));
+            }
+            Ok(admission)
+        })?;
+        if admission == crate::CatalogAdmission::Admitted { self.scope = Some(desired); }
+        Ok(admission)
+    }
+
     pub fn id(&self) -> TransactionId {
         self.id
     }

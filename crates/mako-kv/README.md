@@ -97,7 +97,8 @@ use the same path through the default methods.
 `RuntimeBackend::begin_sql_scopes` validates every SQL-owned table before
 starting one native attempt. Capture, exported readers and connection memberships
 retain the exact collection. `sql_scope` reports a scope only for a singleton;
-`sql_scopes` reports the complete set. Changing the set after capture is refused.
+`sql_scopes` reports the complete set. Repeated capture cannot change the set;
+use explicit `extend_catalog_scopes` to add exact catalog authorization.
 
 `SqlWriteModes` assigns Shared or Reserved to each requested catalog. Admission
 can cover a subset of the authorized collection. A typed refusal preserves all
@@ -117,8 +118,21 @@ native mutation. Promotions of already held scopes remain possible afterward.
 Staged sessions satisfy this ordering because they send their private mutations
 only at completion. All catalogs share one prepare and decision per owner.
 
+`Session::extend_catalog_scopes` and `StagedSession::extend_catalog_scopes`
+add exact scopes under the same attempt and existing physical base. A successful
+extension preserves every old scope; it cannot widen or replace a prefix.
+`CatalogAdmission::Blocked` and `Capacity` preserve prior ownership, private rows,
+writer modes, savepoints and cursor generations. Errors require cleanup under
+the original transaction identity. The native provider checks SQL ownership of
+every physical table before contacting participants.
+
+Exports made before an extension keep their old scopes. New exports represent
+the enlarged collection; repeated export within one generation shares its owner.
+Every generation completes after the same physical outcome. Losing the terminal
+reply permanently fails all generations, including after later resolution.
+
 This remains an isolated implementation for persistent ATTACH. Initial native
-reader/writer collections, retained leases, prepare records and recovery are
-qualified. Live scope extension, SQLite's per-database snapshot timing and SQL
-catalog routing still require implementation. These APIs do not imply that SQL
-ATTACH is complete.
+reader/writer collections, retained leases, prepare records, recovery and live
+authorization extension are qualified. SQLite's per-database/per-alias snapshot
+timing and SQL catalog routing still require implementation. An extension does
+not refresh the captured base and does not imply that SQL ATTACH is complete.

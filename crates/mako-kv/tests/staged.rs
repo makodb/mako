@@ -18,6 +18,8 @@ mod scoped_staging;
 mod multi_scope_staging;
 #[path = "support/catalog_modes.rs"]
 mod catalog_modes;
+#[path = "support/catalog_extension_model.rs"]
+mod catalog_extension_model;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 
@@ -91,6 +93,9 @@ struct State {
     admitted_modes: Vec<WriteMode>,
     catalog_requests: Vec<SqlWriteModes>,
     catalog_exclusions: Vec<(SqlScope, bool)>,
+    extensions: Vec<SqlScopes>,
+    extension_results: std::collections::VecDeque<Result<mako_kv::CatalogAdmission>>,
+    extension_override: Option<SqlScopes>,
     exclusions: std::collections::VecDeque<Result<ReaderExclusion>>,
     exclusion_calls: usize,
 }
@@ -200,6 +205,14 @@ impl Session for Attempt {
     }
     fn sql_scopes(&self) -> Option<SqlScopes> {
         self.scopes.clone()
+    }
+    fn extend_catalog_scopes(&mut self, desired: SqlScopes) -> Result<mako_kv::CatalogAdmission> {
+        let mut state = self.model.0.lock().unwrap();
+        state.extensions.push(desired.clone());
+        let admission = state.extension_results.pop_front().unwrap_or(Ok(mako_kv::CatalogAdmission::Admitted))?;
+        if admission == mako_kv::CatalogAdmission::Admitted { self.scopes = Some(desired); }
+        if let Some(scopes) = &state.extension_override { self.scopes = Some(scopes.clone()); }
+        Ok(admission)
     }
     fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
         let mut state = self.model.0.lock().unwrap();

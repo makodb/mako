@@ -516,6 +516,8 @@ fn begin_access(
             _cleanup: cleanup.clone(),
             exported: None,
             connection: None,
+            prior_views: Vec::new(),
+            prior_connections: Vec::new(),
             access,
             captured: false,
             admitted: None,
@@ -545,6 +547,7 @@ enum Command {
     Snapshot(w::ReadSnapshot),
     ScanPage(u64, Bound, Bound, bool),
     CaptureReadView(Option<sto_core::protocol::scope_set::ScopeSet>),
+    ExtendCatalogs(sto_core::protocol::scope_set::ScopeSet),
     CheckReadView,
     AdmitWrite,
     AdmitCatalogs(sto_core::protocol::write_reservations::ClaimSet),
@@ -565,6 +568,7 @@ enum Response {
     Unit,
     Bool(bool),
     Admission(WriteAdmission),
+    CatalogAdmission(crate::CatalogAdmission),
     Exclusion(crate::ReaderExclusion),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
@@ -582,6 +586,8 @@ struct NativeSession {
     _cleanup: Arc<Cleanup>,
     exported: Option<Arc<NativeReadView>>,
     connection: Option<Arc<NativeConnection>>,
+    prior_views: Vec<Arc<NativeReadView>>,
+    prior_connections: Vec<Arc<NativeConnection>>,
     access: TableScope,
     captured: bool,
     admitted: Option<SqlWriteModes>,
@@ -640,11 +646,11 @@ impl NativeSession {
         result
     }
     fn invalidate_exports(&self) {
-        if let Some(connection) = &self.connection {
+        for connection in self.connection.iter().chain(&self.prior_connections) {
             connection.inner.invalidate(w::Error::new(w::ErrorCode::Unknown,
                 "owned completion reply was lost; connection cannot be restored"));
         }
-        if let Some(view) = &self.exported {
+        for view in self.exported.iter().chain(&self.prior_views) {
             view.inner.invalidate(w::Error::new(
                 w::ErrorCode::Unknown,
                 "owned completion reply was lost; retained reader cannot be restored",
@@ -759,6 +765,9 @@ impl Session for NativeSession {
         });
         self.connection = Some(connection.clone());
         Ok(connection)
+    }
+    fn extend_catalog_scopes(&mut self, desired: SqlScopes) -> Result<crate::CatalogAdmission> {
+        self.extend_catalog_access(desired)
     }
     fn capture_read_view(&mut self) -> Result<()> {
         let scope = self.sql_scopes().map(|scopes| scopes.native());
@@ -1015,6 +1024,7 @@ fn serve(
                 retained_view = true;
                 Response::Unit
             }),
+            Command::ExtendCatalogs(scopes) => tx.extend_catalog_scopes(scopes).map(Response::CatalogAdmission),
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
             Command::AdmitCatalogs(claims) => tx.admit_catalog_writes(claims).map(Response::Admission),
