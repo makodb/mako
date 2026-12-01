@@ -88,7 +88,7 @@ impl Cursor {
         if !self.plan_eof {
             if let Some(plans) = self.query.secondary_trial_plans(&index)? {
                 let mut candidates = Vec::with_capacity(plans.len());
-                for (plan, prefix) in plans {
+                for (plan, prefix, filter) in plans {
                     let reverse = match &self.sort {
                         Some(sort) => index_order(&index, sort, &plan)?,
                         None => Some(false),
@@ -97,7 +97,7 @@ impl Cursor {
                         candidates.clear();
                         break;
                     };
-                    candidates.push((plan, prefix, reverse));
+                    candidates.push((plan, prefix, reverse, filter));
                 }
                 if !candidates.is_empty() {
                     self.trial = Some(crate::secondary_trial::Executor::new(

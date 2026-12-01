@@ -11,11 +11,19 @@ use bson::Bson;
 use std::collections::BTreeMap;
 
 impl Query {
-    pub(crate) fn secondary_trial_plans(&self, index: &Index) -> Result<Option<Vec<(Plan, u64)>>> {
-        // Key-filter stages, expression error ordering, and intersection stages
-        // require their own executors. Every predicate admitted here is either
-        // exact on the index or safely rechecked by FETCH without a key filter.
-        if !eligible_expression(&self.root) {
+    pub(crate) fn secondary_trial_plans(
+        &self,
+        index: &Index,
+    ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
+        // Ordinary multikey indexes keep inexact covered predicates on FETCH:
+        // testing one array key would otherwise discard matching documents.
+        // Scalar index-key filters and other solution trees need their own stages.
+        if !index
+            .paths
+            .as_ref()
+            .is_some_and(|paths| paths.iter().any(|path| !path.is_empty()))
+            || !eligible_expression(&self.root)
+        {
             return Ok(None);
         }
         let Some(assignments) = self.secondary_assignment_details(index)? else {
@@ -30,16 +38,18 @@ impl Query {
                 .fields
                 .iter()
                 .any(|field| field.intervals.is_empty())
-                || assignment.fields.iter().all(single_point)
+                || assignment.fields.len() == 1 && assignment.fields.iter().all(single_point)
             {
-                // Fully fixed keys can introduce RID-ordered intersections.
+                // Self-intersections assign only leading predicates. Their
+                // scans can be RID-ordered only with a single-field index.
                 // Empty bounds can change the solution tree to an EOF stage.
                 return Ok(None);
             }
             let Some(score) = prefix_score(&assignment)? else {
                 return Ok(None);
             };
-            plans.push((Plan::from_logical(index, assignment.fields)?, score));
+            let filter = assignment.filter();
+            plans.push((Plan::from_logical(index, assignment.fields)?, score, filter));
         }
         Ok(Some(plans))
     }
@@ -56,23 +66,19 @@ fn eligible_expression(value: &Expression) -> bool {
 
 fn eligible_condition(value: &Condition) -> bool {
     match value {
-        Condition::Compare(_, value) => !matches!(
-            value,
-            Bson::Null
-                | Bson::Undefined
-                | Bson::Array(_)
-                | Bson::MinKey
-                | Bson::MaxKey
-                | Bson::Symbol(_)
-                | Bson::RegularExpression(_)
-        ),
+        Condition::Compare(_, _) => true,
         Condition::And(children) | Condition::In(children) => {
             children.iter().all(eligible_condition)
         }
-        Condition::ElemValue(child) => eligible_condition(child),
+        Condition::ElemValue(child) | Condition::Not(child) => eligible_condition(child),
         Condition::ElemObject(child) => eligible_expression(child),
-        Condition::Size(_) | Condition::Exists => true,
-        _ => false,
+        Condition::Size(_)
+        | Condition::Exists
+        | Condition::Modulo(_)
+        | Condition::Types(_)
+        | Condition::Bits(_)
+        | Condition::Regex(_)
+        | Condition::Never => true,
     }
 }
 
@@ -80,15 +86,57 @@ fn single_point(bounds: &Bounds) -> bool {
     bounds.intervals.len() == 1 && bounds.intervals[0].lower == bounds.intervals[0].upper
 }
 
-fn operands<'a>(value: &'a Condition, values: &mut BTreeMap<Vec<u8>, Vec<&'a Bson>>) -> Result<()> {
+enum Operand<'a> {
+    Literal(&'a Bson),
+    RegexString,
+}
+
+impl Operand<'_> {
+    fn element_type(&self) -> bson::spec::ElementType {
+        match self {
+            Self::Literal(value) => value.element_type(),
+            Self::RegexString => bson::spec::ElementType::String,
+        }
+    }
+}
+
+fn operands<'a>(
+    value: &'a Condition,
+    values: &mut BTreeMap<Vec<u8>, Vec<Operand<'a>>>,
+) -> Result<()> {
     match value {
-        Condition::Compare(_, value) => values.entry(encode(value)?).or_default().push(value),
+        Condition::Compare(_, value) => {
+            values
+                .entry(encode(value)?)
+                .or_default()
+                .push(Operand::Literal(value));
+            if let Bson::Array(array) = value {
+                if let Some(first) = array.first() {
+                    values
+                        .entry(encode(first)?)
+                        .or_default()
+                        .push(Operand::Literal(first));
+                }
+            }
+        }
         Condition::And(children) | Condition::In(children) => {
             for child in children {
                 operands(child, values)?;
             }
         }
-        Condition::ElemValue(child) => operands(child, values)?,
+        Condition::ElemValue(child) | Condition::Not(child) => operands(child, values)?,
+        Condition::Regex(regex) => {
+            for interval in regex.identifier_bounds()?.intervals {
+                for endpoint in [interval.lower, interval.upper] {
+                    if endpoint.key.first() == Some(&17) && endpoint.key.len() > 1 {
+                        values
+                            .entry(endpoint.key.to_vec())
+                            .or_default()
+                            .push(Operand::RegexString);
+                    }
+                }
+            }
+        }
         _ => (),
     }
     Ok(())
@@ -142,7 +190,7 @@ fn prefix_score(assignment: &Assignment) -> Result<Option<u64>> {
 fn closed_interval(
     lower: &Endpoint,
     upper: &Endpoint,
-    values: &BTreeMap<Vec<u8>, Vec<&Bson>>,
+    values: &BTreeMap<Vec<u8>, Vec<Operand<'_>>>,
 ) -> Result<Option<bool>> {
     let (Some(left), Some(right)) = (
         values.get(lower.key.as_ref()),
@@ -165,8 +213,17 @@ fn closed_interval(
         return Ok(Some(false));
     }
     Ok(Some(
-        !extreme(left[0], lower, true)? && !extreme(right[0], upper, false)?,
+        !operand_extreme(&left[0], lower, true)? && !operand_extreme(&right[0], upper, false)?,
     ))
+}
+
+fn operand_extreme(value: &Operand<'_>, endpoint: &Endpoint, lower: bool) -> Result<bool> {
+    match value {
+        Operand::Literal(value) => extreme(value, endpoint, lower),
+        Operand::RegexString => Ok(lower
+            && endpoint.inclusive
+            && endpoint.key.as_ref() == crate::ordered_key::string_boundary(&[])),
+    }
 }
 
 fn extreme(value: &Bson, endpoint: &Endpoint, lower: bool) -> Result<bool> {
@@ -191,6 +248,7 @@ fn extreme(value: &Bson, endpoint: &Endpoint, lower: bool) -> Result<bool> {
             endpoint.inclusive && value.bytes() == if lower { [0; 12] } else { [255; 12] }
         }
         Bson::Document(value) => value.is_empty() && endpoint.inclusive == lower,
+        Bson::Array(value) => value.is_empty() && endpoint.inclusive == lower,
         _ => true,
     })
 }

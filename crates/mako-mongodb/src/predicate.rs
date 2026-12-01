@@ -90,6 +90,12 @@ pub(crate) struct Modulo {
 }
 
 impl Modulo {
+    pub fn predicate_identity(&self) -> Vec<u8> {
+        let mut output = self.divisor.to_le_bytes().to_vec();
+        output.extend(self.remainder.to_le_bytes());
+        output
+    }
+
     pub fn parse(value: &Bson) -> Result<Self> {
         let values = value
             .as_array()

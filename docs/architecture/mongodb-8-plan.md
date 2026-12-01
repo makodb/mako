@@ -1466,6 +1466,44 @@ Mako operation has actually completed.
   Clippy and inventory validation. Its result and binary/source hashes are
   archived. The next full run registers fallback, assignment and trial suites
   for a target of 166,486 Python comparisons and seven Node scenarios.
+- Extended cold multikey FETCH/IXSCAN trials to regex, modulo, type, null, array
+  and negated predicates. Regex and modulo predicate identities now coalesce
+  duplicates. Value `$elemMatch` contributes index bounds only when every child
+  can use the index; bits and negated regex/modulo/type children keep the entire
+  element predicate on FETCH. Scalar key-filter execution remains pending.
+- Compound seeks now turn incomplete type prefixes into concrete BSON endpoints
+  before appending the next field. This fixes skipped boolean false and numeric
+  NaN keys and retains correct work counts with restricted trailing fields.
+  The boundary matrix includes finite type extrema and raw undefined, symbol
+  and DBPointer values in both index directions.
+- Each trial assignment retains selected predicate locations and constructs its
+  own ordered FETCH filter. This follows the pinned server's
+  [index-tag ordering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/index_tag.cpp),
+  including propagation through object `$elemMatch`. Inexact covered predicates
+  on an overall multikey index remain on FETCH, as in the pinned
+  [access planner](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/planner_access.cpp).
+  Exact predicates can still be rechecked safely; projection retains the original
+  query. Computed predicates, general Boolean trees and scalar key-filter stages
+  require additional planning support.
+- The new reference capture contains 1,032 candidate families from 1,056 explains.
+  Fixtures verify works, advances, EOF, fetches, keys, seeks, duplicates and winner
+  scores. Driver matrices add 8,448 predicate comparisons, 5,440 BSON boundary
+  comparisons and 2,432 regex error-order comparisons. All 16,320 new comparisons
+  pass on the final candidate. The previous 44,674 focused comparisons also pass,
+  bringing this increment's focused total to 60,994. All 104 library tests,
+  20 native integration tests, seven Node scenarios, formatting, all-target Clippy
+  and inventory validation pass. Source, executable, fixture and log hashes are
+  archived. This is focused verification, not a full-suite result.
+- Boundary setup exposed an additional insert gap: the reference generates a new
+  timestamp for each top-level zero timestamp other than `_id`, while preserving
+  nested zero timestamps. Mako currently preserves all of them. This remains
+  explicit in the insert inventory. The seek tests establish literal zero with
+  a modifier update before creating the index, separating stored-value setup from
+  index-bound behavior.
+- The full run on `3d18fbccd` remains protected with frozen runtime inputs and
+  executable. Registration of the 16,320 new driver comparisons is prepared
+  outside those files and guarded on that run's verified success. The next full
+  target is 182,806 Python checks; that expanded full run has not started.
 - Current next work: extend secondary trials to remaining key/FETCH predicates,
   intersections, sort/merge candidates and general compound OR plans,
   then automatic query plans,

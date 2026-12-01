@@ -23,6 +23,7 @@ const MAX_RESULTS: usize = 101;
 
 struct Candidate {
     scan: Scan,
+    filter: Query,
     prefix: u64,
     works: usize,
     fetched: usize,
@@ -58,9 +59,9 @@ impl Candidate {
             return Ok(Step::NeedTime);
         };
         self.fetched += 1;
-        // Eligibility excludes key filters and predicates with execution errors.
-        // Rechecking assigned exact predicates does not change FETCH advances.
-        if !query.matches(&document)? {
+        // Multikey eligibility keeps inexact covered predicates on FETCH.
+        // Assigned exact predicates may be rechecked against the fetched row.
+        if !self.filter.matches(&document)? {
             return Ok(Step::NeedTime);
         }
         if self.skip != 0 {
@@ -94,7 +95,7 @@ pub(crate) struct Executor {
 
 impl Executor {
     pub fn new(
-        plans: Vec<(Plan, u64, bool)>,
+        plans: Vec<(Plan, u64, bool, Query)>,
         dedup: bool,
         query: Query,
         projection: Projection,
@@ -104,8 +105,9 @@ impl Executor {
             candidates: plans
                 .into_iter()
                 .enumerate()
-                .map(|(slot, (plan, prefix, reverse))| Candidate {
+                .map(|(slot, (plan, prefix, reverse, filter))| Candidate {
                     scan: Scan::new(plan, reverse, dedup, slot),
+                    filter,
                     prefix,
                     works: 0,
                     fetched: 0,
@@ -313,6 +315,10 @@ mod tests {
     };
     use bson::doc;
 
+    fn canonical(bounds: &Bounds) -> Bounds {
+        crate::secondary_type_bounds::normalize(bounds.clone()).unwrap()
+    }
+
     fn fields(value: &Bson) -> Vec<Bounds> {
         value
             .as_array()
@@ -328,7 +334,14 @@ mod tests {
                         let endpoint = |i: usize| {
                             let value = interval[i].as_document().unwrap();
                             Endpoint::new(
-                                crate::ordered_key::encode(value.get("value").unwrap()).unwrap(),
+                                crate::ordered_key::encode(
+                                    if value.get_str("kind") == Ok("undefined") {
+                                        &Bson::Undefined
+                                    } else {
+                                        value.get("value").unwrap()
+                                    },
+                                )
+                                .unwrap(),
                                 value.get_bool("inclusive").unwrap(),
                             )
                         };
@@ -340,11 +353,20 @@ mod tests {
 
     #[test]
     fn secondary_trials_match_reference_work_and_winners() {
+        run_fixture(include_str!("../tests/fixtures/secondary_trials.hex"));
+    }
+
+    #[test]
+    fn secondary_predicate_trials_match_reference_work_and_winners() {
+        run_fixture(include_str!("../tests/fixtures/secondary_predicates.hex"));
+    }
+
+    fn run_fixture(fixture: &str) {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
         let mut worker = store.attach_worker().unwrap();
         let mut previous = None;
-        for (number, line) in include_str!("../tests/fixtures/secondary_trials.hex")
+        for (number, line) in fixture
             .lines()
             .filter(|line| !line.starts_with('#'))
             .enumerate()
@@ -385,7 +407,7 @@ mod tests {
                     let mut executor = Executor::new(
                         plans
                             .into_iter()
-                            .map(|(plan, score)| (plan, score, false))
+                            .map(|(plan, score, filter)| (plan, score, false, filter))
                             .collect(),
                         true,
                         query,
@@ -402,7 +424,7 @@ mod tests {
                                     .plan
                                     .components
                                     .iter()
-                                    .map(|field| field.logical.clone())
+                                    .map(|field| canonical(&field.logical))
                                     .collect::<Vec<_>>(),
                                 (
                                     candidate.works,

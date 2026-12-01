@@ -458,7 +458,14 @@
         "crates/mako-mongodb/src/secondary_trial.rs",
         "crates/mako-mongodb/tests/fixtures/secondary_trials.hex",
         "tests/mongodb/reference_secondary_trials.py",
-        "tests/mongodb/secondary_trial_cases.py"
+        "tests/mongodb/secondary_trial_cases.py",
+        "crates/mako-mongodb/src/query_secondary_filter.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/secondary_predicates.hex",
+        "tests/mongodb/reference_secondary_predicates.py",
+        "tests/mongodb/secondary_predicate_cases.py",
+        "tests/mongodb/secondary_type_boundary_cases.py",
+        "tests/mongodb/secondary_predicate_error_cases.py"
       ]
     },
     "findAndModify": {
@@ -543,7 +550,8 @@
         "deprecated BSON identifier wire conformance",
         "write concern variants",
         "validation bypass",
-        "document validation rules"
+        "document validation rules",
+        "top-level zero timestamp generation on insert (excluding _id); nested timestamps remain literal"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -1022,7 +1030,14 @@
         "crates/mako-mongodb/src/secondary_trial.rs",
         "crates/mako-mongodb/tests/fixtures/secondary_trials.hex",
         "tests/mongodb/reference_secondary_trials.py",
-        "tests/mongodb/secondary_trial_cases.py"
+        "tests/mongodb/secondary_trial_cases.py",
+        "crates/mako-mongodb/src/query_secondary_filter.rs",
+        "crates/mako-mongodb/src/secondary_type_bounds.rs",
+        "crates/mako-mongodb/tests/fixtures/secondary_predicates.hex",
+        "tests/mongodb/reference_secondary_predicates.py",
+        "tests/mongodb/secondary_predicate_cases.py",
+        "tests/mongodb/secondary_type_boundary_cases.py",
+        "tests/mongodb/secondary_predicate_error_cases.py"
       ]
     }
   },

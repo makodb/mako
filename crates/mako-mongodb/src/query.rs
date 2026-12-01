@@ -25,6 +25,8 @@ mod paths;
 mod secondary;
 #[path = "query_secondary_assignments.rs"]
 mod secondary_assignments;
+#[path = "query_secondary_filter.rs"]
+mod secondary_filter;
 #[path = "query_secondary_trials.rs"]
 mod secondary_trials;
 #[cfg(test)]

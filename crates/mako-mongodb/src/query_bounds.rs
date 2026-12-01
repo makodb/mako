@@ -272,7 +272,50 @@ fn secondary_conjunction(
 }
 
 pub(super) fn secondary_condition(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
+    secondary_condition_inner(value, multikey)?
+        .map(crate::secondary_type_bounds::normalize)
+        .transpose()
+}
+
+fn secondary_condition_inner(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
     match single(value) {
+        Condition::Types(types) if !types.matches_code(4) => {
+            let mut bounds = Bounds::empty();
+            for (code, rank) in [
+                (255, -1),
+                (1, 10),
+                (2, 15),
+                (3, 20),
+                (5, 30),
+                (6, 0),
+                (7, 35),
+                (8, 40),
+                (9, 45),
+                (10, 5),
+                (11, 50),
+                (12, 55),
+                (13, 60),
+                (14, 15),
+                (15, 65),
+                (16, 10),
+                (17, 47),
+                (18, 10),
+                (19, 10),
+                (127, 127),
+            ] {
+                if types.matches_code(code) {
+                    let next = match code {
+                        255 => Bounds::point(encode(&Bson::MinKey)?),
+                        127 => Bounds::point(encode(&Bson::MaxKey)?),
+                        6 => Bounds::point(encode(&Bson::Undefined)?),
+                        10 => Bounds::point(encode(&Bson::Null)?),
+                        _ => type_bounds(rank),
+                    };
+                    bounds = bounds.union(next);
+                }
+            }
+            Ok(Some(bounds))
+        }
         Condition::And(children) => secondary_conjunction(
             children
                 .iter()
@@ -280,7 +323,13 @@ pub(super) fn secondary_condition(value: &Condition, multikey: bool) -> Result<O
             multikey,
         ),
         // Every inner predicate tests the same array element.
-        Condition::ElemValue(child) => secondary_condition(child, false),
+        Condition::ElemValue(child) => {
+            if value_indexable(child)? {
+                secondary_condition(child, false)
+            } else {
+                Ok(None)
+            }
+        }
         Condition::Compare(Comparison::Lte | Comparison::Gte, Bson::Null) => {
             Ok(Some(Bounds::point(encode(&Bson::Null)?)))
         }
@@ -319,6 +368,37 @@ pub(super) fn secondary_condition(value: &Condition, multikey: bool) -> Result<O
             condition(value)
         }
         value => condition(value),
+    }
+}
+
+fn value_indexable(value: &Condition) -> Result<bool> {
+    match single(value) {
+        Condition::And(children) => {
+            for child in children {
+                if !value_indexable(child)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Condition::Compare(_, _)
+        | Condition::In(_)
+        | Condition::Exists
+        | Condition::Regex(_)
+        | Condition::Modulo(_)
+        | Condition::Types(_) => Ok(condition(value)?.is_some()),
+        Condition::Not(child)
+            if matches!(
+                single(child),
+                Condition::Compare(_, _) | Condition::In(_) | Condition::Exists
+            ) =>
+        {
+            Ok(condition(value)?.is_some())
+        }
+        // A value elemMatch is indexed as one predicate only when every child
+        // is indexable. A useful sibling cannot rescue bits, size or a negated
+        // regex/modulo/type predicate inside the same element match.
+        _ => Ok(false),
     }
 }
 

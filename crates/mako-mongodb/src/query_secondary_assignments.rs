@@ -3,17 +3,27 @@
 use super::{secondary::Scope, Condition, Expression, Query};
 use crate::{error::Result, index_bounds::Bounds, secondary_scan::Index};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 struct Leaf {
     field: usize,
     bounds: Bounds,
     scope: Option<Scope>,
     predicate: Condition,
+    location: Vec<usize>,
 }
 
 pub(super) struct Assignment {
     pub fields: Vec<Bounds>,
     pub predicates: Vec<Vec<Condition>>,
+    root: Arc<Expression>,
+    selected: BTreeMap<Vec<usize>, usize>,
+}
+
+impl Assignment {
+    pub fn filter(&self) -> Query {
+        super::secondary_filter::assigned(&self.root, &self.selected)
+    }
 }
 
 struct Collector<'a> {
@@ -51,7 +61,7 @@ impl Query {
             leaves: Vec::new(),
             seen: BTreeSet::new(),
         };
-        let root = self.root.clone().normalize_membership()?.normalize();
+        let root = Arc::new(self.root.clone().normalize_membership()?.normalize());
         if !collector.expression(&root, "", &None, &mut Vec::new())? {
             return Ok(None);
         }
@@ -65,6 +75,8 @@ impl Query {
             return Ok(Some(vec![Assignment {
                 fields: vec![Bounds::all(); key.len()],
                 predicates: vec![Vec::new(); key.len()],
+                root,
+                selected: BTreeMap::new(),
             }]));
         }
         let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -103,22 +115,30 @@ impl Query {
             let mut used = BTreeMap::new();
             let mut fields = vec![Bounds::all(); key.len()];
             let mut predicates = vec![Vec::new(); key.len()];
+            let mut selected = BTreeMap::new();
             for i in leading {
                 let leaf = &collector.leaves[i];
                 let assigned = collector.assignable(leaf, &mut used);
                 debug_assert!(assigned);
                 fields[0] = fields[0].intersect(&leaf.bounds);
                 predicates[0].push(leaf.predicate.clone());
+                selected.insert(leaf.location.clone(), 0);
             }
             for (field, bounds) in fields.iter_mut().enumerate().skip(1) {
                 for leaf in collector.leaves.iter().filter(|leaf| leaf.field == field) {
                     if collector.assignable(leaf, &mut used) {
                         *bounds = bounds.intersect(&leaf.bounds);
                         predicates[field].push(leaf.predicate.clone());
+                        selected.insert(leaf.location.clone(), field);
                     }
                 }
             }
-            output.push(Assignment { fields, predicates });
+            output.push(Assignment {
+                fields,
+                predicates,
+                root: root.clone(),
+                selected,
+            });
         }
         Ok(Some(output))
     }
@@ -242,6 +262,7 @@ impl Collector<'_> {
                         bounds,
                         scope: scope.clone(),
                         predicate: value.clone(),
+                        location: location.clone(),
                     });
                 }
             }
@@ -257,6 +278,8 @@ fn predicate_identity(value: &Condition) -> Result<Option<Vec<u8>>> {
     match value {
         Condition::Compare(_, operand) => key.extend(crate::ordered_key::encode(operand)?),
         Condition::Exists | Condition::Never => (),
+        Condition::Regex(regex) => key.extend(regex.predicate_identity()),
+        Condition::Modulo(modulo) => key.extend(modulo.predicate_identity()),
         Condition::Types(types) => key.extend(
             (1..=19)
                 .chain([127, 255])
@@ -286,7 +309,7 @@ fn predicate_identity(value: &Condition) -> Result<Option<Vec<u8>>> {
     Ok(Some(key))
 }
 
-fn condition_order(value: &Condition) -> u8 {
+pub(super) fn condition_order(value: &Condition) -> u8 {
     match value {
         Condition::Not(_) => 18,
         Condition::Never => 24,
@@ -295,11 +318,11 @@ fn condition_order(value: &Condition) -> u8 {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct Shape(u8, String, Vec<Shape>);
+pub(super) struct Shape(u8, String, Vec<Shape>);
 
 // Canonical comparison includes the sorted child shapes after operator and
 // path. Literal operands do not order otherwise equal match-expression nodes.
-fn expression_order(value: &Expression) -> Shape {
+pub(super) fn expression_order(value: &Expression) -> Shape {
     let operator = match value {
         Expression::Field(path, condition) => return condition_shape(condition, &path.join(".")),
         Expression::And(_) => 0,
@@ -324,7 +347,7 @@ fn expression_order(value: &Expression) -> Shape {
     Shape(operator, String::new(), children)
 }
 
-fn condition_shape(value: &Condition, path: &str) -> Shape {
+pub(super) fn condition_shape(value: &Condition, path: &str) -> Shape {
     let mut children = match value {
         Condition::And(children) => children
             .iter()
@@ -394,6 +417,7 @@ mod tests {
                         bounds.union(range)
                     })
             })
+            .map(|bounds| crate::secondary_type_bounds::normalize(bounds).unwrap())
             .collect()
     }
 

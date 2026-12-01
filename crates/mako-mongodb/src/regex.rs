@@ -12,6 +12,14 @@ pub(crate) struct Regex {
 }
 
 impl Regex {
+    pub fn predicate_identity(&self) -> Vec<u8> {
+        let pattern = self.compiled.as_str().as_bytes();
+        let mut output = (pattern.len() as u64).to_le_bytes().to_vec();
+        output.extend(pattern);
+        output.extend(self.options.as_bytes());
+        output
+    }
+
     pub fn cache_flags(&self) -> Vec<u8> {
         b"imsx"
             .iter()

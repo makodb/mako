@@ -105,6 +105,12 @@ impl Plan {
                 exclusive = true;
                 break;
             }
+            // Type brackets can end at an encoded type prefix, before its
+            // payload. Appending the next field would become part of that
+            // payload (for example boolean false or numeric NaN) and skip keys.
+            if crate::ordered_key::component_len(&start.key, false).ok() != Some(start.key.len()) {
+                break;
+            }
         }
         boundary(prefix, reverse, exclusive)
     }

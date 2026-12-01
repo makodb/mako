@@ -449,6 +449,14 @@ continuation keys use a separate shared 8 MiB slot cache. The winner resumes its
 live scan after consuming those rows. Native fixtures check all candidate work
 and winner scores against 254 reference trials. Equally ranked object-scope
 candidates can have different ordering across reference-server runs.
+Multikey trials also admit regex, modulo, type, null, array and negated predicates.
+Each candidate evaluates its FETCH predicates in index-assignment order, including
+inside object `$elemMatch`, so short-circuiting and regex errors follow the selected
+access path. Exact predicates may be rechecked; projection keeps the original
+query for positional matching. Value `$elemMatch` supplies bounds only when every
+child is indexable. Compound seeks complete BSON type boundaries before appending
+trailing fields, preserving minimum values such as boolean false and numeric NaN.
+An additional 1,032 reference families check candidate work and winner scores.
 Key-filter stages, intersections, blocking-sort and merge trials, ambiguous
 numeric endpoint provenance, broader canonicalization and automatic plans still
 need trial support. Those families retain the existing conservative scan path.
