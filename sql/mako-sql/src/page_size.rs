@@ -43,7 +43,7 @@ impl Database {
 
 impl Session {
     pub(super) fn cached_page_size(&self, requested: Option<u32>) -> Result<u32> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         assert!(
             state.catalog(self.catalog_id).format.observed,

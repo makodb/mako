@@ -211,45 +211,10 @@ impl Session {
 
 #[cfg(feature = "test-hooks")]
 impl Connection {
-    /// Provider contract tests use this while the frontend is idle. This does
-    /// not perform SQL ATTACH, schema preparation, or attachment membership.
+    /// Provider contract tests use this while the frontend is idle. Schema is
+    /// observed but not parsed here; this does not execute frontend ATTACH.
     pub fn catalog_handle_for_test(&self, name: &str) -> Result<Arc<dyn logical::Catalog>> {
-        let binding = self
-            .session
-            .database
-            .catalog_names
-            .get(name)
-            .copied()
-            .ok_or_else(|| LimboError::InvalidArgument("unknown configured SQL catalog".into()))?;
-        let database = Database {
-            backend: self.session.database.backend.clone(),
-            table: binding.table,
-            catalog: binding.catalog,
-            catalog_names: self.session.database.catalog_names.clone(),
-        };
-        let mut format = FormatState::default();
-        format.observe(database.read_page_size().map_err(sql_error)?);
-        let mut state = self.session.state.lock().expect("SQL session");
-        state.healthy()?;
-        let id = state
-            .next_catalog
-            .checked_add(1)
-            .ok_or_else(|| LimboError::InternalError("SQL catalog identities exhausted".into()))?;
-        state.next_catalog = id;
-        state.catalogs.insert(
-            id,
-            CatalogState {
-                binding: Some(binding),
-                format,
-                ..CatalogState::default()
-            },
-        );
-        Ok(Arc::new(Session {
-            database,
-            state: self.session.state.clone(),
-            catalog_id: id,
-            readonly: self.session.readonly,
-        }))
+        logical::Session::prepare_attachment(self.session.as_ref(), name)?.publish()
     }
 
     /// Return the same transaction owner as the idle frontend. Never use both

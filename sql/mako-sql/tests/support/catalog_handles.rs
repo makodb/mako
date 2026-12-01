@@ -11,19 +11,19 @@ fn done<T>(result: IOResultOr<T>) -> T {
         IOResult::IO(_) => panic!("synchronous Mako provider yielded"),
     }
 }
-fn read(catalog: &dyn Catalog) -> i64 {
+pub(super) fn read(catalog: &dyn Catalog) -> i64 {
     done(catalog.begin(false));
     done(catalog.read_cookie(Cookie::UserVersion))
 }
-fn write(catalog: &dyn Catalog, value: i64) {
+pub(super) fn write(catalog: &dyn Catalog, value: i64) {
     done(catalog.begin(true));
     done(catalog.write_cookie(Cookie::UserVersion, value));
 }
-fn commit(owner: &dyn Session, keep: bool) {
+pub(super) fn commit(owner: &dyn Session, keep: bool) {
     owner.prepare_commit().unwrap();
     done(owner.commit(keep));
 }
-fn fixture(policy: JournalPolicy) -> (Database, Database, Database) {
+pub(super) fn fixture(policy: JournalPolicy) -> (Database, Database, Database) {
     let cluster: Arc<dyn Backend> = Arc::new(support::Cluster::new_sql_tables());
     let main = Database::new(cluster.clone(), 1, [7; 16]);
     let aux = Database::new(cluster.clone(), 2, [8; 16]);
@@ -41,7 +41,7 @@ fn fixture(policy: JournalPolicy) -> (Database, Database, Database) {
         .unwrap();
     (main, aux, later)
 }
-fn visible(database: &Database, expected: i64) {
+pub(super) fn visible(database: &Database, expected: i64) {
     let conn = database.connect().unwrap();
     assert_eq!(
         query(&conn, "PRAGMA user_version"),

@@ -8,6 +8,10 @@ use std::sync::Arc;
 #[path = "support/catalog_handles.rs"]
 mod catalog_handles;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/attachment_probe.rs"]
+mod attachment_probe;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

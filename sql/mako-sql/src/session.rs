@@ -1,3 +1,5 @@
+#[path = "attachment.rs"]
+mod attachment;
 #[path = "catalogs.rs"]
 mod catalogs;
 #[path = "journal.rs"]
@@ -314,7 +316,6 @@ struct CatalogState {
 struct State {
     begun: bool,
     catalogs: BTreeMap<u64, CatalogState>,
-    #[cfg(feature = "test-hooks")]
     next_catalog: u64,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
@@ -414,6 +415,16 @@ impl Read for View<'_> {
     }
 }
 impl Session {
+    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, State>> {
+        let state = self.state.lock().expect("SQL session");
+        if !state.catalogs.contains_key(&self.catalog_id) {
+            return Err(LimboError::InvalidArgument(
+                "SQL catalog has been detached".into(),
+            ));
+        }
+        Ok(state)
+    }
+
     fn upgrade_retained(&self, state: &mut State, mode: WriteMode) -> Result<()> {
         let Source::Retained(reader) = &mut state.source else {
             unreachable!("retained source required")
@@ -549,7 +560,7 @@ impl Session {
         Ok(())
     }
     fn begin_storage_access(&self, access: Access) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         self.begin_storage_access_locked(&mut state, access)
     }
     fn begin_storage_access_locked(&self, state: &mut State, access: Access) -> Result<()> {
@@ -656,7 +667,7 @@ impl Session {
         &self,
         f: impl FnOnce(&mut View<'_>, Catalog) -> mako_sql_storage::Result<T, Failure>,
     ) -> Result<T> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         self.capture(&mut state)?;
         let result = match &mut state.source {
             Source::Active(s) => f(&mut View::Active(s), self.database.catalog),
@@ -672,7 +683,7 @@ impl Session {
         &self,
         f: impl FnOnce(&mut Writer, Catalog) -> mako_sql_storage::Result<T, Failure>,
     ) -> Result<T> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         if self.readonly {
             return Err(LimboError::ReadOnly);
@@ -691,7 +702,7 @@ impl Session {
         })
     }
     fn finish(&self, commit: bool, keep: bool) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         if !commit {
             state.advance()?;
@@ -774,6 +785,10 @@ impl Session {
     }
 }
 impl logical::Catalog for Session {
+    fn detach(&self) -> Result<()> {
+        self.detach_catalog()
+    }
+
     fn page_size(&self, requested: Option<u32>) -> Result<u32> {
         self.cached_page_size(requested)
     }
@@ -785,7 +800,7 @@ impl logical::Catalog for Session {
         Ok(IOResult::Done(()))
     }
     fn begin_schema_probe(&self) -> IOResultOr<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         state.catalog(self.catalog_id).journal.schema_probe = true;
         state.begun = true;
@@ -840,8 +855,12 @@ impl logical::Catalog for Session {
 }
 
 impl logical::Session for Session {
+    fn prepare_attachment(&self, name: &str) -> Result<Box<dyn logical::Attachment>> {
+        self.prepare_catalog_attachment(name)
+    }
+
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         let catalogs = self.registered_catalogs(&state);
         for catalog in catalogs {
@@ -861,7 +880,7 @@ impl logical::Session for Session {
         Ok(())
     }
     fn prepare_commit(&self) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         let catalogs = self.registered_catalogs(&state);
         for catalog in catalogs {
@@ -878,7 +897,7 @@ impl logical::Session for Session {
         self.state.lock().expect("SQL session").generation
     }
     fn savepoint(&self) -> Result<u64> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         state.next_mark = state
             .next_mark
@@ -893,7 +912,7 @@ impl logical::Session for Session {
         Ok(id)
     }
     fn release(&self, mark: u64) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         let i = state
             .marks
@@ -908,7 +927,7 @@ impl logical::Session for Session {
         Ok(())
     }
     fn rollback_to(&self, mark: u64) -> Result<()> {
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         state.advance()?;
         let i = state

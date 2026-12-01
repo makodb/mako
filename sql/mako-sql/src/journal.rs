@@ -86,7 +86,7 @@ impl Session {
         context: JournalContext,
     ) -> Result<JournalMode> {
         use mako_sql_storage::Error as E;
-        let mut state = self.state.lock().expect("SQL session");
+        let mut state = self.lock_state()?;
         state.healthy()?;
         let current = state.catalog(self.catalog_id).journal_name();
         let unchanged = |mode| JournalMode {
