@@ -1,5 +1,72 @@
 use super::*;
 
+#[test]
+fn prefix_ranges_enforce_authority_even_for_empty_requests() {
+    use Bound::*;
+    assert!(contains_range(b"", Unbounded, Unbounded));
+    assert!(contains_range(b"db/", Included(b"db/"), Excluded(b"db0")));
+    assert!(contains_range(b"db/", Excluded(b"db/z"), Included(b"db/a")));
+    for (lower, upper) in [
+        (Unbounded, Excluded(b"db0".as_slice())),
+        (Included(b"db/".as_slice()), Unbounded),
+        (Included(b"db/".as_slice()), Included(b"db0".as_slice())),
+        (Included(b"db/".as_slice()), Excluded(b"db0\0".as_slice())),
+        (Excluded(b"db0".as_slice()), Excluded(b"db0".as_slice())),
+    ] {
+        assert!(!contains_range(b"db/", lower, upper));
+    }
+    assert!(contains_range(
+        b"\0\xff",
+        Included(b"\0\xff"),
+        Excluded(b"\x01")
+    ));
+    assert!(!contains_range(b"\0\xff", Included(b"\0\xff"), Unbounded));
+    assert!(contains_range(
+        b"\xff\xff",
+        Included(b"\xff\xff"),
+        Unbounded
+    ));
+    assert!(!contains_range(b"\xff\xff", Included(b"\xff"), Unbounded));
+}
+
+#[test]
+fn accepted_prefix_ranges_never_include_a_key_outside_the_scope() {
+    use Bound::*;
+    let mut keys = vec![Vec::new()];
+    for a in [0, 1, 2, 254, 255] {
+        keys.push(vec![a]);
+        for b in [0, 1, 2, 254, 255] {
+            keys.push(vec![a, b]);
+        }
+    }
+    let mut bounds = vec![Unbounded];
+    for key in &keys {
+        bounds.extend([Included(key.as_slice()), Excluded(key.as_slice())]);
+    }
+    for prefix in &keys {
+        for &lower in &bounds {
+            for &upper in &bounds {
+                if !contains_range(prefix, lower, upper) {
+                    continue;
+                }
+                for key in &keys {
+                    let in_lower = match lower {
+                        Unbounded => true,
+                        Included(value) => key.as_slice() >= value,
+                        Excluded(value) => key.as_slice() > value,
+                    };
+                    let in_upper = match upper {
+                        Unbounded => true,
+                        Included(value) => key.as_slice() <= value,
+                        Excluded(value) => key.as_slice() < value,
+                    };
+                    assert!(!in_lower || !in_upper || key.starts_with(prefix));
+                }
+            }
+        }
+    }
+}
+
 fn publish(writer: &mut Writer) {
     writer.start_install().unwrap();
     writer.published().unwrap();

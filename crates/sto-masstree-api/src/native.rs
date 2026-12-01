@@ -1,5 +1,7 @@
 //! Owned Rust API. Storage callbacks and bytes cross only the native row ABI.
 mod read_view;
+mod catalog_view;
+pub use catalog_view::CatalogReadView;
 use crate::owner::StoWorkerOwner;
 use read_view::row_error;
 pub use read_view::{OwnedReadView, ReadViewFacts};

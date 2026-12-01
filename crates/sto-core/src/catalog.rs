@@ -8,10 +8,35 @@
 //! Installation must finish before `published`, and physical cleanup must finish
 //! before `complete`. Unknown installation/cleanup permanently fences the domain.
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod atomic;
 pub use atomic::{BatchError, MAX_BATCH_ROWS};
+
+/// Whether both scan bounds stay inside one byte prefix. The exact prefix
+/// successor is permitted only as an excluded upper bound. An empty prefix
+/// spans all keys; a nonempty all-0xff prefix has no finite upper bound.
+/// This checks authority even for empty/inverted ranges and zero-row requests.
+/// Adapters must separately enforce their key, row and byte limits.
+pub fn contains_range(prefix: &[u8], lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> bool {
+    let lower_ok = match lower {
+        Bound::Unbounded => prefix.is_empty(),
+        Bound::Included(key) | Bound::Excluded(key) => key.starts_with(prefix),
+    };
+    let last = prefix.iter().rposition(|byte| *byte != u8::MAX);
+    let upper_ok = match upper {
+        Bound::Unbounded => last.is_none(),
+        Bound::Included(key) => key.starts_with(prefix),
+        Bound::Excluded(key) => {
+            key.starts_with(prefix)
+                || last.is_some_and(|i| {
+                    key.len() == i + 1 && key[..i] == prefix[..i] && key[i] == prefix[i] + 1
+                })
+        }
+    };
+    lower_ok && upper_ok
+}
 
 pub const MAX_SCOPES: usize = 128;
 pub const MAX_PINS: usize = 128;

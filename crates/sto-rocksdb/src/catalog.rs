@@ -2,6 +2,7 @@
 use crate::transaction::Key;
 use crate::{Database, Error, Result};
 use mako_rocksdb_store::Blobs;
+use std::ops::Bound;
 use std::sync::{atomic::Ordering, Arc};
 use sto_core::catalog::{BatchError, Facts};
 
@@ -113,5 +114,78 @@ impl CatalogPin {
             return Err(Error::Conflict);
         }
         self.pin.facts().map_err(registry_error)
+    }
+}
+
+/// Immutable physical data and publication facts for one exact table/prefix.
+/// Reads enforce this scope and never change it or register STO dependencies.
+/// Certification across owners and any writer adoption remain the caller's job.
+#[derive(Clone)]
+pub struct CatalogReadView {
+    pin: CatalogPin,
+    base: Arc<crate::OwnedReadView>,
+}
+impl Database {
+    pub fn capture_catalog_read_view(
+        self: &Arc<Self>,
+        table: u64,
+        prefix: &[u8],
+    ) -> Result<CatalogReadView> {
+        // Register before the physical capture, so publication in between is
+        // visible to certification. A failed capture releases both reservations.
+        let pin = self.capture_catalog_pin(table, prefix)?;
+        let base = self.capture_read_view()?;
+        let view = CatalogReadView { pin, base };
+        view.check_lifetime()?;
+        Ok(view)
+    }
+}
+impl CatalogReadView {
+    pub fn table(&self) -> u64 {
+        self.pin.table()
+    }
+    pub fn prefix(&self) -> &[u8] {
+        self.pin.prefix()
+    }
+    pub fn belongs_to(&self, db: &Arc<Database>) -> bool {
+        self.pin.belongs_to(db)
+    }
+    pub fn check_lifetime(&self) -> Result<()> {
+        self.catalog_facts().map(|_| ())
+    }
+    /// Old data remains readable after publication; only a current marker can
+    /// be considered for writer adoption, which also requires native OCC.
+    pub fn catalog_facts(&self) -> Result<Facts> {
+        self.base.check_lifetime()?;
+        self.pin.facts()
+    }
+    /// Global facts remain available for the existing distributed-cut protocol.
+    pub fn read_view_facts(&self) -> Result<crate::ReadViewFacts> {
+        self.check_lifetime()?;
+        self.base.read_view_facts()
+    }
+    pub fn get(&self, key: &[u8]) -> Result<crate::distributed::Row> {
+        self.check_lifetime()?;
+        if !key.starts_with(self.prefix()) {
+            return Err(Error::InvalidState("key outside catalog view"));
+        }
+        let row = self.base.get(self.table(), key)?;
+        self.check_lifetime()?;
+        Ok(row)
+    }
+    pub fn scan(
+        &self,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<crate::distributed::Row>> {
+        self.check_lifetime()?;
+        if !sto_core::catalog::contains_range(self.prefix(), lower, upper) {
+            return Err(Error::InvalidState("range outside catalog view"));
+        }
+        let rows = self.base.scan(self.table(), lower, upper, reverse, limit)?;
+        self.check_lifetime()?;
+        Ok(rows)
     }
 }

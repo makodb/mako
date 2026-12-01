@@ -4,7 +4,7 @@
 #![deny(unsafe_code)]
 mod checkpoint;
 mod catalog;
-pub use catalog::CatalogPin;
+pub use catalog::{CatalogPin, CatalogReadView};
 mod command;
 mod database;
 mod directory;
