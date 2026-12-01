@@ -232,7 +232,8 @@
         "crates/mako-mongodb/src/storage.rs",
         "crates/mako-mongodb/src/identifier_index.rs",
         "tests/mongodb/create_index_cases.py",
-        "tests/mongodb/create_index_driver.mjs"
+        "tests/mongodb/create_index_driver.mjs",
+        "tests/mongodb/secondary_depth_cases.py"
       ]
     },
     "createRole": {
@@ -469,7 +470,8 @@
         "tests/mongodb/secondary_type_boundary_cases.py",
         "tests/mongodb/secondary_predicate_error_cases.py",
         "tests/mongodb/insert_growth_read_cases.py",
-        "tests/mongodb/identifier_depth_cases.py"
+        "tests/mongodb/identifier_depth_cases.py",
+        "tests/mongodb/secondary_depth_cases.py"
       ]
     },
     "findAndModify": {
@@ -1053,7 +1055,8 @@
         "tests/mongodb/secondary_predicate_cases.py",
         "tests/mongodb/secondary_type_boundary_cases.py",
         "tests/mongodb/secondary_predicate_error_cases.py",
-        "tests/mongodb/insert_growth_read_cases.py"
+        "tests/mongodb/insert_growth_read_cases.py",
+        "tests/mongodb/secondary_depth_cases.py"
       ]
     }
   },

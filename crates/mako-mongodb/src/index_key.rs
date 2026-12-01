@@ -51,6 +51,23 @@ impl Pattern {
         Ok(self.keys_with_paths(document)?.values)
     }
 
+    pub fn validate_decoded_depth(&self, key: &[u8]) -> Result<()> {
+        let invalid = || Error::new(1, "InternalError", "invalid secondary index key");
+        // Secondary tree keys end with a record locator, outside the BSON key.
+        let end = key.len().checked_sub(12).ok_or_else(invalid)?;
+        let mut remaining = &key[..end];
+        for (position, (_, descending)) in self.fields.iter().enumerate() {
+            if position + 1 == self.fields.len() {
+                // No later component needs locating, so a final scalar can
+                // bypass payload traversal (notably for very long strings).
+                return crate::ordered_key::validate_decoded_depth(remaining, *descending);
+            }
+            let length = crate::ordered_key::checked_component_len(remaining, *descending)?;
+            remaining = remaining.get(length..).ok_or_else(invalid)?;
+        }
+        Ok(())
+    }
+
     pub fn empty_paths(&self) -> MultikeyPaths {
         vec![BTreeSet::new(); self.fields.len()]
     }

@@ -644,31 +644,6 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(found)
     }
 
-    pub fn visit_secondary_bounds(
-        &mut self,
-        plan: &crate::secondary_bounds::Plan,
-        after: Option<&[u8]>,
-        reverse: bool,
-        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
-    ) -> Result<bool> {
-        self.visit_entries(
-            &plan.scan,
-            after,
-            reverse,
-            true,
-            |tree, key, entry, document| {
-                if !plan.matches(key)? {
-                    return Ok(true);
-                }
-                let document = match document {
-                    Some(document) => document,
-                    None => tree.document(entry)?,
-                };
-                visitor(key, document)
-            },
-        )
-    }
-
     /// Count nodes without materializing identifiers or documents. Used only
     /// when a trial reaches its fixed work budget and needs the collection-size
     /// allowance. A durable count can replace this traversal independently.
@@ -840,8 +815,14 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                 }
                 None => std::borrow::Cow::Borrowed(entry.prefix.as_slice()),
             };
-            if self.pattern.is_none() {
-                ordered_key::validate_decoded_depth(&key)?;
+            if require_ready {
+                // Read cursors reconstruct BSON keys before checking residual
+                // bounds or filters. Unique-build validation only compares
+                // encoded keys and must still accept these boundary values.
+                match &self.pattern {
+                    Some(pattern) => pattern.validate_decoded_depth(&key)?,
+                    None => ordered_key::validate_decoded_depth(&key, false)?,
+                }
             }
             if !visitor(self, &key, &entry, document)? {
                 return Ok(false);

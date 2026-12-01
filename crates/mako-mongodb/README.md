@@ -454,6 +454,12 @@ require natural order to agree between instances. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.
 
 Explicit `find` hints can use ordinary secondary indexes by name or key pattern.
+Secondary reads validate the BSON depth of each visited index key, including
+all compound fields and descending components. Builds and writes compare encoded
+keys and can accept a boundary value that later overflows when read through the
+index. Physical document reads remain available. Ordinary cursors and blocking
+sorts now use the same entry/seek scan routine as trials and merged scans;
+errors on visited keys occur before residual bounds and document filters.
 Scans apply compound bounds before multikey deduplication, seek through equality
 prefixes, and combine shared array bounds only within the same object `$elemMatch`.
 When the leading field has no usable predicate, a hinted scan visits the whole

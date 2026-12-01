@@ -2,12 +2,14 @@
 //! multikey deduplication decision made when the query was planned.
 use crate::{
     cursor_batch::Budget,
-    error::{Error, Result},
+    error::Result,
     hint::Hint,
     index_key::MultikeyPaths,
+    index_scan::Step,
+    merge_slots::Slots,
     projection::Projection,
     query::Query,
-    record_set::RecordSet,
+    secondary_step::Scan,
     sort::{Sort, Sorted, Sorter},
     storage::DocumentTransaction,
 };
@@ -30,8 +32,9 @@ pub(crate) struct Cursor {
     trial: Option<crate::secondary_trial::Executor>,
     allow_disk: bool,
     reverse: bool,
-    seen: Option<RecordSet>,
-    after: Option<Vec<u8>>,
+    dedup: bool,
+    scan: Option<Scan>,
+    positions: Slots,
     bounds: crate::secondary_bounds::Plan,
     pending: Option<Document>,
     plan_eof: bool,
@@ -56,8 +59,9 @@ impl Cursor {
             trial: None,
             allow_disk,
             reverse: false,
-            seen: None,
-            after: None,
+            dedup: false,
+            scan: None,
+            positions: Slots::new(1),
             bounds: crate::secondary_bounds::Plan::empty(),
             pending: None,
             plan_eof,
@@ -82,7 +86,7 @@ impl Cursor {
             .as_ref()
             .is_none_or(|paths| paths.iter().any(|field| !field.is_empty()))
         {
-            self.seen = Some(RecordSet::new());
+            self.dedup = true;
         }
         self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
         if !self.plan_eof {
@@ -102,11 +106,10 @@ impl Cursor {
                 if !candidates.is_empty() {
                     self.trial = Some(crate::secondary_trial::Executor::new(
                         candidates,
-                        self.seen.is_some(),
+                        self.dedup,
                         self.query.clone(),
                         self.projection.clone(),
                     ));
-                    self.seen = None;
                     self.sort = None;
                     self.index = Some(index);
                     return Ok(());
@@ -122,9 +125,11 @@ impl Cursor {
             {
                 self.merge_query = Some(self.query.secondary_residual(&self.bounds)?);
                 self.merge = Some(merge);
-                self.seen = None;
                 self.sort = None;
             }
+        }
+        if self.merge.is_none() {
+            self.scan = Some(Scan::new(self.bounds.clone(), self.reverse, self.dedup, 0));
         }
         self.index = Some(index);
         Ok(())
@@ -200,18 +205,15 @@ impl Cursor {
             }
             return Ok((batch, !exhausted && *remaining != Some(0)));
         }
+        let scan = self.scan.as_mut().expect("resolved secondary scan");
         if let Some(sort) = self.sort.take() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
             let mut sorter = Sorter::new(sort, self.allow_disk, top);
-            let seen = &mut self.seen;
-            let query = &self.query;
-            let projection = &self.projection;
-            tx.visit_secondary_cursor(index, &self.bounds, None, false, |key, document| {
-                if first_record(seen, key)? && query.matches(&document)? {
-                    sorter.push(document, projection)?;
+            while let Some(document) = next_document(scan, &mut self.positions, tx, index)? {
+                if self.query.matches(&document)? {
+                    sorter.push(document, &self.projection)?;
                 }
-                Ok(true)
-            })?;
+            }
             self.sorted = Some(sorter.finish()?);
         }
         if let Some(sorted) = &mut self.sorted {
@@ -236,38 +238,26 @@ impl Cursor {
             batch.push(document);
         }
         let mut exhausted = false;
-        if batch.len() < size {
-            let start = self.after.clone();
-            let after = &mut self.after;
-            let pending = &mut self.pending;
-            let seen = &mut self.seen;
-            let query = &self.query;
-            let projection = &self.projection;
-            exhausted = tx.visit_secondary_cursor(
-                index,
-                &self.bounds,
-                start.as_deref(),
-                self.reverse,
-                |key, document| {
-                    *after = Some(key.to_vec());
-                    if !first_record(seen, key)? || !query.matches(&document)? {
-                        return Ok(true);
-                    }
-                    if *skip != 0 {
-                        *skip -= 1;
-                        return Ok(true);
-                    }
-                    let document = projection.apply(document, query)?;
-                    let bytes = crate::codec::encode(&document)?.len();
-                    if !budget.accepts(bytes) {
-                        *pending = Some(document);
-                        return Ok(false);
-                    }
-                    budget.push(bytes);
-                    batch.push(document);
-                    Ok(batch.len() < size)
-                },
-            )?;
+        while batch.len() < size {
+            let Some(document) = next_document(scan, &mut self.positions, tx, index)? else {
+                exhausted = true;
+                break;
+            };
+            if !self.query.matches(&document)? {
+                continue;
+            }
+            if *skip != 0 {
+                *skip -= 1;
+                continue;
+            }
+            let document = self.projection.apply(document, &self.query)?;
+            let bytes = crate::codec::encode(&document)?.len();
+            if !budget.accepts(bytes) {
+                self.pending = Some(document);
+                break;
+            }
+            budget.push(bytes);
+            batch.push(document);
         }
         if let Some(remaining) = remaining {
             *remaining -= batch.len();
@@ -277,13 +267,23 @@ impl Cursor {
     }
 }
 
-fn first_record(seen: &mut Option<RecordSet>, key: &[u8]) -> Result<bool> {
-    let Some(seen) = seen else { return Ok(true) };
-    let start = key
-        .len()
-        .checked_sub(12)
-        .ok_or_else(|| Error::new(1, "InternalError", "invalid secondary continuation"))?;
-    seen.insert(key[start..].to_vec())
+fn next_document(
+    scan: &mut Scan,
+    positions: &mut Slots,
+    tx: &mut DocumentTransaction<'_>,
+    index: &Index,
+) -> Result<Option<Document>> {
+    loop {
+        match scan.work(tx, index, positions)? {
+            Step::Eof => return Ok(None),
+            Step::NeedTime => (),
+            Step::Advanced((key, record)) => {
+                if let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? {
+                    return Ok(Some(document));
+                }
+            }
+        }
+    }
 }
 
 fn index_order(

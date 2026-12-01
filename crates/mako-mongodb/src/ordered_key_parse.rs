@@ -15,20 +15,26 @@ pub(crate) fn component_len(key: &[u8], descending: bool) -> Result<usize> {
 
 /// BSON decoding of an index key adds its result document's enclosing level.
 /// Encoding and byte comparisons can still use a key at this boundary.
-pub(crate) fn validate_decoded_depth(key: &[u8]) -> Result<()> {
+pub(crate) fn validate_decoded_depth(key: &[u8], descending: bool) -> Result<()> {
     // Scalar keys cannot exhaust a nesting budget. In particular, avoid
     // walking a multi-megabyte string when a scan only needs its depth.
-    if !matches!(key.first(), Some(22 | 27 | 67)) {
+    let mask = if descending { 255 } else { 0 };
+    if !matches!(key.first().map(|tag| tag ^ mask), Some(22 | 27 | 67)) {
         return Ok(());
     }
+    checked_component_len(key, descending).map(|_| ())
+}
+
+pub(crate) fn checked_component_len(key: &[u8], descending: bool) -> Result<usize> {
     let mut reader = Reader {
         key,
         position: 0,
-        mask: 0,
+        mask: if descending { 255 } else { 0 },
         decode_depth: true,
     };
     let tag = reader.byte()?;
-    reader.payload(tag, 1)
+    reader.payload(tag, 1)?;
+    Ok(reader.position)
 }
 
 fn invalid() -> Error {

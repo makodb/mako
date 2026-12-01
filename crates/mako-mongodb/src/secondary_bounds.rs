@@ -167,35 +167,6 @@ impl Plan {
         }
         Ok(begin..offset)
     }
-
-    /// Test every component before deduplication: an earlier, nonmatching array
-    /// key must not hide a later compound key belonging to the same record.
-    pub fn matches(&self, key: &[u8]) -> Result<bool> {
-        let end = key.len().checked_sub(12).ok_or_else(invalid)?;
-        let mut offset = 0;
-        for field in &self.components {
-            let remaining = key.get(offset..end).ok_or_else(invalid)?;
-            let length = crate::ordered_key::component_len(remaining, field.descending)?;
-            let component = &remaining[..length];
-            let position = field.physical.intervals.partition_point(|interval| {
-                interval.upper.key.as_ref() < component
-                    || interval.upper.key.as_ref() == component && !interval.upper.inclusive
-            });
-            let Some(interval) = field.physical.intervals.get(position) else {
-                return Ok(false);
-            };
-            if interval.lower.key.as_ref() > component
-                || interval.lower.key.as_ref() == component && !interval.lower.inclusive
-            {
-                return Ok(false);
-            }
-            offset += length;
-        }
-        if offset != end {
-            return Err(invalid());
-        }
-        Ok(true)
-    }
 }
 
 /// Equality prefixes let the tree seek directly to later components. Limit

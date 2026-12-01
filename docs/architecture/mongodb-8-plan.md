@@ -1635,3 +1635,37 @@ Mako operation has actually completed.
   frozen inputs and guarded on verified success. The subsequent full target is
   184,047 Python checks, 613 Rust tests/doctests and seven Node scenarios; it has
   not started. The current focused evidence does not replace that full result.
+- Secondary index reads now validate BSON reconstruction depth for every
+  compound component, respecting descending encoding. A final scalar component
+  avoids traversing its payload. Unique index build validation continues to
+  compare encoded keys without imposing a read-side depth restriction. The new
+  native check builds four unique index patterns, reopens the database, checks
+  forward/reverse overflow replies and verifies removal, reinsertion and rollback.
+- Cursor probes exposed a separate error-timing gap in the older direct range
+  visitor: it skipped a deep key between disjoint membership intervals, while
+  MongoDB visits and decodes that key before the bounds checker advances. Ordinary
+  secondary cursors and blocking sorts now use the existing entry/seek executor
+  shared by trials and merge branches. The unused direct visitor and its residual
+  component checker are removed. Continuations use a bounded slot cache, and
+  fetched records retain their incarnation and index-membership checks.
+- Reference behavior follows the pinned
+  [index scan](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/index_scan.cpp):
+  storage end positions can exclude keys before decoding, while compound bounds
+  checks and document filters happen afterward. New matrices compare build order,
+  uniqueness, empty containers, scopes nested inside objects, forward/reverse
+  patterns, empty first batches, getMore failure disposal, disjoint intervals,
+  sorting and limits.
+- An aggregation probe reconfirmed the existing gap in secondary index hints:
+  Mako rejects the hint before opening a cursor, while the reference can return
+  rows and later encounter depth overflow. That probe is retained separately;
+  secondary hints for aggregation remain pending and are not counted in the
+  passing find matrices.
+- Secondary-depth validation passes 552 new scenarios and 26,162 existing hint,
+  fallback, range, compound-key, merge and resource comparisons: 26,714 focused
+  Python checks. All 109 library tests, 21 native integration tests, seven Node
+  scenarios, formatting, all-target Clippy and inventory validation pass.
+- The full size run on `978424910` remains active and protected. Combined
+  registration of 343 wire-depth, 112 identifier-depth and 552 secondary-depth
+  scenarios is prepared outside its frozen inputs and guarded on verified
+  success. The subsequent full target is 184,599 Python checks, 614 Rust
+  tests/doctests and seven Node scenarios; it has not started.

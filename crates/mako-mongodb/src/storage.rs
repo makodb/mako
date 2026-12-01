@@ -1736,6 +1736,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deep_secondary_keys_build_and_reopen_before_read_depth_validation() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let directory = tempfile::tempdir().unwrap();
+                let mut value = Bson::Int32(1);
+                for _ in 0..100 {
+                    value = Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
+                        code: "x".into(),
+                        scope: doc! { "x": value },
+                    });
+                }
+                let document = doc! { "_id": 1, "p": 1, "v": value };
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                store
+                    .transaction(&mut worker, |tx| tx.insert("depth", "rows", &document))
+                    .unwrap();
+                let patterns = [
+                    doc! { "v": 1 },
+                    doc! { "v": -1 },
+                    doc! { "p": 1, "v": -1 },
+                    doc! { "v": 1, "p": -1 },
+                ];
+                for (position, key) in patterns.into_iter().enumerate() {
+                    let definition = crate::index_spec::normalize(&doc! {
+                        "key": key, "name": format!("deep{position}"), "unique": true
+                    })
+                    .unwrap();
+                    store
+                        .create_indexes(&mut worker, "depth", "rows", &[definition])
+                        .unwrap();
+                }
+                drop(worker);
+                drop(store);
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                assert_eq!(
+                    store
+                        .transaction(&mut worker, |tx| tx.get("depth", "rows", &1.into()))
+                        .unwrap(),
+                    Some(document.clone())
+                );
+                for position in 0..4 {
+                    let name = format!("deep{position}");
+                    for reverse in [false, true] {
+                        let error = store
+                            .transaction(&mut worker, |tx| {
+                                secondary_documents(tx, "depth", "rows", &name, reverse)
+                            })
+                            .unwrap_err();
+                        assert_eq!(error.code, 15);
+                    }
+                }
+                // Index maintenance uses encoded comparisons; an unreadable
+                // BSON key must not prevent removal or a subsequent insert.
+                store
+                    .transaction(&mut worker, |tx| {
+                        assert!(tx.delete("depth", "rows", &1.into())?);
+                        tx.insert("depth", "rows", &document)?;
+                        Ok(())
+                    })
+                    .unwrap();
+                let failed: Result<()> = store.transaction(&mut worker, |tx| {
+                    assert!(tx.delete("depth", "rows", &1.into())?);
+                    Err(Error::bad_value("abort deep-key removal"))
+                });
+                assert!(failed.is_err());
+                assert_eq!(
+                    store
+                        .transaction(&mut worker, |tx| tx.get("depth", "rows", &1.into()))
+                        .unwrap(),
+                    Some(document)
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
     fn deep_identifier_numeric_aliases_survive_reopen_without_reference_crashes() {
         std::thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
