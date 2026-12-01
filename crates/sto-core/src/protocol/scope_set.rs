@@ -64,6 +64,58 @@ impl ScopeSet {
     pub fn contains_set(&self, other: &Self) -> bool {
         other.0.iter().all(|scope| self.contains_scope(scope))
     }
+
+    pub fn contains_key(&self, table: u64, key: &[u8]) -> bool {
+        key.len() <= crate::limits::MAX_KEY
+            && self
+                .0
+                .iter()
+                .any(|scope| scope.table() == table && key.starts_with(scope.prefix()))
+    }
+
+    /// Check the original range before routing splits it. Endpoints belonging
+    /// to different catalogs never authorize a scan across the gap.
+    pub fn contains_range(
+        &self,
+        table: u64,
+        lower: &super::wire::Bound,
+        upper: &super::wire::Bound,
+    ) -> bool {
+        use super::wire::Bound;
+        self.0.iter().any(|scope| {
+            if scope.table() != table {
+                return false;
+            }
+            let prefix = scope.prefix();
+            let mut end = prefix.to_vec();
+            while end.last() == Some(&u8::MAX) {
+                end.pop();
+            }
+            let end = if let Some(last) = end.last_mut() {
+                *last += 1;
+                Some(end)
+            } else {
+                None
+            };
+            let low = match lower {
+                Bound::Unbounded => prefix.is_empty(),
+                Bound::Included(key) | Bound::Excluded(key) => {
+                    key.len() <= crate::limits::MAX_KEY && key.starts_with(prefix)
+                }
+            };
+            let high = match upper {
+                Bound::Unbounded => end.is_none(),
+                Bound::Included(key) => {
+                    key.len() <= crate::limits::MAX_KEY && key.starts_with(prefix)
+                }
+                Bound::Excluded(key) => {
+                    key.len() <= crate::limits::MAX_KEY
+                        && (key.starts_with(prefix) || end.as_ref() == Some(key))
+                }
+            };
+            low && high
+        })
+    }
 }
 
 impl From<Scope> for ScopeSet {
@@ -89,6 +141,45 @@ mod tests {
 
     fn scope(table: u64, prefix: &[u8]) -> Scope {
         Scope::new(table, prefix.to_vec()).unwrap()
+    }
+
+    #[test]
+    fn range_authorization_requires_one_complete_catalog_before_routing() {
+        use crate::protocol::wire::Bound;
+        let scopes = ScopeSet::new(vec![
+            scope(1, b"a/"),
+            scope(1, b"c/"),
+            scope(2, b""),
+            scope(1, &[255, 255]),
+        ])
+        .unwrap();
+        assert!(scopes.contains_key(1, b"a/row"));
+        assert!(!scopes.contains_key(1, b"b/row"));
+        assert!(scopes.contains_key(2, b"b/row"));
+        assert!(!scopes.contains_key(3, b"a/row"));
+        for (low, high, yes) in [
+            (
+                Bound::Included(b"a/".to_vec()),
+                Bound::Excluded(b"a0".to_vec()),
+                true,
+            ),
+            (
+                Bound::Included(b"a/".to_vec()),
+                Bound::Excluded(b"c0".to_vec()),
+                false,
+            ),
+            (
+                Bound::Included(b"a/".to_vec()),
+                Bound::Included(b"a0".to_vec()),
+                false,
+            ),
+            (Bound::Unbounded, Bound::Excluded(b"a0".to_vec()), false),
+            (Bound::Included(vec![255, 255]), Bound::Unbounded, true),
+        ] {
+            assert_eq!(scopes.contains_range(1, &low, &high), yes);
+        }
+        assert!(scopes.contains_range(2, &Bound::Unbounded, &Bound::Unbounded));
+        assert!(!scopes.contains_range(3, &Bound::Unbounded, &Bound::Unbounded));
     }
 
     #[test]

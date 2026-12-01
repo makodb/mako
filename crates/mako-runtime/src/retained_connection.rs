@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
-use sto_core::protocol::write_reservations::Scope;
+use sto_core::protocol::scope_set::ScopeSet;
 use sto_core::protocol::{journal::Outcome, remote::RemoteConnections};
 
 enum Phase {
@@ -18,7 +18,7 @@ struct State {
     resources: Option<(RemoteConnections, ConnectionAuthority)>,
 }
 pub struct RetainedConnection {
-    scope: Scope,
+    scope: ScopeSet,
     state: Mutex<State>,
     timeout: Duration,
 }
@@ -27,7 +27,7 @@ impl RetainedConnection {
         remotes: RemoteConnections,
         authority: ConnectionAuthority,
         timeout: Duration,
-        scope: Scope,
+        scope: ScopeSet,
     ) -> Self {
         Self {
             scope,
@@ -93,7 +93,7 @@ impl RetainedConnection {
     }
     pub(crate) fn exclusion_sources(
         &self,
-        scope: &Scope,
+        scope: &ScopeSet,
         owners: &[u32],
     ) -> Result<BTreeMap<u32, ConnectionLeaseId>> {
         if self.scope != *scope {

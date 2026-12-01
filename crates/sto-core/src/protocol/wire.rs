@@ -302,6 +302,12 @@ pub enum Action {
         scope: crate::protocol::write_reservations::Scope,
         source: Option<ConnectionLeaseId>,
     },
+    /// One physical capture with independent authorization for every catalog.
+    /// Appended to preserve existing action encodings.
+    CaptureCatalogReadView {
+        owner: u32,
+        scopes: crate::protocol::scope_set::ScopeSet,
+    },
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -23,7 +23,7 @@ impl Transaction<'_, '_> {
                     "connection binding must precede candidate access and writer admission",
                 ));
             }
-            let scope = this.read_scope.as_ref().ok_or_else(|| {
+            let scope = this.read_scopes.as_ref().ok_or_else(|| {
                 Error::new(
                     ErrorCode::Invalid,
                     "connection binding requires scoped capture",
@@ -54,10 +54,7 @@ impl Transaction<'_, '_> {
         self.attempt(|this| {
             let started = Instant::now();
             this.maintain_read_view()?;
-            let scope = this
-                .read_scope
-                .as_ref()
-                .expect("reader exclusion checked scope");
+            let scope = &this.writer_claim.as_ref().expect("reader exclusion checked writer").scope;
             let owners = this
                 .read_view
                 .as_ref()

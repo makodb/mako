@@ -2,6 +2,33 @@
 use sto_core::protocol::wire::{self, Message, Stream};
 
 #[test]
+fn catalog_capture_appends_its_tag_and_validates_the_complete_scope_set() {
+    use sto_core::protocol::{scope_set::ScopeSet, write_reservations::Scope};
+    let scopes = ScopeSet::new(vec![
+        Scope::new(2, vec![]).unwrap(),
+        Scope::new(1, b"db/".to_vec()).unwrap(),
+    ])
+    .unwrap();
+    let action = wire::Action::CaptureCatalogReadView { owner: 3, scopes };
+    let bytes = wire::encode(&action).unwrap();
+    assert_eq!(&bytes[4..8], &24u32.to_le_bytes());
+    assert_eq!(wire::decode::<wire::Action>(&bytes).unwrap(), action);
+    for scopes in [
+        vec![],
+        vec![
+            Scope::new(1, vec![]).unwrap(),
+            Scope::new(1, b"db/".to_vec()).unwrap(),
+        ],
+    ] {
+        let bytes = wire::encode(&(24u32, 3u32, scopes)).unwrap();
+        assert!(wire::decode::<wire::Action>(&bytes).is_err());
+    }
+    for end in 0..bytes.len() {
+        assert!(wire::decode::<wire::Action>(&bytes[..end]).is_err());
+    }
+}
+
+#[test]
 fn v6_envelopes_preserve_tags_and_reject_older_versions() {
     let status = [6, 0, 0, 0, 1, 0, 0, 0];
     assert!(matches!(

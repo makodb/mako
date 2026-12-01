@@ -176,7 +176,7 @@ impl Client {
             writer_admitted: false,
             writer_claim: None,
             read_view: None,
-            read_scope: None,
+            read_scopes: None,
             exclusion_source: None,
             connection_source: None,
             read_view_requested: false,
@@ -317,7 +317,7 @@ pub struct Transaction<'client, 'worker> {
     writer_admitted: bool,
     writer_claim: Option<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
-    read_scope: Option<sto_core::protocol::write_reservations::Scope>,
+    read_scopes: Option<sto_core::protocol::scope_set::ScopeSet>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
     connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
     read_view_requested: bool,
@@ -334,13 +334,13 @@ impl Transaction<'_, '_> {
     pub fn export_connection(&mut self) -> Result<Arc<crate::retained_connection::RetainedConnection>> {
         self.attempt(|this| {
             if let Some(connection) = &this.exported_connection { return Ok(connection.clone()); }
-            if this.writes || this.read_scope.is_none() {
+            if this.writes || this.read_scopes.is_none() {
                 return Err(Error::new(ErrorCode::Invalid, "connection export requires captured SQL before native writes"));
             }
             let owners = this.read_view.as_ref().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection export requires a certified view"))?;
             let authority = this.store.connection_authority(this.protection.as_ref().expect("transaction epoch"))?;
             let remotes = this.remotes.export_connections(owners)?;
-            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout, this.read_scope.as_ref().expect("captured SQL scope").clone()));
+            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout, this.read_scopes.as_ref().expect("captured SQL scope").clone()));
             this.exported_connection = Some(connection.clone());
             Ok(connection)
         })
@@ -357,7 +357,7 @@ impl Transaction<'_, '_> {
             let remotes = this.remotes.export_read_views(owners)?;
             let view = Arc::new(crate::retained_client::RetainedReadView::new(
                 remotes, this.protection.as_ref().expect("transaction epoch").clone(),
-                this.store.owner, this.store.migration, this.timeout, this.read_scope.clone(),
+                this.store.owner, this.store.migration, this.timeout, this.read_scopes.clone(),
             ));
             this.exported_read_view = Some(view.clone());
             Ok(view)
@@ -375,18 +375,23 @@ impl Transaction<'_, '_> {
         &mut self,
         scope: sto_core::protocol::write_reservations::Scope,
     ) -> Result<()> {
-        self.capture_view(Some(scope))
+        self.capture_view(Some(scope.into()))
+    }
+    /// Capture one certified view authorized for independent catalog scopes.
+    /// This is initial capture only; changing a live collection is refused.
+    pub fn capture_catalog_read_view(&mut self, scopes: sto_core::protocol::scope_set::ScopeSet) -> Result<()> {
+        self.capture_view(Some(scopes))
     }
     fn capture_view(
         &mut self,
-        scope: Option<sto_core::protocol::write_reservations::Scope>,
+        scope: Option<sto_core::protocol::scope_set::ScopeSet>,
     ) -> Result<()> {
         self.attempt(|this| {
             if this.read_snapshot.is_some() {
                 return Err(Error::new(ErrorCode::Invalid, "historical reads cannot capture a certified view"));
             }
             if this.read_view.is_some() {
-                if this.read_scope != scope {
+                if this.read_scopes != scope {
                     return Err(Error::new(
                         ErrorCode::Invalid,
                         "captured reader scope changed",
@@ -401,9 +406,9 @@ impl Transaction<'_, '_> {
                 ));
             }
             this.read_view_requested = true;
-            this.read_scope = scope;
-            this.read_view = Some(match &this.read_scope {
-                Some(scope) => this.remotes.capture_scoped_read_view(scope)?,
+            this.read_scopes = scope;
+            this.read_view = Some(match &this.read_scopes {
+                Some(scope) => this.remotes.capture_catalog_read_view(scope)?,
                 None => this.remotes.capture_read_view()?,
             });
             this.last_read_view_heartbeat = Instant::now();
@@ -552,7 +557,7 @@ impl Transaction<'_, '_> {
                     "source transfer must precede successor access",
                 ));
             }
-            let scope = this.read_scope.as_ref().ok_or_else(|| {
+            let scope = this.read_scopes.as_ref().ok_or_else(|| {
                 Error::new(
                     ErrorCode::Invalid,
                     "source transfer requires scoped capture",
@@ -582,7 +587,7 @@ impl Transaction<'_, '_> {
                 )
             })?;
             if claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
-                || this.read_scope.as_ref() != Some(&claim.scope)
+                || this.read_scopes.as_ref().is_none_or(|scopes| !scopes.contains_scope(&claim.scope))
             {
                 return Err(Error::new(
                     ErrorCode::Invalid,
@@ -881,6 +886,9 @@ impl Transaction<'_, '_> {
     ) -> Result<Vec<Row>> {
         let (limit, single_page) = limit;
         self.attempt(|this| {
+            if this.read_scopes.as_ref().is_some_and(|scopes| table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper)) {
+                return Err(Error::new(ErrorCode::Invalid, "routed scan exceeds captured SQL scopes"));
+            }
             if limit == 0 {
                 return Ok(Vec::new());
             }

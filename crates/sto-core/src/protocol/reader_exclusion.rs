@@ -45,6 +45,9 @@ pub enum ReadAdmission {
     Blocked,
     Capacity,
 }
+#[path = "reader_exclusion/scopes.rs"]
+mod scopes;
+pub use scopes::{AcquiredReader, ReadSetAdmission};
 /// A participant's exclusion reply. Registry gate identities remain owned by
 /// that participant until its original transaction physically completes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -158,28 +161,12 @@ impl Registry {
         scope: Scope,
         healthy: bool,
     ) -> Result<ReadAdmission> {
-        self.ready(healthy)?;
-        self.validate_origin(origin)?;
-        if let Some((&serial, _)) = self
-            .readers
-            .iter()
-            .find(|(_, r)| r.origin == origin && r.scope == scope)
-        {
-            return Ok(ReadAdmission::Granted(self.reader_id(serial)));
-        }
-        let blocked = self.gates.values().any(|gate| {
-            core::blocks_new_reader(overlap(&gate.scope, &scope), gate.origin == origin)
-        });
-        if !core::may_capture(self.is_ready(), healthy, blocked) {
-            return Ok(ReadAdmission::Blocked);
-        }
-        let Some(next) = allocate(self.next, self.readers.len(), self.reader_capacity) else {
-            return Ok(ReadAdmission::Capacity);
-        };
-        let id = self.reader_id(self.next);
-        self.readers.insert(id.serial, Reader { origin, scope });
-        self.next = next;
-        Ok(ReadAdmission::Granted(id))
+        use super::scope_set::ScopeSet;
+        Ok(match self.acquire_readers(origin, &ScopeSet::from(scope), healthy)? {
+            ReadSetAdmission::Granted(readers) => ReadAdmission::Granted(readers[0].id),
+            ReadSetAdmission::Blocked => ReadAdmission::Blocked,
+            ReadSetAdmission::Capacity => ReadAdmission::Capacity,
+        })
     }
     /// Check before and after accessing an existing view. Pending exclusion
     /// permits these readers to finish; recovery and authority loss do not.

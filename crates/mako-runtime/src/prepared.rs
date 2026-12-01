@@ -39,7 +39,7 @@ pub(crate) struct NativeEngine {
     exported_read_view: Option<sto_core::protocol::read_lease::Id>,
     exported_connection: Option<ConnectionLeaseId>,
     writer_claims: Vec<crate::writer_claims::Held>,
-    reader_claim: Option<Arc<crate::writer_claims::Reader>>,
+    reader_claim: Option<crate::writer_claims::Readers>,
     captured_view: bool,
     staged_writes: bool,
     snapshot_only: bool,
@@ -612,7 +612,7 @@ impl ParticipantEngine for NativeEngine {
                 && matches!(
                     request.action,
                     Action::Stage { .. } | Action::Install { .. } | Action::Validate
-                        | Action::CaptureReadView { .. } | Action::CaptureScopedReadView { .. }
+                        | Action::CaptureReadView { .. } | Action::CaptureScopedReadView { .. } | Action::CaptureCatalogReadView { .. }
                 ))
         {
             self.abort_unprepared()?;
@@ -667,14 +667,19 @@ impl ParticipantEngine for NativeEngine {
         }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let protection = self.protection.as_ref().expect("executing epoch");
-        let result = if let Action::CaptureScopedReadView { owner, scope } = &request.action {
-            if *owner != store.owner || (self.captured_view && self.reader_claim.is_none())
+        let catalog_capture = match &request.action {
+            Action::CaptureScopedReadView { owner, scope } => Some((*owner, scope.clone().into())),
+            Action::CaptureCatalogReadView { owner, scopes } => Some((*owner, scopes.clone())),
+            _ => None,
+        };
+        let result = if let Some((owner, scopes)) = catalog_capture {
+            if owner != store.owner || (self.captured_view && self.reader_claim.is_none())
                 || self.staged_writes || !self.writer_claims.is_empty()
             {
                 Err(Error::new(ErrorCode::Invalid, "scoped reader requires its original effect-free capture"))
             } else {
                 let capture = if self.reader_claim.is_some() { Ok(()) } else {
-                    store.writer_claims.capture_reader(origin, scope, protection).map(|reader| {
+                    store.writer_claims.capture_readers(origin, &scopes, protection).map(|reader| {
                         self.reader_claim = Some(reader);
                     })
                 };
@@ -704,7 +709,7 @@ impl ParticipantEngine for NativeEngine {
             }
         } else if let Action::ExcludeReaders { owner, scope, source } = &request.action {
             (|| {
-                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.scope() != scope) {
+                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.find(scope).is_none()) {
                     return Err(Error::new(ErrorCode::Invalid, "reader exclusion requires its original scoped capture"));
                 }
                 let held = self.writer_claims.iter_mut().find(|held| held.claim.scope == *scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "reader exclusion requires a writer"))?;
@@ -723,7 +728,7 @@ impl ParticipantEngine for NativeEngine {
             })()
         } else if let Action::ExcludeConnections { owner, scope, source } = &request.action {
             (|| {
-                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.scope() != scope) {
+                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.find(scope).is_none()) {
                     return Err(Error::new(ErrorCode::Invalid, "connection exclusion requires its original scoped capture"));
                 }
                 let held = self.writer_claims.iter_mut().find(|held| held.claim.scope == *scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "connection exclusion requires a writer"))?;
@@ -735,7 +740,7 @@ impl ParticipantEngine for NativeEngine {
                 let connection = if held.connection_exclusion.is_none() {
                     source.map(|id| store.connections.get(id)).transpose()?
                 } else { None };
-                let claim = connection.as_ref().map(|connection| connection.claim());
+                let claim = connection.as_ref().map(|connection| connection.claim(scope)).transpose()?;
                 let admission = store.writer_claims.exclude_connections(held, origin, *source, claim, protection)?;
                 protection.check()?;
                 Ok(Value::ConnectionExclusion(admission))
@@ -778,19 +783,23 @@ impl ParticipantEngine for NativeEngine {
                 Err(Error::new(ErrorCode::Conflict, "writer claim is missing or cancellation identity changed"))
             }
         } else if let Action::ExportConnectionLease { owner } = &request.action {
-            if *owner != store.owner || !self.captured_view || self.reader_claim.is_none()
-                || !matches!(self.phase, Phase::Executing) || self.snapshot_only
-            {
-                Err(Error::new(ErrorCode::Invalid, "connection export requires its original scoped capture"))
-            } else if let Some(connection) = self.exported_connection {
-                store.connections.renew(connection).map(|()| Value::ConnectionLease(connection))
-            } else {
-                store.connections.export(&store, protection, origin, self.reader_claim.as_deref().unwrap()).map(|connection| {
+            (|| {
+                let invalid = || Error::new(ErrorCode::Invalid, "connection export requires its original scoped capture");
+                let reader = self.reader_claim.as_ref().ok_or_else(invalid)?;
+                if *owner != store.owner || !self.captured_view
+                    || !matches!(self.phase, Phase::Executing) || self.snapshot_only
+                {
+                    return Err(invalid());
+                }
+                if let Some(connection) = self.exported_connection {
+                    return store.connections.renew(connection).map(|()| Value::ConnectionLease(connection));
+                }
+                store.connections.export(&store, protection, origin, reader).map(|connection| {
                     // Cache before any subsequent authority check or response.
                     self.exported_connection = Some(connection);
                     Value::ConnectionLease(connection)
                 })
-            }
+            })()
         } else if let Action::ExportReadView { owner } = &request.action {
             if *owner != store.owner {
                 Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"))
@@ -1213,7 +1222,7 @@ fn execute(
         Action::Begin => Ok(Value::Done),
         Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
         Action::ExportConnectionLease { .. } => Err(Error::new(ErrorCode::Invalid, "connection export requires its owning participant")),
-        Action::CaptureScopedReadView { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
+        Action::CaptureScopedReadView { .. } | Action::CaptureCatalogReadView { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
         Action::AcquireWriter { .. } | Action::CancelWriter { .. }
         | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }
         | Action::RevertWriterPromotion { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),

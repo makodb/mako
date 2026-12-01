@@ -19,7 +19,7 @@ pub(crate) struct View {
     // Set only by the original participant after confirmed physical completion.
     own_mutations: Mutex<Option<u64>>,
     // The same Arc is retained by the participant and every borrowed View.
-    reader: Option<Arc<crate::writer_claims::Reader>>,
+    reader: Option<crate::writer_claims::Readers>,
 }
 
 impl View {
@@ -39,12 +39,7 @@ impl View {
             .reader
             .as_ref()
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "reader source has no SQL scope"))?;
-        if reader.scope() != scope {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "reader source scope changed",
-            ));
-        }
+        let reader = reader.find(scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "reader source scope changed"))?;
         reader.check(&self.protection)?;
         Ok(reader.clone())
     }
@@ -199,7 +194,7 @@ impl Views {
         participant: &mut sto::Participant<'_>,
         protection: &Protection,
         origin: Origin,
-        reader: Option<Arc<crate::writer_claims::Reader>>,
+        reader: Option<crate::writer_claims::Readers>,
     ) -> Result<Id> {
         protection.check()?;
         let native = participant.export_read_view().map_err(engine)?;

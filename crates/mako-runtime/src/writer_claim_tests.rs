@@ -36,6 +36,8 @@ mod exclusion_requests;
 mod connections;
 #[path = "catalog_recovery_tests.rs"]
 mod catalogs;
+#[path = "catalog_reader_tests.rs"]
+mod catalog_readers;
 
 struct Disk(PathBuf);
 impl Disk {

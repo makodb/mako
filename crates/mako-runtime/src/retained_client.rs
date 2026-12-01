@@ -27,7 +27,7 @@ pub struct RetainedReadView {
     owner: u32,
     migration: bool,
     timeout: Duration,
-    scope: Option<sto_core::protocol::write_reservations::Scope>,
+    scope: Option<sto_core::protocol::scope_set::ScopeSet>,
 }
 impl RetainedReadView {
     pub(crate) fn new(
@@ -36,7 +36,7 @@ impl RetainedReadView {
         owner: u32,
         migration: bool,
         timeout: Duration,
-        scope: Option<sto_core::protocol::write_reservations::Scope>,
+        scope: Option<sto_core::protocol::scope_set::ScopeSet>,
     ) -> Self {
         Self {
             state: Mutex::new(State {
@@ -147,7 +147,7 @@ impl RetainedReadView {
     }
     pub(crate) fn exclusion_sources(
         &self,
-        scope: &sto_core::protocol::write_reservations::Scope,
+        scope: &sto_core::protocol::scope_set::ScopeSet,
         owners: &[u32],
     ) -> Result<std::collections::BTreeMap<u32, sto_core::protocol::read_lease::Id>> {
         if self.scope.as_ref() != Some(scope) {
@@ -234,6 +234,9 @@ impl RetainedReadView {
         table: TableKey,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>> {
+        if self.scope.as_ref().is_some_and(|scopes| table.warehouse != 0 || !scopes.contains_key(table.table, key)) {
+            return Err(Error::new(ErrorCode::Invalid, "retained read exceeds captured SQL scopes"));
+        }
         if key.len() > MAX_KEY {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -271,6 +274,9 @@ impl RetainedReadView {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
+        if self.scope.as_ref().is_some_and(|scopes| table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper)) {
+            return Err(Error::new(ErrorCode::Invalid, "retained scan exceeds captured SQL scopes"));
+        }
         let validation = ReadViewAction::Scan {
             access: Access { table, route: None },
             lower: lower.clone(),
