@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages and 16 expressions have partial support; aggregate command and remaining features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages and 19 expressions have partial support; aggregate command and remaining features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -598,7 +598,23 @@ Mako operation has actually completed.
   sides of the delete staging byte boundary. Formatting and Clippy pass.
   Sixteen expressions and 25 query operators now have partial support. The
   completeness gate remains false.
-- Current next work: remaining expression and pipeline command support,
+- Added `$type`, `$isNumber` and `$isArray` in computed projections, update
+  pipelines and query expressions. Their results distinguish numeric BSON types
+  and missing, undefined, symbol and DBPointer values. Unary argument parsing
+  visits children before arity validation. Evaluation and constant folding
+  retain child errors even when the outer result is only a type or Boolean.
+- Type inspection works directly on shared values. Differential cases cover
+  24 MiB intermediate arrays and objects, and a native test checks containers
+  whose logical size exceeds the addressable BSON size without expanding them.
+  The focused matrix passes 533 cases covering literals, field paths, query
+  predicates, update pipelines, empty collections and malformed arguments.
+- The full container suite also passes with the type expressions: 51
+  MongoDB-crate tests, 16 STO tests, 28 RocksDB adapter tests, all earlier
+  differential matrices and four Node driver scenarios. Formatting and Clippy
+  pass. Nineteen expressions have partial support; full compatibility remains
+  incomplete.
+- Current next work: array access, size and membership expressions, followed
+  by the remaining expressions and pipeline command support,
   followed by native identifier ordering and broader index support.
   Cover metadata sorts and index-backed plans with their metadata/index dependencies.
   Continue the protected namespace and command-option audits. Keep BSON validation and

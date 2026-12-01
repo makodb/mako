@@ -8,6 +8,8 @@ use bson::{Bson, Document};
 mod comparison;
 #[path = "expression_control.rs"]
 mod control;
+#[path = "expression_type.rs"]
+mod inspection;
 
 pub(crate) const MAX_RESULT_BYTES: usize = crate::MAX_BSON_BYTES + 16 * 1024;
 
@@ -47,11 +49,15 @@ pub(crate) enum Expression {
     Slice(Vec<Expression>),
     Control(control::Control),
     Compare(comparison::Operator, Box<[Expression; 2]>),
+    Inspect(inspection::Operator, Box<Expression>),
 }
 
 impl Expression {
     pub fn optimize(self) -> Result<Self> {
         let expression = match self {
+            Self::Inspect(operator, operand) => {
+                Self::Inspect(operator, Box::new(operand.optimize()?))
+            }
             Self::Compare(operator, parts) => {
                 let [left, right] = *parts;
                 Self::Compare(operator, Box::new([left.optimize()?, right.optimize()?]))
@@ -94,6 +100,7 @@ impl Expression {
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
             Self::Compare(_, parts) => parts.iter().all(Self::is_constant),
+            Self::Inspect(_, operand) => operand.is_constant(),
         }
     }
 
@@ -205,6 +212,9 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$type" | "$isNumber" | "$isArray" => {
+                            inspection::parse(operator, value, context)
+                        }
                         "$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" | "$cmp" => {
                             comparison::parse(operator, value, context)
                         }
@@ -260,6 +270,9 @@ impl Expression {
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::Inspect(operator, operand) => {
+                Some(operator.evaluate(operand.evaluate(root, None)?.as_ref())?)
+            }
             Self::Compare(operator, parts) => {
                 let left = parts[0].evaluate(root, None)?;
                 let right = parts[1].evaluate(root, None)?;

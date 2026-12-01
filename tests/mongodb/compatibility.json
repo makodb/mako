@@ -1479,12 +1479,30 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexofcp/"
     },
     "$isArray": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isarray/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isarray/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/type_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_type.rs"
+      ]
     },
     "$isNumber": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isnumber/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isnumber/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/type_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_type.rs"
+      ]
     },
     "$isoDayOfWeek": {
       "status": "pending",
@@ -1906,8 +1924,17 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tssecond/"
     },
     "$type": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/type/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/type/",
+      "gaps": [
+        "aggregate execution context and remaining expression/variable support",
+        "complete parser, BSON and resource audit"
+      ],
+      "evidence": [
+        "tests/mongodb/type_expression_cases.py",
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/expression_type.rs"
+      ]
     },
     "$week": {
       "status": "pending",

@@ -103,6 +103,8 @@ no logical session timeout. This negotiation does not claim full API support.
   `$slice` can consume large shared intermediates before checking result size.
   `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte` and `$cmp` compare shared values
   with exact numeric equality and BSON type ordering, including missing values.
+  `$type`, `$isNumber` and `$isArray` inspect values without expanding shared
+  containers. Type names distinguish missing, null and deprecated BSON types.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
 - `$expr` uses the implemented expressions in find, update and delete filters.

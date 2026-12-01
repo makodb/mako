@@ -29,6 +29,7 @@ from pipeline_update_cases import pipeline_update_cases, pipeline_cold_clock_cas
 from conditional_cases import conditional_cases
 from comparison_cases import comparison_cases
 from query_expression_cases import query_expression_cases
+from type_expression_cases import type_expression_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -406,6 +407,7 @@ def main():
                     conditionals = conditional_cases(addresses, client)
                     comparisons = comparison_cases(addresses, client)
                     query_expressions = query_expression_cases(addresses, client)
+                    type_expressions = type_expression_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -433,10 +435,11 @@ def main():
                               "python_conditional_cases": conditionals,
                               "python_comparison_cases": comparisons,
                               "python_query_expression_cases": query_expressions,
+                              "python_type_expression_cases": type_expressions,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates, projections, sorting, natural scans and pagination, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans and pagination, update operators and pipelines, BSON round trips, byte boundaries, identifiers, database and collection lifecycle, catalog filters and cursors"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

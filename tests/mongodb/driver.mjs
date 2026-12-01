@@ -193,6 +193,14 @@ for (const address of addresses) {
       assert.equal((await collection.deleteOne({
         _id: 'pipeline', $expr: { $ne: ['$a', '$copied'] },
       })).deletedCount, 0);
+      assert.deepEqual(await collection.findOne({
+        _id: 'pipeline', $expr: { $isNumber: '$a' },
+      }, { projection: { _id: 0, type: { $type: '$a' }, array: { $isArray: '$values' },
+        missing: { $type: '$missing' } } }), { type: 'int', array: true, missing: 'missing' });
+      assert.equal((await collection.updateOne({ _id: 'pipeline' }, [
+        { $set: { inspected: { $cond: [{ $isArray: '$values' }, { $type: '$values' }, 'invalid'] } } },
+      ])).modifiedCount, 1);
+      assert.equal((await collection.findOne({ _id: 'pipeline' })).inspected, 'array');
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
       assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);
