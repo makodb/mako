@@ -13,6 +13,34 @@ use sto_core::protocol::{
 
 pub(crate) const LEASE_MILLIS: u64 = 30_000;
 
+// The exported reader guard checks the exact logical table and prefix before
+// dispatch. The native catalog view itself fixes the physical table and prefix.
+struct CatalogBase(Arc<dyn sto::CatalogReadViewBackend>);
+impl sto::OwnedReadViewBackend for CatalogBase {
+    fn check_lifetime(&self) -> sto::Result<()> { self.0.check_lifetime() }
+    fn read_view_facts(&self) -> sto::Result<ReadViewCheck> {
+        let catalog = self.0.catalog_facts()?;
+        let physical = self.0.read_view_facts()?;
+        self.0.check_lifetime()?;
+        Ok(ReadViewCheck {
+            captured_generation: catalog.captured,
+            current_generation: catalog.current,
+            captured_epoch: physical.captured_epoch,
+            current_epoch: physical.current_epoch,
+            writers: catalog.writers,
+        })
+    }
+    fn get(&self, _table: &sto::Table, key: &[u8]) -> sto::Result<sto::VersionedValue> {
+        self.0.get(key)
+    }
+    fn scan(
+        &self, _table: &sto::Table, lower: std::ops::Bound<&[u8]>,
+        upper: std::ops::Bound<&[u8]>, reverse: bool, limit: usize,
+    ) -> sto::Result<Vec<sto::VersionedRow>> {
+        self.0.scan(lower, upper, reverse, limit)
+    }
+}
+
 pub(crate) struct View {
     pub native: Arc<dyn sto::OwnedReadViewBackend>,
     pub protection: Protection,
@@ -198,6 +226,24 @@ impl Views {
     ) -> Result<Id> {
         protection.check()?;
         let native = participant.export_read_view().map_err(engine)?;
+        self.reserve(native, protection, origin, reader)
+    }
+
+    pub(crate) fn export_catalog(
+        &self,
+        native: Arc<dyn sto::CatalogReadViewBackend>,
+        protection: &Protection,
+        origin: Origin,
+        reader: Arc<crate::writer_claims::Reader>,
+    ) -> Result<Id> {
+        self.reserve(Arc::new(CatalogBase(native)), protection, origin,
+            Some(crate::writer_claims::Readers::single(reader)))
+    }
+
+    fn reserve(
+        &self, native: Arc<dyn sto::OwnedReadViewBackend>, protection: &Protection,
+        origin: Origin, reader: Option<crate::writer_claims::Readers>,
+    ) -> Result<Id> {
         let payload = Arc::new(View {
             native,
             protection: protection.clone(),

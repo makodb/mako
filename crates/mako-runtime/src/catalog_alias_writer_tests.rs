@@ -6,6 +6,8 @@ mod faults;
 mod interleaving;
 #[path = "catalog_alias_writer_recovery_tests.rs"]
 mod recovery;
+#[path = "catalog_alias_export_tests.rs"]
+mod exports;
 
 fn other() -> Scope {
     Scope::new(1, b"other/".to_vec()).unwrap()

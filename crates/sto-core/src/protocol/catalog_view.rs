@@ -87,6 +87,7 @@ pub enum Operation {
         #[serde(with = "serde_bytes")]
         value: Vec<u8>,
     },
+    Export,
 }
 impl Operation {
     pub fn valid(&self) -> bool {
@@ -140,11 +141,22 @@ pub enum Reply {
     Mutated {
         changed: bool,
     },
+    Exported(super::read_lease::Id),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alias_export_appends_wire_tags_and_round_trips_exact_lease_identity() {
+        let operation = bincode::serialize(&Operation::Export).unwrap();
+        assert_eq!(operation, 11u32.to_le_bytes());
+        let id = super::super::read_lease::Id { owner: 7, incarnation: 19, serial: 23 };
+        let reply = bincode::serialize(&Reply::Exported(id)).unwrap();
+        assert_eq!(&reply[..4], &8u32.to_le_bytes());
+        assert_eq!(bincode::deserialize::<Reply>(&reply).unwrap(), Reply::Exported(id));
+        assert_eq!(bincode::serialize(&Reply::Mutated { changed: true }).unwrap()[..4], 7u32.to_le_bytes());
+    }
     #[test]
     fn descriptors_validate_serials_without_coalescing_aliases() {
         let scope = Scope::new(1, b"db/".to_vec()).unwrap();

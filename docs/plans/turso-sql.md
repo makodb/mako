@@ -942,6 +942,13 @@ core, runtime and KV Clippy. Its 380-input record is
 histories and all 48 catalog-view histories per engine. Fetch24 still finds
 mainline `8fbd65013` already included. The preceding full SQL composition gate
 remains bound to `224e2e862`; this checkpoint does not rerun that gate.
+The shared KV candidate now exposes alias capture, admission, point/page access
+and immutable exports. Its staged map and global undo stack retain independent
+alias targets through savepoints and completion. Development coverage passes
+20 alias KV histories and four immutable-export histories on both engines,
+184 protocol tests, 57 staging models and strict core/runtime/KV Clippy. Its
+387-input full regression gate is running. Alias-aware exclusion, joint retained
+successors and Turso ATTACH integration remain required.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 - Turn the compatibility inventory into executable cases with an owner layer

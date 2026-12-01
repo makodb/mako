@@ -4,6 +4,7 @@ use crate::{
     SqlScopes, SqlWriteModes, TransactionId, WriteAdmission, WriteMode,
 };
 mod catalogs;
+mod aliases;
 mod readers;
 mod replication;
 mod workers;
@@ -562,6 +563,8 @@ fn begin_access(
             access,
             captured: false,
             admitted: None,
+            aliases: std::collections::BTreeMap::new(),
+            alias_exports: std::collections::BTreeMap::new(),
         })),
         failure => {
             drop(send);
@@ -589,6 +592,12 @@ enum Command {
     ScanPage(u64, Bound, Bound, bool),
     CaptureReadView(Option<sto_core::protocol::scope_set::ScopeSet>),
     ExtendCatalogs(sto_core::protocol::scope_set::ScopeSet),
+    CaptureAlias(sto_core::protocol::write_reservations::Scope),
+    AdmitAlias(client::CatalogReadView, WriteMode),
+    GetAlias(client::CatalogReadView, Vec<u8>),
+    MutateAlias(client::CatalogReadView, w::Mutation, Vec<u8>, Vec<u8>),
+    ScanAlias(client::CatalogReadView, Bound, Bound, bool),
+    ExportAlias(client::CatalogReadView),
     CheckReadView,
     AdmitWrite,
     AdmitCatalogs(sto_core::protocol::write_reservations::ClaimSet),
@@ -610,6 +619,7 @@ enum Response {
     Bool(bool),
     Admission(WriteAdmission),
     CatalogAdmission(crate::CatalogAdmission),
+    AliasCapture(client::CatalogCapture),
     Exclusion(crate::ReaderExclusion),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
@@ -632,6 +642,8 @@ struct NativeSession {
     access: TableScope,
     captured: bool,
     admitted: Option<SqlWriteModes>,
+    aliases: std::collections::BTreeMap<u64, client::CatalogReadView>,
+    alias_exports: std::collections::BTreeMap<u64, Arc<NativeReadView>>,
 }
 impl NativeSession {
     fn ensure_sql_read_view(&mut self) -> Result<()> {
@@ -691,7 +703,7 @@ impl NativeSession {
             connection.inner.invalidate(w::Error::new(w::ErrorCode::Unknown,
                 "owned completion reply was lost; connection cannot be restored"));
         }
-        for view in self.exported.iter().chain(&self.prior_views) {
+        for view in self.exported.iter().chain(&self.prior_views).chain(self.alias_exports.values()) {
             view.inner.invalidate(w::Error::new(
                 w::ErrorCode::Unknown,
                 "owned completion reply was lost; retained reader cannot be restored",
@@ -700,6 +712,51 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn export_catalog_alias(&mut self, alias: &crate::CatalogAlias) -> Result<Arc<dyn ReadView>> {
+        let native = self.checked_alias(alias)?;
+        if let Some(view) = self.alias_exports.get(&alias.serial()) {
+            return Ok(view.clone());
+        }
+        let Response::ReadView(inner) = self.call(Command::ExportAlias(native))? else { unreachable!() };
+        self.readers.register(&inner)?;
+        let view = Arc::new(NativeReadView {
+            inner, shared: self.shared.clone(), _maintenance: self.readers.clone(),
+            _cleanup: self._cleanup.clone(), id: self.id,
+            access: TableScope::Sql(alias.scope().clone().into()), alias: true,
+        });
+        self.alias_exports.insert(alias.serial(), view.clone());
+        Ok(view)
+    }
+    fn capture_catalog_alias(&mut self, scope: SqlScope) -> Result<crate::AliasCapture> {
+        self.capture_alias(scope)
+    }
+    fn admit_alias_write(&mut self, alias: &crate::CatalogAlias, mode: WriteMode) -> Result<WriteAdmission> {
+        self.admit_alias(alias, mode)
+    }
+    fn get_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let view = self.alias_point(alias, key)?;
+        match self.call(Command::GetAlias(view, key.to_vec()))? {
+            Response::Value(value) => Ok(value),
+            _ => unreachable!(),
+        }
+    }
+    fn put_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
+        self.mutate_alias(alias, key, Some(value))
+    }
+    fn delete_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8]) -> Result<()> {
+        self.mutate_alias(alias, key, None)
+    }
+    fn scan_alias_page(
+        &mut self, alias: &crate::CatalogAlias, lower: Bound, upper: Bound, reverse: bool,
+    ) -> Result<Vec<Row>> {
+        let view = self.checked_alias(alias)?;
+        alias.scope().check_range(alias.scope().table(), &lower, &upper)
+            .map_err(|e| e.with_transaction(self.id))?;
+        match self.call(Command::ScanAlias(view, lower, upper, reverse))? {
+            Response::Rows(rows) => Ok(rows),
+            _ => unreachable!(),
+        }
+    }
     fn set_read_snapshot(&mut self, snapshot: w::ReadSnapshot) -> Result<()> {
         if !matches!(self.access, TableScope::Raw) {
             return Err(Error::unsupported("SQL sessions require certified read views"));
@@ -784,6 +841,7 @@ impl Session for NativeSession {
             _cleanup: self._cleanup.clone(),
             id: self.id,
             access: self.access.clone(),
+            alias: false,
         });
         self.exported = Some(view.clone());
         Ok(view)
@@ -1047,7 +1105,7 @@ fn serve(
                 continue;
             }
         };
-        let scanning = matches!(&command, Command::Scan(..) | Command::ScanPage(..));
+        let scanning = matches!(&command, Command::Scan(..) | Command::ScanPage(..) | Command::ScanAlias(..));
         let table = |table| w::TableKey {
             table,
             warehouse: 0,
@@ -1066,6 +1124,20 @@ fn serve(
                 Response::Unit
             }),
             Command::ExtendCatalogs(scopes) => tx.extend_catalog_scopes(scopes).map(Response::CatalogAdmission),
+            Command::CaptureAlias(scope) => tx.capture_catalog_view(scope).map(Response::AliasCapture),
+            Command::AdmitAlias(view, mode) => tx.admit_catalog_writer(&view, mode).map(Response::Admission),
+            Command::GetAlias(view, key) => tx
+                .get_catalog_view_routed(&view, &shared.node.schema, table(view.scope().table()), &key)
+                .map(Response::Value),
+            Command::MutateAlias(view, mutation, key, value) => tx
+                .mutate_catalog_view_routed(
+                    &view, &shared.node.schema, table(view.scope().table()), mutation, &key, &value,
+                )
+                .map(|_| Response::Unit),
+            Command::ScanAlias(view, lower, upper, reverse) => tx
+                .scan_catalog_view_page(&view, &shared.node.schema, table(view.scope().table()), lower, upper, reverse)
+                .map(Response::Rows),
+            Command::ExportAlias(view) => tx.export_catalog_view(&view).map(Response::ReadView),
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
             Command::AdmitCatalogs(claims) => tx.admit_catalog_writes(claims).map(Response::Admission),

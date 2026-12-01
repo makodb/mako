@@ -74,15 +74,24 @@ pub(super) struct NativeReadView {
     pub _cleanup: Arc<Cleanup>,
     pub id: TransactionId,
     pub access: TableScope,
+    pub alias: bool,
 }
 impl ReadView for NativeReadView {
     fn begin_successor(&self) -> Result<Box<dyn Session>> {
         self.begin_successor_mode(WriteMode::Shared)
     }
     fn begin_successor_mode(&self, mode: WriteMode) -> Result<Box<dyn Session>> {
+        if self.alias {
+            return Err(Error::unsupported("alias successors require joint catalog admission")
+                .with_transaction(self.id));
+        }
         self.successor(|candidate| candidate.admit_write_mode(mode))
     }
     fn begin_successor_catalogs(&self, modes: SqlWriteModes) -> Result<Box<dyn Session>> {
+        if self.alias {
+            return Err(Error::unsupported("alias successors require joint catalog admission")
+                .with_transaction(self.id));
+        }
         let TableScope::Sql(scopes) = &self.access else {
             return Err(Error::unsupported("catalog successors require SQL scopes")
                 .with_transaction(self.id));
