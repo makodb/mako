@@ -388,10 +388,14 @@ normalize same-field equality/regex OR clauses to membership predicates before
 enumeration, preserving literal `$eq` regex semantics and numeric aliases. They
 advance one step per round with independent skip, limit and output stages, even
 for an empty initial batch. Selection uses productivity, EOF and fetched-document
-counts. The trial output cache retains up to 8 MiB of encoded BSON and spills
-additional rows to an anonymous file; branch heads have separate cache budgets.
+counts. The trial output cache retains up to 8 MiB of encoded shared-value graphs
+and spills additional rows to an anonymous file; branch heads have separate cache
+budgets. Graph storage preserves shared payloads and cursor field-cache layouts.
 Large projected rows keep their values after record replacement and across
-response byte boundaries. Aggregation preserves the distinction between source
+response byte boundaries. Result-size checks run when a cursor emits a document,
+so a later aggregation stage can shrink an oversized intermediate value. Find
+projections evaluate expressions before serializing the complete result, preserving
+expression-error precedence. Aggregation preserves the distinction between source
 projections and transforms left for later pipeline execution.
 The collection-size work allowance currently counts index nodes after the fixed
 10,000-step budget; this avoids decoding documents but remains a linear traversal.

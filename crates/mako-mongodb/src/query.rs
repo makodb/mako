@@ -175,9 +175,9 @@ impl ElementMatcher {
         })
     }
 
-    pub fn first<'a>(&self, values: &'a [Bson]) -> Result<Option<&'a Bson>> {
+    pub fn first<'a>(&self, values: &'a [Value]) -> Result<Option<&'a Value>> {
         for value in values {
-            if self.condition.matches_element(ValueView::Bson(value))? {
+            if self.condition.matches_element(ValueView::Shared(value))? {
                 return Ok(Some(value));
             }
         }

@@ -2,7 +2,7 @@
 //! are registered explicitly so unknown expressions never become literal objects.
 use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
-use bson::{Bson, Document};
+use bson::Bson;
 
 #[path = "expression_array.rs"]
 mod arrays;
@@ -567,30 +567,4 @@ pub(crate) fn value_size(value: &Bson) -> Result<usize> {
     bson::to_vec(&std::collections::BTreeMap::from([("", value)]))
         .map(|bytes| bytes.len() - 7)
         .map_err(|error| Error::new(1, "InternalError", error.to_string()))
-}
-
-pub(crate) fn check_size(bytes: usize) -> Result<()> {
-    if bytes > MAX_RESULT_BYTES {
-        return Err(Error::new(
-            10334,
-            "BSONObjectTooLarge",
-            "projected document exceeds the BSON result limit",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn append(
-    document: &mut Document,
-    bytes: &mut usize,
-    name: &str,
-    value: Bson,
-) -> Result<()> {
-    if let Some(old) = document.get(name) {
-        *bytes -= name.len() + 2 + value_size(old)?;
-    }
-    *bytes += name.len() + 2 + value_size(&value)?;
-    check_size(*bytes)?;
-    document.insert(name, value);
-    Ok(())
 }

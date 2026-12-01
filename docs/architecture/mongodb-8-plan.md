@@ -1059,6 +1059,30 @@ Mako operation has actually completed.
   hints, skip and limit. It passes against the pinned server and is registered in
   the integration suite. The next full run contains 128,726 Python checks and
   scenarios; complete API support and the wider planner/cache audits remain open.
+- Trial outputs now retain shared values through plan selection and aggregation
+  source buffering. A bounded eight-MiB encoded cache spills complete value graphs
+  to an anonymous file. Each shared node is encoded once, including its cursor
+  budget and cached-field state. The graph test round-trips a logically huge
+  repeated payload without expanding it and verifies cache accounting, exact BSON
+  values and memory release. Final BSON-size checks occur on cursor emission.
+- The original 16 near-limit output probes now match, including valid results
+  above the stored-document limit and errors deferred until getMore after an
+  empty first batch. Expanded probes also exposed ordinary find projection error
+  precedence: a later expression error must precede final BSON serialization.
+  Find now uses the same shared evaluator for ordinary and trial execution,
+  including slice, element-match and positional projections. All 304 new cases
+  pass: 112 size, intermediate-shrinking and error-order cases plus 192 projection
+  cases with cursor mutations. Another 12 source-batch byte-boundary probes match
+  across repeated values and root aliases. Existing projection/expression checks
+  pass 23,310 comparisons, positional projections pass 2,262, and all four Node
+  driver scenarios pass. Native validation passes 64 library tests, 20 MongoDB
+  integration tests and all-target Clippy. The earlier committed full regression
+  is still running; register the new 304 cases after it finishes, then validate
+  the expanded 129,030-case suite. These counts do not imply complete API support.
+- The earlier eight-case work-budget audit finished with eight raw differences.
+  Six used different input BSON field order between engines and require a corrected
+  rerun before they can count as comparisons. Two warm unhinted cases expose real
+  plan-cache gaps. The saved report remains audit evidence, not passing coverage.
 - Current next work: finish candidate planning and caching, then add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

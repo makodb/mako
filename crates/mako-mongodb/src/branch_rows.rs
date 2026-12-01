@@ -67,12 +67,6 @@ impl Rows {
         };
         crate::codec::decode(&bytes).map_err(invalid)
     }
-
-    pub fn discard(&mut self, row: Row) {
-        if let Row::Memory(bytes) = row {
-            self.memory -= bytes.len();
-        }
-    }
 }
 
 fn invalid(error: impl std::fmt::Display) -> Error {

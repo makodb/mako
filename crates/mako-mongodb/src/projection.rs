@@ -2,7 +2,7 @@
 //! input for every computed field, even after other fields have been projected.
 use crate::compare::{compare, rank};
 use crate::error::{Error, Result};
-use crate::expression::{append, field_path, slice, value_size, Context, Expression};
+use crate::expression::{field_path, slice, Context, Expression};
 use crate::expression_value::Value;
 use crate::key::numeric_i32;
 use crate::query::{ElementMatcher, Query};
@@ -17,6 +17,9 @@ macro_rules! projection_error {
 
 #[path = "projection_pipeline.rs"]
 mod pipeline;
+
+#[path = "projection_find.rs"]
+mod find;
 
 #[derive(Clone)]
 pub(crate) struct Projection {
@@ -135,26 +138,13 @@ impl Projection {
     }
 
     pub fn apply(&self, document: Document, query: &Query) -> Result<Document> {
-        if self.root.children.is_empty() {
-            return Ok(document);
-        }
-        let positional = self
-            .positional
-            .as_ref()
-            .map(|path| -> Result<_> {
-                Ok(Selection {
-                    path,
-                    index: query.position(&document)?,
-                })
-            })
-            .transpose()?;
-        let root = if self.root.has_computed() {
-            Value::from_document(document.clone())?
-        } else {
-            Value::object(Vec::new())
+        let Bson::Document(output) = self
+            .apply_shared(document, query)?
+            .materialize(crate::expression::MAX_RESULT_BYTES)?
+        else {
+            unreachable!("find projection produces a document")
         };
-        self.root
-            .project_document(&document, &root, self.include, true, positional)
+        Ok(output)
     }
 }
 
@@ -427,132 +417,5 @@ impl Node {
     fn has_computed(&self) -> bool {
         matches!(self.action, Some(Action::Computed(_)))
             || self.children.iter().any(|(_, child)| child.has_computed())
-    }
-
-    fn project_document(
-        &self,
-        input: &Document,
-        root: &Value,
-        include: bool,
-        slice_allowed: bool,
-        positional: Option<Selection<'_>>,
-    ) -> Result<Document> {
-        let mut output = Document::new();
-        let mut bytes = 5;
-        for (name, value) in input {
-            let selection = positional
-                .filter(|selection| selection.path.first() == Some(name))
-                .map(|selection| Selection {
-                    path: &selection.path[1..],
-                    ..selection
-                });
-            match self.child(name) {
-                Some(node) if !include || node.has_ordinary() => {
-                    if let Some(value) =
-                        node.project_value(Some(value), root, include, slice_allowed, selection)?
-                    {
-                        append(&mut output, &mut bytes, name, value)?;
-                    }
-                }
-                None if !include => append(&mut output, &mut bytes, name, value.clone())?,
-                _ => (),
-            }
-        }
-        for (name, node) in &self.children {
-            if (node.has_computed() && !output.contains_key(name))
-                || (include && matches!(node.action, Some(Action::Element(_))))
-            {
-                if let Some(value) =
-                    node.project_value(input.get(name), root, include, slice_allowed, None)?
-                {
-                    append(&mut output, &mut bytes, name, value)?;
-                }
-            }
-        }
-        Ok(output)
-    }
-
-    fn project_value(
-        &self,
-        value: Option<&Bson>,
-        root: &Value,
-        include: bool,
-        slice_allowed: bool,
-        positional: Option<Selection<'_>>,
-    ) -> Result<Option<Bson>> {
-        if let Some(selection) = positional.filter(|_| matches!(value, Some(Bson::Array(_)))) {
-            // Project the array before selecting an offset. Dotted projection
-            // can discard scalar members and therefore change its length.
-            let projected = self.project_value(value, root, include, slice_allowed, None)?;
-            if let Some(Bson::Array(mut values)) = projected {
-                let index = selection.index.ok_or_else(|| {
-                    projection_error!(51246, "positional projection has no matching array element")
-                })?;
-                if index >= values.len() {
-                    return Err(projection_error!(
-                        51247,
-                        "positional projection array element is out of range"
-                    ));
-                }
-                return Ok(Some(Bson::Array(vec![values.remove(index)])));
-            }
-            return Ok(projected);
-        }
-        match &self.action {
-            Some(Action::Include) => Ok(value.cloned()),
-            Some(Action::Slice { skip, limit }) => match value {
-                Some(Bson::Array(values)) if slice_allowed => {
-                    Ok(Some(Bson::Array(slice(values, *skip, *limit))))
-                }
-                _ => Ok(value.cloned()),
-            },
-            Some(Action::Exclude) => Ok(None),
-            Some(Action::Computed(expression)) => expression
-                .evaluate(root, Some(crate::expression::MAX_RESULT_BYTES))?
-                .map(|value| value.materialize(crate::expression::MAX_RESULT_BYTES))
-                .transpose(),
-            Some(Action::Element(matcher)) => {
-                if let Some(Bson::Array(values)) = value {
-                    return Ok(matcher
-                        .first(values)?
-                        .map(|value| Bson::Array(vec![value.clone()])));
-                }
-                Ok(None)
-            }
-            None => {
-                match value {
-                    Some(Bson::Document(document)) => Ok(Some(Bson::Document(
-                        self.project_document(document, root, include, slice_allowed, positional)?,
-                    ))),
-                    Some(Bson::Array(values)) => {
-                        let mut output = Vec::new();
-                        let mut bytes = 5;
-                        for value in values {
-                            if let Some(value) = self.project_value(
-                                Some(value),
-                                root,
-                                include,
-                                slice_allowed && !matches!(value, Bson::Array(_)),
-                                None,
-                            )? {
-                                bytes += value_size(&value)? + output.len().to_string().len() + 2;
-                                crate::expression::check_size(bytes)?;
-                                output.push(value);
-                            }
-                        }
-                        Ok(Some(Bson::Array(output)))
-                    }
-                    _ if self.has_computed() => Ok(Some(Bson::Document(self.project_document(
-                        &Document::new(),
-                        root,
-                        include,
-                        slice_allowed,
-                        positional,
-                    )?))),
-                    _ if !include => Ok(value.cloned()),
-                    _ => Ok(None),
-                }
-            }
-        }
     }
 }

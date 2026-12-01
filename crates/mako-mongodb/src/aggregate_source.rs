@@ -113,7 +113,7 @@ impl Pipeline {
         if self.source_trial.is_some() {
             let mut bytes = 0usize;
             loop {
-                let Some(document) = self
+                let Some(value) = self
                     .source_trial
                     .as_mut()
                     .unwrap()
@@ -122,10 +122,8 @@ impl Pipeline {
                     self.close_source(self.source_end);
                     break;
                 };
-                bytes = bytes.saturating_add(
-                    self.source_batch
-                        .push(Value::from_document(document)?, self.source_materialized)?,
-                );
+                bytes =
+                    bytes.saturating_add(self.source_batch.push(value, self.source_materialized)?);
                 if self.source_trial.as_ref().unwrap().drained() {
                     self.close_source(self.source_end);
                     break;

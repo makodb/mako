@@ -693,7 +693,7 @@ impl Pipeline {
                 self.close_source(self.source_end);
             } else {
                 loop {
-                    let Some(document) = self
+                    let Some(value) = self
                         .source_trial
                         .as_mut()
                         .unwrap()
@@ -702,7 +702,7 @@ impl Pipeline {
                         self.close_source(self.source_end);
                         break;
                     };
-                    self.emit(Value::from_document(document)?, &mut batch)?;
+                    self.emit(value, &mut batch)?;
                     if batch.full() || self.pending.is_some() {
                         return Ok(self.full_batch(batch, first));
                     }

@@ -72,7 +72,10 @@
         "crates/mako-mongodb/tests/fixtures/branch_work.tsv",
         "tests/mongodb/reference_index_work.py",
         "tests/mongodb/identifier_trial_cases.py",
-        "tests/mongodb/identifier_membership_cases.py"
+        "tests/mongodb/identifier_membership_cases.py",
+        "tests/mongodb/identifier_trial_resource_cases.py",
+        "crates/mako-mongodb/src/expression_value_storage.rs",
+        "crates/mako-mongodb/src/projection_find.rs"
       ]
     },
     "analyzeShardKey": {
@@ -374,7 +377,10 @@
         "crates/mako-mongodb/tests/fixtures/branch_work.tsv",
         "tests/mongodb/reference_index_work.py",
         "tests/mongodb/identifier_trial_cases.py",
-        "tests/mongodb/identifier_membership_cases.py"
+        "tests/mongodb/identifier_membership_cases.py",
+        "tests/mongodb/identifier_trial_resource_cases.py",
+        "crates/mako-mongodb/src/expression_value_storage.rs",
+        "crates/mako-mongodb/src/projection_find.rs"
       ]
     },
     "findAndModify": {

@@ -9,6 +9,9 @@ mod memory;
 use memory::Budget;
 pub(crate) use memory::Layout;
 
+#[path = "expression_value_storage.rs"]
+pub(crate) mod storage;
+
 #[derive(Clone)]
 pub(crate) struct Value(Arc<Inner>);
 

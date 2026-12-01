@@ -1,6 +1,8 @@
 //! Observable source-cursor accounting for the pinned 64-bit reference. This
 //! models its document/value storage, not this process's allocation footprint.
 use super::{Data, Value};
+use crate::error::Result;
+use bson::{doc, Bson, Document};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Mutex,
@@ -62,6 +64,76 @@ pub(super) enum Budget {
 }
 
 impl Budget {
+    // Cursor trials retain the field-cache state as well as the value. A BSON
+    // round trip alone would change observable source-batch accounting.
+    pub(super) fn snapshot(&self) -> Document {
+        let layout = |layout: &Layout| {
+            vec![
+                layout.capacity as i64,
+                layout.used as i64,
+                layout.fields as i64,
+                layout.buckets as i64,
+            ]
+        };
+        match self {
+            Self::Fixed(size) => doc! {"kind": 0, "size": *size as i64},
+            Self::Array => doc! {"kind": 1},
+            Self::Object(value) => doc! {"kind": 2, "layout": layout(value)},
+            Self::Bson { owned, cache } => {
+                let cache = cache.lock().unwrap();
+                doc! {"kind": 3, "owned": *owned, "enabled": cache.enabled,
+                "layout": layout(&cache.layout),
+                "fields": cache.fields.iter().map(|n| Bson::Int64(*n as i64)).collect::<Vec<_>>()}
+            }
+        }
+    }
+
+    pub(super) fn restore(document: &Document) -> Result<Self> {
+        use super::storage::invalid;
+        let layout = || -> Result<Layout> {
+            let values = document.get_array("layout").map_err(invalid)?;
+            if values.len() != 4 {
+                return Err(invalid("invalid layout"));
+            }
+            let number = |index: usize| -> Result<usize> {
+                values[index]
+                    .as_i64()
+                    .map(|n| n as usize)
+                    .ok_or_else(|| invalid("invalid layout size"))
+            };
+            Ok(Layout {
+                capacity: number(0)?,
+                used: number(1)?,
+                fields: number(2)?,
+                buckets: number(3)?,
+            })
+        };
+        Ok(match document.get_i32("kind").map_err(invalid)? {
+            0 => Self::Fixed(document.get_i64("size").map_err(invalid)? as usize),
+            1 => Self::Array,
+            2 => Self::Object(layout()?),
+            3 => Self::Bson {
+                owned: document.get_bool("owned").map_err(invalid)?,
+                cache: Mutex::new(Cache {
+                    enabled: document.get_bool("enabled").map_err(invalid)?,
+                    layout: layout()?,
+                    fields: document
+                        .get_array("fields")
+                        .map_err(invalid)?
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_i64()
+                                .map(|n| n as usize)
+                                .ok_or_else(|| invalid("invalid cache field"))
+                        })
+                        .collect::<Result<_>>()?,
+                }),
+            },
+            _ => return Err(invalid("invalid budget kind")),
+        })
+    }
+
     pub fn bson(owned: bool) -> Self {
         Self::Bson {
             owned,

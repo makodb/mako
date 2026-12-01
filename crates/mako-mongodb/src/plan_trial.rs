@@ -1,9 +1,9 @@
 //! Cold identifier-plan trials. Each candidate advances one executor step per
 //! round and owns its projected results before the cursor becomes visible.
 use crate::{
-    branch_rows::{Row, Rows},
     cursor_batch::Budget,
     error::Result,
+    expression_value::storage::{Row, Rows},
     expression_value::Value,
     index_branches::{Cursor, Order},
     index_scan::Step,
@@ -38,9 +38,9 @@ pub(crate) enum Output {
 }
 
 impl Output {
-    fn apply(&self, document: Document) -> Result<Document> {
+    fn apply(&self, document: Document) -> Result<Value> {
         match self {
-            Self::Find { query, projection } => projection.apply(document, query),
+            Self::Find { query, projection } => projection.apply_shared(document, query),
             Self::Pipeline {
                 transform,
                 projection,
@@ -58,14 +58,9 @@ impl Output {
                     value = projection.apply_pipeline(&value)?;
                 }
                 if *empty {
-                    return Ok(Document::new());
+                    return Ok(Value::object(Vec::new()));
                 }
-                let Bson::Document(document) =
-                    value.materialize(crate::expression::MAX_RESULT_BYTES)?
-                else {
-                    unreachable!("pipeline source produces documents")
-                };
-                Ok(document)
+                Ok(value)
             }
         }
     }
@@ -92,7 +87,7 @@ impl Candidate {
         database: &str,
         collection: &str,
         output: &Output,
-    ) -> Result<Step<Document>> {
+    ) -> Result<Step<Value>> {
         self.works += 1;
         if self.exhausted() {
             return Ok(Step::Eof);
@@ -139,7 +134,7 @@ pub(crate) struct Executor {
     candidates: Vec<Candidate>,
     output: Output,
     rows: Rows,
-    pending: Option<Document>,
+    pending: Option<Value>,
     result_budget: usize,
     prepared: bool,
 }
@@ -238,13 +233,10 @@ impl Executor {
         let mut round = 0;
         loop {
             let mut done = false;
-            for (index, candidate) in self.candidates.iter_mut().enumerate() {
+            for candidate in &mut self.candidates {
                 match candidate.work(tx, database, collection, &self.output)? {
                     Step::Advanced(document) => {
-                        let slot = index * MAX_RESULTS + candidate.results.len();
-                        candidate
-                            .results
-                            .push_back(self.rows.push(slot, &document)?);
+                        candidate.results.push_back(self.rows.push(&document)?);
                         done |= candidate.results.len() >= self.result_budget;
                     }
                     Step::Eof => done = true,
@@ -287,7 +279,7 @@ impl Executor {
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         collection: &str,
-    ) -> Result<Option<Document>> {
+    ) -> Result<Option<Value>> {
         if let Some(document) = self.pending.take() {
             return Ok(Some(document));
         }
@@ -320,15 +312,20 @@ impl Executor {
         self.prepare(tx, database, collection)?;
         let mut batch = Vec::new();
         while batch.len() < size {
-            let Some(document) = self.next(tx, database, collection)? else {
+            let Some(value) = self.next(tx, database, collection)? else {
                 break;
             };
-            let bytes = crate::codec::encode(&document)?.len();
-            if !budget.accepts(bytes) {
-                self.pending = Some(document);
+            value.check_size(Some(crate::expression::MAX_RESULT_BYTES))?;
+            if !budget.accepts(value.bytes()) {
+                self.pending = Some(value);
                 break;
             }
-            budget.push(bytes);
+            budget.push(value.bytes());
+            let Bson::Document(document) =
+                value.materialize(crate::expression::MAX_RESULT_BYTES)?
+            else {
+                unreachable!("find projection produces documents")
+            };
             batch.push(document);
         }
         let candidate = &self.candidates[0];
