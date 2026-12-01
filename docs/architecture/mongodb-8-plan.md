@@ -1080,13 +1080,14 @@ Mako operation has actually completed.
   driver scenarios pass. Native validation passes 64 library tests, 20 MongoDB
   integration tests and all-target Clippy. The new 304 cases are now registered
   in integration after the earlier full run passed. The expanded full regression
-  contains 129,030 Python checks and scenarios, 129 native tests and four Node
-  driver scenarios. These counts do not imply complete API support.
+  passed 129,030 Python checks and scenarios, 129 native tests and four Node
+  driver scenarios, with formatting and Clippy. These counts do not imply complete API support.
 - The earlier eight-case work-budget audit finished with eight raw differences.
   Six used different input BSON field order between engines. A corrected rerun
   passes all six cold/hinted cases. Two warm unhinted cases exposed real plan-cache
-  gaps; their corrected cache audit is still running. The original report remains
-  development evidence, not passing coverage.
+  gaps. The cache implementation now passes all eight corrected work-budget cases,
+  closing both warm-case differences. The original report remains development
+  evidence, not passing coverage.
 - Unhinted identifier trials now share inactive and active cache entries across
   find and aggregation. Inactive work thresholds grow until a new trial can
   promote the entry. Active plans receive ten times their recorded work budget;
@@ -1108,8 +1109,19 @@ Mako operation has actually completed.
   reference work counts, and failed cached trials discard their owned rows.
   Final native validation passes 72 library tests, 20 integration tests, formatting
   and all-target Clippy; all four Node driver scenarios pass. The 384 new warm-query
-  comparisons pass, as do the 192 saved lifetime and 288 limit/selectivity cases.
-  The new matrix is not yet registered while the preceding full regression runs.
+  comparisons pass, as do all 488 saved lifetime, limit/selectivity and work-budget cases.
+  The new matrix is registered after the preceding full regression passed. The
+  expanded full suite contains 129,414 Python checks and scenarios, 137 native
+  tests and four Node driver scenarios; its cache-enabled run is pending.
+- A new cursor audit compares six Stable API parameter combinations at creation
+  and getMore for find, aggregation and both catalog cursors. The reference rejects all 120 mismatched
+  combinations with `APIMismatchError`; Mako currently accepts them. The 12
+  identical combinations in the original find/aggregate audit match, as do all 24
+  in the expanded audit. Mismatches preserve the cursor for a retry with its original
+  API parameters. This is failing audit evidence and a recorded
+  getMore gap, separate from passing regression counts. Fix cursor API consistency
+  next, then implement selective and complete cache clearing using the saved
+  reference command and cache-effect probes.
 - Current next work: finish remaining candidate planning and cache semantics, then add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

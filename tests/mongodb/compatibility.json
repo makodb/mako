@@ -895,7 +895,8 @@
         "tailable cursors",
         "session ownership",
         "deadline and cancellation",
-        "remaining command fields and parser validation"
+        "remaining command fields and parser validation",
+        "Stable API parameter equality between cursor creation and getMore, including APIMismatchError"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
