@@ -181,6 +181,7 @@ impl ElementMatcher {
     }
 }
 
+#[derive(Clone)]
 enum Expression {
     And(Vec<Expression>),
     Or(Vec<Expression>),
@@ -190,6 +191,7 @@ enum Expression {
     Always(bool),
 }
 
+#[derive(Clone)]
 enum Condition {
     And(Vec<Condition>),
     Not(Box<Condition>),

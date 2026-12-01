@@ -3,6 +3,7 @@ use crate::error::{Error, Result};
 use crate::key::{numeric_integer, numeric_truncated_integer};
 use bson::{spec::BinarySubtype, Binary, Bson};
 
+#[derive(Clone)]
 pub(crate) struct Types(u32);
 
 impl Types {
@@ -82,6 +83,7 @@ impl Types {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Modulo {
     divisor: i64,
     remainder: i64,
@@ -107,6 +109,7 @@ impl Modulo {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Bits {
     mask: BitMask,
     // Numeric values sign-extend at bit 63. All higher requested bits therefore
@@ -116,6 +119,7 @@ pub(crate) struct Bits {
     set: bool,
 }
 
+#[derive(Clone)]
 enum BitMask {
     Bytes(Vec<u8>),
     Positions(Vec<u32>),

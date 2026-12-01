@@ -2,7 +2,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Endpoint {
     pub key: Arc<[u8]>,
     pub inclusive: bool,
@@ -36,7 +36,7 @@ impl Endpoint {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Interval {
     pub lower: Endpoint,
     pub upper: Endpoint,
@@ -49,7 +49,7 @@ impl Interval {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Bounds {
     pub intervals: Vec<Interval>,
 }

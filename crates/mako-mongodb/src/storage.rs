@@ -884,8 +884,9 @@ impl DocumentTransaction<'_> {
         scan: Scan<'_>,
         sorter: &mut crate::sort::Sorter,
     ) -> Result<()> {
+        let matched_in_branches = scan.branches.is_some();
         self.visit_documents_after(database, collection, None, scan, |_, document| {
-            if query.matches(&document)? {
+            if matched_in_branches || query.matches(&document)? {
                 sorter.push(document, projection)?;
             }
             Ok(true)

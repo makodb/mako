@@ -44,6 +44,7 @@ from point_plan_cases import point_plan_cases
 from index_catalog_cases import index_catalog_cases
 from identifier_range_cases import identifier_range_cases
 from identifier_or_cases import identifier_or_cases
+from identifier_branch_filter_cases import identifier_branch_filter_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -436,6 +437,7 @@ def main():
                     index_catalogs = index_catalog_cases(addresses, client)
                     identifier_ranges = identifier_range_cases(addresses, client)
                     identifier_ors = identifier_or_cases(addresses, client)
+                    identifier_branch_filters = identifier_branch_filter_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -478,10 +480,11 @@ def main():
                               "python_index_catalog_cases": index_catalogs,
                               "python_identifier_range_cases": identifier_ranges,
                               "python_identifier_or_cases": identifier_ors,
+                              "python_identifier_branch_filter_cases": identifier_branch_filters,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",
-                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories"}
+                              "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind and sort stages, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)
 

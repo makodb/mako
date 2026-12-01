@@ -952,8 +952,44 @@ Mako operation has actually completed.
   pagination cases and eight spill-history cases. Natural mutations use the
   per-engine controls described above. The existing 15,952 range comparisons,
   all 75 MongoDB native tests, formatting and Clippy also pass on this increment.
-  Full regression validation for this increment is pending; the 115,990-check
-  full result above applies to the preceding range implementation.
+  Full regression for `ef07ce0bb` passes 119,742 reported Python checks and
+  scenarios, all 120 native tests, formatting, Clippy and four Node driver
+  scenarios. The executable hash stayed unchanged throughout that run.
+- Branch-filter execution now distinguishes key predicates from fetched
+  document predicates before OR deduplication. Fetched merge heads retain their
+  original BSON in an 8 MiB encoded cache with reusable disk slots; key-filtered
+  heads retain record references. Outer residuals stay above the branch scan.
+  Branch ordering follows the pinned
+  [index-tag ordering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/index_tag.cpp).
+- Branch predicates now remain below the merge while outer predicates remain
+  above it. A replacement can change `_id: 9` to `_id: 9.0` without changing
+  its index key or incarnation. The old key may already have passed an integer
+  type filter; fetching its updated document must not rerun that filter.
+  Find projections still retain the original query for positional matching.
+- Focused validation passes 7,640 branch checks: 6,336 filter/mutation cases,
+  eight owned-row spill cases and 1,296 identifier-type replacement/update cases.
+  All 123 native tests, formatting, Clippy and four Node driver scenarios pass.
+  Equal `_id` sort keys from retained and recreated records are compared without
+  tie order, preserving full BSON, batch counts and distinct-key order. The new
+  cases are registered in the full suite; full regression for this increment
+  is pending. Earlier candidate validation also passed the existing 15,952
+  range and 3,752 OR checks.
+- The current 360-case OR audit has 48 unresolved observations after separating
+  16 natural-mutation traces and two unspecified-order differences. A separate
+  108-case key-filter audit has only six natural-mutation trace differences.
+  Shared type predicates under an outer AND expose a further 194 differing
+  traces: MongoDB hoists the common type predicate and evaluates competing
+  plans. These remain failing audit evidence outside the passing suite count.
+- Reference-only probes now cover 192 cardinality/cache cases, 288
+  selectivity/skip/limit cases and eight work-budget/cache cases. Trial execution
+  happens even for an empty initial batch. With 300 matching-source records,
+  tested plans retain 101 results before later updates; smaller limits reduce
+  this count. At the 10,000-work boundary, cached and hinted plans can retain
+  different scan positions. These observations guide the remaining executor
+  work; they do not establish implementation support. See the pinned
+  [multi-plan executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/multi_plan.cpp),
+  [trial limits](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/trial_period_utils.cpp)
+  and [cached-plan executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/cached_plan.cpp).
 - Current next work: add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

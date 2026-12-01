@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use bson::{Bson, Document};
 use pcre2::bytes::{Regex as Compiled, RegexBuilder};
 
+#[derive(Clone)]
 pub(crate) struct Regex {
     compiled: Compiled,
     options: String,

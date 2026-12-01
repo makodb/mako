@@ -361,9 +361,15 @@ each candidate. Interval unions and intersections seek only the relevant parts
 of the tree in either direction.
 
 Sorted compound OR branches over `_id` retain separate positions and prefetched
-record references. Duplicate references are discarded before buffering. A
+record references or fetched documents. Each branch applies its key or document
+filter before duplicate references are discarded. Fetched documents preserve
+their original BSON in an 8 MiB encoded cache with reusable anonymous disk
+slots. The cache limit excludes keys, branch metadata and temporary decoding
+space. A
 durable incarnation token distinguishes deletion and reinsertion from updates;
-updates remain visible when the selected reference is fetched. Legacy records
+updates remain visible when the selected reference is fetched. A buffered key
+filter is not retested if replacement changes only the BSON type of a numerically
+equal identifier. Outer document predicates still run after that fetch. Legacy records
 without tokens retain a distinct identity until they are replaced. Tokens are
 written and reclaimed with their documents. Buffered references and continuation
 keys grow with the branch count; the complete memory and concurrency audit is
@@ -373,8 +379,10 @@ spills sorted runs after an 8 MiB accounting threshold. Run compaction bounds
 the number of open files logarithmically; disk usage grows with the history.
 Nested identifier ORs flatten in the reference's normalization order, and
 repeated or redundant conjunctions are absorbed within its tested simplifier
-limits. Branch residuals, general Boolean/common predicate rewrites, candidate
-plan trial buffering, secondary indexes and collation remain separate work.
+limits. Outer residuals remain above the branch scan. Index-tag ordering controls
+branch order. Remaining per-operator index tightness, general Boolean/common
+predicate rewrites, candidate plan trial buffering, secondary indexes and
+collation remain separate work.
 Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.

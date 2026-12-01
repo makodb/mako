@@ -5,6 +5,7 @@
 mod aggregate;
 mod aggregation_names;
 mod arithmetic;
+mod branch_rows;
 mod catalog;
 mod codec;
 pub mod command;

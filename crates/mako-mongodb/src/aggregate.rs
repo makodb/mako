@@ -37,6 +37,7 @@ pub(crate) struct Pipeline {
     source_order: ScanOrder,
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
     source_branches: Option<crate::index_branches::Cursor>,
+    source_match_in_branches: bool,
     hinted: bool,
     natural_hint: bool,
     source_projection: Option<Box<crate::projection::Projection>>,
@@ -399,15 +400,12 @@ impl Pipeline {
                     Stage::Sort(sort) => sort.identifier_direction(),
                     _ => unreachable!(),
                 });
-                query.identifier_branches()?.map(|branches| {
-                    let branches = branches
-                        .into_iter()
-                        .map(|branch| {
-                            source_bounds
-                                .as_ref()
-                                .map_or_else(|| branch.clone(), |bounds| branch.intersect(bounds))
-                        })
-                        .collect();
+                query.identifier_branches()?.map(|mut branches| {
+                    for branch in &mut branches.branches {
+                        if let Some(bounds) = source_bounds.as_ref() {
+                            branch.bounds = branch.bounds.intersect(bounds);
+                        }
+                    }
                     let order = direction.map_or(
                         crate::index_branches::Order::Sequential,
                         crate::index_branches::Order::Sorted,
@@ -440,6 +438,7 @@ impl Pipeline {
             source_sort_loaded: false,
             source_order,
             source_bounds: source_bounds.map(Arc::new),
+            source_match_in_branches: source_branches.is_some(),
             source_branches,
             hinted: hint.explicit(),
             natural_hint,
@@ -503,7 +502,7 @@ impl Pipeline {
                     value = transform.apply(&value)?;
                 }
                 Stage::Match(query) => {
-                    if !query.matches(&value)? {
+                    if !(index == 0 && self.source_match_in_branches) && !query.matches(&value)? {
                         return Ok(None);
                     }
                 }

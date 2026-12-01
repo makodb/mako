@@ -6,6 +6,7 @@ use crate::expression_value::{Data, Value};
 use bson::Bson;
 use std::{cmp::Ordering, collections::HashSet};
 
+#[derive(Clone)]
 pub(crate) enum Operator {
     Eq,
     Ne,

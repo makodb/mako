@@ -212,6 +212,7 @@ impl Cursor {
             self.remaining = Some(0);
             return Ok((batch, more));
         }
+        let matched_in_branches = branches.is_some();
         let (scanned, next) = tx.scan_batch_with(
             &self.database,
             &self.collection,
@@ -226,7 +227,7 @@ impl Cursor {
             },
             order.reverse(),
             |document| {
-                if !query.matches(&document)? {
+                if !matched_in_branches && !query.matches(&document)? {
                     return Ok(None);
                 }
                 if self.skip != 0 {

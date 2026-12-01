@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::Bson;
 
+#[derive(Clone)]
 pub(crate) enum Operator {
     Type,
     IsNumber,

@@ -1,4 +1,4 @@
-//! Candidate index intervals. Residual predicates always validate fetched rows.
+//! Candidate index intervals and placement of branch and outer predicates.
 use super::{Comparison, Condition, Expression, Query};
 use crate::error::Result;
 use crate::index_bounds::{Bounds, Endpoint};
@@ -6,8 +6,19 @@ use crate::ordered_key::encode;
 use bson::Bson;
 use std::collections::BTreeSet;
 
+pub(crate) struct IdentifierBranch {
+    pub bounds: Bounds,
+    pub filter: Option<Query>,
+    pub fetched: bool,
+}
+
+pub(crate) struct IdentifierBranches {
+    pub branches: Vec<IdentifierBranch>,
+    pub residual: Query,
+}
+
 impl Query {
-    pub fn identifier_branches(&self) -> Result<Option<Vec<Bounds>>> {
+    pub fn identifier_branches(&self) -> Result<Option<IdentifierBranches>> {
         fn unwrap(value: &Expression) -> &Expression {
             match value {
                 Expression::And(children) | Expression::Or(children) if children.len() == 1 => {
@@ -16,16 +27,30 @@ impl Query {
                 value => value,
             }
         }
-        fn identifier_only(value: &Expression) -> bool {
-            match value {
-                Expression::Field(path, _) => path.as_ref() == ["_id"],
-                Expression::And(children) | Expression::Or(children) => {
-                    children.iter().all(identifier_only)
+        // An outer predicate with no identifier bounds stays above the OR.
+        // Common indexed predicates can introduce candidate-plan trials and
+        // require a separate planning path.
+        let mut root = unwrap(&self.root);
+        let mut residuals = Vec::new();
+        if let Expression::And(parts) = root {
+            let mut candidate = None;
+            for part in parts {
+                if matches!(unwrap(part), Expression::Or(_)) {
+                    if candidate.replace(unwrap(part)).is_some() {
+                        return Ok(None);
+                    }
+                } else if expression(part)?.is_some() {
+                    return Ok(None);
+                } else {
+                    residuals.push(part.clone());
                 }
-                _ => false,
             }
+            let Some(candidate) = candidate else {
+                return Ok(None);
+            };
+            root = candidate;
         }
-        let Expression::Or(_) = unwrap(&self.root) else {
+        let Expression::Or(_) = root else {
             return Ok(None);
         };
         fn flatten<'a>(value: &'a Expression, children: &mut Vec<&'a Expression>) {
@@ -48,12 +73,11 @@ impl Query {
             }
         }
         let mut children = Vec::new();
-        flatten(&self.root, &mut children);
+        flatten(root, &mut children);
         if children.len() < 2
-            || !children.iter().all(|child| identifier_only(child))
             || children.iter().all(|child| {
-                matches!(unwrap(child), Expression::Field(_, condition)
-                if !matches!(single(condition), Condition::And(_)))
+                matches!(unwrap(child), Expression::Field(path, condition)
+                if path.as_ref() == ["_id"] && !matches!(single(condition), Condition::And(_)))
             })
         {
             return Ok(None);
@@ -66,14 +90,52 @@ impl Query {
         // are prefetched. Values do not break ties: equal shapes keep input
         // order, including when their intervals overlap.
         children.sort_by_cached_key(|child| branch_shape(child));
-        let mut branches = Vec::new();
+        let mut plans: Vec<(Bounds, Vec<&Expression>, FilterKind)> = Vec::new();
         for child in children {
             let Some(bounds) = expression(child)? else {
                 return Ok(None);
             };
-            branches.push(bounds);
+            let kind = filter_kind(child);
+            // Equal scans with no key filter share one FETCH/OR filter. Key
+            // filters must remain distinct even when their intervals agree.
+            if !has_key_filter(child) {
+                if let Some((_, grouped, old_kind)) = plans.iter_mut().find(|(old, group, _)| {
+                    *old == bounds && group.iter().all(|node| !has_key_filter(node))
+                }) {
+                    grouped.push(child);
+                    *old_kind = (*old_kind).max(kind);
+                    continue;
+                }
+            }
+            plans.push((bounds, vec![child], kind));
         }
-        Ok(Some(branches))
+        if plans.len() < 2 {
+            return Ok(None);
+        }
+        Ok(Some(IdentifierBranches {
+            branches: plans
+                .into_iter()
+                .map(|(bounds, group, kind)| {
+                    let filter = (kind != FilterKind::Exact).then(|| Query {
+                        root: if group.len() == 1 {
+                            group[0].clone()
+                        } else {
+                            Expression::Or(group.into_iter().cloned().collect())
+                        },
+                        literal_id: false,
+                    });
+                    IdentifierBranch {
+                        bounds,
+                        filter,
+                        fetched: kind == FilterKind::Fetch,
+                    }
+                })
+                .collect(),
+            residual: Query {
+                root: Expression::And(residuals),
+                literal_id: false,
+            },
+        }))
     }
 
     pub fn identifier_bounds(&self) -> Result<Option<Bounds>> {
@@ -98,6 +160,83 @@ impl Query {
             }
         }
         expression(&self.root)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FilterKind {
+    Exact,
+    Key,
+    Fetch,
+}
+
+fn condition_filter(value: &Condition) -> FilterKind {
+    match single(value) {
+        Condition::And(children) | Condition::In(children) => children
+            .iter()
+            .map(condition_filter)
+            .max()
+            .unwrap_or(FilterKind::Exact),
+        Condition::Compare(_, Bson::Array(_) | Bson::Null) => FilterKind::Fetch,
+        Condition::Compare(_, _) | Condition::Never => FilterKind::Exact,
+        Condition::Regex(_) | Condition::Modulo(_) => FilterKind::Key,
+        Condition::Types(types) => {
+            if [4, 6, 10].into_iter().any(|code| types.matches_code(code)) {
+                FilterKind::Fetch
+            } else {
+                let numbers = [1, 16, 18, 19]
+                    .into_iter()
+                    .filter(|code| types.matches_code(*code))
+                    .count();
+                if (1..4).contains(&numbers) || types.matches_code(2) != types.matches_code(14) {
+                    FilterKind::Key
+                } else {
+                    FilterKind::Exact
+                }
+            }
+        }
+        Condition::Not(child) => match single(child) {
+            Condition::Compare(_, value) if !matches!(value, Bson::Array(_)) => FilterKind::Exact,
+            Condition::In(children)
+                if children.iter().all(|child| {
+                    matches!(single(child),
+        Condition::Compare(_, value) if !matches!(value, Bson::Array(_)))
+                }) =>
+            {
+                FilterKind::Exact
+            }
+            _ => FilterKind::Fetch,
+        },
+        _ => FilterKind::Fetch,
+    }
+}
+
+fn filter_kind(value: &Expression) -> FilterKind {
+    match value {
+        Expression::And(children) | Expression::Or(children) => children
+            .iter()
+            .map(filter_kind)
+            .max()
+            .unwrap_or(FilterKind::Exact),
+        Expression::Field(path, condition) if path.as_ref() == ["_id"] => {
+            condition_filter(condition)
+        }
+        Expression::Always(_) => FilterKind::Exact,
+        _ => FilterKind::Fetch,
+    }
+}
+
+fn has_key_filter(value: &Expression) -> bool {
+    fn condition(value: &Condition) -> bool {
+        match value {
+            Condition::And(children) | Condition::In(children) => children.iter().any(condition),
+            value => condition_filter(value) == FilterKind::Key,
+        }
+    }
+    match value {
+        Expression::And(children) | Expression::Or(children) => children.iter().any(has_key_filter),
+        Expression::Field(path, value) if path.as_ref() == ["_id"] => condition(value),
+        _ => false,
     }
 }
 
@@ -193,7 +332,17 @@ fn comparison_terms(value: &Expression) -> Result<(BTreeSet<Vec<u8>>, usize)> {
                     walk(child, atoms, unknown)?;
                 }
             }
-            Expression::Field(_, value) => condition(value, atoms, unknown)?,
+            Expression::Field(path, value) => {
+                let mut local = BTreeSet::new();
+                condition(value, &mut local, unknown)?;
+                let path = path.join(".");
+                for atom in local {
+                    let mut key = (path.len() as u32).to_le_bytes().to_vec();
+                    key.extend(path.as_bytes());
+                    key.extend(atom);
+                    atoms.insert(key);
+                }
+            }
             _ => *unknown += 1,
         }
         Ok(())
@@ -203,15 +352,17 @@ fn comparison_terms(value: &Expression) -> Result<(BTreeSet<Vec<u8>>, usize)> {
     Ok((atoms, unknown))
 }
 
+// Access planning sorts tagged predicates before unindexed residuals, then
+// by path, operator and children. The only index currently available is _id_.
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
-struct Shape(u8, Vec<Shape>);
+struct Shape(bool, String, u8, Vec<Shape>);
 
 impl Shape {
     fn group(kind: u8, children: impl IntoIterator<Item = Shape>) -> Self {
         let mut flattened = Vec::new();
         for child in children {
-            if child.0 == kind {
-                flattened.extend(child.1);
+            if child.2 == kind && child.1.is_empty() {
+                flattened.extend(child.3);
             } else {
                 flattened.push(child);
             }
@@ -220,8 +371,20 @@ impl Shape {
         if flattened.len() == 1 {
             flattened.pop().unwrap()
         } else {
-            Self(kind, flattened)
+            Self(
+                flattened.iter().all(|child| child.0),
+                String::new(),
+                kind,
+                flattened,
+            )
         }
+    }
+
+    fn untag(mut self) -> Self {
+        self.0 = true;
+        self.3 = self.3.into_iter().map(Self::untag).collect();
+        self.3.sort();
+        self
     }
 }
 
@@ -229,18 +392,59 @@ fn branch_shape(value: &Expression) -> Shape {
     match value {
         Expression::And(children) => Shape::group(0, children.iter().map(branch_shape)),
         Expression::Or(children) => Shape::group(1, children.iter().map(branch_shape)),
-        Expression::Field(_, value) => condition_shape(value),
-        _ => unreachable!("only identifier predicates are merged"),
+        Expression::Nor(children) => {
+            let mut children = children
+                .iter()
+                .map(|child| branch_shape(child).untag())
+                .collect::<Vec<_>>();
+            children.sort();
+            Shape(true, String::new(), 19, children)
+        }
+        Expression::Field(path, value) => condition_shape(value, &path.join(".")),
+        Expression::Computed(_) => Shape(true, String::new(), 23, Vec::new()),
+        Expression::Always(value) => Shape(
+            true,
+            String::new(),
+            if *value { 25 } else { 24 },
+            Vec::new(),
+        ),
     }
 }
 
-fn condition_shape(value: &Condition) -> Shape {
+fn condition_shape(value: &Condition, path: &str) -> Shape {
+    let unindexed = path != "_id" || !condition(value).is_ok_and(|bounds| bounds.is_some());
     match value {
-        Condition::And(children) => Shape::group(0, children.iter().map(condition_shape)),
-        Condition::In(children) if children.len() == 1 => condition_shape(&children[0]),
-        Condition::Not(child) => Shape(18, vec![condition_shape(child)]),
-        Condition::Never => Shape(24, Vec::new()),
-        leaf => Shape(leaf.position_order(), Vec::new()),
+        Condition::And(children) => {
+            Shape::group(0, children.iter().map(|child| condition_shape(child, path)))
+        }
+        Condition::In(children) if children.len() == 1 => condition_shape(&children[0], path),
+        Condition::Not(child) => Shape(
+            unindexed,
+            String::new(),
+            18,
+            vec![condition_shape(child, path)],
+        ),
+        Condition::ElemObject(child) => {
+            Shape(true, path.to_owned(), 2, vec![branch_shape(child).untag()])
+        }
+        Condition::ElemValue(child) => {
+            let mut children = match child.as_ref() {
+                Condition::And(children) => children
+                    .iter()
+                    .map(|child| condition_shape(child, ""))
+                    .collect(),
+                child => vec![condition_shape(child, "")],
+            };
+            children.sort();
+            Shape(true, path.to_owned(), 3, children)
+        }
+        Condition::Never => Shape(true, String::new(), 24, Vec::new()),
+        leaf => Shape(
+            unindexed,
+            path.to_owned(),
+            leaf.position_order(),
+            Vec::new(),
+        ),
     }
 }
 

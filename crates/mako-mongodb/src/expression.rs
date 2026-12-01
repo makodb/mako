@@ -45,6 +45,7 @@ impl Context {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum Expression {
     Constant(Value),
     Field(Vec<String>),
