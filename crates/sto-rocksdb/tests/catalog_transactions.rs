@@ -3,6 +3,7 @@ use sto_core::clock::{
     distributed::{CommitTime, DistributedTerm},
     MakoTimestamp,
 };
+use sto_rocksdb::CatalogWriterAdmission as Admission;
 use sto_rocksdb::{
     distributed::Row, CatalogAdmission::*, CatalogAlias, Command, CommandBody, Database, Error,
     Prepared, RequestId, Transaction, Worker,
@@ -82,6 +83,190 @@ fn refuses_commit(tx: Transaction<'_>) {
         Ok(mut prepared) => assert!(matches!(prepared.certify(), Err(Error::Conflict))),
         Err(error) => panic!("expected conflict, got {error}"),
     }
+}
+
+#[test]
+fn tentative_writer_is_read_only_and_exact_confirmation_enables_original_intents() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"old"), 10);
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    tx.catalog_scan(&a, Included(b"a/"), Excluded(b"a0"), false, 8)
+        .unwrap();
+    assert_eq!(tx.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert!(a.is_writer_pending() && !a.is_writable());
+    assert_eq!(tx.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert_eq!(tx.adopt_catalog_writer(&a).unwrap(), WriterBusy);
+    assert!(tx.catalog_put(&a, b"a/key", b"bad").is_err());
+    assert!(tx.put(1, b"a/key", b"bad").is_err());
+    assert!(matches!(
+        tx.insert(1, b"a/key", b"bad"),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(tx.delete(1, b"a/key").is_err());
+    assert_eq!(
+        tx.catalog_get(&a, b"a/key").unwrap().value,
+        Some(b"old".to_vec())
+    );
+    assert!(tx.confirm_catalog_writer(&a, 2).is_err());
+    tx.confirm_catalog_writer(&a, 1).unwrap();
+    tx.confirm_catalog_writer(&a, 1).unwrap();
+    assert!(a.is_writable() && !a.is_writer_pending());
+    assert_eq!(
+        tx.stage_catalog_writer(&a, 2).unwrap(),
+        Admission::AlreadyWritable
+    );
+    assert!(tx.cancel_catalog_writer(&a, 1).is_err());
+    tx.catalog_put(&a, b"a/key", b"new").unwrap();
+    assert_eq!(commit(&db, tx, 20)[0].value, Some(b"new".to_vec()));
+}
+
+#[test]
+fn pending_alias_blocks_prepare_even_without_rows_or_scans() {
+    let (_dir, db) = fixture();
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    assert_eq!(tx.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    refuses_commit(tx);
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    tx.stage_catalog_writer(&a, 1).unwrap();
+    assert!(matches!(
+        tx.release_read_view(),
+        Err(Error::InvalidState(_))
+    ));
+}
+
+#[test]
+fn canceling_partial_adoption_preserves_old_aliases_and_allows_a_fresh_writer() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"old"), 10);
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    let b = bind(&mut tx, &db, 1, b"b/");
+    tx.catalog_get(&a, b"a/key").unwrap();
+    tx.catalog_scan(&a, Included(b"a/"), Excluded(b"a0"), false, 8)
+        .unwrap();
+    put(&db, 1, b"b/key", Some(b"foreign"), 20);
+    assert_eq!(tx.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert_eq!(
+        tx.stage_catalog_writer(&b, 1).unwrap(),
+        Admission::SnapshotChanged
+    );
+    tx.cancel_catalog_writer(&a, 1).unwrap();
+    tx.cancel_catalog_writer(&a, 1).unwrap();
+    assert!(!a.is_writable() && !a.is_writer_pending());
+    assert!(tx.stage_catalog_writer(&a, 1).is_err());
+    assert!(tx.confirm_catalog_writer(&a, 1).is_err());
+    put(&db, 1, b"a/key", Some(b"new"), 30);
+    let fresh = bind(&mut tx, &db, 1, b"a/");
+    tx.stage_catalog_writer(&fresh, 2).unwrap();
+    tx.confirm_catalog_writer(&fresh, 2).unwrap();
+    tx.catalog_put(&fresh, b"a/key", b"private").unwrap();
+    assert_eq!(
+        tx.catalog_get(&a, b"a/key").unwrap().value,
+        Some(b"old".to_vec())
+    );
+    assert_eq!(tx.catalog_get(&b, b"b/key").unwrap().value, None);
+    assert_eq!(commit(&db, tx, 40).len(), 1);
+}
+
+#[test]
+fn canceled_scan_adds_no_physical_scanner_lock_or_global_predicate() {
+    let (_dir, db) = fixture();
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    tx.catalog_scan(&a, Included(b"a/"), Excluded(b"a0"), false, 8)
+        .unwrap();
+    tx.stage_catalog_writer(&a, 1).unwrap();
+    tx.cancel_catalog_writer(&a, 1).unwrap();
+    std::thread::scope(|scope| {
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(0);
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(0);
+        let db_ref = &db;
+        let other = scope.spawn(move || {
+            let mut worker = db_ref.attach_worker().unwrap();
+            let mut writer = worker.begin().unwrap();
+            writer.put(1, b"unrelated", b"pending").unwrap();
+            let _prepared = writer.prepare(request(100)).unwrap();
+            ready_tx.send(()).unwrap();
+            done_rx.recv().unwrap();
+        });
+        ready_rx.recv().unwrap();
+        // A global scanner reservation would conflict with this held writer.
+        let mut prepared = tx.prepare(request(20)).unwrap();
+        assert!(prepared.is_read_only());
+        prepared.certify().unwrap();
+        prepared.complete_read_only().unwrap();
+        done_tx.send(()).unwrap();
+        other.join().unwrap();
+    });
+}
+
+#[test]
+fn stale_attempt_cancellation_cannot_release_a_new_or_confirmed_writer() {
+    let (_dir, db) = fixture();
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    let other = bind(&mut tx, &db, 1, b"a/");
+    tx.stage_catalog_writer(&a, 1).unwrap();
+    assert_eq!(
+        tx.stage_catalog_writer(&other, 1).unwrap(),
+        Admission::WriterBusy
+    );
+    tx.cancel_catalog_writer(&a, 1).unwrap();
+    tx.stage_catalog_writer(&a, 2).unwrap();
+    assert!(tx.cancel_catalog_writer(&a, 1).is_err());
+    assert!(tx.confirm_catalog_writer(&a, 1).is_err());
+    assert_eq!(tx.adopt_catalog_writer(&other).unwrap(), WriterBusy);
+    tx.confirm_catalog_writer(&a, 2).unwrap();
+    tx.catalog_put(&a, b"a/key", b"kept").unwrap();
+    assert!(tx.cancel_catalog_writer(&a, 2).is_err());
+    assert!(tx.confirm_catalog_writer(&other, 1).is_err());
+    assert_eq!(commit(&db, tx, 10)[0].value, Some(b"kept".to_vec()));
+}
+
+#[test]
+fn confirming_after_publication_keeps_original_occ_dependencies() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"old"), 10);
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    tx.catalog_get(&a, b"a/key").unwrap();
+    tx.stage_catalog_writer(&a, 1).unwrap();
+    put(&db, 1, b"a/key", Some(b"new"), 20);
+    // No recoverable refusal after confirmations have started. OCC still
+    // rejects the changed base at the original transaction's prepare.
+    tx.confirm_catalog_writer(&a, 1).unwrap();
+    tx.catalog_put(&a, b"a/own", b"private").unwrap();
+    refuses_commit(tx);
+}
+
+#[test]
+fn cancellation_preserves_other_alias_writes_and_legacy_read_conflicts() {
+    let (_dir, db) = fixture();
+    let mut w = db.attach_worker().unwrap();
+    let mut tx = w.begin().unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    let b = bind(&mut tx, &db, 1, b"b/");
+    tx.adopt_catalog_writer(&b).unwrap();
+    tx.catalog_put(&b, b"b/own", b"kept").unwrap();
+    tx.stage_catalog_writer(&a, 1).unwrap();
+    tx.cancel_catalog_writer(&a, 1).unwrap();
+    assert_eq!(commit(&db, tx, 10)[0].value, Some(b"kept".to_vec()));
+    let mut tx = w.begin().unwrap();
+    tx.get(1, b"a/legacy").unwrap();
+    let a = bind(&mut tx, &db, 1, b"a/");
+    tx.stage_catalog_writer(&a, 1).unwrap();
+    tx.cancel_catalog_writer(&a, 1).unwrap();
+    put(&db, 1, b"a/legacy", Some(b"foreign"), 20);
+    refuses_commit(tx);
 }
 
 #[test]

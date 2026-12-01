@@ -5,6 +5,8 @@ use super::*;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
+pub use sto_core::catalog::adoption::Admission as CatalogWriterAdmission;
+use sto_core::catalog::adoption::{Stage, State as WriterState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogAdmission {
@@ -20,14 +22,39 @@ struct State {
     table: ObjectId,
     pin: rows::CatalogPin,
     cut: rows::ReadCut,
-    writing: AtomicBool,
+    writer: WriterState,
 }
 impl CatalogAlias {
     pub fn prefix(&self) -> &[u8] {
         self.0.pin.prefix()
     }
     pub fn is_writable(&self) -> bool {
-        self.0.writing.load(Ordering::Acquire)
+        self.0.writer.is_writable()
+    }
+    pub fn is_writer_pending(&self) -> bool {
+        self.0.writer.is_pending()
+    }
+    /// Admission-state preflights for wrappers that must reject malformed
+    /// attempts before entering a retained participant's fallible operation.
+    /// These grant no authority; Table checks frame identity and state again.
+    pub fn check_writer_stage(&self, attempt: u64) -> Result<(), AccessError> {
+        self.0
+            .writer
+            .stage(attempt)
+            .map(|_| ())
+            .map_err(adoption_error)
+    }
+    pub fn check_writer_confirmation(&self, attempt: u64) -> Result<(), AccessError> {
+        self.0
+            .writer
+            .check_confirmation(attempt)
+            .map_err(adoption_error)
+    }
+    pub fn check_writer_cancellation(&self, attempt: u64) -> Result<(), AccessError> {
+        self.0
+            .writer
+            .check_cancellation(attempt)
+            .map_err(adoption_error)
     }
 }
 impl State {
@@ -37,7 +64,7 @@ impl State {
         Ok(())
     }
     fn writable(&self) -> bool {
-        self.writing.load(Ordering::Acquire)
+        self.writer.is_writable()
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -45,6 +72,7 @@ pub(super) enum Key {
     Bindings,
     Point(usize, Arc<[u8]>),
     Range(usize),
+    Admission(usize),
 }
 pub(super) struct Local {
     bindings: Vec<CatalogAlias>,
@@ -55,6 +83,7 @@ enum Dependency {
     Row(rows::RowToken, u64),
     Absent(masstree::WorkerLease),
     Range,
+    Admission,
 }
 #[derive(Clone)]
 pub(super) struct Observation {
@@ -88,10 +117,17 @@ impl Adapter {
     ) -> Result<(), CheckError> {
         let state = &observation.state;
         state.lifetime().map_err(check_error)?;
+        if matches!(observation.dependency, Dependency::Admission) {
+            if owner.is_some() && state.writer.is_pending() {
+                return Err(Conflict::PredicateValidation.into());
+            }
+            return Ok(());
+        }
         if !state.writable() {
             return Ok(());
         }
         match &observation.dependency {
+            Dependency::Admission => unreachable!("admission checked above"),
             Dependency::Row(token, version) => self
                 .rows
                 .borrow(*token)
@@ -236,7 +272,7 @@ impl Table {
                 table: self.object_id(),
                 pin,
                 cut,
-                writing: AtomicBool::new(false),
+                writer: WriterState::default(),
             }));
             bindings.push(alias.clone());
             Ok(alias)
@@ -272,9 +308,23 @@ impl Table {
         if state.writable() {
             return Ok(CatalogAdmission::Admitted);
         }
+        if state.writer.is_pending() {
+            return Ok(CatalogAdmission::WriterBusy);
+        }
+        let admission = self.catalog_admission(txn, &state)?;
+        if admission == CatalogAdmission::Admitted {
+            state.writer.activate().map_err(adoption_error)?;
+        }
+        Ok(admission)
+    }
+    fn catalog_admission(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        state: &Arc<State>,
+    ) -> Result<CatalogAdmission, AccessError> {
         let overlap = txn.with_item(&self.catalog, Key::Bindings, |entry| {
             Ok(entry.local().bindings.iter().any(|other| {
-                other.is_writable()
+                other.0.writer.reserves_scope()
                     && (state.pin.prefix().starts_with(other.prefix())
                         || other.prefix().starts_with(state.pin.prefix()))
             }))
@@ -305,8 +355,66 @@ impl Table {
         if facts.writers != 0 {
             return Ok(CatalogAdmission::WriterBusy);
         }
-        state.writing.store(true, Ordering::Release);
         Ok(CatalogAdmission::Admitted)
+    }
+    /// Stage local admission without activating row checks or allowing writes.
+    /// The original frame cannot finish until this exact attempt is resolved.
+    pub fn stage_catalog_writer(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        alias: &CatalogAlias,
+        attempt: u64,
+    ) -> Result<CatalogWriterAdmission, AccessError> {
+        let state = self.catalog_state(txn, alias)?;
+        match state.writer.stage(attempt).map_err(adoption_error)? {
+            Stage::Pending => return Ok(CatalogWriterAdmission::Pending),
+            Stage::Writable => return Ok(CatalogWriterAdmission::AlreadyWritable),
+            Stage::Fresh => (),
+        }
+        let admission = self.catalog_admission(txn, &state)?;
+        if admission != CatalogAdmission::Admitted {
+            state.writer.refuse(attempt).map_err(adoption_error)?;
+            return Ok(match admission {
+                CatalogAdmission::SnapshotChanged => CatalogWriterAdmission::SnapshotChanged,
+                CatalogAdmission::WriterBusy => CatalogWriterAdmission::WriterBusy,
+                CatalogAdmission::Admitted => unreachable!(),
+            });
+        }
+        txn.with_item(&self.catalog, Key::Admission(state.id), |entry| {
+            if matches!(entry.observation(), ObservationRef::Unobserved) {
+                entry.set_predicate(Observation {
+                    state: state.clone(),
+                    dependency: Dependency::Admission,
+                })?;
+            }
+            Ok(())
+        })?;
+        state.writer.begin(attempt).map_err(adoption_error)?;
+        Ok(CatalogWriterAdmission::Pending)
+    }
+    /// Confirmation is final local activation. Subsequent failure requires
+    /// original-transaction cleanup, not cancellation of selected owners.
+    pub fn confirm_catalog_writer(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        alias: &CatalogAlias,
+        attempt: u64,
+    ) -> Result<(), AccessError> {
+        self.catalog_state(txn, alias)?
+            .writer
+            .confirm(attempt)
+            .map_err(adoption_error)
+    }
+    pub fn cancel_catalog_writer(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        alias: &CatalogAlias,
+        attempt: u64,
+    ) -> Result<(), AccessError> {
+        self.catalog_state(txn, alias)?
+            .writer
+            .cancel(attempt)
+            .map_err(adoption_error)
     }
     pub(super) fn check_legacy_catalog_write(
         &self,
@@ -316,13 +424,12 @@ impl Table {
         if !self.catalog.adapter().used.load(Ordering::Acquire) {
             return Ok(());
         }
-        let overlap = txn.with_item(&self.catalog, Key::Bindings, |entry| {
-            Ok(entry
-                .local()
-                .bindings
-                .iter()
-                .any(|alias| alias.is_writable() && key.starts_with(alias.prefix())))
-        })?;
+        let overlap =
+            txn.with_item(&self.catalog, Key::Bindings, |entry| {
+                Ok(entry.local().bindings.iter().any(|alias| {
+                    alias.0.writer.reserves_scope() && key.starts_with(alias.prefix())
+                }))
+            })?;
         if overlap {
             return Err(InvalidUse::IllegalItemState.into());
         }
@@ -525,6 +632,12 @@ impl Table {
             }
         }
         Err(CapacityError::BufferLimit.into())
+    }
+}
+fn adoption_error(error: sto_core::catalog::Error) -> AccessError {
+    match error {
+        sto_core::catalog::Error::Capacity => CapacityError::VersionExhausted.into(),
+        _ => InvalidUse::IllegalItemState.into(),
     }
 }
 fn bound(bound: ScanBound<'_>) -> Bound<&[u8]> {

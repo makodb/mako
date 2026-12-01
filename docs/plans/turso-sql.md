@@ -900,9 +900,18 @@ histories, with strict storage Clippy, on the 330 inputs recorded by
 The next checkpoint adds typed alias writer operations to the
 storage contract and both native adapters, then routes distributed adoption
 through the existing retained participant. Keep original routing claims and
-observations until all owners certify. A refusal on one owner must undo only
-tentative writer activation on the others; sequential irreversible local
-adoption is insufficient. Qualify that cancellation before exposing writes.
+observations until all owners certify. Both native engines now stage tentative
+admission, confirm exact attempts and cancel without discarding observations.
+Pending aliases permit immutable reads but cannot write or complete. RocksDB
+defers scanner reservations until confirmation, and Masstree preflights malformed
+attempts before entering the retained frame. The gate passes 152 default/181
+protocol core tests, 88 RocksDB, 70 Masstree and 68 wrapper cases, strict Clippy
+and four doctests. `sql-catalog-adoption-qualified-01.json` binds 201 inputs and
+native artifacts, with 19 new tests. This closes local cancellation; the shared
+storage adapter contract and distributed multi-owner cancellation remain open.
+In particular, cancel every pending owner after a typed refusal and fence the
+original transaction on uncertain confirmation or cancellation. Qualify those
+RPC histories before exposing writes.
 Shared-KV visibility/exports and Turso
 ATTACH must then pass all 24 pinned SQLite reference histories and failure
 controls. Fetch21 still finds `8fbd65013` included; mainline has no new commits.

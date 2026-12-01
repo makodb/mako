@@ -19,6 +19,9 @@ impl CatalogAlias {
     pub fn is_writable(&self) -> bool {
         self.0.native.is_writable()
     }
+    pub fn is_writer_pending(&self) -> bool {
+        self.0.native.is_writer_pending()
+    }
 }
 impl Participant<'_> {
     pub fn bind_catalog_view(&mut self, view: CatalogReadView) -> Result<CatalogAlias> {
@@ -94,9 +97,55 @@ impl Participant<'_> {
                 .adopt_catalog_writer(txn, &alias.native)
         })
     }
+    pub fn stage_catalog_writer(
+        &mut self,
+        alias: &CatalogAlias,
+        attempt: u64,
+    ) -> Result<CatalogWriterAdmission> {
+        self.worker.phase(ParticipantPhase::Collecting)?;
+        let alias = self.alias(alias)?;
+        alias.native.check_writer_stage(attempt).map_err(access)?;
+        self.worker.participant(|txn, _| {
+            alias
+                .view
+                .table()
+                .inner
+                .stage_catalog_writer(txn, &alias.native, attempt)
+        })
+    }
+    pub fn confirm_catalog_writer(&mut self, alias: &CatalogAlias, attempt: u64) -> Result<()> {
+        self.worker.phase(ParticipantPhase::Collecting)?;
+        let alias = self.alias(alias)?;
+        alias
+            .native
+            .check_writer_confirmation(attempt)
+            .map_err(access)?;
+        self.worker.participant(|txn, _| {
+            alias
+                .view
+                .table()
+                .inner
+                .confirm_catalog_writer(txn, &alias.native, attempt)
+        })
+    }
+    pub fn cancel_catalog_writer(&mut self, alias: &CatalogAlias, attempt: u64) -> Result<()> {
+        self.worker.phase(ParticipantPhase::Collecting)?;
+        let alias = self.alias(alias)?;
+        alias
+            .native
+            .check_writer_cancellation(attempt)
+            .map_err(access)?;
+        self.worker.participant(|txn, _| {
+            alias
+                .view
+                .table()
+                .inner
+                .cancel_catalog_writer(txn, &alias.native, attempt)
+        })
+    }
     pub(super) fn check_legacy_catalog_write(&self, table: &Table, key: &[u8]) -> Result<()> {
         if self.worker.protocol.catalogs.iter().any(|alias| {
-            alias.is_writable()
+            (alias.is_writable() || alias.is_writer_pending())
                 && alias.table().inner.object_id() == table.inner.object_id()
                 && key.starts_with(alias.prefix())
         }) {

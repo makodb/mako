@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 mod atomic;
 pub use atomic::{BatchError, MAX_BATCH_ROWS};
+pub mod adoption;
 
 /// Whether both scan bounds stay inside one byte prefix. The exact prefix
 /// successor is permitted only as an excluded upper bound. An empty prefix

@@ -172,3 +172,35 @@ fn wrong_table_or_frame_alias_cannot_access_or_replace_original_binding() {
         .unwrap();
     committed(tx.commit().unwrap());
 }
+
+#[test]
+fn pending_guard_blocks_local_commit_and_survives_heterogeneous_execution_checks() {
+    let native = NativeRuntime::new(NativeConfig::new()).unwrap();
+    let nw = native.attach().unwrap();
+    let rt = Runtime::new(RuntimeConfig::default()).unwrap();
+    let mut worker = rt.attach().unwrap();
+    let budget = Budget::new(u64::MAX).unwrap();
+    let table = Table::with_budget(&rt, &native, &nw, TableConfig::new(), &budget).unwrap();
+    let cell = TxnCell::new(&rt, 0_u8).unwrap();
+    for confirm in [false, true] {
+        let mut tx = worker.begin().unwrap();
+        let pin = table.capture_catalog_pin(b"a/").unwrap();
+        let alias = table
+            .bind_catalog_view(&mut tx, pin, budget.capture().unwrap())
+            .unwrap();
+        table.stage_catalog_writer(&mut tx, &alias, 1).unwrap();
+        // An ordered read may revalidate earlier predicates during execution.
+        // Pending admission blocks final validation, not the immutable reads.
+        assert_eq!(cell.get(&mut tx).unwrap(), 0);
+        cell.set(&mut tx, 1).unwrap();
+        if confirm {
+            table.confirm_catalog_writer(&mut tx, &alias, 1).unwrap();
+            table
+                .catalog_write(&mut tx, &nw, &alias, b"a/own", Some(b"own"))
+                .unwrap();
+            committed(tx.commit().unwrap());
+        } else {
+            assert!(matches!(tx.commit().unwrap(), CommitOutcome::Aborted(_)));
+        }
+    }
+}

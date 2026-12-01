@@ -22,7 +22,7 @@ use sto_core::{
 #[path = "catalog_transaction.rs"]
 mod catalog_transaction;
 use catalog_transaction::AliasState;
-pub use catalog_transaction::{CatalogAdmission, CatalogAlias};
+pub use catalog_transaction::{CatalogAdmission, CatalogAlias, CatalogWriterAdmission};
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Key {
@@ -30,6 +30,7 @@ pub(crate) enum Key {
     Row(u64, Vec<u8>),
     CatalogRange(usize),
     CatalogRow(usize, u64, Vec<u8>),
+    CatalogAdmission(usize),
 }
 pub(crate) struct KeyMeta {
     pub generation: AtomicU64,
@@ -313,28 +314,36 @@ impl TObject for Adapter {
     }
     fn revalidate_read(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         _: &ExecutionCheckContext<'_>,
     ) -> std::result::Result<(), CheckError> {
-        self.validate_unlocked(observed)
+        if matches!(key, Key::CatalogAdmission(_)) {
+            self.validate_catalog_admission(observed, false)
+        } else { self.validate_unlocked(observed) }
     }
     fn revalidate_predicate(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         _: &ExecutionCheckContext<'_>,
     ) -> std::result::Result<ObservationOrder, CheckError> {
-        self.validate_unlocked(observed)?;
+        if matches!(key, Key::CatalogAdmission(_)) {
+            self.validate_catalog_admission(observed, false)?;
+        } else { self.validate_unlocked(observed)?; }
         Ok(ObservationOrder::Unordered)
     }
     fn check_predicate(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         held: &Held,
         cx: &PredicateContext<'_>,
     ) -> std::result::Result<Observation, CheckError> {
+        if matches!(key, Key::CatalogAdmission(_)) {
+            self.validate_catalog_admission(observed, true)?;
+            return Ok(observed.clone());
+        }
         if observed.catalog.is_some() {
             if observed.catalog.as_ref().is_some_and(|alias| alias.writable()) {
                 let Held::Range(token) = held else {
@@ -364,11 +373,14 @@ impl TObject for Adapter {
     }
     fn check(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         held: &Held,
         cx: &ValidationContext<'_>,
     ) -> std::result::Result<(), CheckError> {
+        if matches!(key, Key::CatalogAdmission(_)) {
+            return self.validate_catalog_admission(observed, true);
+        }
         if let Some(alias) = &observed.catalog {
             alias.check_lifetime()?;
             if !alias.writable() {
@@ -790,6 +802,7 @@ impl<'worker> Transaction<'worker> {
         self.write(table, key, None)
     }
     pub fn insert(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.check_legacy_catalog_write(table, key)?;
         if self.exists(table, key)? {
             self.failed = true;
             return Err(Error::AlreadyExists);
@@ -797,13 +810,20 @@ impl<'worker> Transaction<'worker> {
         self.put(table, key, value)
     }
     fn write(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
+        self.check_legacy_catalog_write(table, key)?;
+        self.write_authorized(table, key, value)
+    }
+    fn check_legacy_catalog_write(&self, table: u64, key: &[u8]) -> Result<()> {
         if self.catalogs.iter().any(|alias| {
-            alias.0.writable() && alias.0.contains(table, key)
+            alias.0.reserves_scope() && alias.0.contains(table, key)
         }) {
             return Err(Error::InvalidState(
-                "legacy write overlaps a writable catalog alias",
+                "legacy write overlaps a catalog writer reservation",
             ));
         }
+        Ok(())
+    }
+    fn write_authorized(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
         let logical = self.ensure_row(table, key)?;
         if let Err(error) = self.range(false, true) {
             self.failed = true;
@@ -975,6 +995,9 @@ impl<'worker> Transaction<'worker> {
     /// the items; cleanup failures cannot become successful completion.
     pub fn release_read_view(self) -> Result<()> {
         self.check_read_view_lifetime()?;
+        if self.catalogs.iter().any(CatalogAlias::is_writer_pending) {
+            return Err(Error::InvalidState("catalog writer admission is pending"));
+        }
         let mut retained = self.core.into_local_commit();
         if retained.has_writes() {
             return Err(Error::InvalidState("read view has private writes"));

@@ -3,6 +3,8 @@
 use super::*;
 use crate::{distributed::Row, CatalogReadView};
 use std::ops::Bound;
+pub use sto_core::catalog::adoption::Admission as CatalogWriterAdmission;
+use sto_core::catalog::adoption::{Stage, State as WriterState};
 
 /// Local native admission only. Distributed callers must retain their original
 /// claims and certify all owners before exposing writes. Refusal changes no
@@ -21,7 +23,7 @@ pub struct CatalogAlias(pub(super) Arc<AliasState>);
 pub(super) struct AliasState {
     id: usize,
     view: CatalogReadView,
-    writing: AtomicBool,
+    writer: WriterState,
     scanned: AtomicBool,
 }
 impl CatalogAlias {
@@ -34,10 +36,16 @@ impl CatalogAlias {
     pub fn is_writable(&self) -> bool {
         self.0.writable()
     }
+    pub fn is_writer_pending(&self) -> bool {
+        self.0.writer.is_pending()
+    }
 }
 impl AliasState {
     pub(super) fn writable(&self) -> bool {
-        self.writing.load(Ordering::Acquire)
+        self.writer.is_writable()
+    }
+    pub(super) fn reserves_scope(&self) -> bool {
+        self.writer.reserves_scope()
     }
     pub(super) fn contains(&self, table: u64, key: &[u8]) -> bool {
         self.view.table() == table && key.starts_with(self.view.prefix())
@@ -122,7 +130,7 @@ impl Transaction<'_> {
         let alias = CatalogAlias(Arc::new(AliasState {
             id: self.catalogs.len(),
             view,
-            writing: AtomicBool::new(false),
+            writer: WriterState::default(),
             scanned: AtomicBool::new(false),
         }));
         self.catalogs.push(alias.clone());
@@ -136,6 +144,20 @@ impl Transaction<'_> {
         if state.writable() {
             return Ok(CatalogAdmission::Admitted);
         }
+        if state.writer.is_pending() {
+            return Ok(CatalogAdmission::WriterBusy);
+        }
+        let admission = self.catalog_admission(&state)?;
+        if admission != CatalogAdmission::Admitted {
+            return Ok(admission);
+        }
+        if state.scanned.load(Ordering::Acquire) {
+            self.catalog_physical_range(true, false)?;
+        }
+        state.writer.activate().map_err(adoption_error)?;
+        Ok(CatalogAdmission::Admitted)
+    }
+    fn catalog_admission(&mut self, state: &Arc<AliasState>) -> Result<CatalogAdmission> {
         let overlaps = |other: &AliasState| {
             state.view.table() == other.view.table()
                 && (state.view.prefix().starts_with(other.view.prefix())
@@ -144,7 +166,7 @@ impl Transaction<'_> {
         if self
             .catalogs
             .iter()
-            .any(|other| other.0.writable() && overlaps(&other.0))
+            .any(|other| other.0.reserves_scope() && overlaps(&other.0))
         {
             return Ok(CatalogAdmission::WriterBusy);
         }
@@ -166,13 +188,66 @@ impl Transaction<'_> {
         if facts.writers != 0 {
             return Ok(CatalogAdmission::WriterBusy);
         }
+        Ok(CatalogAdmission::Admitted)
+    }
+
+    /// Tentative local admission. No writes or physical scanner reservations
+    /// are created until confirmation. The caller must certify every owner.
+    pub fn stage_catalog_writer(
+        &mut self,
+        alias: &CatalogAlias,
+        attempt: u64,
+    ) -> Result<CatalogWriterAdmission> {
+        let state = self.catalog_state(alias)?;
+        match state.writer.stage(attempt).map_err(adoption_error)? {
+            Stage::Pending => return Ok(CatalogWriterAdmission::Pending),
+            Stage::Writable => return Ok(CatalogWriterAdmission::AlreadyWritable),
+            Stage::Fresh => (),
+        }
+        let admission = self.catalog_admission(&state)?;
+        if admission != CatalogAdmission::Admitted {
+            state.writer.refuse(attempt).map_err(adoption_error)?;
+            return Ok(match admission {
+                CatalogAdmission::SnapshotChanged => CatalogWriterAdmission::SnapshotChanged,
+                CatalogAdmission::WriterBusy => CatalogWriterAdmission::WriterBusy,
+                CatalogAdmission::Admitted => unreachable!(),
+            });
+        }
+        self.core
+            .with_item(&self.db.resource, Key::CatalogAdmission(state.id), |item| {
+                if matches!(item.observation(), sto_core::ObservationRef::Unobserved) {
+                    item.set_predicate(Observation {
+                        version: 0,
+                        epoch: self.epoch,
+                        meta: None,
+                        catalog: Some(state.clone()),
+                    })?;
+                    item.local_mut().epoch = self.epoch;
+                }
+                Ok(())
+            })
+            .map_err(core)?;
+        state.writer.begin(attempt).map_err(adoption_error)?;
+        Ok(CatalogWriterAdmission::Pending)
+    }
+    /// Confirmation cannot return a typed stale/busy refusal. After the first
+    /// owner confirms, failures require cleanup of the original transaction.
+    pub fn confirm_catalog_writer(&mut self, alias: &CatalogAlias, attempt: u64) -> Result<()> {
+        let state = self.catalog_state(alias)?;
+        state
+            .writer
+            .check_confirmation(attempt)
+            .map_err(adoption_error)?;
         if state.scanned.load(Ordering::Acquire) {
             self.catalog_physical_range(true, false)?;
         }
-        // No mutable row state was replaced. Existing alias observations now
-        // participate in ordinary native OCC; other aliases remain immutable.
-        state.writing.store(true, Ordering::Release);
-        Ok(CatalogAdmission::Admitted)
+        state.writer.confirm(attempt).map_err(adoption_error)
+    }
+    pub fn cancel_catalog_writer(&mut self, alias: &CatalogAlias, attempt: u64) -> Result<()> {
+        self.catalog_state(alias)?
+            .writer
+            .cancel(attempt)
+            .map_err(adoption_error)
     }
 
     /// The original frame owns one physical range item. Alias scans have their
@@ -520,6 +595,31 @@ impl Transaction<'_> {
         }
         state.view.check_lifetime()?;
         Ok(dependency)
+    }
+}
+fn adoption_error(error: sto_core::catalog::Error) -> Error {
+    match error {
+        sto_core::catalog::Error::Capacity => Error::TooLarge,
+        _ => Error::InvalidState("catalog writer attempt changed"),
+    }
+}
+impl Adapter {
+    pub(super) fn validate_catalog_admission(
+        &self,
+        observed: &Observation,
+        final_check: bool,
+    ) -> std::result::Result<(), CheckError> {
+        let alias = observed
+            .catalog
+            .as_ref()
+            .expect("catalog admission observation");
+        alias.check_lifetime()?;
+        if observed.epoch != self.epoch.load(Ordering::Acquire)
+            || (final_check && alias.writer.is_pending())
+        {
+            return Err(Conflict::PredicateValidation.into());
+        }
+        Ok(())
     }
 }
 fn check_bounds(state: &AliasState, lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> Result<()> {

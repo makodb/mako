@@ -4,7 +4,7 @@ mod catalog_view;
 mod catalog_transaction;
 pub use catalog_view::CatalogReadView;
 pub use catalog_transaction::CatalogAlias;
-pub use sto_masstree::CatalogAdmission;
+pub use sto_masstree::{CatalogAdmission, CatalogWriterAdmission};
 use crate::owner::StoWorkerOwner;
 use read_view::row_error;
 pub use read_view::{OwnedReadView, ReadViewFacts};
@@ -818,6 +818,9 @@ impl Participant<'_> {
     }
     pub fn seal_read_view(&mut self) -> Result<()> {
         self.worker.phase(ParticipantPhase::Collecting)?;
+        if self.worker.protocol.catalogs.iter().any(CatalogAlias::is_writer_pending) {
+            return Err(invalid("catalog writer admission is pending"));
+        }
         self.unmodified_view()?;
         self.worker.protocol.sealed = Some(ParticipantPhase::Collecting);
         Ok(())

@@ -7,7 +7,7 @@
 use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
 mod absence;
 mod catalog;
-pub use catalog::{CatalogAdmission, CatalogAlias};
+pub use catalog::{CatalogAdmission, CatalogAlias, CatalogWriterAdmission};
 pub mod rows;
 use masstree::{Error as NativeError, NativeStatus, Runtime as NativeRuntime, Worker};
 pub use masstree::{KeyBound as ScanBound, ScanDirection};

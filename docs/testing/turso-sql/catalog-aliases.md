@@ -72,6 +72,48 @@ participant suspension and releases its bindings on completion. Retained
 caller handles continue to hold their pins until dropped. Abandoning an
 installed participant preserves the native publication and fences its worker.
 
+## Tentative writer admission
+
+Both native engines now expose `stage_catalog_writer`,
+`confirm_catalog_writer` and `cancel_catalog_writer`. Staging takes a nonzero
+attempt number and returns `Pending`, `AlreadyWritable`, `SnapshotChanged` or
+`WriterBusy`. A pending alias reserves its scope against other writer aliases
+and ordinary writes in the same frame. It continues to read its captured base
+and permits no private writes. Existing native row locks still control conflicts
+with other transactions; this reservation does not lock the catalog globally.
+
+`sto_core::catalog::adoption::State` owns the bounded local state transition.
+Attempt numbers range from one through `u64::MAX >> 2`; they never wrap or reuse
+a refused/canceled round. Repeating a pending stage or completed confirmation
+is idempotent. Confirmation and cancellation require the exact attempt number.
+Cancellation of a pending round is idempotent and preserves all observations.
+An older cancellation cannot change a later round or a confirmed writer.
+`AlreadyWritable` identifies a prior admission that the new call cannot undo.
+
+Each staged alias enrolls a completion predicate in the original STO frame.
+Final validation refuses unresolved admission even if the alias read no rows.
+Execution checks continue to permit immutable reads while pending. Read-only
+sealing/release also refuses a pending upgrade. Confirmation enables the
+original row and range checks. A concurrent publication is still detected by
+those original dependencies at prepare; confirmation does not replace them.
+After any owner confirms, a failure requires original-transaction cleanup.
+
+RocksDB waits until confirmation to request its physical scanner reservation.
+Canceling a previously scanned alias therefore adds neither a scanner lock nor
+a global range predicate. Masstree keeps tentative metadata in its original
+catalog resource and preserves canonical native Row intents. Its wrapper
+checks malformed attempt numbers before entering the retained frame, then
+the native operation checks frame identity and attempt state again. This keeps
+a stale control request from dooming an otherwise healthy participant while
+preserving STO's existing failure behavior.
+
+This is local admission machinery. The distributed caller must bind requests
+to the original transaction, alias and attempt, collect and certify every owner,
+cancel every pending owner on a typed refusal, and withhold writes until all
+confirmations succeed. Lost replies or cancellation failures require fencing
+and resolution of the original transaction. These RPC behaviors remain to be
+implemented and qualified.
+
 ## Qualification
 
 The isolated RocksDB gate passes 81 native cases in fresh processes, including
@@ -139,6 +181,23 @@ library cases; the full package also ran its five integration cases. Its count
 was corrected to ten and the unchanged passing result retained before runtime
 qualification continued. These histories exercise existing runtime reads;
 they do not exercise the future distributed writer-adoption protocol.
+
+The tentative-admission checkpoint passes 152 default and 181 protocol core
+tests, 88 RocksDB cases, 70 Masstree cases and 68 wrapper cases. Strict Clippy
+passes for the default native/core packages, protocol core and RocksDB test
+hooks, with four ownership doctests.
+`/build/logs/sql-catalog-adoption-qualified-01.json` binds 201 source inputs,
+native archives, logs and test binaries. Its 19 new tests cover exact round
+identity, partial-refusal cancellation, no writes/completion while pending,
+confirmation races with publication, independent private effects and original
+read dependencies. RocksDB's ordinary `insert` now rejects alias overlap before
+checking existence, so a refused existing-key insert does not poison the frame.
+
+Development failures are retained. The RocksDB read-only fixture initially
+requested a write command and now uses `complete_read_only`. The Masstree stale
+attempt case initially doomed its retained frame; the wrapper preflight fixes
+that behavior and the unchanged retry history passes. No core error-handling or
+native conflict check was weakened.
 
 Run this component gate inside the development container:
 

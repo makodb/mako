@@ -4,6 +4,7 @@ use sto_core::clock::{
     distributed::{CommitTime, DistributedTerm},
     MakoTimestamp,
 };
+use sto_masstree_api::native::CatalogWriterAdmission as Admission;
 use sto_masstree_api::native::*;
 
 fn time(n: u64) -> CommitTime {
@@ -803,4 +804,195 @@ fn first_read_after_foreign_publication_cannot_certify_old_value_as_current() {
         assert_eq!(p.validate().unwrap_err().kind, ErrorKind::Conflict);
         p.finish(false).unwrap();
     }
+}
+
+#[test]
+fn tentative_writer_stays_read_only_across_retain_until_exact_confirmation() {
+    let (db, mut worker, table) = setup();
+    worker
+        .replay(&table, b"a/key", Some(b"old"), time(10))
+        .unwrap();
+    let mut p = worker.begin_participant(1).unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    scan(&mut p, &a, false, 8);
+    assert_eq!(p.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert!(a.is_writer_pending() && !a.is_writable());
+    assert_eq!(p.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert_eq!(
+        p.adopt_catalog_writer(&a).unwrap(),
+        CatalogAdmission::WriterBusy
+    );
+    assert!(p
+        .catalog_mutate(&a, 1, Mutation::Put, b"a/key", b"bad", false)
+        .is_err());
+    assert!(p
+        .mutate(&table, 1, Mutation::Put, b"a/key", b"bad", false)
+        .is_err());
+    assert_eq!(
+        p.catalog_get(&a, b"a/key").unwrap().value,
+        Some(b"old".to_vec())
+    );
+    p.retain();
+    let mut p = worker.resume_participant().unwrap();
+    assert!(p.confirm_catalog_writer(&a, 2).is_err());
+    p.confirm_catalog_writer(&a, 1).unwrap();
+    p.confirm_catalog_writer(&a, 1).unwrap();
+    assert!(a.is_writable() && !a.is_writer_pending());
+    assert_eq!(
+        p.stage_catalog_writer(&a, 2).unwrap(),
+        Admission::AlreadyWritable
+    );
+    assert!(p.cancel_catalog_writer(&a, 1).is_err());
+    p.catalog_mutate(&a, 1, Mutation::Put, b"a/key", b"new", true)
+        .unwrap();
+    assert_eq!(finish(p)[0].value, Some(b"new".to_vec()));
+}
+
+#[test]
+fn pending_alias_blocks_validation_even_without_observed_rows() {
+    let (db, mut worker, table) = setup();
+    let mut p = worker.begin_participant(1).unwrap();
+    p.capture_read_view().unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    assert_eq!(p.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert_eq!(p.seal_read_view().unwrap_err().kind, ErrorKind::InvalidUse);
+    assert_eq!(p.validate().unwrap_err().kind, ErrorKind::Conflict);
+    p.finish(false).unwrap();
+}
+
+#[test]
+fn canceling_partial_adoption_preserves_old_aliases_and_a_new_writer() {
+    let (db, mut worker, table) = setup();
+    worker
+        .replay(&table, b"a/key", Some(b"old"), time(10))
+        .unwrap();
+    let mut p = worker.begin_participant(1).unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    let b = bind(&db, &table, &mut p, b"b/");
+    p.catalog_get(&a, b"a/key").unwrap();
+    scan(&mut p, &a, false, 8);
+    publish(&db, &table, b"b/key", Some(b"foreign"), time(20));
+    assert_eq!(p.stage_catalog_writer(&a, 1).unwrap(), Admission::Pending);
+    assert_eq!(
+        p.stage_catalog_writer(&b, 1).unwrap(),
+        Admission::SnapshotChanged
+    );
+    p.cancel_catalog_writer(&a, 1).unwrap();
+    p.cancel_catalog_writer(&a, 1).unwrap();
+    assert!(!a.is_writable() && !a.is_writer_pending());
+    assert!(p.stage_catalog_writer(&a, 1).is_err());
+    assert!(p.confirm_catalog_writer(&a, 1).is_err());
+    publish(&db, &table, b"a/key", Some(b"new"), time(30));
+    let fresh = bind(&db, &table, &mut p, b"a/");
+    p.stage_catalog_writer(&fresh, 2).unwrap();
+    p.confirm_catalog_writer(&fresh, 2).unwrap();
+    p.catalog_mutate(&fresh, 1, Mutation::Put, b"a/key", b"private", false)
+        .unwrap();
+    assert_eq!(
+        p.catalog_get(&a, b"a/key").unwrap().value,
+        Some(b"old".to_vec())
+    );
+    assert_eq!(p.catalog_get(&b, b"b/key").unwrap().value, None);
+    assert_eq!(finish(p).len(), 1);
+}
+
+#[test]
+fn canceled_scans_ignore_foreign_writers_while_other_aliases_keep_own_locks() {
+    let (db, mut worker, table) = setup();
+    let mut p = worker.begin_participant(1).unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    let b = bind(&db, &table, &mut p, b"b/");
+    scan(&mut p, &a, false, 8);
+    scan(&mut p, &b, false, 8);
+    p.stage_catalog_writer(&a, 1).unwrap();
+    p.stage_catalog_writer(&b, 1).unwrap();
+    p.confirm_catalog_writer(&b, 1).unwrap();
+    p.catalog_mutate(&b, 1, Mutation::Put, b"b/own", b"kept", true)
+        .unwrap();
+    p.cancel_catalog_writer(&a, 1).unwrap();
+    std::thread::scope(|s| {
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(0);
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(0);
+        let (db, table) = (&db, &table);
+        let other = s.spawn(move || {
+            let mut w = db.worker().unwrap();
+            let mut q = w.begin_participant(1).unwrap();
+            q.mutate(table, 1, Mutation::Put, b"a/foreign", b"foreign", true)
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            done_rx.recv().unwrap();
+            q.finish(false).unwrap();
+        });
+        ready_rx.recv().unwrap();
+        assert_eq!(finish(p)[0].value, Some(b"kept".to_vec()));
+        done_tx.send(()).unwrap();
+        other.join().unwrap();
+    });
+}
+
+#[test]
+fn stale_cancellation_cannot_release_a_new_attempt_or_confirmed_writer() {
+    let (db, mut worker, table) = setup();
+    let mut p = worker.begin_participant(1).unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    let other = bind(&db, &table, &mut p, b"a/");
+    p.stage_catalog_writer(&a, 1).unwrap();
+    assert_eq!(
+        p.stage_catalog_writer(&other, 1).unwrap(),
+        Admission::WriterBusy
+    );
+    p.cancel_catalog_writer(&a, 1).unwrap();
+    p.stage_catalog_writer(&a, 2).unwrap();
+    assert!(p.cancel_catalog_writer(&a, 1).is_err());
+    assert!(p.confirm_catalog_writer(&a, 1).is_err());
+    assert_eq!(
+        p.adopt_catalog_writer(&other).unwrap(),
+        CatalogAdmission::WriterBusy
+    );
+    p.confirm_catalog_writer(&a, 2).unwrap();
+    p.catalog_mutate(&a, 1, Mutation::Put, b"a/key", b"kept", false)
+        .unwrap();
+    assert!(p.cancel_catalog_writer(&a, 2).is_err());
+    assert!(p.confirm_catalog_writer(&other, 1).is_err());
+    p.lock().unwrap();
+    p.validate().unwrap();
+    assert!(p.cancel_catalog_writer(&a, 2).is_err());
+    let stamp = p.timestamp().unwrap();
+    assert_eq!(
+        p.prepared_rows(stamp).unwrap()[0].value,
+        Some(b"kept".to_vec())
+    );
+    p.install(stamp).unwrap();
+    p.finish(false).unwrap();
+}
+
+#[test]
+fn confirmation_after_publication_keeps_the_original_occ_dependency() {
+    let (db, mut worker, table) = setup();
+    worker
+        .replay(&table, b"a/key", Some(b"old"), time(10))
+        .unwrap();
+    let mut p = worker.begin_participant(1).unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    p.catalog_get(&a, b"a/key").unwrap();
+    p.stage_catalog_writer(&a, 1).unwrap();
+    publish(&db, &table, b"a/key", Some(b"new"), time(20));
+    p.confirm_catalog_writer(&a, 1).unwrap();
+    p.catalog_mutate(&a, 1, Mutation::Put, b"a/own", b"private", false)
+        .unwrap();
+    assert_eq!(p.validate().unwrap_err().kind, ErrorKind::Conflict);
+    p.finish(false).unwrap();
+}
+
+#[test]
+fn cancellation_preserves_ordinary_read_dependencies() {
+    let (db, mut worker, table) = setup();
+    let mut p = worker.begin_participant(1).unwrap();
+    p.get(&table, b"a/legacy").unwrap();
+    let a = bind(&db, &table, &mut p, b"a/");
+    p.stage_catalog_writer(&a, 1).unwrap();
+    p.cancel_catalog_writer(&a, 1).unwrap();
+    publish(&db, &table, b"a/legacy", Some(b"foreign"), time(10));
+    assert_eq!(p.validate().unwrap_err().kind, ErrorKind::Conflict);
+    p.finish(false).unwrap();
 }
