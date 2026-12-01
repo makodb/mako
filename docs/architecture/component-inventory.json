@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "1ffa853f8157bb71e14630c32c18c1dd4d5f327683a56ef1bf65ef8d7bfa825a",
+  "source_sha256": "d86e9bd416acacb1cdd16c167a9b93e57c4706ce0ae35225c800d2e3986d2c15",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -661,14 +661,14 @@
     "sto-rocksdb": {
       "path": "crates/sto-rocksdb",
       "kind": "cargo",
-      "source": 5051,
-      "tests": 3827,
+      "source": 5077,
+      "tests": 4013,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 22,
-      "lines": 9035,
-      "nloc": 8878,
+      "lines": 9252,
+      "nloc": 9090,
       "pub_hits": 170,
       "out": [
         "mako-rocksdb-store",
@@ -3470,7 +3470,7 @@
     {"path": "crates/sto-masstree-api/tests/participant.rs", "component": "sto-masstree-api", "category": "tests", "lines": 179, "nloc": 178, "pub_hits": 0},
     {"path": "crates/sto-masstree-api/tests/read_views.rs", "component": "sto-masstree-api", "category": "tests", "lines": 131, "nloc": 127, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/src/catalog.rs", "component": "sto-rocksdb", "category": "source", "lines": 194, "nloc": 190, "pub_hits": 16},
-    {"path": "crates/sto-rocksdb/src/catalog_transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 655, "nloc": 643, "pub_hits": 17},
+    {"path": "crates/sto-rocksdb/src/catalog_transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 677, "nloc": 665, "pub_hits": 17},
     {"path": "crates/sto-rocksdb/src/checkpoint.rs", "component": "sto-rocksdb", "category": "source", "lines": 374, "nloc": 372, "pub_hits": 7},
     {"path": "crates/sto-rocksdb/src/command.rs", "component": "sto-rocksdb", "category": "source", "lines": 352, "nloc": 345, "pub_hits": 21},
     {"path": "crates/sto-rocksdb/src/database.rs", "component": "sto-rocksdb", "category": "source", "lines": 731, "nloc": 728, "pub_hits": 20},
@@ -3479,9 +3479,9 @@
     {"path": "crates/sto-rocksdb/src/history.rs", "component": "sto-rocksdb", "category": "source", "lines": 188, "nloc": 187, "pub_hits": 2},
     {"path": "crates/sto-rocksdb/src/layout.rs", "component": "sto-rocksdb", "category": "source", "lines": 193, "nloc": 191, "pub_hits": 8},
     {"path": "crates/sto-rocksdb/src/lib.rs", "component": "sto-rocksdb", "category": "source", "lines": 74, "nloc": 71, "pub_hits": 12},
-    {"path": "crates/sto-rocksdb/src/range_dependency_tests.rs", "component": "sto-rocksdb", "category": "tests", "lines": 242, "nloc": 236, "pub_hits": 0},
+    {"path": "crates/sto-rocksdb/src/range_dependency_tests.rs", "component": "sto-rocksdb", "category": "tests", "lines": 433, "nloc": 422, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/src/read_view.rs", "component": "sto-rocksdb", "category": "source", "lines": 240, "nloc": 226, "pub_hits": 12},
-    {"path": "crates/sto-rocksdb/src/transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 1218, "nloc": 1209, "pub_hits": 39},
+    {"path": "crates/sto-rocksdb/src/transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 1222, "nloc": 1213, "pub_hits": 39},
     {"path": "crates/sto-rocksdb/tests/behavior.rs", "component": "sto-rocksdb", "category": "tests", "lines": 699, "nloc": 681, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/tests/catalog_publication.rs", "component": "sto-rocksdb", "category": "tests", "lines": 378, "nloc": 368, "pub_hits": 0},
     {"path": "crates/sto-rocksdb/tests/catalog_transactions.rs", "component": "sto-rocksdb", "category": "tests", "lines": 902, "nloc": 873, "pub_hits": 0},

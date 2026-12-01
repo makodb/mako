@@ -547,7 +547,8 @@ impl Transaction<'_> {
     }
 
     /// Include tombstones and rows omitted by a page limit in the original base.
-    /// This observes the same scoped predicate as catalog_scan.
+    /// A containing range from this same alias can supply a conservative maximum.
+    /// Every call still observes the scoped predicate and checks view lifetime.
     pub fn catalog_range_dependency(
         &mut self,
         alias: &CatalogAlias,
@@ -562,6 +563,14 @@ impl Transaction<'_> {
             return Ok(MakoTimestamp::ZERO);
         }
         let table = state.view.table();
+        if let Some(cached) = self.catalog_range_dependencies.get(&state.id) {
+            if cached.covers(table, &start, end.as_deref()) {
+                state.view.check_lifetime()?;
+                return Ok(cached.timestamp);
+            }
+        }
+        let lower = start.clone();
+        let upper = end.clone();
         let start = crate::distributed::time_key(table, &start);
         let end = end
             .map(|end| crate::distributed::time_key(table, &end))
@@ -574,6 +583,10 @@ impl Transaction<'_> {
             });
         let mut dependency = MakoTimestamp::ZERO;
         let mut failure = None;
+        #[cfg(test)]
+        {
+            self.range_dependency_scans += 1;
+        }
         state.view.base().snapshot().scan(
             &start,
             Some(&end),
@@ -594,6 +607,15 @@ impl Transaction<'_> {
             return Err(error);
         }
         state.view.check_lifetime()?;
+        self.catalog_range_dependencies.insert(
+            state.id,
+            RangeDependency {
+                table,
+                lower,
+                upper,
+                timestamp: dependency,
+            },
+        );
         Ok(dependency)
     }
 }
