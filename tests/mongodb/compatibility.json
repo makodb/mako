@@ -551,12 +551,15 @@
         "write concern variants",
         "validation bypass",
         "document validation rules",
-        "top-level zero timestamp generation on insert (excluding _id); nested timestamps remain literal"
+        "full BSON nesting and generated-identifier size boundaries; current wire depth cap remains 128 versus reference default 200"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
-        "tests/mongodb/identifier_index_cases.py"
+        "tests/mongodb/identifier_index_cases.py",
+        "crates/mako-mongodb/src/insert.rs",
+        "tests/mongodb/timestamp_write_cases.py",
+        "tests/mongodb/timestamp_context_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -951,7 +954,10 @@
         "tests/mongodb/pipeline_update_cases.py",
         "crates/mako-mongodb/src/update_pipeline.rs",
         "tests/mongodb/query_expression_cases.py",
-        "tests/mongodb/identifier_index_cases.py"
+        "tests/mongodb/identifier_index_cases.py",
+        "crates/mako-mongodb/src/update_value.rs",
+        "tests/mongodb/timestamp_write_cases.py",
+        "tests/mongodb/timestamp_context_cases.py"
       ]
     },
     "updateRole": {

@@ -25,6 +25,7 @@ mod index_command;
 mod index_key;
 mod index_scan;
 mod index_spec;
+mod insert;
 mod key;
 mod merge_slots;
 mod ordered_key;

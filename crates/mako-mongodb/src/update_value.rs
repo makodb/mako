@@ -1,6 +1,6 @@
 //! Value-level bit and clock updates. Paths and document validation live in update.
 use crate::error::{Error, Result};
-use bson::{Bson, DateTime, Timestamp};
+use bson::{Bson, DateTime, Document, Timestamp};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,6 +104,23 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub fn replace_empty_timestamps(&self, document: &mut Document) -> Result<()> {
+        for (name, value) in document.iter_mut() {
+            if name != "_id"
+                && matches!(
+                    value,
+                    Bson::Timestamp(Timestamp {
+                        time: 0,
+                        increment: 0
+                    })
+                )
+            {
+                *value = Bson::Timestamp(self.timestamp()?);
+            }
+        }
+        Ok(())
+    }
+
     pub fn current(&self) -> Option<Timestamp> {
         let value = self.last.load(Ordering::Acquire);
         (value != 0).then_some(Timestamp {

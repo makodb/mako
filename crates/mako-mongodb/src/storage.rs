@@ -106,6 +106,21 @@ impl Store {
         crate::expression::Context::with_cluster_time(self.clock.current())
     }
 
+    pub(crate) fn prepare_insert(
+        &self,
+        document: &Document,
+        bypass: bool,
+    ) -> Result<crate::insert::Prepared> {
+        crate::insert::prepare(document, &self.clock, bypass)
+    }
+
+    pub(crate) fn prepare_replacement(&self, update: &mut Update) -> Result<()> {
+        if let Update::Replacement(document) = update {
+            self.clock.replace_empty_timestamps(document)?;
+        }
+        Ok(())
+    }
+
     pub fn attach_worker(&self) -> Result<Worker> {
         self.database.attach_worker().map_err(Into::into)
     }

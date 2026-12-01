@@ -1496,8 +1496,8 @@ Mako operation has actually completed.
   archived. This is focused verification, not a full-suite result.
 - Boundary setup exposed an additional insert gap: the reference generates a new
   timestamp for each top-level zero timestamp other than `_id`, while preserving
-  nested zero timestamps. Mako currently preserves all of them. This remains
-  explicit in the insert inventory. The seek tests establish literal zero with
+  nested zero timestamps. Mako preserved all of them at that checkpoint; the
+  subsequent write increment below closes that gap. The seek tests establish literal zero with
   a modifier update before creating the index, separating stored-value setup from
   index-bound behavior.
 - The full run on `3d18fbccd` remains protected with frozen runtime inputs and
@@ -1513,3 +1513,44 @@ Mako operation has actually completed.
   plan rewrites and metadata sorts in the conformance audit. Continue the
   protected namespace, command-option, BSON and deprecated-wire-type audits.
   Extend differential cases alongside each change.
+- Inserts now prepare top-level zero timestamps before storage execution, sharing
+  the local clock with `$currentDate`. `_id`, nested timestamps and nonzero
+  timestamps remain literal. Preparation validates size, storage depth and `_id`
+  before consuming ticks. The default execution groups contain up to 500 documents
+  or 256 KiB; invalid input flushes the preceding group, and duplicate-key errors
+  retain all ticks consumed while preparing that group. This follows the pinned
+  [insert preparation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/ops/insert.cpp)
+  and [batch execution](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/ops/write_ops_exec.cpp)
+  semantics, verified with driver probes at both group boundaries.
+- Replacement updates generate these timestamps once after update parsing and
+  before query parsing, matching the pinned
+  [replacement executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/update/object_replace_executor.cpp).
+  No-match replacements, query errors and execution failures retain the consumed
+  ticks. Modifier and pipeline upserts preserve zero timestamps. Inserts and
+  updates accept boolean `bypassEmptyTsReplacement`; strict Stable API mode
+  rejects the option before checking its type.
+- Update statements now share one command-level expression context. A later
+  statement's `$$CLUSTER_TIME` retains the original snapshot even when an earlier
+  replacement or `$currentDate` consumes newer ticks. The preparation clock
+  remains local; replication and distributed clock behavior are still pending.
+- Timestamp validation passes 526 new Python checks, 9,308 existing update checks
+  and 5,440 secondary BSON-boundary checks: 15,274 distinct focused checks in total.
+  All 105 library tests, 20 native integration tests, seven Node scenarios,
+  formatting and all-target Clippy pass. The new tests check BSON field order,
+  clock consumption, invalid IDs, duplicate keys, ordered/unordered execution,
+  replacement no-matches, upserts, bypass options, shared snapshots, concurrent
+  connections and indexed generated values. An additional 38 boundary executions
+  repeated cases already included in the update total and are not double-counted.
+- The protected full regression on `3d18fbccd` remains active. Combined registration
+  for the 16,320 predicate checks and 526 timestamp checks is prepared outside its
+  frozen inputs and guarded on verified completion. The next full target is
+  183,332 Python checks, 609 Rust tests/doctests and seven Node scenarios.
+  This expanded full run has not started.
+- Follow-up BSON probes confirm two remaining boundaries: the wire decoder's
+  depth cap is 128 while the reference defaults to 200, with a storage limit of
+  180 nonempty levels; and the reference accepts an input document up to 16 MiB
+  before adding a missing `_id`, even if the stored result grows by 17 bytes.
+  Mako's storage insert still rejects that latter result. Both remain explicit
+  inventory gaps; the new preparation depth check alone does not close wire
+  nesting conformance. Continue these BSON audits and the secondary planning
+  work above before advancing the remaining command and deployment stages.

@@ -529,6 +529,7 @@ impl Context {
                 "ordered",
                 "writeConcern",
                 "bypassDocumentValidation",
+                "bypassEmptyTsReplacement",
             ],
         )?;
         write_concern(command)?;
@@ -541,18 +542,48 @@ impl Context {
         let database = string(command, "$db")?;
         let collection = string(command, "insert")?;
         let documents = document_batch(command, "documents")?;
+        let bypass = empty_timestamp_bypass(command)?;
         let mut inserted = 0;
         let mut errors = Vec::new();
-        for (index, document) in documents.into_iter().enumerate() {
-            match self.engine.store.transaction(&mut self.worker, |tx| {
-                tx.insert(database, collection, document)
-            }) {
-                Ok(_) => inserted += 1,
-                Err(error) => {
-                    errors.push(write_error(index, error));
-                    if ordered {
+        let mut documents = documents.into_iter().enumerate().peekable();
+        while documents.peek().is_some() {
+            let mut group = Vec::new();
+            let mut bytes = 0;
+            let mut preparation_error = None;
+            for (index, document) in documents.by_ref() {
+                match self.engine.store.prepare_insert(document, bypass) {
+                    Ok(prepared) => {
+                        bytes += prepared.bytes;
+                        group.push((index, prepared.document));
+                    }
+                    Err(error) => {
+                        preparation_error = Some((index, error));
                         break;
                     }
+                }
+                if group.len() >= crate::insert::GROUP_DOCUMENTS
+                    || bytes >= crate::insert::GROUP_BYTES
+                {
+                    break;
+                }
+            }
+            for (index, document) in group {
+                match self.engine.store.transaction(&mut self.worker, |tx| {
+                    tx.insert(database, collection, &document)
+                }) {
+                    Ok(_) => inserted += 1,
+                    Err(error) => {
+                        errors.push(write_error(index, error));
+                        if ordered {
+                            return Ok(write_response(inserted, errors));
+                        }
+                    }
+                }
+            }
+            if let Some((index, error)) = preparation_error {
+                errors.push(write_error(index, error));
+                if ordered {
+                    break;
                 }
             }
         }
@@ -568,8 +599,10 @@ impl Context {
                 "ordered",
                 "writeConcern",
                 "bypassDocumentValidation",
+                "bypassEmptyTsReplacement",
             ],
         )?;
+        let bypass = empty_timestamp_bypass(command)?;
         write_concern(command)?;
         if boolean(command, "bypassDocumentValidation", false)? {
             return Err(Error::unsupported(
@@ -674,6 +707,9 @@ impl Context {
         });
         let mut errors = Vec::new();
         let mut inserted = Vec::new();
+        // All statements share command-level expression constants. Timestamp
+        // generation during an earlier statement must not change this snapshot.
+        let context = self.engine.store.expression_context();
         for (index, statement) in updates.into_iter().enumerate() {
             let operation = (|| {
                 for name in ["collation", "hint", "sort", "c"] {
@@ -696,8 +732,13 @@ impl Context {
                     .get_array("arrayFilters")
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let context = self.engine.store.expression_context();
-                let update = Update::parse_with_context(&statement["u"], multi, filters, &context)?;
+                let mut update =
+                    Update::parse_with_context(&statement["u"], multi, filters, &context)?;
+                // Replacement timestamps are generated once after update parsing,
+                // even if query parsing fails or no document matches.
+                if !bypass {
+                    self.engine.store.prepare_replacement(&mut update)?;
+                }
                 let mut query = Query::parse_with_context(
                     statement.get_document("q").unwrap(),
                     &context,
@@ -1325,6 +1366,18 @@ fn string<'a>(document: &'a Document, field: &str) -> Result<&'a str> {
     document
         .get_str(field)
         .map_err(|_| type_error(field, "string"))
+}
+
+fn empty_timestamp_bypass(command: &Document) -> Result<bool> {
+    if command.contains_key("bypassEmptyTsReplacement") && command.get_bool("apiStrict") == Ok(true)
+    {
+        return Err(Error::new(
+            323,
+            "APIStrictError",
+            "bypassEmptyTsReplacement is not in API Version 1",
+        ));
+    }
+    boolean(command, "bypassEmptyTsReplacement", false)
 }
 
 fn boolean(document: &Document, field: &str, default: bool) -> Result<bool> {

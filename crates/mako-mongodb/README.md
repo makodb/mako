@@ -179,6 +179,14 @@ no logical session timeout. This negotiation does not claim full API support.
   Current-date updates generate dates or timestamps and count as writes even
   when the date's milliseconds are unchanged. A local timestamp counter spans
   connections and retains consumed ticks after a failed document update.
+- Inserts and replacement updates generate a timestamp for each top-level
+  `Timestamp(0, 0)` field other than `_id`. Nested values, modifier updates and
+  pipeline updates retain zero, including modifier and pipeline upserts.
+  Inserts prepare groups of up to 500 documents or 256 KiB before execution;
+  duplicate-key failures retain the group's consumed ticks. Replacement
+  preparation precedes query parsing and consumes ticks even without a match.
+  `bypassEmptyTsReplacement` preserves literal zero on inserts and replacements
+  and is rejected with strict Stable API mode.
 - Array pushes accept `$each`, `$position`, `$sort` and `$slice`, applying
   insertion, sorting and slicing in that order. Add-to-set preserves existing
   values and appends the first representative of each new value, using exact
@@ -197,8 +205,10 @@ no logical session timeout. This negotiation does not claim full API support.
   `$replaceRoot`/`$replaceWith` with the implemented expression subset. Stages
   read sequential snapshots; fields in one stage read the same input.
   Root/current/removal variables, `$$NOW` and standalone `$$USER_ROLES` are
-  available. `$$CLUSTER_TIME` snapshots the local clock after a timestamp update
-  initializes it. Shared intermediate values can exceed the final BSON size limit.
+  available. `$$CLUSTER_TIME` snapshots the local clock after timestamp generation
+  initializes it. All statements in an update command share the same expression
+  constants, including when an earlier statement generates newer timestamps.
+  Shared intermediate values can exceed the final BSON size limit.
   Array expressions retain a logical memory budget. Exact reference allocation
   accounting for object caches and opaque values remains an audit item.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
