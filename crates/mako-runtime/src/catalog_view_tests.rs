@@ -8,6 +8,84 @@ mod faults;
 fn scope() -> Scope {
     Scope::new(1, b"db/".to_vec()).unwrap()
 }
+
+#[test]
+fn alias_capture_binds_the_native_table_behind_the_logical_scope() {
+    let disks = [Disk::new(), Disk::new()];
+    let key = TableKey {
+        table: 51,
+        warehouse: 0,
+    };
+    let engine = std::env::var("MAKO_CATALOG_RECOVERY_ENGINE").unwrap_or_else(|_| "rocksdb".into());
+    let expected = match engine.as_str() {
+        "rocksdb" => mako_storage_api::EngineKind::RocksDb,
+        "masstree" => mako_storage_api::EngineKind::Masstree,
+        _ => panic!("unknown catalog engine"),
+    };
+    let nodes = [
+        Node::open_with_table(&disks[0].0, 0, true, engine == "masstree", key, 1),
+        Node::open_with_table(&disks[1].0, 1, true, engine == "masstree", key, 1),
+    ];
+    for node in &nodes {
+        assert_eq!(node.store.database.kind(), expected);
+        assert_eq!(node.store.table(key).unwrap().log_id, 1);
+    }
+    let mut client = nodes[0].client(0, BTreeMap::from([(1, nodes[1].endpoint.clone())]));
+    let mut worker = nodes[0].store.database.worker().unwrap();
+    let mut tx = client.begin(nodes[0].store.clone(), &mut worker).unwrap();
+    let scope = Scope::new(key.table, b"db/".to_vec()).unwrap();
+    tx.capture_catalog_read_view(scope.clone().into()).unwrap();
+    let id = tx.id();
+    let alias = captured(tx.capture_catalog_view(scope).unwrap());
+    for owner in 0..2 {
+        let target = Target {
+            owner,
+            access: Access {
+                table: key,
+                route: None,
+            },
+            log_id: 1,
+        };
+        assert_eq!(
+            tx.get_catalog_view(&alias, &target, b"db/a").unwrap(),
+            Some(b"base".to_vec())
+        );
+    }
+    let schema = Schema::new(
+        vec![TableSpec {
+            access: TableAccess::Sql,
+            id: key.table,
+            name: "mapped-sql".into(),
+            kind: Kind::Governed,
+            warehouse: false,
+            initial_owner: 0,
+        }],
+        2,
+        0,
+    )
+    .unwrap();
+    for reverse in [false, true] {
+        let rows = tx
+            .scan_catalog_view_page(
+                &alias,
+                &schema,
+                key,
+                Bound::Included(b"db/".to_vec()),
+                Bound::Excluded(b"db0".to_vec()),
+                reverse,
+            )
+            .unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|row| row.key == b"db/a" && row.value == b"base"));
+    }
+    assert_eq!(tx.id(), id);
+    tx.commit().unwrap();
+    for node in &nodes {
+        assert_eq!(node.store.writer_claims.reader_count(), 0);
+    }
+}
 fn captured(result: CatalogCapture) -> CatalogReadView {
     let CatalogCapture::Ready(view) = result else {
         panic!("capture refused: {result:?}")

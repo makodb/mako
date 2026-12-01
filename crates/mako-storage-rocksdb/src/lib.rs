@@ -20,6 +20,7 @@ use sto_rocksdb as sto;
 mod lane;
 mod persistent;
 mod read_view;
+mod catalog_view;
 use lane::{Envelope, Op, Response};
 
 pub(crate) fn error(e: sto::Error) -> api::Error {
@@ -119,6 +120,20 @@ pub fn native_database(database: &api::Database) -> api::Result<Arc<sto::Databas
 }
 struct Rocks(Arc<Shared>);
 impl api::Backend for Rocks {
+    fn capture_catalog_read_view(
+        &self,
+        table: &api::Table,
+        prefix: &[u8],
+    ) -> api::Result<Arc<dyn api::CatalogReadViewBackend>> {
+        let table = table.as_any().downcast_ref::<Table>()
+            .ok_or_else(|| api::Error::invalid("foreign catalog backend"))?;
+        if !Arc::ptr_eq(&table.shared, &self.0) {
+            return Err(api::Error::invalid("foreign catalog table"));
+        }
+        Ok(Arc::new(catalog_view::View(
+            self.0.db.capture_catalog_read_view(table.id, prefix).map_err(error)?,
+        )))
+    }
     fn capture_read_view(&self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
         Ok(Arc::new(read_view::View {
             shared: self.0.clone(),
@@ -532,6 +547,18 @@ impl Guard<'_> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bounded_catalog_views() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, true).unwrap();
+        mako_storage_api::conformance::bounded_catalog_views(&db);
+    }
+    #[test]
+    fn catalog_view_capacity() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, true).unwrap();
+        mako_storage_api::conformance::catalog_view_capacity(&db);
+    }
     #[test]
     fn independent_read_views() {
         let directory = tempfile::tempdir().unwrap();

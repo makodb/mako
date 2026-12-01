@@ -14,7 +14,7 @@ pub(super) struct Views {
 }
 struct Slot {
     descriptor: Descriptor,
-    view: Arc<dyn sto::OwnedReadViewBackend>,
+    view: Arc<dyn sto::CatalogReadViewBackend>,
     checked: bool,
     confirmed: bool,
 }
@@ -111,7 +111,14 @@ impl NativeEngine {
                     {
                         Reply::Admission(Admission::Capacity)
                     } else {
-                        match store.database.capture_read_view() {
+                        let table = store.table(TableKey {
+                            table: descriptor.scope().table(),
+                            warehouse: 0,
+                        })?;
+                        match store
+                            .database
+                            .capture_catalog_read_view(&table.tree, descriptor.scope().prefix())
+                        {
                             Ok(view) => {
                                 view.check_lifetime().map_err(engine)?;
                                 self.catalog_views.bytes += descriptor.bytes();
@@ -192,10 +199,7 @@ impl NativeEngine {
                 }
                 reader.point(access, key)?;
                 protection.point(access, key)?;
-                let value = slot
-                    .view
-                    .get(&store.table(access.table)?.tree, key)
-                    .map_err(engine)?;
+                let value = slot.view.get(key).map_err(engine)?;
                 if value
                     .value
                     .as_ref()
@@ -224,7 +228,7 @@ impl NativeEngine {
                     &Bound::Included(bounds.lo),
                     &bounds.hi.map_or(Bound::Unbounded, Bound::Excluded),
                 )?;
-                let Value::Page { bytes, .. } = crate::scan::produce_view(
+                let Value::Page { bytes, .. } = crate::scan::produce_catalog_view(
                     store,
                     protection,
                     slot.view.as_ref(),
