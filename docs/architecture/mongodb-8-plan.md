@@ -917,9 +917,10 @@ Mako operation has actually completed.
   filters, nested/common predicate rewrites and the full concurrency/resource
   audit remain pending. The compatibility inventory remains partial.
 - Focused validation for this increment passes all 15,952 new range-plan cases
-  against MongoDB 8.0.38. The full run's native phase passes 117 tests, formatting
-  and Clippy; its Python and Node regression results remain pending. Separate
-  earlier runs also pass all 5,904 point-plan and 10,032 hint cases. A broader
+  against MongoDB 8.0.38. Full regression for `11a12c9e0` passes 115,990 reported
+  Python checks and scenarios, all 117 native tests, formatting, Clippy and four
+  Node driver scenarios. This includes the earlier 5,904 point-plan and 10,032
+  hint cases. A broader
   360-case OR probe records 94 unresolved differences after normalizing
   unspecified unsorted row order. These remain follow-up work, including branch
   filter placement, nested OR flattening and candidate-plan trial buffering.
