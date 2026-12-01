@@ -68,6 +68,9 @@ pub struct Claim {
     pub scope: Scope,
     pub mode: Mode,
 }
+#[path = "write_reservations/claim_set.rs"]
+mod claim_set;
+pub use claim_set::ClaimSet;
 impl Scope {
     /// An empty prefix covers the whole table. Prefixes have no SQL encoding
     /// here; the frontend and its KV scope enforce their meaning.

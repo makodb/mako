@@ -38,6 +38,8 @@ mod connections;
 mod catalogs;
 #[path = "catalog_reader_tests.rs"]
 mod catalog_readers;
+#[path = "catalog_writer_tests.rs"]
+mod catalog_writers;
 
 struct Disk(PathBuf);
 impl Disk {

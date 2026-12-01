@@ -691,13 +691,15 @@ impl ParticipantEngine for NativeEngine {
             }
         } else if let Action::AcquireWriter { owner, claim } = &request.action {
             if *owner != store.owner || !self.captured_view || self.staged_writes
-                || self.writer_claims.iter().any(|held| held.claim != *claim)
+                || self.writer_claims.iter().any(|held| held.claim.scope == claim.scope && held.claim != *claim)
             {
                 Err(Error::new(ErrorCode::Invalid, "writer claim requires its captured, effect-free participant and fixed scope/mode"))
             } else {
-                store.writer_claims.acquire(origin, claim, protection).and_then(|acquisition| {
+                let mut claims: Vec<_> = self.writer_claims.iter().map(|held| held.claim.clone()).collect();
+                if !claims.iter().any(|prior| prior.scope == claim.scope) { claims.push(claim.clone()); }
+                sto_core::protocol::write_reservations::ClaimSet::new(claims).and_then(|_| store.writer_claims.acquire(origin, claim, protection)).and_then(|acquisition| {
                     if let sto_core::protocol::write_reservations::Acquisition::Granted(id) = acquisition {
-                        if let Some(held) = self.writer_claims.first() {
+                        if let Some(held) = self.writer_claims.iter().find(|held| held.claim.scope == claim.scope) {
                             if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
                         } else {
                             self.writer_claims.push(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, connection_exclusion: None, connection_source: None });

@@ -16,6 +16,8 @@ use sto_core::protocol::{
 pub use crate::wire::Target;
 #[path = "connection_exclusion_client.rs"]
 mod connection_exclusion_client;
+#[path = "catalog_writers.rs"]
+mod catalog_writers;
 
 pub struct Client {
     network: Arc<Network>,
@@ -174,7 +176,7 @@ impl Client {
             accessed: false,
             writes: false,
             writer_admitted: false,
-            writer_claim: None,
+            writer_claims: Vec::new(),
             read_view: None,
             read_scopes: None,
             exclusion_source: None,
@@ -315,7 +317,7 @@ pub struct Transaction<'client, 'worker> {
     accessed: bool,
     writes: bool,
     writer_admitted: bool,
-    writer_claim: Option<sto_core::protocol::write_reservations::Claim>,
+    writer_claims: Vec<sto_core::protocol::write_reservations::Claim>,
     read_view: Option<Vec<u32>>,
     read_scopes: Option<sto_core::protocol::scope_set::ScopeSet>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
@@ -436,107 +438,6 @@ impl Transaction<'_, '_> {
             Ok(true)
         })
     }
-    /// Initial writer admission over an opaque table/prefix on every captured
-    /// owner. Refusals keep the original reader; errors poison the attempt.
-    /// A Shared writer can promote within the same scope, preserving private
-    /// effects on a typed refusal. Confirm every owner before exposing Reserved.
-    /// Success must arrive within half the native idle lease, including reply
-    /// delivery. A late reply poisons the attempt and requires ordinary abort.
-    pub fn admit_scoped_write(
-        &mut self,
-        claim: sto_core::protocol::write_reservations::Claim,
-    ) -> Result<sto_core::protocol::write_reservations::Admission> {
-        use sto_core::protocol::write_reservations::{Acquisition, Admission, Mode};
-        self.attempt(|this| {
-            let started = Instant::now();
-            let admission = (|| {
-                // Sticky admission still requires live participants. Reservation-
-                // only traffic must renew leases just like data access does.
-                this.maintain_read_view()?;
-                if let Some(prior) = &this.writer_claim {
-                    if *prior == claim {
-                        return Ok(Admission::Admitted);
-                    }
-                    if prior.scope == claim.scope
-                        && prior.mode == Mode::Shared
-                        && claim.mode == Mode::Reserved
-                    {
-                        return this.promote_writer_claims(claim);
-                    }
-                    return Err(Error::new(
-                        ErrorCode::Invalid,
-                        "admitted writer cannot change scope or weaken its mode",
-                    ));
-                }
-                if this.writer_admitted || this.writes {
-                    return Err(Error::new(
-                        ErrorCode::Invalid,
-                        "scoped admission must precede exposed writer work",
-                    ));
-                }
-                let owners = this.read_view.clone().ok_or_else(|| {
-                    Error::new(
-                        ErrorCode::Invalid,
-                        "scoped writer requires a captured read view",
-                    )
-                })?;
-                let admission = this.remotes.read_view_admission(&owners)?;
-                if admission != Admission::Admitted {
-                    return Ok(admission);
-                }
-                let mut acquired = Vec::new();
-                for &owner in &owners {
-                    let Value::WriterClaim(result) = this.remotes.call(
-                        owner,
-                        Action::AcquireWriter {
-                            owner,
-                            claim: claim.clone(),
-                        },
-                    )?
-                    else {
-                        return Err(Error::new(
-                            ErrorCode::Transport,
-                            "missing writer claim result",
-                        ));
-                    };
-                    match result {
-                        Acquisition::Granted(id) => {
-                            if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
-                                return Err(Error::new(
-                                    ErrorCode::Transport,
-                                    "invalid writer claim identity",
-                                ));
-                            }
-                            acquired.push(id);
-                        }
-                        Acquisition::Conflict | Acquisition::Capacity => {
-                            this.retract_writer_claims(&acquired)?;
-                            return Ok(if result == Acquisition::Conflict {
-                                Admission::WriterBusy
-                            } else {
-                                Admission::Capacity
-                            });
-                        }
-                    }
-                }
-                let admission = this.remotes.read_view_admission(&owners)?;
-                if admission != Admission::Admitted {
-                    this.retract_writer_claims(&acquired)?;
-                    return Ok(admission);
-                }
-                this.writer_claim = Some(claim);
-                this.writer_admitted = true;
-                Ok(Admission::Admitted)
-            })()?;
-            if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
-                return Err(Error::new(
-                    ErrorCode::Transport,
-                    "writer admission reply exceeded the participant lease budget",
-                ));
-            }
-            Ok(admission)
-        })
-    }
     /// Retain the exact completed source before exposing a SQL successor. This
     /// does not refresh the candidate's snapshot or admit reader exclusion.
     pub fn bind_exclusion_source(
@@ -577,10 +478,15 @@ impl Transaction<'_, '_> {
     /// Request exclusion on every original owner. Pending/Capacity retain all
     /// partial gates and private effects; errors poison this exact attempt.
     pub fn exclude_readers(&mut self) -> Result<sto_core::protocol::reader_exclusion::Admission> {
+        let scope = self.attempt(|this| this.single_writer_scope())?;
+        self.exclude_catalog_readers(scope)
+    }
+    /// Exclude readers of one exact catalog while retaining all other claims.
+    pub fn exclude_catalog_readers(&mut self, scope: sto_core::protocol::write_reservations::Scope) -> Result<sto_core::protocol::reader_exclusion::Admission> {
         self.attempt(|this| {
             let started = Instant::now();
             this.maintain_read_view()?;
-            let claim = this.writer_claim.as_ref().ok_or_else(|| {
+            let claim = this.writer_claims.iter().find(|claim| claim.scope == scope).ok_or_else(|| {
                 Error::new(
                     ErrorCode::Invalid,
                     "reader exclusion requires Reserved ownership",
@@ -637,73 +543,6 @@ impl Transaction<'_, '_> {
             }
         }
         failure.map_or(Ok(()), Err)
-    }
-    fn promote_writer_claims(
-        &mut self,
-        claim: sto_core::protocol::write_reservations::Claim,
-    ) -> Result<sto_core::protocol::write_reservations::Admission> {
-        use sto_core::protocol::write_reservations::{Acquisition, Admission};
-        let owners = self.read_view.clone().ok_or_else(|| {
-            Error::new(
-                ErrorCode::Invalid,
-                "writer promotion requires its original captured owners",
-            )
-        })?;
-        if owners != self.remotes.owners() {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "writer promotion owner set changed",
-            ));
-        }
-        let mut promoted = Vec::new();
-        for owner in owners {
-            let Value::WriterClaim(result) = self.remotes.call(
-                owner,
-                Action::PromoteWriter {
-                    owner,
-                    claim: claim.clone(),
-                },
-            )?
-            else {
-                return Err(Error::new(
-                    ErrorCode::Transport,
-                    "missing writer promotion result",
-                ));
-            };
-            match result {
-                Acquisition::Granted(id) => {
-                    if id.owner != owner || id.incarnation == 0 || id.serial == 0 {
-                        return Err(Error::new(
-                            ErrorCode::Transport,
-                            "invalid writer promotion identity",
-                        ));
-                    }
-                    promoted.push(id);
-                }
-                Acquisition::Conflict | Acquisition::Capacity => {
-                    self.revert_writer_promotions(&promoted)?;
-                    return Ok(if result == Acquisition::Conflict {
-                        Admission::WriterBusy
-                    } else {
-                        Admission::Capacity
-                    });
-                }
-            }
-        }
-        for &id in &promoted {
-            if self
-                .remotes
-                .call(id.owner, Action::ConfirmWriterPromotion { id })?
-                != Value::Done
-            {
-                return Err(Error::new(
-                    ErrorCode::Transport,
-                    "missing writer promotion confirmation",
-                ));
-            }
-        }
-        self.writer_claim = Some(claim);
-        Ok(Admission::Admitted)
     }
     fn revert_writer_promotions(
         &mut self,
