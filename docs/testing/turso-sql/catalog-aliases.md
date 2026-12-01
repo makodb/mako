@@ -199,7 +199,35 @@ attempt case initially doomed its retained frame; the wrapper preflight fixes
 that behavior and the unchanged retry history passes. No core error-handling or
 native conflict check was weakened.
 
-Run this component gate inside the development container:
+The shared storage API now exposes bound catalog aliases, point and range
+access, native mutation, and exact stage/confirm/cancel operations. Alias
+handles contain metadata; every operation checks the original native frame.
+The model backend explicitly rejects these operations. Both native adapters
+share nine conformance histories. RocksDB adds a tenth history for configured
+table IDs and reopening committed alias writes.
+
+RocksDB dispatches all alias operations through the participant's existing owner
+lane. It preserves the original journal table mapping and incorporates point
+and full-range timestamps into the existing commit dependency. Masstree forwards
+to its retained native participant. Neither adapter creates another write set.
+The histories cover private scans, tombstone dependencies, duplicate aliases,
+stale/fresh writer attempts, rollback, legacy KV conflicts, invalid and foreign
+handles, bounded arguments, exact cancellation and release of all snapshot pins.
+
+The complete storage suites pass 17 RocksDB and 19 Masstree cases, with 19 new
+histories. All 88 native RocksDB tests pass, along with the shared model contract,
+strict Clippy for the three storage packages and both native RocksDB feature
+profiles, and the storage ownership doctest. The only native change from the
+tentative-admission checkpoint exposes two existing checks so the wrapper can
+reject pending read-view sealing and overlapping legacy mutations before
+changing its phase or observing a no-op mutation. Both engines pass all
+183 runtime regression cases, including the existing 16 catalog-view histories.
+`/build/logs/sql-catalog-storage-qualified-01.json` binds 338 source inputs,
+native archives, logs and test binaries. These adapter results do not qualify
+distributed alias writers or Turso ATTACH. The prior full SQL gate remains bound
+to its recorded source revision.
+
+Run these component gates inside the development container:
 
 ```sh
 python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
@@ -216,4 +244,11 @@ cargo clippy --locked --manifest-path crates/Cargo.toml \
   -p sto-masstree -p sto-masstree-api --all-targets --no-deps -- -D warnings
 cargo test --locked --manifest-path crates/Cargo.toml \
   -p sto-masstree -p sto-masstree-api --doc
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-storage-rocksdb --timeout 600
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-storage-masstree --timeout 600
+cargo clippy --locked --manifest-path crates/Cargo.toml \
+  -p mako-storage-api -p mako-storage-rocksdb -p mako-storage-masstree \
+  --all-targets --no-deps -- -D warnings
 ```

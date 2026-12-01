@@ -908,7 +908,19 @@ attempts before entering the retained frame. The gate passes 152 default/181
 protocol core tests, 88 RocksDB, 70 Masstree and 68 wrapper cases, strict Clippy
 and four doctests. `sql-catalog-adoption-qualified-01.json` binds 201 inputs and
 native artifacts, with 19 new tests. This closes local cancellation; the shared
-storage adapter contract and distributed multi-owner cancellation remain open.
+storage adapter contract is now implemented. Shared conformance histories
+exercise bound aliases through both native adapters. RocksDB sends operations
+on the participant's existing owner lane, preserves physical/logical table-ID
+bindings and folds original point/range timestamps into the commit dependency.
+Pending admission cannot seal a read-only participant or accept ordinary
+mutations in its reserved catalog, including otherwise ineffective inserts and
+removes. The shared gate passes 17 RocksDB and 19 Masstree storage cases,
+including 19 new histories, plus 88 native RocksDB cases, the model contract,
+strict Clippy and the storage ownership doctest. Both engines also pass all
+183 runtime regression cases, including the existing 16 catalog-view histories.
+`sql-catalog-storage-qualified-01.json` binds 338 source inputs and their
+native artifacts. Fetch23 still finds mainline `8fbd65013` already included.
+Distributed multi-owner cancellation remains open.
 In particular, cancel every pending owner after a typed refusal and fence the
 original transaction on uncertain confirmation or cancellation. Qualify those
 RPC histories before exposing writes.

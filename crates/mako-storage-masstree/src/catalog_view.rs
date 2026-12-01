@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) struct View(pub native::CatalogReadView);
 impl api::CatalogReadViewBackend for View {
+    fn as_any(&self) -> &dyn Any { self }
     fn check_lifetime(&self) -> api::Result<()> {
         self.0.check_lifetime().map_err(error)
     }

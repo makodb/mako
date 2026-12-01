@@ -9,6 +9,8 @@
 
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+mod catalog_alias;
+pub use catalog_alias::{CatalogAlias, CatalogAliasBackend, CatalogWriterAdmission};
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 #[cfg(any(test, feature = "test-support"))]
@@ -119,7 +121,8 @@ pub trait OwnedReadViewBackend: Send + Sync {
 /// Reads cannot select another table or exceed the captured bounds. Catalog
 /// facts describe publication in that scope; global facts still certify the
 /// distributed physical cut. Neither fact replaces native OCC or write admission.
-pub trait CatalogReadViewBackend: Send + Sync {
+pub trait CatalogReadViewBackend: Any + Send + Sync {
+    fn as_any(&self) -> &dyn Any;
     fn check_lifetime(&self) -> Result<()>;
     fn catalog_facts(&self) -> Result<sto_core::catalog::Facts>;
     fn read_view_facts(&self) -> Result<ReadViewCheck>;
@@ -336,6 +339,60 @@ pub trait LocalTransaction {
 /// Drop before installation aborts. An uncertain/installed outcome must fence
 /// instead of rolling back. After validate, writes and returned intent are frozen.
 pub trait ParticipantBackend {
+    /// Bind a certified physical capture to this original participant. Clones
+    /// of a capture reuse its native binding. Handles cannot cross participants.
+    fn bind_catalog_view(
+        &mut self,
+        _view: Arc<dyn CatalogReadViewBackend>,
+    ) -> Result<CatalogAlias> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    /// Local tentative admission only. The caller certifies every owner before
+    /// confirmation and cancels all Pending replies after a typed refusal.
+    /// AlreadyWritable is a prior admission and must not be canceled by this call.
+    fn stage_catalog_writer(
+        &mut self,
+        _alias: &CatalogAlias,
+        _attempt: u64,
+    ) -> Result<CatalogWriterAdmission> {
+        Err(Error::invalid("catalog writer admission is unsupported"))
+    }
+    /// Once any owner confirms, errors require original-transaction resolution.
+    /// No writes may be exposed until every owner has confirmed the same round.
+    fn confirm_catalog_writer(&mut self, _alias: &CatalogAlias, _attempt: u64) -> Result<()> {
+        Err(Error::invalid("catalog writer admission is unsupported"))
+    }
+    /// Preserve observations and other writers. Only the exact pending attempt
+    /// can be canceled; confirmed admission is irreversible within this frame.
+    fn cancel_catalog_writer(&mut self, _alias: &CatalogAlias, _attempt: u64) -> Result<()> {
+        Err(Error::invalid("catalog writer admission is unsupported"))
+    }
+    fn catalog_get(&mut self, _alias: &CatalogAlias, _key: &[u8]) -> Result<VersionedValue> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    fn catalog_mutate(
+        &mut self,
+        _alias: &CatalogAlias,
+        _table_id: u16,
+        _mutation: Mutation,
+        _key: &[u8],
+        _value: &[u8],
+        _lock_now: bool,
+    ) -> Result<bool> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    /// Scoped range dependency includes original tombstones and omitted rows.
+    /// Private values come from the original participant's native intents.
+    fn catalog_scan(
+        &mut self,
+        _alias: &CatalogAlias,
+        _lower: Bound<&[u8]>,
+        _upper: Bound<&[u8]>,
+        _reverse: bool,
+        _limit: usize,
+    ) -> Result<VersionedScan> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
     /// Export an already captured, unmodified base before prepare. Unsupported
     /// backends fail without changing the attempt. Clones share its bounded
     /// reservation; the last handle releases the physical snapshot ownership.

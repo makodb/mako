@@ -8,6 +8,7 @@ use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
 use sto_masstree_api::native;
 mod catalog_view;
+mod catalog_alias;
 
 pub fn error(e: native::Error) -> api::Error {
     api::Error {
@@ -221,6 +222,99 @@ impl api::OwnedReadViewBackend for View {
 }
 struct Participant<'a>(native::Participant<'a>);
 impl api::ParticipantBackend for Participant<'_> {
+    fn bind_catalog_view(
+        &mut self,
+        view: Arc<dyn api::CatalogReadViewBackend>,
+    ) -> api::Result<api::CatalogAlias> {
+        let view = view
+            .as_any()
+            .downcast_ref::<catalog_view::View>()
+            .ok_or_else(|| api::Error::invalid("foreign catalog view backend"))?;
+        Ok(api::CatalogAlias::new(catalog_alias::Alias(
+            self.0.bind_catalog_view(view.0.clone()).map_err(error)?,
+        )))
+    }
+    fn stage_catalog_writer(
+        &mut self,
+        alias: &api::CatalogAlias,
+        attempt: u64,
+    ) -> api::Result<api::CatalogWriterAdmission> {
+        self.0
+            .stage_catalog_writer(catalog_alias::native_alias(alias)?, attempt)
+            .map_err(error)
+    }
+    fn confirm_catalog_writer(
+        &mut self,
+        alias: &api::CatalogAlias,
+        attempt: u64,
+    ) -> api::Result<()> {
+        self.0
+            .confirm_catalog_writer(catalog_alias::native_alias(alias)?, attempt)
+            .map_err(error)
+    }
+    fn cancel_catalog_writer(
+        &mut self,
+        alias: &api::CatalogAlias,
+        attempt: u64,
+    ) -> api::Result<()> {
+        self.0
+            .cancel_catalog_writer(catalog_alias::native_alias(alias)?, attempt)
+            .map_err(error)
+    }
+    fn catalog_get(
+        &mut self,
+        alias: &api::CatalogAlias,
+        key: &[u8],
+    ) -> api::Result<api::VersionedValue> {
+        self.0
+            .catalog_get(catalog_alias::native_alias(alias)?, key)
+            .map(catalog_alias::value)
+            .map_err(error)
+    }
+    fn catalog_mutate(
+        &mut self,
+        alias: &api::CatalogAlias,
+        id: u16,
+        mutation: api::Mutation,
+        key: &[u8],
+        value: &[u8],
+        lock_now: bool,
+    ) -> api::Result<bool> {
+        let mutation = match mutation {
+            api::Mutation::Put => native::Mutation::Put,
+            api::Mutation::Insert => native::Mutation::Insert,
+            api::Mutation::Remove => native::Mutation::Remove,
+        };
+        self.0
+            .catalog_mutate(
+                catalog_alias::native_alias(alias)?,
+                id,
+                mutation,
+                key,
+                value,
+                lock_now,
+            )
+            .map_err(error)
+    }
+    fn catalog_scan(
+        &mut self,
+        alias: &api::CatalogAlias,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> api::Result<api::VersionedScan> {
+        self.0
+            .catalog_scan(
+                catalog_alias::native_alias(alias)?,
+                lower,
+                upper,
+                reverse,
+                limit,
+            )
+            .map(catalog_alias::scan)
+            .map_err(error)
+    }
     fn capture_read_view(&mut self) -> api::Result<()> {
         self.0.capture_read_view().map_err(error)
     }

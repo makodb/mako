@@ -3,6 +3,7 @@
 use super::*;
 use std::ops::Bound::Unbounded;
 mod catalog_views;
+pub mod catalog_aliases;
 pub use catalog_views::{bounded_catalog_views, catalog_view_capacity};
 
 fn table(db: &Database) -> Table {

@@ -813,7 +813,9 @@ impl<'worker> Transaction<'worker> {
         self.check_legacy_catalog_write(table, key)?;
         self.write_authorized(table, key, value)
     }
-    fn check_legacy_catalog_write(&self, table: u64, key: &[u8]) -> Result<()> {
+    /// Wrappers must call this before reading a prior value for an ordinary
+    /// mutation. Native writes repeat the check, including no-op insert paths.
+    pub fn check_legacy_catalog_write(&self, table: u64, key: &[u8]) -> Result<()> {
         if self.catalogs.iter().any(|alias| {
             alias.0.reserves_scope() && alias.0.contains(table, key)
         }) {
@@ -994,10 +996,7 @@ impl<'worker> Transaction<'worker> {
     /// core write set as well as this adapter's mutation flag before discarding
     /// the items; cleanup failures cannot become successful completion.
     pub fn release_read_view(self) -> Result<()> {
-        self.check_read_view_lifetime()?;
-        if self.catalogs.iter().any(CatalogAlias::is_writer_pending) {
-            return Err(Error::InvalidState("catalog writer admission is pending"));
-        }
+        self.check_read_view_sealable()?;
         let mut retained = self.core.into_local_commit();
         if retained.has_writes() {
             return Err(Error::InvalidState("read view has private writes"));
@@ -1007,6 +1006,15 @@ impl<'worker> Transaction<'worker> {
         if self.db.runtime.health() != sto_core::RuntimeHealth::Healthy {
             self.db.fence();
             return Err(Error::Fenced);
+        }
+        Ok(())
+    }
+    /// Check before a wrapper freezes its collecting phase. A rejected pending
+    /// upgrade must remain available for exact cancellation or confirmation.
+    pub fn check_read_view_sealable(&self) -> Result<()> {
+        self.check_read_view_lifetime()?;
+        if self.catalogs.iter().any(CatalogAlias::is_writer_pending) {
+            return Err(Error::InvalidState("catalog writer admission is pending"));
         }
         Ok(())
     }

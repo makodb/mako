@@ -21,6 +21,7 @@ mod lane;
 mod persistent;
 mod read_view;
 mod catalog_view;
+mod catalog_alias;
 use lane::{Envelope, Op, Response};
 
 pub(crate) fn error(e: sto::Error) -> api::Error {
@@ -132,6 +133,7 @@ impl api::Backend for Rocks {
         }
         Ok(Arc::new(catalog_view::View(
             self.0.db.capture_catalog_read_view(table.id, prefix).map_err(error)?,
+            table.logical,
         )))
     }
     fn capture_read_view(&self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
@@ -381,6 +383,140 @@ fn bounds(lower: Bound<&[u8]>, upper: Bound<&[u8]>) -> (Vec<u8>, Option<Vec<u8>>
     (lower, upper)
 }
 impl api::ParticipantBackend for Guard<'_> {
+    fn bind_catalog_view(
+        &mut self,
+        view: Arc<dyn api::CatalogReadViewBackend>,
+    ) -> api::Result<api::CatalogAlias> {
+        let view = view
+            .as_any()
+            .downcast_ref::<catalog_view::View>()
+            .ok_or_else(|| api::Error::invalid("foreign catalog view backend"))?;
+        match self
+            .worker
+            .call(Op::Catalog(catalog_alias::Operation::Bind(view.0.clone())))?
+        {
+            Response::CatalogAlias(alias) => Ok(api::CatalogAlias::new(catalog_alias::Alias {
+                native: alias,
+                logical: view.1,
+            })),
+            _ => Err(unavailable()),
+        }
+    }
+    fn stage_catalog_writer(
+        &mut self,
+        alias: &api::CatalogAlias,
+        attempt: u64,
+    ) -> api::Result<api::CatalogWriterAdmission> {
+        let alias = catalog_alias::alias(alias)?;
+        match self
+            .worker
+            .call(Op::Catalog(catalog_alias::Operation::Stage(
+                alias.native.clone(),
+                attempt,
+            )))? {
+            Response::CatalogAdmission(admission) => Ok(admission),
+            _ => Err(unavailable()),
+        }
+    }
+    fn confirm_catalog_writer(
+        &mut self,
+        alias: &api::CatalogAlias,
+        attempt: u64,
+    ) -> api::Result<()> {
+        let alias = catalog_alias::alias(alias)?;
+        self.worker
+            .call(Op::Catalog(catalog_alias::Operation::Confirm(
+                alias.native.clone(),
+                attempt,
+            )))
+            .map(|_| ())
+    }
+    fn cancel_catalog_writer(
+        &mut self,
+        alias: &api::CatalogAlias,
+        attempt: u64,
+    ) -> api::Result<()> {
+        let alias = catalog_alias::alias(alias)?;
+        self.worker
+            .call(Op::Catalog(catalog_alias::Operation::Cancel(
+                alias.native.clone(),
+                attempt,
+            )))
+            .map(|_| ())
+    }
+    fn catalog_get(
+        &mut self,
+        alias: &api::CatalogAlias,
+        key: &[u8],
+    ) -> api::Result<api::VersionedValue> {
+        let alias = catalog_alias::alias(alias)?;
+        catalog_alias::point(alias, key)?;
+        match self.worker.call(Op::Catalog(catalog_alias::Operation::Get(
+            alias.native.clone(),
+            key.to_vec(),
+        )))? {
+            Response::Value(value) => Ok(value),
+            _ => Err(unavailable()),
+        }
+    }
+    fn catalog_mutate(
+        &mut self,
+        alias: &api::CatalogAlias,
+        id: u16,
+        mutation: api::Mutation,
+        key: &[u8],
+        value: &[u8],
+        lock_now: bool,
+    ) -> api::Result<bool> {
+        let alias = catalog_alias::alias(alias)?;
+        catalog_alias::point(alias, key)?;
+        if value.len() > sto_core::limits::MAX_VALUE {
+            return Err(catalog_alias::capacity("catalog value limit"));
+        }
+        if alias.logical.is_some_and(|logical| logical != id) {
+            return Err(api::Error::invalid("logical table ID mismatch"));
+        }
+        if lock_now {
+            return Err(api::Error::invalid(
+                "RocksDB distributed locks are acquired at prepare",
+            ));
+        }
+        match self
+            .worker
+            .call(Op::Catalog(catalog_alias::Operation::Mutate(
+                alias.native.clone(),
+                id,
+                mutation,
+                key.to_vec(),
+                value.to_vec(),
+            )))? {
+            Response::Bool(changed) => Ok(changed),
+            _ => Err(unavailable()),
+        }
+    }
+    fn catalog_scan(
+        &mut self,
+        alias: &api::CatalogAlias,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> api::Result<api::VersionedScan> {
+        let alias = catalog_alias::alias(alias)?;
+        catalog_alias::bounds(alias, lower, upper, limit)?;
+        match self
+            .worker
+            .call(Op::Catalog(catalog_alias::Operation::Scan(
+                alias.native.clone(),
+                lower.map(Vec::from),
+                upper.map(Vec::from),
+                reverse,
+                limit,
+            )))? {
+            Response::Scan(scan) => Ok(scan),
+            _ => Err(unavailable()),
+        }
+    }
     fn export_read_view(&mut self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
         match self.worker.call(Op::ExportReadView)? {
             Response::OwnedReadView(view) => Ok(Arc::new(read_view::View {

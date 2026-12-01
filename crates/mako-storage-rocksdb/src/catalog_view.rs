@@ -1,7 +1,8 @@
 use super::*;
 
-pub(super) struct View(pub sto::CatalogReadView);
+pub(super) struct View(pub sto::CatalogReadView, pub Option<u16>);
 impl api::CatalogReadViewBackend for View {
+    fn as_any(&self) -> &dyn Any { self }
     fn check_lifetime(&self) -> api::Result<()> {
         self.0.check_lifetime().map_err(error)
     }

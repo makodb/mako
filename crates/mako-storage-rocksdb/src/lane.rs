@@ -1,10 +1,12 @@
 use super::*;
 use sto_core::clock::distributed::CommitTime;
+mod catalog;
 pub(super) struct Envelope {
     pub op: Op,
     pub reply: mpsc::SyncSender<api::Result<Response>>,
 }
 pub(super) enum Op {
+    Catalog(catalog_alias::Operation),
     Begin(u32),
     CaptureReadView,
     ExportReadView,
@@ -22,6 +24,8 @@ pub(super) enum Op {
     Stop,
 }
 pub(super) enum Response {
+    CatalogAlias(sto::CatalogAlias),
+    CatalogAdmission(api::CatalogWriterAdmission),
     Unit,
     Value(api::VersionedValue),
     Bool(bool),
@@ -182,6 +186,7 @@ impl<'a> Attempt<'a> {
     }
     fn apply(&mut self, op: Op, shared: &Shared) -> api::Result<Response> {
         match op {
+            Op::Catalog(operation) => self.catalog(operation),
             Op::ExportReadView => {
                 if !self.read_view_captured {
                     return Err(api::Error::invalid("read view was not captured"));
@@ -213,8 +218,8 @@ impl<'a> Attempt<'a> {
                     return Err(api::Error::invalid("read view was not captured"));
                 }
                 match &self.phase {
-                    Phase::ReadView(Some(tx)) => tx.check_read_view_lifetime().map_err(error)?,
-                    Phase::Active(tx) => tx.check_read_view_lifetime().map_err(error)?,
+                    Phase::ReadView(Some(tx)) => tx.check_read_view_sealable().map_err(error)?,
+                    Phase::Active(tx) => tx.check_read_view_sealable().map_err(error)?,
                     _ => return Err(api::Error::invalid("read view cannot be sealed")),
                 }
                 if matches!(self.phase, Phase::Active(_)) {
@@ -234,15 +239,9 @@ impl<'a> Attempt<'a> {
                 Ok(Response::Value(api::VersionedValue { value, commit_time }))
             }
             Op::Mutate(table, logical, mutation, key, value) => {
-                if self.tables.get(&table).is_some_and(|old| *old != logical)
-                    || self
-                        .tables
-                        .iter()
-                        .any(|(id, old)| *id != table && *old == logical)
-                {
-                    return Err(api::Error::invalid("conflicting logical table binding"));
-                }
+                self.check_table_binding(table, logical)?;
                 let tx = self.active()?;
+                tx.check_legacy_catalog_write(table, &key).map_err(error)?;
                 let old = tx.get(table, &key).map_err(error)?;
                 let commit_time = tx.distributed_time(table, &key).map_err(error)?;
                 let changed = match mutation {
