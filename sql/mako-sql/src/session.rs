@@ -12,6 +12,7 @@ use mako_kv::{
 };
 use mako_sql_storage::{Database as Catalog, JournalPolicy, Kind, Read, Rows};
 use page_size::FormatState;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, ReservationMode, Tree};
 use turso_core::{ConnectOpts, LimboError, Result};
@@ -47,6 +48,12 @@ pub struct Database {
     pub(crate) backend: Arc<dyn KvBackend>,
     pub(crate) catalog: Catalog,
     pub(crate) table: u64,
+    catalog_names: Arc<BTreeMap<String, CatalogBinding>>,
+}
+#[derive(Clone, Copy)]
+struct CatalogBinding {
+    table: u64,
+    catalog: Catalog,
 }
 impl Database {
     pub fn new(backend: Arc<dyn KvBackend>, table: u64, namespace: [u8; 16]) -> Self {
@@ -54,7 +61,51 @@ impl Database {
             backend,
             catalog: Catalog::new(namespace),
             table,
+            catalog_names: Arc::new(BTreeMap::new()),
         }
+    }
+    /// Configure an exact SQL attachment name for an initialized Mako catalog.
+    /// Names are case-sensitive and never open a local database file. Existing
+    /// connections keep their configuration when a cloned Database is changed.
+    /// Both catalogs must use the same backend handle so their SQL writes can
+    /// share one transaction owner.
+    pub fn with_catalog(
+        mut self,
+        name: impl Into<String>,
+        database: &Database,
+    ) -> mako_kv::Result<Self> {
+        let name = name.into();
+        if name.is_empty() || name == ":memory:" || name.contains('\0') {
+            return Err(Error::new(
+                ErrorKind::InvalidArgument,
+                "persistent catalog name is empty, private, or contains NUL",
+            ));
+        }
+        if !Arc::ptr_eq(&self.backend, &database.backend) {
+            return Err(Error::new(
+                ErrorKind::InvalidArgument,
+                "attached catalogs must share the original backend handle",
+            ));
+        }
+        if let Some(prior) = self.catalog_names.get(&name) {
+            if prior.table != database.table
+                || prior.catalog.scope_prefix() != database.catalog.scope_prefix()
+            {
+                return Err(Error::new(
+                    ErrorKind::InvalidArgument,
+                    "configured catalog name already identifies another catalog",
+                ));
+            }
+            return Ok(self);
+        }
+        Arc::make_mut(&mut self.catalog_names).insert(
+            name,
+            CatalogBinding {
+                table: database.table,
+                catalog: database.catalog,
+            },
+        );
+        Ok(self)
     }
     fn begin_storage(&self) -> mako_kv::Result<StagedSession> {
         StagedSession::begin_sql_scoped(
@@ -135,12 +186,16 @@ impl Database {
         let session = Arc::new(Session {
             database: self.clone(),
             state: Arc::new(Mutex::new(State {
-                catalog: CatalogState {
-                    format,
-                    ..CatalogState::default()
-                },
+                catalogs: BTreeMap::from([(
+                    0,
+                    CatalogState {
+                        format,
+                        ..CatalogState::default()
+                    },
+                )]),
                 ..State::default()
             })),
+            catalog_id: 0,
             readonly,
         });
         let db = turso_core::Database::open_logical(
@@ -250,7 +305,7 @@ struct CatalogState {
 #[derive(Default)]
 struct State {
     begun: bool,
-    catalog: CatalogState,
+    catalogs: BTreeMap<u64, CatalogState>,
     source: Source,
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
@@ -259,21 +314,28 @@ struct State {
     fenced: Option<Error>,
 }
 impl State {
+    fn catalog(&mut self, id: u64) -> &mut CatalogState {
+        self.catalogs.get_mut(&id).expect("registered SQL catalog")
+    }
     fn healthy(&mut self) -> Result<()> {
         if let Some(error) = &self.fenced {
             return Err(kv_error(error.clone()));
         }
-        if let Some(member) = &self.catalog.journal.membership {
-            // The exporting attempt still owns a pending membership. Only that
-            // exact source may use it before known terminal completion.
-            let pending_source = matches!(&self.source, Source::Active(writer) if writer.session.id() == member.source);
-            if !pending_source {
-                if let Err(error) = member.lease.check() {
-                    self.error(&error);
-                    self.fenced = Some(error.clone());
-                    return Err(kv_error(error));
-                }
+        let failure = self.catalogs.values().find_map(|catalog| {
+            let member = catalog.journal.membership.as_ref()?;
+            // Only the original exporting attempt can use pending membership.
+            let pending_source = matches!(&self.source, Source::Active(writer)
+                if writer.session.id() == member.source);
+            if pending_source {
+                None
+            } else {
+                member.lease.check().err()
             }
+        });
+        if let Some(error) = failure {
+            self.error(&error);
+            self.fenced = Some(error.clone());
+            return Err(kv_error(error));
         }
         Ok(())
     }
@@ -314,6 +376,7 @@ impl State {
 pub(crate) struct Session {
     database: Database,
     state: Arc<Mutex<State>>,
+    catalog_id: u64,
     readonly: bool,
 }
 pub(crate) enum View<'a> {
@@ -392,17 +455,19 @@ impl Session {
         write_format: bool,
     ) -> Result<()> {
         use mako_sql_storage::Error as E;
-        let refresh =
-            new_view && (!state.catalog.journal.schema_probe || !state.catalog.journal.schema_seen);
-        let refresh_format =
-            new_view && (!state.catalog.journal.schema_probe || !state.catalog.format.observed);
+        let refresh = new_view
+            && (!state.catalog(self.catalog_id).journal.schema_probe
+                || !state.catalog(self.catalog_id).journal.schema_seen);
+        let refresh_format = new_view
+            && (!state.catalog(self.catalog_id).journal.schema_probe
+                || !state.catalog(self.catalog_id).format.observed);
         let result = (|| -> mako_sql_storage::Result<_, Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
             let policy = if new_view {
                 self.database.catalog.journal_policy(&mut writer)?
             } else {
                 state
-                    .catalog
+                    .catalog(self.catalog_id)
                     .journal
                     .effective
                     .expect("retained SQL policy")
@@ -419,7 +484,7 @@ impl Session {
             }
             let membership = if refresh
                 && policy == JournalPolicy::Wal
-                && state.catalog.journal.membership.is_none()
+                && state.catalog(self.catalog_id).journal.membership.is_none()
             {
                 Some(Membership {
                     lease: writer.export_connection().map_err(kv)?,
@@ -428,7 +493,7 @@ impl Session {
             } else {
                 None
             };
-            let mut format = state.catalog.format;
+            let mut format = state.catalog(self.catalog_id).format;
             if refresh_format {
                 format.observe(self.database.catalog.page_size(&mut writer)?);
             }
@@ -449,14 +514,14 @@ impl Session {
         // Publish connection state only after admission and all private marks
         // succeed. Refusal preserves an earlier reader and completed lease.
         state.source = Source::Active(writer);
-        state.catalog.format = format;
-        state.catalog.exclusion_requested = exclusive;
-        state.catalog.journal.effective = Some(policy);
+        state.catalog(self.catalog_id).format = format;
+        state.catalog(self.catalog_id).exclusion_requested = exclusive;
+        state.catalog(self.catalog_id).journal.effective = Some(policy);
         if refresh {
-            state.catalog.refresh_policy(policy);
+            state.catalog(self.catalog_id).refresh_policy(policy);
         }
         if let Some(membership) = membership {
-            state.catalog.journal.membership = Some(membership);
+            state.catalog(self.catalog_id).journal.membership = Some(membership);
         }
         for ((_, token), mark) in state.marks.iter_mut().zip(marks) {
             *token = Some(mark);
@@ -480,22 +545,22 @@ impl Session {
                 // New candidates and retained-reader successors prepare their
                 // format before publication. Only an already active reader
                 // still needs materialization after its writer admission.
-                let needs_format =
-                    !state.catalog.sql_write && matches!(state.source, Source::Active(_));
+                let needs_format = !state.catalog(self.catalog_id).sql_write
+                    && matches!(state.source, Source::Active(_));
                 let policy = state
-                    .catalog
+                    .catalog(self.catalog_id)
                     .journal
                     .effective
                     .expect("captured SQL policy");
                 self.admit_mode(&mut state, access.mode(policy).expect("writer access"))?;
-                if access.excludes(policy) && !state.catalog.sql_write {
+                if access.excludes(policy) && !state.catalog(self.catalog_id).sql_write {
                     self.exclude(&mut state)?;
                 }
                 if needs_format {
                     self.materialize_current_format(&mut state)?;
                 }
             }
-            state.catalog.sql_write = true;
+            state.catalog(self.catalog_id).sql_write = true;
         }
         state.begun = true;
         Ok(())
@@ -524,7 +589,7 @@ impl Session {
         };
         match writer.exclude_readers() {
             Ok(admission) => {
-                state.catalog.exclusion_requested = true;
+                state.catalog(self.catalog_id).exclusion_requested = true;
                 if admission == ReaderExclusion::Granted {
                     Ok(())
                 } else {
@@ -597,7 +662,10 @@ impl Session {
         if !commit {
             state.advance()?;
         }
-        let pending_reader = state.catalog.exclusion_requested && !state.catalog.sql_write;
+        let pending_reader = state
+            .catalogs
+            .values()
+            .any(|catalog| catalog.exclusion_requested && !catalog.sql_write);
         if pending_reader && keep {
             // Read-only completion does not release SQLite's pending lock
             // while an unfinished reader still uses it. Keep the private
@@ -648,17 +716,20 @@ impl Session {
             }
         };
         state.marks.clear();
-        state.catalog.sql_write = false;
-        state.catalog.format.materialized = false;
-        state.catalog.exclusion_requested = false;
-        state.begun = keep && !matches!(state.source, Source::Empty);
-        if matches!(state.source, Source::Empty) {
-            state.catalog.journal.effective = None;
+        let empty = matches!(state.source, Source::Empty);
+        state.begun = keep && !empty;
+        for catalog in state.catalogs.values_mut() {
+            catalog.sql_write = false;
+            catalog.format.materialized = false;
+            catalog.exclusion_requested = false;
+            if empty {
+                catalog.journal.effective = None;
+            }
+            if commit && result.is_ok() && catalog.journal.schema_probe {
+                catalog.journal.schema_seen = true;
+            }
+            catalog.journal.schema_probe = false;
         }
-        if commit && result.is_ok() && state.catalog.journal.schema_probe {
-            state.catalog.journal.schema_seen = true;
-        }
-        state.catalog.journal.schema_probe = false;
         result.map_err(|e| {
             state.error(&e);
             kv_error(e)
@@ -680,7 +751,7 @@ impl logical::Catalog for Session {
     fn begin_schema_probe(&self) -> IOResultOr<()> {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
-        state.catalog.journal.schema_probe = true;
+        state.catalog(self.catalog_id).journal.schema_probe = true;
         state.begun = true;
         Ok(IOResult::Done(()))
     }
@@ -748,8 +819,8 @@ impl logical::Session for Session {
     fn prepare_commit(&self) -> Result<()> {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
-        if state.catalog.journal.effective == Some(JournalPolicy::Rollback)
-            && state.catalog.sql_write
+        if state.catalog(self.catalog_id).journal.effective == Some(JournalPolicy::Rollback)
+            && state.catalog(self.catalog_id).sql_write
         {
             self.exclude(&mut state)?;
         }
@@ -802,7 +873,7 @@ impl logical::Session for Session {
         if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
             s.session.rollback_to(token).map_err(kv_error)?;
         }
-        if state.catalog.format.materialized {
+        if state.catalog(self.catalog_id).format.materialized {
             self.materialize_current_format(&mut state)?;
         }
         state.marks.truncate(i + 1);

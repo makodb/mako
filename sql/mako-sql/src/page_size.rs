@@ -46,17 +46,17 @@ impl Session {
         let mut state = self.state.lock().expect("SQL session");
         state.healthy()?;
         assert!(
-            state.catalog.format.observed,
+            state.catalog(self.catalog_id).format.observed,
             "connect must read SQL format metadata"
         );
-        if !state.catalog.format.fixed {
+        if !state.catalog(self.catalog_id).format.fixed {
             if let Some(size) =
                 requested.filter(|size| size.is_power_of_two() && (512..=65536).contains(size))
             {
-                state.catalog.format.cached = size;
+                state.catalog(self.catalog_id).format.cached = size;
             }
         }
-        Ok(state.catalog.format.cached)
+        Ok(state.catalog(self.catalog_id).format.cached)
     }
 
     pub(super) fn materialize_format(
@@ -75,7 +75,7 @@ impl Session {
     }
 
     pub(super) fn materialize_current_format(&self, state: &mut State) -> Result<()> {
-        let mut format = state.catalog.format;
+        let mut format = state.catalog(self.catalog_id).format;
         let Source::Active(writer) = &mut state.source else {
             unreachable!("format materialization needs an admitted writer");
         };
@@ -84,7 +84,7 @@ impl Session {
                 state.storage_error(&error);
                 sql_error(error)
             })?;
-        state.catalog.format = format;
+        state.catalog(self.catalog_id).format = format;
         Ok(())
     }
 }
