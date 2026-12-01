@@ -970,11 +970,13 @@ cases supplement the earlier 24 and require per-alias connection ownership.
 Alias connection membership now retains separate claims without snapshots or
 epoch pins. Exact provider/scope/source binding precedes its writer admission;
 stronger exclusion waits for granted data-reader gates on all owners first.
-Development passes 12 runtime histories and five KV histories per engine,
-186 protocol tests, 57 staging models and strict runtime/KV Clippy. The source
-audit checks 838 sites in 78 files and retains all previous checks. The combined
-regression and full upper gates are pending. Joint retained successors and SQL
-ATTACH remain the next implementation work after this qualification.
+The full 417-input gate passes 186 protocol tests, 31 reader-registry cases,
+57 staging models, 242 runtime histories and 131 KV histories per engine, plus
+strict core/runtime/KV Clippy. The source audit retains all previous checks and
+covers 838 sites in 78 files. All 118 upper stages pass in 211.227 seconds.
+The records are `sql-alias-connections-integration-qualified-01.json` and
+`sql-alias-connections-upper-qualified-01.json`. Joint retained successors and
+SQL ATTACH remain required; these results do not replace full SQL composition.
 Joint retained aliases now share one successor attempt. Read-only aliases retain
 their old data and prior committed overlay; only the selected writer must still
 match current publication facts. An inherited export becomes readable after its

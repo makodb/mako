@@ -382,12 +382,21 @@ server reference keep exclusion pending. Global savepoint undo retains both
 sets of gates. Durable records save both exclusion flags per catalog; lost
 prepare or commit replies retain the original resolution identity and redo.
 
-Development checks pass 12 runtime histories per engine, including six lost or
-mismatched control replies and two durable completion histories, plus five new
-KV histories per engine, 186 protocol tests, 57 staging models and strict runtime
-and KV Clippy. The source audit preserves its previous 771 checks and adds 67,
-covering 838 sites in 78 files. Full combined regression and upper qualification
-remain pending. Joint retained aliases and Turso ATTACH remain required.
+The full 417-input gate passes 186 protocol tests, 31 reader-registry cases,
+57 staging models, 242 runtime histories and 131 KV histories per engine, plus
+strict core/runtime/KV Clippy. The new cases include 12 runtime histories per
+engine, with six lost or mismatched control replies and two durable completion
+histories, plus five KV histories per engine. The record is
+`/build/logs/sql-alias-connections-integration-qualified-01.json`. The first final
+runtime Clippy check reused stale protocol metadata. Refreshing core source
+timestamps rebuilt that metadata; all strict checks passed with the same 417
+source hashes. The original failure log remains available.
+
+The source audit preserves its previous 771 checks and adds 67, covering 838
+sites in 78 files. All 118 upper stages pass in 211.227 seconds. The report is
+`/build/mako-upper/upper/runs/20261201T214657-juavu7we/report.json`; its source identity
+is recorded in `/build/logs/sql-alias-connections-upper-qualified-01.json`.
+Joint retained aliases and Turso ATTACH remain required.
 
 Joint retained successors now open one original transaction, import every old
 alias under a distinct new handle and admit only the selected writer. A read-only
