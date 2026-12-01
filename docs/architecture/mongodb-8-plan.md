@@ -1041,7 +1041,7 @@ Mako operation has actually completed.
 - The final candidate also passes the existing 27,344 range, OR and branch-filter
   checks and four Node driver scenarios. This focused run leaves the standard
   executable unchanged while the executor-step full regression continues.
-- Remaining trial work includes general Boolean factoring, multiple OR choices,
+- At this checkpoint, remaining trial work included general Boolean factoring, multiple OR choices,
   common key-filter placement, covered/blocking-sort candidates and the plan
   cache with inactive/active entries, replanning and invalidation. The broader
   lifetime audit initially found 96 differences in its second-OR query family;
@@ -1083,10 +1083,34 @@ Mako operation has actually completed.
   contains 129,030 Python checks and scenarios, 129 native tests and four Node
   driver scenarios. These counts do not imply complete API support.
 - The earlier eight-case work-budget audit finished with eight raw differences.
-  Six used different input BSON field order between engines and require a corrected
-  rerun before they can count as comparisons. Two warm unhinted cases expose real
-  plan-cache gaps. The saved report remains audit evidence, not passing coverage.
-- Current next work: finish candidate planning and caching, then add secondary index catalog commands and remaining index plans, grouping
+  Six used different input BSON field order between engines. A corrected rerun
+  passes all six cold/hinted cases. Two warm unhinted cases exposed real plan-cache
+  gaps; their corrected cache audit is still running. The original report remains
+  development evidence, not passing coverage.
+- Unhinted identifier trials now share inactive and active cache entries across
+  find and aggregation. Inactive work thresholds grow until a new trial can
+  promote the entry. Active plans receive ten times their recorded work budget;
+  failure discards their trial results before fresh candidate selection. Bounds,
+  filters and output stages come from the current request. Cache entries retain
+  the access-path choice and work allowance, with 5,000 entries per collection
+  and least-recently-used eviction.
+- Cache keys include parameterized predicates, projection dependencies, identifier
+  sort direction and strict API mode. Native tests compare 58 query shapes and
+  14 projection dependency cases with independent reference results. They cover
+  nested membership and negation, regex flag sets, special comparison operands
+  and parameter reordering. Skip and limit share an entry. General Boolean and
+  expression rewrites, indexability discriminators, aggregation dependency
+  rewrites and cache API commands still need implementation or audit.
+- Cache invalidation follows committed catalog changes. Same-database rename
+  preserves the source entries and removes the replaced target; cross-database
+  rename, collection drop and database drop clear affected entries. Native tests
+  verify aborted catalog changes preserve entries, inactive promotion follows
+  reference work counts, and failed cached trials discard their owned rows.
+  Final native validation passes 72 library tests, 20 integration tests, formatting
+  and all-target Clippy; all four Node driver scenarios pass. The 384 new warm-query
+  comparisons pass, as do the 192 saved lifetime and 288 limit/selectivity cases.
+  The new matrix is not yet registered while the preceding full regression runs.
+- Current next work: finish remaining candidate planning and cache semantics, then add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

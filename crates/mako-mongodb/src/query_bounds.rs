@@ -6,12 +6,14 @@ use crate::ordered_key::encode;
 use bson::Bson;
 use std::collections::BTreeSet;
 
+#[derive(Clone)]
 pub(crate) struct IdentifierBranch {
     pub bounds: Bounds,
     pub filter: Option<Query>,
     pub fetched: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct IdentifierBranches {
     pub branches: Vec<IdentifierBranch>,
     pub residual: Query,

@@ -827,12 +827,13 @@ impl Context {
         };
         let batch_size = cursor_batch_size(options, 101)?;
         let hint = Hint::parse(command.get("hint"))?;
-        let pipeline = crate::aggregate::Pipeline::parse(
+        let mut pipeline = crate::aggregate::Pipeline::parse(
             values,
             &self.engine.store.expression_context(),
             command.get_bool("allowDiskUse").unwrap_or(true),
             &hint,
         )?;
+        pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let collection = collection.ok_or_else(|| {
             Error::new(
                 73,
@@ -981,19 +982,32 @@ impl Context {
             ScanOrder::Natural(reverse)
         };
         let sort = sort.filter(|_| !index_sort);
+        let cache_key = if trial.is_some() && !hint.explicit() {
+            Some(crate::plan_cache::Key::new(
+                &query,
+                projection.cache_fields(),
+                trial_reverse,
+                command.get_bool("apiStrict").unwrap_or(false),
+            )?)
+        } else {
+            None
+        };
         let mut cursor = Cursor {
             database: database.into(),
             collection: collection.into(),
             generation: None,
             source: if let Some(plans) = trial {
-                CursorSource::Trial(Box::new(crate::plan_trial::Executor::new(
-                    plans,
-                    trial_reverse,
-                    query,
-                    projection,
-                    skip,
-                    limit,
-                )))
+                CursorSource::Trial(Box::new(
+                    crate::plan_trial::Executor::new(
+                        plans,
+                        trial_reverse,
+                        query,
+                        projection,
+                        skip,
+                        limit,
+                    )
+                    .with_cache(cache_key),
+                ))
             } else {
                 CursorSource::Data {
                     query,

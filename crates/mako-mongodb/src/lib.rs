@@ -24,6 +24,7 @@ mod index_scan;
 mod key;
 mod ordered_key;
 mod pipeline_stage;
+mod plan_cache;
 mod plan_trial;
 mod predicate;
 mod projection;

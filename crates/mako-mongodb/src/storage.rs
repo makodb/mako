@@ -36,6 +36,7 @@ pub struct Store {
     table: u64,
     gate: Mutex<()>,
     clock: Arc<Clock>,
+    plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
 }
 
 impl Store {
@@ -55,6 +56,7 @@ impl Store {
             table,
             gate: Mutex::new(()),
             clock: Arc::new(Clock::default()),
+            plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
         });
         store.prepare_identifier_indexes()?;
         Ok(store)
@@ -165,6 +167,8 @@ impl Store {
             inner: worker.begin()?,
             table: self.table,
             clock: Arc::clone(&self.clock),
+            plan_cache: Arc::clone(&self.plan_cache),
+            cache_invalidations: Vec::new(),
         };
         let result = match operation(&mut transaction) {
             Ok(result) => result,
@@ -186,6 +190,15 @@ impl Store {
                 return Err(error.into());
             }
             prepared.complete_applied()?;
+        }
+        if !transaction.cache_invalidations.is_empty() {
+            let mut cache = self
+                .plan_cache
+                .lock()
+                .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))?;
+            for change in &transaction.cache_invalidations {
+                cache.invalidate(change);
+            }
         }
         Ok(result)
     }
@@ -210,6 +223,8 @@ pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
     table: u64,
     clock: Arc<Clock>,
+    plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
+    cache_invalidations: Vec<crate::plan_cache::Invalidation>,
 }
 
 pub struct ScanBatch {
@@ -336,6 +351,12 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn plan_cache(&self) -> Result<std::sync::MutexGuard<'_, crate::plan_cache::Cache>> {
+        self.plan_cache
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))
+    }
+
     fn build_identifier_index(&mut self, namespace: [u8; 12]) -> Result<bool> {
         let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
         let root = match tree.root()? {
@@ -422,6 +443,8 @@ impl DocumentTransaction<'_> {
             &ObjectId::new().bytes(),
         )?;
         self.inner.put(self.table, &marker, &[])?;
+        self.cache_invalidations
+            .push(crate::plan_cache::Invalidation::Database(database.into()));
         Ok(())
     }
 
@@ -487,6 +510,11 @@ impl DocumentTransaction<'_> {
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
         self.queue_cleanup(&metadata.id)?;
+        self.cache_invalidations
+            .push(crate::plan_cache::Invalidation::Collection(
+                database.into(),
+                collection.into(),
+            ));
         Ok(true)
     }
 
@@ -527,6 +555,22 @@ impl DocumentTransaction<'_> {
         }
         self.inner.delete(self.table, &from)?;
         self.inner.put(self.table, &to, &metadata.encode()?)?;
+        if source.0 == target.0 {
+            self.cache_invalidations
+                .push(crate::plan_cache::Invalidation::Rename(
+                    source.0.into(),
+                    source.1.into(),
+                    target.1.into(),
+                ));
+        } else {
+            for (database, collection) in [source, target] {
+                self.cache_invalidations
+                    .push(crate::plan_cache::Invalidation::Collection(
+                        database.into(),
+                        collection.into(),
+                    ));
+            }
+        }
         Ok(())
     }
 
@@ -1451,6 +1495,93 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_rename_and_drop_changes_follow_committed_catalog_operations() {
+        use crate::plan_cache::{Key, Namespace, Plan};
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let (source, target) = store
+            .transaction(&mut worker, |tx| {
+                for collection in ["source", "target"] {
+                    tx.insert("cache", collection, &doc! {"_id":1})?;
+                }
+                let mut namespace = |collection: &str| -> Result<Namespace> {
+                    Ok(Namespace {
+                        database: "cache".into(),
+                        collection: collection.into(),
+                        generation: tx.collection_generation("cache", collection)?.unwrap(),
+                    })
+                };
+                Ok((namespace("source")?, namespace("target")?))
+            })
+            .unwrap();
+        let key = Key::new(
+            &Query::parse(&doc! {"value":1}).unwrap(),
+            Vec::new(),
+            None,
+            false,
+        )
+        .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let mut cache = tx.plan_cache()?;
+                for _ in 0..2 {
+                    cache.record(source.clone(), key.clone(), Plan { index: 1, works: 2 });
+                    cache.record(target.clone(), key.clone(), Plan { index: 0, works: 1 });
+                }
+                Ok(())
+            })
+            .unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.rename_collection(("cache", "source"), ("cache", "target"), true)?;
+            Err(Error::bad_value("abort rename"))
+        });
+        assert!(aborted.is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                let mut cache = tx.plan_cache()?;
+                assert_eq!(cache.get(&source, &key).unwrap().index, 1);
+                assert_eq!(cache.get(&target, &key).unwrap().index, 0);
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.rename_collection(("cache", "source"), ("cache", "target"), true)
+            })
+            .unwrap();
+        let renamed = Namespace {
+            collection: "target".into(),
+            ..source.clone()
+        };
+        store
+            .transaction(&mut worker, |tx| {
+                let mut cache = tx.plan_cache()?;
+                assert!(cache.get(&source, &key).is_none());
+                assert!(cache.get(&target, &key).is_none());
+                assert_eq!(cache.get(&renamed, &key).unwrap().index, 1);
+                Ok(())
+            })
+            .unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.drop_database("cache")?;
+            Err(Error::bad_value("abort drop"))
+        });
+        assert!(aborted.is_err());
+        assert!(store
+            .transaction(&mut worker, |tx| Ok(tx.plan_cache()?.get(&renamed, &key)))
+            .unwrap()
+            .is_some());
+        store
+            .transaction(&mut worker, |tx| tx.drop_database("cache"))
+            .unwrap();
+        assert!(store
+            .transaction(&mut worker, |tx| Ok(tx.plan_cache()?.get(&renamed, &key)))
+            .unwrap()
+            .is_none());
+    }
     use crate::codec;
 
     #[test]

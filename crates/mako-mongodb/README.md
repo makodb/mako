@@ -397,10 +397,21 @@ so a later aggregation stage can shrink an oversized intermediate value. Find
 projections evaluate expressions before serializing the complete result, preserving
 expression-error precedence. Aggregation preserves the distinction between source
 projections and transforms left for later pipeline execution.
+Unhinted identifier candidate trials share a collection-local plan cache across
+find and aggregation. Entries start inactive and become active after a subsequent
+trial meets their work threshold. Cached execution gets ten times the recorded
+work allowance; exceeding it discards its trial rows and selects a fresh plan.
+Keys parameterize predicates and include required projection fields, identifier
+sort direction and strict API mode. Skip and limit share an entry. The cache
+keeps at most 5,000 entries per collection and evicts the least recently used.
+Committed drops and cross-database renames clear entries; renames within a
+database preserve the source collection's entries. Aborted catalog changes
+preserve the cache. Bounds and predicates are rebuilt for every request.
 The collection-size work allowance currently counts index nodes after the fixed
 10,000-step budget; this avoids decoding documents but remains a linear traversal.
 Remaining per-operator index tightness, general Boolean/common predicate rewrites,
-multiple OR choices, covered and blocking-sort candidates, plan caching,
+multiple OR choices, covered and blocking-sort candidates, canonical query and
+aggregation dependency rewrites, cache commands,
 secondary indexes, collation and the broader resource audit remain separate work.
 Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads

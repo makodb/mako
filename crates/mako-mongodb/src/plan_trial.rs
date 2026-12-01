@@ -8,6 +8,7 @@ use crate::{
     index_branches::{Cursor, Order},
     index_scan::Step,
     pipeline_stage::Transform,
+    plan_cache::{Key as CacheKey, Namespace as CacheNamespace, Plan as CachedPlan},
     projection::Projection,
     query::{bounds::IdentifierBranches, Query},
     storage::DocumentTransaction,
@@ -38,6 +39,25 @@ pub(crate) enum Output {
 }
 
 impl Output {
+    pub fn cache_fields(&self) -> Vec<String> {
+        match self {
+            Self::Find { projection, .. } => projection.cache_fields(),
+            Self::Pipeline { empty: true, .. } => Vec::new(),
+            Self::Pipeline {
+                projection: Some(projection),
+                ..
+            } => projection.cache_fields(),
+            Self::Pipeline {
+                transform: Some(transform),
+                ..
+            } => match transform.as_ref() {
+                Transform::Project(projection) => projection.cache_fields(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
     fn apply(&self, document: Document) -> Result<Value> {
         match self {
             Self::Find { query, projection } => projection.apply_shared(document, query),
@@ -74,6 +94,20 @@ struct Candidate {
 }
 
 impl Candidate {
+    fn new(plan: IdentifierBranches, reverse: Option<bool>, cardinality: Vec<Cardinality>) -> Self {
+        let order = if plan.branches.len() == 1 {
+            Order::Single(reverse.unwrap_or(false))
+        } else {
+            reverse.map_or(Order::Sequential, Order::Sorted)
+        };
+        Self {
+            cursor: Cursor::new(plan, order),
+            cardinality,
+            works: 0,
+            results: VecDeque::new(),
+        }
+    }
+
     fn exhausted(&self) -> bool {
         self.cardinality
             .iter()
@@ -137,9 +171,24 @@ pub(crate) struct Executor {
     pending: Option<Value>,
     result_budget: usize,
     prepared: bool,
+    plans: Option<[IdentifierBranches; 2]>,
+    reverse: Option<bool>,
+    cardinality: Vec<Cardinality>,
+    cache_key: Option<CacheKey>,
 }
 
 impl Executor {
+    pub fn with_cache(mut self, key: Option<CacheKey>) -> Self {
+        self.cache_key = key;
+        self
+    }
+
+    pub fn set_api_strict(&mut self, strict: bool) {
+        if let Some(key) = &mut self.cache_key {
+            key.api_strict = strict;
+        }
+    }
+
     pub fn new(
         plans: [IdentifierBranches; 2],
         reverse: Option<bool>,
@@ -178,21 +227,14 @@ impl Executor {
         }
         Self {
             candidates: plans
-                .into_iter()
-                .map(|plan| {
-                    let order = if plan.branches.len() == 1 {
-                        Order::Single(reverse.unwrap_or(false))
-                    } else {
-                        reverse.map_or(Order::Sequential, Order::Sorted)
-                    };
-                    Candidate {
-                        cursor: Cursor::new(plan, order),
-                        cardinality: cardinality.clone(),
-                        works: 0,
-                        results: VecDeque::new(),
-                    }
-                })
+                .iter()
+                .cloned()
+                .map(|plan| Candidate::new(plan, reverse, cardinality.clone()))
                 .collect(),
+            plans: Some(plans),
+            reverse,
+            cardinality,
+            cache_key: None,
             output,
             rows: Rows::new(),
             pending: None,
@@ -211,8 +253,57 @@ impl Executor {
         if self.prepared {
             return Ok(());
         }
-        self.work_candidates(tx, database, collection)?;
-        let best = self.best_candidate();
+        let namespace = if self.cache_key.is_some() {
+            tx.collection_generation(database, collection)?
+                .map(|generation| CacheNamespace {
+                    database: database.into(),
+                    collection: collection.into(),
+                    generation,
+                })
+        } else {
+            None
+        };
+        let cached = if let (Some(namespace), Some(key)) = (&namespace, &self.cache_key) {
+            tx.plan_cache()?.get(namespace, key)
+        } else {
+            None
+        };
+        let mut selected = None;
+        if let Some(plan) = cached {
+            if self.work_cached(tx, database, collection, plan)? {
+                selected = Some(plan.index);
+            } else {
+                tx.plan_cache()?.deactivate(
+                    namespace.as_ref().unwrap(),
+                    self.cache_key.as_ref().unwrap(),
+                );
+                self.candidates[plan.index] = Candidate::new(
+                    self.plans.as_ref().unwrap()[plan.index].clone(),
+                    self.reverse,
+                    self.cardinality.clone(),
+                );
+                self.rows = Rows::new();
+            }
+        }
+        let best = if let Some(index) = selected {
+            index
+        } else {
+            self.work_candidates(tx, database, collection)?;
+            let index = self.best_candidate();
+            if let (Some(namespace), Some(key)) = (namespace, &self.cache_key) {
+                tx.plan_cache()?.record(
+                    namespace,
+                    key.clone(),
+                    CachedPlan {
+                        index,
+                        works: self.candidates[index].works,
+                    },
+                );
+            }
+            index
+        };
+        self.plans = None;
+        self.cardinality.clear();
         self.candidates.swap(0, best);
         for candidate in self.candidates.drain(1..) {
             for row in candidate.results {
@@ -221,6 +312,29 @@ impl Executor {
         }
         self.prepared = true;
         Ok(())
+    }
+
+    fn work_cached(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        plan: CachedPlan,
+    ) -> Result<bool> {
+        let candidate = &mut self.candidates[plan.index];
+        for _ in 0..plan.works.saturating_mul(10) {
+            match candidate.work(tx, database, collection, &self.output)? {
+                Step::Advanced(value) => {
+                    candidate.results.push_back(self.rows.push(&value)?);
+                    if candidate.results.len() >= self.result_budget {
+                        return Ok(true);
+                    }
+                }
+                Step::Eof => return Ok(true),
+                Step::NeedTime => (),
+            }
+        }
+        Ok(false)
     }
 
     fn work_candidates(
@@ -340,6 +454,99 @@ mod tests {
     use super::*;
     use crate::storage::Store;
     use bson::doc;
+
+    #[test]
+    fn cached_trial_replans_without_retaining_rejected_outputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 1..=64 {
+                    tx.insert("cache", "rows", &doc! {"_id":id,"value":"before"})?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let query = Query::parse(&doc! {"$and":[
+            {"$or":[{"_id":{"$gte":1,"$lt":33}},{"_id":{"$gte":34,"$lt":65}}]},
+            {"_id":{"$lte":64}}
+        ]})
+        .unwrap();
+        let projection = Projection::parse(&doc! {}).unwrap();
+        let key = CacheKey::new(&query, projection.cache_fields(), None, false).unwrap();
+        let build = |limit| {
+            Executor::new(
+                query.identifier_trials().unwrap().unwrap(),
+                None,
+                query.clone(),
+                projection.clone(),
+                0,
+                limit,
+            )
+            .with_cache(Some(key.clone()))
+        };
+        for _ in 0..2 {
+            let mut trial = build(1);
+            let (rows, more) = store
+                .transaction(&mut worker, |tx| {
+                    trial.page(tx, "cache", "rows", 1, Budget::find(true))
+                })
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert!(!more);
+        }
+        let namespace = store
+            .transaction(&mut worker, |tx| {
+                Ok(CacheNamespace {
+                    database: "cache".into(),
+                    collection: "rows".into(),
+                    generation: tx.collection_generation("cache", "rows")?.unwrap(),
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| Ok(tx.plan_cache()?.get(&namespace, &key)))
+                .unwrap()
+                .unwrap()
+                .works,
+            1
+        );
+        let mut trial = build(0);
+        store
+            .transaction(&mut worker, |tx| trial.prepare(tx, "cache", "rows"))
+            .unwrap();
+        assert_eq!(trial.candidates[0].results.len(), 63);
+        assert!(store
+            .transaction(&mut worker, |tx| Ok(tx.plan_cache()?.get(&namespace, &key)))
+            .unwrap()
+            .is_none());
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 1..=64 {
+                    tx.delete("cache", "rows", &Bson::Int32(id))?;
+                    tx.insert("cache", "rows", &doc! {"_id":id,"value":"updated"})?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let (rows, more) = store
+            .transaction(&mut worker, |tx| {
+                trial.page(tx, "cache", "rows", 100, Budget::find(false))
+            })
+            .unwrap();
+        assert!(!more);
+        let mut ids: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                assert_eq!(row.get_str("value"), Ok("before"));
+                row.get_i32("_id").unwrap()
+            })
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=64).filter(|id| *id != 33).collect::<Vec<_>>());
+    }
 
     #[test]
     fn trial_work_and_selection_match_pinned_reference() {

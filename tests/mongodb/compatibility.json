@@ -38,8 +38,8 @@
         "explain, let, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
-        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, plan caching and remaining trial semantics and full range-plan concurrency/resource audit",
-        "cold common-bound and normalized membership trials pass focused matrices and are registered in integration; general shared-predicate factoring, arbitrary multiple OR candidates and cached-plan behavior remain incomplete"
+        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
+        "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -75,7 +75,11 @@
         "tests/mongodb/identifier_membership_cases.py",
         "tests/mongodb/identifier_trial_resource_cases.py",
         "crates/mako-mongodb/src/expression_value_storage.rs",
-        "crates/mako-mongodb/src/projection_find.rs"
+        "crates/mako-mongodb/src/projection_find.rs",
+        "tests/mongodb/identifier_cache_cases.py",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/query_cache.rs",
+        "crates/mako-mongodb/src/plan_trial.rs"
       ]
     },
     "analyzeShardKey": {
@@ -348,8 +352,8 @@
         "exact sort memory accounting, secondary indexed sorts and dotted/computed projection planning",
         "remaining find options and validation",
         "read concern",
-        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, plan caching and remaining trial semantics and full range-plan concurrency/resource audit",
-        "cold common-bound and normalized membership trials pass focused matrices and are registered in integration; general shared-predicate factoring, arbitrary multiple OR candidates and cached-plan behavior remain incomplete"
+        "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
+        "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -380,7 +384,11 @@
         "tests/mongodb/identifier_membership_cases.py",
         "tests/mongodb/identifier_trial_resource_cases.py",
         "crates/mako-mongodb/src/expression_value_storage.rs",
-        "crates/mako-mongodb/src/projection_find.rs"
+        "crates/mako-mongodb/src/projection_find.rs",
+        "tests/mongodb/identifier_cache_cases.py",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/query_cache.rs",
+        "crates/mako-mongodb/src/plan_trial.rs"
       ]
     },
     "findAndModify": {

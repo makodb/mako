@@ -12,6 +12,14 @@ pub(crate) struct Regex {
 }
 
 impl Regex {
+    pub fn cache_flags(&self) -> Vec<u8> {
+        b"imsx"
+            .iter()
+            .copied()
+            .filter(|flag| self.options.as_bytes().contains(flag))
+            .collect()
+    }
+
     pub fn identifier_bounds(&self) -> Result<crate::index_bounds::Bounds> {
         use crate::index_bounds::{Bounds, Endpoint};
         let literal = Bson::RegularExpression(bson::Regex {

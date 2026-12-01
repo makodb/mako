@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 #[path = "query_bounds.rs"]
 pub(crate) mod bounds;
+#[path = "query_cache.rs"]
+mod cache;
 #[path = "query_membership.rs"]
 mod membership;
 #[path = "query_paths.rs"]

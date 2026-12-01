@@ -71,7 +71,7 @@ fn normalize_children(children: Vec<Expression>, disjunction: bool) -> Result<Ve
     Ok(direct)
 }
 
-fn normalize_in(path: Arc<[String]>, conditions: Vec<Condition>) -> Result<Expression> {
+pub(super) fn normalize_in(path: Arc<[String]>, conditions: Vec<Condition>) -> Result<Expression> {
     let mut equalities = BTreeMap::new();
     let mut regexes = Vec::new();
     for condition in conditions {

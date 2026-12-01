@@ -236,6 +236,12 @@ impl Batch {
 }
 
 impl Pipeline {
+    pub fn set_api_strict(&mut self, strict: bool) {
+        if let Some(trial) = &mut self.source_trial {
+            trial.set_api_strict(strict);
+        }
+    }
+
     pub fn parse(
         values: &[Bson],
         context: &Context,
@@ -449,17 +455,26 @@ impl Pipeline {
                             _ => (),
                         }
                     }
-                    Some(Box::new(Executor::with_output(
-                        plans,
-                        direction,
-                        Output::Pipeline {
-                            transform,
-                            projection: source_plan.projection.clone(),
-                            empty: source_plan.empty,
-                            materialized: source_plan.materialized,
-                        },
-                        cardinality,
-                    )))
+                    let output = Output::Pipeline {
+                        transform,
+                        projection: source_plan.projection.clone(),
+                        empty: source_plan.empty,
+                        materialized: source_plan.materialized,
+                    };
+                    let cache_key = if hint.explicit() {
+                        None
+                    } else {
+                        Some(crate::plan_cache::Key::new(
+                            query,
+                            output.cache_fields(),
+                            direction,
+                            false,
+                        )?)
+                    };
+                    Some(Box::new(
+                        Executor::with_output(plans, direction, output, cardinality)
+                            .with_cache(cache_key),
+                    ))
                 } else {
                     None
                 }

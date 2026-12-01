@@ -137,6 +137,30 @@ impl Projection {
         self.positional.is_some()
     }
 
+    pub fn cache_fields(&self) -> Vec<String> {
+        fn requires_document(node: &Node) -> bool {
+            matches!(node.action, Some(Action::Slice { .. } | Action::Element(_)))
+                || node
+                    .children
+                    .iter()
+                    .any(|(_, child)| requires_document(child))
+        }
+        if !self.include || self.positional.is_some() || requires_document(&self.root) {
+            return Vec::new();
+        }
+        let mut dependencies = crate::expression::Dependencies::default();
+        self.clone().dependencies(&mut dependencies);
+        if dependencies.whole {
+            Vec::new()
+        } else {
+            dependencies
+                .paths
+                .into_iter()
+                .map(|path| path.join("."))
+                .collect()
+        }
+    }
+
     pub fn apply(&self, document: Document, query: &Query) -> Result<Document> {
         let Bson::Document(output) = self
             .apply_shared(document, query)?

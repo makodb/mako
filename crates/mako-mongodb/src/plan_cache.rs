@@ -1,0 +1,329 @@
+//! Collection-local classic plan choices. Bounds and predicates are rebuilt
+//! from each request; the cache retains the winning access path and work budget.
+use crate::{error::Result, query::Query};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Key {
+    predicate: Vec<u8>,
+    fields: Vec<String>,
+    reverse: Option<bool>,
+    pub api_strict: bool,
+}
+
+impl Key {
+    pub fn new(
+        query: &Query,
+        fields: Vec<String>,
+        reverse: Option<bool>,
+        api_strict: bool,
+    ) -> Result<Self> {
+        Ok(Self {
+            predicate: query.cache_shape()?,
+            fields,
+            reverse,
+            api_strict,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Namespace {
+    pub database: String,
+    pub collection: String,
+    pub generation: [u8; 12],
+}
+
+pub(crate) enum Invalidation {
+    Database(String),
+    Collection(String, String),
+    Rename(String, String, String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Plan {
+    pub index: usize,
+    pub works: usize,
+}
+
+struct Entry {
+    plan: Plan,
+    active: bool,
+    touched: u64,
+}
+
+pub(crate) struct Cache {
+    collections: HashMap<Namespace, HashMap<Key, Entry>>,
+    sequence: u64,
+    capacity: usize,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            collections: HashMap::new(),
+            sequence: 0,
+            capacity: 5000,
+        }
+    }
+}
+
+impl Cache {
+    fn tick(&mut self) -> u64 {
+        self.sequence = self.sequence.saturating_add(1);
+        self.sequence
+    }
+
+    pub fn get(&mut self, namespace: &Namespace, key: &Key) -> Option<Plan> {
+        let touched = self.tick();
+        let entry = self.collections.get_mut(namespace)?.get_mut(key)?;
+        entry.touched = touched;
+        entry.active.then_some(entry.plan)
+    }
+
+    pub fn record(&mut self, namespace: Namespace, key: Key, plan: Plan) {
+        let touched = self.tick();
+        let entries = self.collections.entry(namespace).or_default();
+        if let Some(entry) = entries.get_mut(&key) {
+            entry.touched = touched;
+            if plan.works <= entry.plan.works {
+                entry.plan = plan;
+                entry.active = true;
+            } else if !entry.active {
+                entry.plan = Plan {
+                    index: plan.index,
+                    works: entry
+                        .plan
+                        .works
+                        .saturating_mul(2)
+                        .max(entry.plan.works.saturating_add(1)),
+                };
+            }
+            return;
+        }
+        if entries.len() >= self.capacity {
+            if let Some(key) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.touched)
+                .map(|(key, _)| key.clone())
+            {
+                entries.remove(&key);
+            }
+        }
+        entries.insert(
+            key,
+            Entry {
+                plan,
+                active: false,
+                touched,
+            },
+        );
+    }
+
+    pub fn deactivate(&mut self, namespace: &Namespace, key: &Key) {
+        if let Some(entry) = self
+            .collections
+            .get_mut(namespace)
+            .and_then(|entries| entries.get_mut(key))
+        {
+            entry.active = false;
+        }
+    }
+
+    pub fn invalidate(&mut self, change: &Invalidation) {
+        if let Invalidation::Rename(database, source, target) = change {
+            self.collections.retain(|namespace, _| {
+                namespace.database != *database || namespace.collection != *target
+            });
+            let sources: Vec<_> = self
+                .collections
+                .keys()
+                .filter(|namespace| {
+                    namespace.database == *database && namespace.collection == *source
+                })
+                .cloned()
+                .collect();
+            for namespace in sources {
+                let entries = self.collections.remove(&namespace).unwrap();
+                self.collections.insert(
+                    Namespace {
+                        collection: target.clone(),
+                        ..namespace
+                    },
+                    entries,
+                );
+            }
+            return;
+        }
+        self.collections.retain(|namespace, _| match change {
+            Invalidation::Database(database) => namespace.database != *database,
+            Invalidation::Collection(database, collection) => {
+                namespace.database != *database || namespace.collection != *collection
+            }
+            Invalidation::Rename(..) => unreachable!(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::doc;
+
+    fn namespace(collection: &str) -> Namespace {
+        Namespace {
+            database: "cache".into(),
+            collection: collection.into(),
+            generation: [1; 12],
+        }
+    }
+
+    fn key(field: &str) -> Key {
+        Key::new(
+            &Query::parse(&doc! {field: 1}).unwrap(),
+            Vec::new(),
+            None,
+            false,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn projection_dependency_groups_match_reference_cache_keys() {
+        let query = Query::parse(&doc! {"items": 2}).unwrap();
+        let projections = [
+            doc! {},
+            doc! {},
+            doc! {"_id":1},
+            doc! {"value":1},
+            doc! {"value":1,"_id":0},
+            doc! {"items":1,"value":1},
+            doc! {"value":1,"items":1},
+            doc! {"copy":"$value"},
+            doc! {"copy":{"$literal":1}},
+            doc! {"copy":"$$ROOT"},
+            doc! {"items":0},
+            doc! {"items":{"$slice":1}},
+            doc! {"items":{"$elemMatch":{"$gte":2}}},
+            doc! {"items.$":1},
+        ];
+        let groups = [0, 0, 1, 2, 3, 4, 4, 2, 1, 0, 0, 0, 0, 0];
+        let keys: Vec<_> = projections
+            .iter()
+            .map(|projection| {
+                Key::new(
+                    &query,
+                    crate::projection::Projection::parse(projection)
+                        .unwrap()
+                        .cache_fields(),
+                    None,
+                    false,
+                )
+                .unwrap()
+            })
+            .collect();
+        for (left, key) in keys.iter().enumerate() {
+            for (right, other) in keys.iter().enumerate() {
+                assert_eq!(
+                    key == other,
+                    groups[left] == groups[right],
+                    "projection {left} vs {right}"
+                );
+            }
+        }
+        assert_ne!(keys[0], Key::new(&query, Vec::new(), None, true).unwrap());
+        assert_ne!(
+            keys[0],
+            Key::new(&query, Vec::new(), Some(false), false).unwrap()
+        );
+    }
+
+    #[test]
+    fn promotion_matches_reference_limit_changes_and_replanning_discards_active_state() {
+        let mut cache = Cache::default();
+        let ns = namespace("rows");
+        let key = key("value");
+        // Pinned 8.0.38: first limit 1, then ten limit 150 requests, then 1/17.
+        // Both limits share the classic shape. An active hit does not replace
+        // its decision budget with the work consumed by the current request.
+        let expected = [
+            (1, false),
+            (2, false),
+            (4, false),
+            (8, false),
+            (16, false),
+            (32, false),
+            (64, false),
+            (128, false),
+            (101, true),
+            (101, true),
+            (101, true),
+            (101, true),
+            (101, true),
+        ];
+        for (limit, (works, active)) in [1, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 1, 17]
+            .into_iter()
+            .zip(expected)
+        {
+            if cache.get(&ns, &key).is_none() {
+                cache.record(
+                    ns.clone(),
+                    key.clone(),
+                    Plan {
+                        index: 1,
+                        works: limit.min(101),
+                    },
+                );
+            }
+            let entry = &cache.collections[&ns][&key];
+            assert_eq!((entry.plan.works, entry.active), (works, active));
+        }
+        cache.deactivate(&ns, &key);
+        cache.record(
+            ns.clone(),
+            key.clone(),
+            Plan {
+                index: 0,
+                works: 300,
+            },
+        );
+        assert!(cache.get(&ns, &key).is_none());
+        assert_eq!(cache.collections[&ns][&key].plan.works, 202);
+        cache.record(
+            ns.clone(),
+            key.clone(),
+            Plan {
+                index: 0,
+                works: 150,
+            },
+        );
+        assert_eq!(
+            cache.get(&ns, &key),
+            Some(Plan {
+                index: 0,
+                works: 150
+            })
+        );
+    }
+
+    #[test]
+    fn lru_is_per_collection_and_ddl_invalidation_releases_namespaces() {
+        let mut cache = Cache {
+            capacity: 2,
+            ..Cache::default()
+        };
+        let ns = namespace("rows");
+        let plan = Plan { index: 0, works: 1 };
+        for name in ["a", "b"] {
+            cache.record(ns.clone(), key(name), plan);
+        }
+        cache.get(&ns, &key("a"));
+        cache.record(ns.clone(), key("c"), plan);
+        assert!(!cache.collections[&ns].contains_key(&key("b")));
+        cache.record(namespace("other"), key("a"), plan);
+        cache.invalidate(&Invalidation::Collection("cache".into(), "rows".into()));
+        assert_eq!(cache.collections.len(), 1);
+        cache.invalidate(&Invalidation::Database("cache".into()));
+        assert!(cache.collections.is_empty());
+    }
+}
