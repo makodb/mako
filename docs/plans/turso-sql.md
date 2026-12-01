@@ -871,16 +871,14 @@ adoption in the original STO frame. Its 81 component tests include 21 new
 histories, with strict Clippy under both feature profiles. Scoped predicates
 share the original physical scanner lock, and ordinary KV dependencies remain
 required. The [alias checkpoint](../testing/turso-sql/catalog-aliases.md) records
-the contracts and limits. Masstree alias operations, distributed writer
-adoption, shared-KV visibility and SQL ATTACH routing remain required.
+the contracts and limits. Distributed writer adoption, shared-KV visibility
+and SQL ATTACH routing remain required.
 Commit `789d63674` records native writer ownership in catalog publication facts.
 Its gate passes 148 default and 177 protocol core tests, 81 RocksDB, 66 Masstree
 and 37 wrapper cases, with strict Clippy. Four core and three native cases are
 new. `sql-catalog-owner-qualified-01.json` binds 196 inputs and native artifacts.
-This supplies scan-validation evidence; Masstree alias transaction operations
-and the distributed writer certificate still need implementation.
-The next implementation step is to complete Masstree alias operations and
-connect distributed writer adoption through shared KV to Turso.
+This supplies the native owner facts used by Masstree alias scan validation.
+The distributed writer certificate still needs implementation.
 The root now includes the remaining catalog chain through `789d63674`. Only
 generated accounting files conflicted; those were regenerated. All 196 native
 input hashes match the qualified source. The 326 runtime build inputs match the
@@ -889,6 +887,25 @@ alias histories plus eight SQL snapshot, concurrency, rollback and restart
 histories on each engine, with strict SQL Clippy. All pass, as recorded in
 `sql-catalog-native-merge-qualified-01.json`. The prior full SQL gate remains
 bound to `224e2e862`; it is not claimed as a rerun of the newer composition.
+Masstree alias operations now pass 69 native and 61 wrapper tests, strict
+Clippy and four ownership doctests. The 27 new histories preserve canonical
+native Row intents and locks, old/fresh alias independence, scoped scan
+predicates, private values, original dependencies and redo/recovery. The
+capacity case found and now checks immediate pin release on completion.
+`sql-catalog-transactions-masstree-qualified-01.json` binds 200 source inputs
+and native artifacts. Local writer admission remains distinct from distributed
+certification. Existing callers pass ten storage cases and 16 runtime alias
+histories, with strict storage Clippy, on the 330 inputs recorded by
+`sql-catalog-masstree-runtime-qualified-01.json`.
+The next checkpoint adds typed alias writer operations to the
+storage contract and both native adapters, then routes distributed adoption
+through the existing retained participant. Keep original routing claims and
+observations until all owners certify. A refusal on one owner must undo only
+tentative writer activation on the others; sequential irreversible local
+adoption is insufficient. Qualify that cancellation before exposing writes.
+Shared-KV visibility/exports and Turso
+ATTACH must then pass all 24 pinned SQLite reference histories and failure
+controls. Fetch21 still finds `8fbd65013` included; mainline has no new commits.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 - Turn the compatibility inventory into executable cases with an owner layer

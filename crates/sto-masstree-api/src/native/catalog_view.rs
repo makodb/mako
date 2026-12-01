@@ -33,6 +33,12 @@ impl Database {
     }
 }
 impl CatalogReadView {
+    pub(super) fn base(&self) -> &Arc<OwnedReadView> {
+        &self.base
+    }
+    pub(super) fn pin(&self) -> sto_masstree::rows::CatalogPin {
+        self.pin.clone()
+    }
     pub fn table(&self) -> &Table {
         &self.table
     }

@@ -6,6 +6,8 @@
 //! registry, value mirror, or alternative committed-value representation.
 use sto_core::clock::distributed::{CommitTime, DistributedTerm, MakoTimestamp};
 mod absence;
+mod catalog;
+pub use catalog::{CatalogAdmission, CatalogAlias};
 pub mod rows;
 use masstree::{Error as NativeError, NativeStatus, Runtime as NativeRuntime, Worker};
 pub use masstree::{KeyBound as ScanBound, ScanDirection};
@@ -134,6 +136,7 @@ impl From<NativeError> for TableCreateError {
 pub struct Table {
     resource: RegisteredResource<Adapter>,
     absence: RegisteredResource<absence::Adapter>,
+    catalog: RegisteredResource<catalog::Adapter>,
     config: TableConfig,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -419,11 +422,15 @@ impl Table {
             config.max_retained_key_bytes,
             budget,
         )?;
-        // Both bindings refer to this same native table. Only STO owns their
-        // observations; the absence binding adds no row or directory index.
+        // All bindings refer to this same native table. Only STO owns their
+        // observations; the extra bindings add no row or directory index.
         let absence = object.register_resource(
             ResourceClass::new(2).unwrap(),
             absence::Adapter::new(rows.clone()),
+        )?;
+        let catalog = object.register_resource(
+            ResourceClass::new(3).unwrap(),
+            catalog::Adapter::new(rows.clone()),
         )?;
         let resource = object.register_resource(
             ResourceClass::new(1).unwrap(),
@@ -437,6 +444,7 @@ impl Table {
         Ok(Self {
             resource,
             absence,
+            catalog,
             config,
         })
     }
@@ -588,6 +596,19 @@ impl Table {
         Ok(())
     }
     fn with_mutation_row<R>(
+        &self,
+        txn: &mut Transaction<'_, Active>,
+        worker: &Worker,
+        key: &[u8],
+        operation: impl FnOnce(
+            &rows::RowRef<'_>,
+            &mut TransProxy<'_, Adapter>,
+        ) -> Result<R, AccessError>,
+    ) -> Result<R, AccessError> {
+        self.check_legacy_catalog_write(txn, key)?;
+        self.with_mutation_row_authorized(txn, worker, key, operation)
+    }
+    fn with_mutation_row_authorized<R>(
         &self,
         txn: &mut Transaction<'_, Active>,
         worker: &Worker,
@@ -904,6 +925,7 @@ impl Table {
         key: &[u8],
         force: bool,
     ) -> Result<Option<Value>, AccessError> {
+        self.check_legacy_catalog_write(txn, key)?;
         let row = if force {
             self.resolve(txn, worker, key)?
         } else if let Some(row) = self.lookup(txn, worker, key)? {
@@ -930,6 +952,7 @@ impl Table {
         value: Option<Value>,
         source: CommitTime,
     ) -> Result<bool, AccessError> {
+        self.check_legacy_catalog_write(txn, key)?;
         if !self.config.distributed_history {
             return Err(fault(AdapterPhase::Execute).into());
         }
@@ -1236,7 +1259,8 @@ impl Adapter {
                 metadata: intent.source,
             });
         }
-        // Native reads cover the current OCC generation even for history.
+        // Native reads carry the OCC version of their selected read mode.
+        // A physical cut retains its original version across later publication.
         // Consult deferred native failures only if no local write supersedes it.
         let snapshot = read()?;
         match entry.observation() {

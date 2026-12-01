@@ -1,7 +1,10 @@
 //! Owned Rust API. Storage callbacks and bytes cross only the native row ABI.
 mod read_view;
 mod catalog_view;
+mod catalog_transaction;
 pub use catalog_view::CatalogReadView;
+pub use catalog_transaction::CatalogAlias;
+pub use sto_masstree::CatalogAdmission;
 use crate::owner::StoWorkerOwner;
 use read_view::row_error;
 pub use read_view::{OwnedReadView, ReadViewFacts};
@@ -491,6 +494,7 @@ impl Worker {
         };
         self.protocol.tables.clear();
         self.protocol.prepared.clear();
+        self.protocol.catalogs.clear();
         self.protocol.read_cut = None;
         self.protocol.exported = None;
         self.protocol.sealed = None;
@@ -704,6 +708,7 @@ struct Protocol {
     read_cut: Option<sto_masstree::rows::ReadCut>,
     exported: Option<Arc<OwnedReadView>>,
     sealed: Option<ParticipantPhase>,
+    catalogs: Vec<CatalogAlias>,
 }
 impl Protocol {
     fn new(term: DistributedTerm) -> Self {
@@ -718,6 +723,7 @@ impl Protocol {
             read_cut: None,
             exported: None,
             sealed: None,
+            catalogs: Vec::new(),
         }
     }
     fn observe(&mut self, time: Option<CommitTime>) {
@@ -843,15 +849,7 @@ impl Participant<'_> {
             commit_time: r.metadata.unwrap_or_default(),
         })
     }
-    pub fn mutate(
-        &mut self,
-        t: &Table,
-        id: u16,
-        mutation: Mutation,
-        key: &[u8],
-        value: &[u8],
-        lock_now: bool,
-    ) -> Result<bool> {
+    fn mutation_table(&mut self, t: &Table, id: u16) -> Result<()> {
         self.worker.table(t)?;
         self.worker.phase(ParticipantPhase::Collecting)?;
         if id == 0 || id >= 0x8000 {
@@ -875,6 +873,19 @@ impl Participant<'_> {
         {
             self.worker.protocol.tables.push((id, t.clone()));
         }
+        Ok(())
+    }
+    pub fn mutate(
+        &mut self,
+        t: &Table,
+        id: u16,
+        mutation: Mutation,
+        key: &[u8],
+        value: &[u8],
+        lock_now: bool,
+    ) -> Result<bool> {
+        self.check_legacy_catalog_write(t, key)?;
+        self.mutation_table(t, id)?;
         let visibility = self.worker.protocol.visibility;
         let cut = self.worker.protocol.read_cut.clone();
         let (changed, metadata) = self.worker.participant(|txn, w| {

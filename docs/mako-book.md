@@ -250,9 +250,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 38 accounting units across 1,277 owned source files:
-**366,833 nonblank lines**
-and 389,901 physical lines including blanks. Excluded
+Counted 38 accounting units across 1,281 owned source files:
+**368,614 nonblank lines**
+and 391,715 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -290,12 +290,12 @@ and 389,901 physical lines including blanks. Excluded
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
 | `sto-core` | 45,875 | 26,508 | 18,261 | 201 | 905 | 0 | 0 / 10 | 981 |
-| `sto-masstree` | 8,234 | 3,806 | 4,111 | 0 | 317 | 0 | 2 / 1 | 157 |
-| `sto-masstree-api` | 3,030 | 1,562 | 1,457 | 0 | 11 | 0 | 3 / 1 | 81 |
+| `sto-masstree` | 9,004 | 4,406 | 4,281 | 0 | 317 | 0 | 2 / 1 | 167 |
+| `sto-masstree-api` | 4,041 | 1,792 | 2,238 | 0 | 11 | 0 | 3 / 1 | 92 |
 | `sto-rocksdb` | 8,570 | 4,921 | 3,649 | 0 | 0 | 0 | 2 / 2 | 163 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **366,833** | **174,992** | **114,604** | **46,778** | **30,343** | **116** | | |
+| **Total** | **368,614** | **175,822** | **115,555** | **46,778** | **30,343** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -393,8 +393,8 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,037 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,884 |
+| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,614 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
-| [`crates/sto-masstree/src/lib.rs`](../crates/sto-masstree/src/lib.rs) | 1,590 |
 | [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,589 |
 | [`src/masstree/mtclient.cc`](../src/masstree/mtclient.cc) | 1,539 |
 | [`crates/masstree/src/lib.rs`](../crates/masstree/src/lib.rs) | 1,511 |
@@ -414,7 +414,7 @@ The same protocol handles one participant and many participants.
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 26,508 | 45,875 |
 | Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 26,607 | 53,229 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,921 | 8,570 |
-| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 6,204 | 12,100 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,034 | 13,881 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,562 | 4,178 |
 | Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,580 | 15,689 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,351 | 33,532 |
@@ -424,7 +424,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,077 | 75,614 |
-| **Total** | | 174,992 | 366,833 |
+| **Total** | | 175,822 | 368,614 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns

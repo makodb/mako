@@ -153,6 +153,9 @@ pub struct OwnedReadView {
     lane: Arc<ReadLane>,
 }
 impl OwnedReadView {
+    pub(super) fn cut(&self) -> &ReadCut {
+        &self.cut
+    }
     pub(super) fn new(database: Database, cut: ReadCut) -> Result<Arc<Self>> {
         let lane = database.read_lane()?;
         Ok(Arc::new(Self {
