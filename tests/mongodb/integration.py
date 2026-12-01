@@ -74,8 +74,9 @@ def process(arguments, **options):
 
 
 def client(address, **options):
+    # Conformance includes large BSON and bulk writes on shared debug-build hosts.
     return pymongo.MongoClient(f"mongodb://{address}", directConnection=True, retryWrites=False,
-                              serverSelectionTimeoutMS=1000, socketTimeoutMS=options.pop('socketTimeoutMS', 5000), **options)
+                              serverSelectionTimeoutMS=1000, socketTimeoutMS=options.pop('socketTimeoutMS', 30_000), **options)
 
 
 def wait_ready(address, child):
