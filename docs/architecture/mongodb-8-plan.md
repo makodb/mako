@@ -1003,7 +1003,7 @@ Mako operation has actually completed.
   were still pending at that checkpoint. That source passed 60 library tests, 20 MongoDB native
   integration tests and Clippy across all targets. The final candidate passes
   27,344 range, OR and branch-filter checks plus four Node driver scenarios.
-  Full regression of this executor-step increment is still pending.
+  Full regression of this executor-step increment passed, as recorded below.
 - Added a matrix for trial results covering find and aggregation,
   projections, runtime errors, sort direction, skip, limit and empty initial
   batches. Before cold trial execution, its 480 cases retained 154 failures
@@ -1014,8 +1014,9 @@ Mako operation has actually completed.
   that distinction.
 - The branch-filter increment `39f04be4e` passed its full regression: 127,382
   Python checks and scenarios, 123 native tests, formatting, Clippy and four
-  Node driver scenarios. The executor-step increment `baa245917` is running
-  its separate full regression; its result must not be attributed to later code.
+  Node driver scenarios. The executor-step increment `baa245917` also passed
+  full regression: 127,382 Python checks, 125 native tests and four Node driver
+  scenarios, plus formatting and Clippy. These results predate cold-trial code.
 - Cold candidate trials now execute for a compound identifier OR beneath common
   identifier predicates in find and aggregation. They compare branch bounds
   against a common-bound scan, remove repeated common atoms before branch
@@ -1028,8 +1029,8 @@ Mako operation has actually completed.
   covering initial batch zero/one, sort direction, hints, skip, limits and the
   101-result boundary. Fresh reference fixtures verify both candidates' work,
   results, fetched documents, EOF, score and selection across 72 plans. These
-  are focused results; adding the new suites to the full integration run waits
-  for the already-running baseline to finish.
+  are focused results. Both matrices are now registered in the full integration
+  suite after the earlier baseline completed.
 - Native validation passes 62 library tests and 20 MongoDB integration tests,
   including a new test with projected nine-MiB rows that spill, survive record
   replacement and resume across response byte limits. All-target Clippy passes.
@@ -1043,9 +1044,21 @@ Mako operation has actually completed.
 - Remaining trial work includes general Boolean factoring, multiple OR choices,
   common key-filter placement, covered/blocking-sort candidates and the plan
   cache with inactive/active entries, replanning and invalidation. The broader
-  lifetime audit still finds 96 differences in its second-OR query family; all
-  96 common-range cases and 288 limit/selectivity cases match. These audit
+  lifetime audit initially found 96 differences in its second-OR query family;
+  all 96 common-range cases and 288 limit/selectivity cases matched. These audit
   counts are separate from the passing integration count.
+- Access planning now groups same-field equality and regex OR clauses into
+  membership predicates. Numeric aliases coalesce, singleton memberships reduce
+  to a predicate, and literal regex values under `$eq` remain distinct from regex
+  matches. Nested groups retain direct-child/absorbed-child ordering. Original
+  matcher queries remain available for output and positional projection behavior.
+  The 192 saved lifetime cases now match, closing the 96 second-OR differences;
+  these queries normalize to a common membership predicate rather than requiring
+  arbitrary multiple-OR enumeration. A new 576-case find/aggregate matrix covers
+  nested and duplicate membership forms, numeric widths, direction, pagination,
+  hints, skip and limit. It passes against the pinned server and is registered in
+  the integration suite. The next full run contains 128,726 Python checks and
+  scenarios; complete API support and the wider planner/cache audits remain open.
 - Current next work: finish candidate planning and caching, then add secondary index catalog commands and remaining index plans, grouping
   and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source

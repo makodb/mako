@@ -45,6 +45,8 @@ from index_catalog_cases import index_catalog_cases
 from identifier_range_cases import identifier_range_cases
 from identifier_or_cases import identifier_or_cases
 from identifier_branch_filter_cases import identifier_branch_filter_cases
+from identifier_trial_cases import identifier_trial_cases, identifier_trial_cardinality_cases
+from identifier_membership_cases import identifier_membership_cases
 from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
@@ -438,6 +440,9 @@ def main():
                     identifier_ranges = identifier_range_cases(addresses, client)
                     identifier_ors = identifier_or_cases(addresses, client)
                     identifier_branch_filters = identifier_branch_filter_cases(addresses, client)
+                    identifier_trials = identifier_trial_cases(addresses, client)
+                    identifier_trials += identifier_trial_cardinality_cases(addresses, client)
+                    identifier_memberships = identifier_membership_cases(addresses, client)
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
@@ -481,6 +486,8 @@ def main():
                               "python_identifier_range_cases": identifier_ranges,
                               "python_identifier_or_cases": identifier_ors,
                               "python_identifier_branch_filter_cases": identifier_branch_filters,
+                              "python_identifier_trial_cases": identifier_trials,
+                              "python_identifier_membership_cases": identifier_memberships,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
                               "node_driver": "7.7.0", "status": "passed",

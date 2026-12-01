@@ -39,7 +39,7 @@
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, plan caching and remaining trial semantics and full range-plan concurrency/resource audit",
-        "cold common-bound trials pass focused output/cardinality matrices; integration wiring awaits the running baseline; shared-type factoring, multiple OR candidates and cached-plan behavior remain incomplete"
+        "cold common-bound and normalized membership trials pass focused matrices and are registered in integration; general shared-predicate factoring, arbitrary multiple OR candidates and cached-plan behavior remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -71,7 +71,8 @@
         "crates/mako-mongodb/tests/fixtures/index_work.tsv",
         "crates/mako-mongodb/tests/fixtures/branch_work.tsv",
         "tests/mongodb/reference_index_work.py",
-        "tests/mongodb/identifier_trial_cases.py"
+        "tests/mongodb/identifier_trial_cases.py",
+        "tests/mongodb/identifier_membership_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -345,7 +346,7 @@
         "remaining find options and validation",
         "read concern",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, plan caching and remaining trial semantics and full range-plan concurrency/resource audit",
-        "cold common-bound trials pass focused output/cardinality matrices; integration wiring awaits the running baseline; shared-type factoring, multiple OR candidates and cached-plan behavior remain incomplete"
+        "cold common-bound and normalized membership trials pass focused matrices and are registered in integration; general shared-predicate factoring, arbitrary multiple OR candidates and cached-plan behavior remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -372,7 +373,8 @@
         "crates/mako-mongodb/tests/fixtures/index_work.tsv",
         "crates/mako-mongodb/tests/fixtures/branch_work.tsv",
         "tests/mongodb/reference_index_work.py",
-        "tests/mongodb/identifier_trial_cases.py"
+        "tests/mongodb/identifier_trial_cases.py",
+        "tests/mongodb/identifier_membership_cases.py"
       ]
     },
     "findAndModify": {

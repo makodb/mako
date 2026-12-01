@@ -32,7 +32,11 @@ impl Query {
             }
         }
         let mut parts = Vec::new();
-        flatten(&self.root, &mut parts);
+        // Canonical access planning groups same-path equality/regex ORs into
+        // membership predicates. Keep the matcher query for output/position
+        // handling, and plan against this equivalent normalized tree.
+        let root = self.root.clone().normalize_membership()?;
+        flatten(&root, &mut parts);
         let mut union = None;
         let mut common = Vec::new();
         let mut residual = Vec::new();

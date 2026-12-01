@@ -384,6 +384,8 @@ filtered keys and branch exhaustion, for candidate trials.
 Outer residuals remain above the branch scan. Index-tag ordering controls
 branch order. Cold trials for a compound identifier OR beneath common identifier
 predicates compare branch scans with a scan over the common bounds. Candidates
+normalize same-field equality/regex OR clauses to membership predicates before
+enumeration, preserving literal `$eq` regex semantics and numeric aliases. They
 advance one step per round with independent skip, limit and output stages, even
 for an empty initial batch. Selection uses productivity, EOF and fetched-document
 counts. The trial output cache retains up to 8 MiB of encoded BSON and spills
