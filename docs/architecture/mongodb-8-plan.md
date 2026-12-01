@@ -1057,8 +1057,10 @@ Mako operation has actually completed.
   arbitrary multiple-OR enumeration. A new 576-case find/aggregate matrix covers
   nested and duplicate membership forms, numeric widths, direction, pagination,
   hints, skip and limit. It passes against the pinned server and is registered in
-  the integration suite. The next full run contains 128,726 Python checks and
-  scenarios; complete API support and the wider planner/cache audits remain open.
+  the integration suite. The full run passed 128,726 Python checks and scenarios,
+  128 native tests and four Node driver scenarios, with formatting and Clippy.
+  These results cover the membership-normalization commit; complete API support
+  and the wider planner/cache audits remain open.
 - Trial outputs now retain shared values through plan selection and aggregation
   source buffering. A bounded eight-MiB encoded cache spills complete value graphs
   to an anonymous file. Each shared node is encoded once, including its cursor
@@ -1076,9 +1078,10 @@ Mako operation has actually completed.
   across repeated values and root aliases. Existing projection/expression checks
   pass 23,310 comparisons, positional projections pass 2,262, and all four Node
   driver scenarios pass. Native validation passes 64 library tests, 20 MongoDB
-  integration tests and all-target Clippy. The earlier committed full regression
-  is still running; register the new 304 cases after it finishes, then validate
-  the expanded 129,030-case suite. These counts do not imply complete API support.
+  integration tests and all-target Clippy. The new 304 cases are now registered
+  in integration after the earlier full run passed. The expanded full regression
+  contains 129,030 Python checks and scenarios, 129 native tests and four Node
+  driver scenarios. These counts do not imply complete API support.
 - The earlier eight-case work-budget audit finished with eight raw differences.
   Six used different input BSON field order between engines and require a corrected
   rerun before they can count as comparisons. Two warm unhinted cases expose real
