@@ -17,8 +17,8 @@ until they finish, including when all API handles have been dropped.
 Ordinary sessions retain the Rocks adapter's OCC semantics. Explicit
 `capture_read_view` fixes a distributed snapshot before returning data. The
 Rocks path is qualified under concurrent writers, partial installation,
-participant restart, Raft leader loss and migration. Masstree currently refuses
-this optional capability.
+participant restart, Raft leader loss and migration. Both RocksDB and Masstree
+implement the captured-view contract.
 
 `staged::StagedSession` captures that view and adds bounded private mutations
 and nested savepoints. Begin it at the first storage access. `rollback_to`
@@ -94,7 +94,31 @@ Exported readers retain the same ownership; a successor with changed ownership
 is aborted without changing the original reader. Existing single-scope providers
 use the same path through the default methods.
 
-This is an isolated contract implementation for persistent ATTACH. The current
-runtime still refuses more than one scope before beginning an attempt. Native
-multi-scope reader/writer admission, retained leases, prepare records and
-recovery remain required before SQL can use this capability.
+`RuntimeBackend::begin_sql_scopes` validates every SQL-owned table before
+starting one native attempt. Capture, exported readers and connection memberships
+retain the exact collection. `sql_scope` reports a scope only for a singleton;
+`sql_scopes` reports the complete set. Changing the set after capture is refused.
+
+`SqlWriteModes` assigns Shared or Reserved to each requested catalog. Admission
+can cover a subset of the authorized collection. A typed refusal preserves all
+previous modes and private effects. A weaker request retains an existing
+reservation. Scalar `admit_write_mode` applies the mode to every authorized
+catalog, while an ordinary staged mutation admits only its own catalog.
+Savepoint rollback keeps admitted modes and exclusion gates.
+
+Use `exclude_catalog_readers` or `exclude_catalog_connections` to select one
+catalog. The older methods require a singleton and reject an ambiguous call
+before changing any mode. Retained `begin_successor_catalogs` admits the complete
+requested mode set before exposing the new candidate. Failed candidates clean
+up under their own identities and leave the original reader usable.
+
+Direct native sessions must acquire every new writer scope before their first
+native mutation. Promotions of already held scopes remain possible afterward.
+Staged sessions satisfy this ordering because they send their private mutations
+only at completion. All catalogs share one prepare and decision per owner.
+
+This remains an isolated implementation for persistent ATTACH. Initial native
+reader/writer collections, retained leases, prepare records and recovery are
+qualified. Live scope extension, SQLite's per-database snapshot timing and SQL
+catalog routing still require implementation. These APIs do not imply that SQL
+ATTACH is complete.

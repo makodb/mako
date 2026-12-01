@@ -1,8 +1,9 @@
 //! Affine coordinator lanes. Only owned commands and results cross threads.
 use crate::{
     Backend, Bound, ConnectionLease, Error, ErrorKind, Outcome, ReadView, Result, Row, Session, SqlScope,
-    TransactionId, WriteAdmission, WriteMode,
+    SqlScopes, SqlWriteModes, TransactionId, WriteAdmission, WriteMode,
 };
+mod catalogs;
 mod readers;
 mod replication;
 mod workers;
@@ -386,16 +387,16 @@ impl Backend for RuntimeBackend {
         self.begin_sql_scoped(SqlScope::new(table, Vec::new())?)
     }
     fn begin_sql_scoped(&self, scope: SqlScope) -> Result<Box<dyn Session>> {
-        let spec = self
-            .shared
-            .node
-            .schema
-            .spec(scope.table())
-            .map_err(convert)?;
-        if spec.access != TableAccess::Sql {
-            return Err(Error::invalid("SQL requires a configured SQL-owned table"));
+        self.begin_sql_scopes(scope.into())
+    }
+    fn begin_sql_scopes(&self, scopes: SqlScopes) -> Result<Box<dyn Session>> {
+        for scope in scopes.as_slice() {
+            let spec = self.shared.node.schema.spec(scope.table()).map_err(convert)?;
+            if spec.access != TableAccess::Sql {
+                return Err(Error::invalid("SQL requires configured SQL-owned tables"));
+            }
         }
-        self.begin_access(TableScope::Sql(scope))
+        self.begin_access(TableScope::Sql(scopes))
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         if id.coordinator != self.shared.config.owner
@@ -430,13 +431,13 @@ impl Backend for RuntimeBackend {
 #[derive(Clone)]
 enum TableScope {
     Raw,
-    Sql(SqlScope),
+    Sql(SqlScopes),
 }
 impl TableScope {
     fn check(&self, shared: &Shared, table: u64, id: TransactionId) -> Result<()> {
         let result = match self {
             Self::Raw => shared.node.schema.require_raw(table).map_err(convert),
-            Self::Sql(owned) if owned.table() == table => Ok(()),
+            Self::Sql(owned) if owned.as_slice().iter().any(|scope| scope.table() == table) => Ok(()),
             Self::Sql(_) => Err(Error::invalid("table is outside this SQL storage session")),
         };
         result.map_err(|e| e.with_transaction(id))
@@ -543,14 +544,14 @@ fn begin_access(
 enum Command {
     Snapshot(w::ReadSnapshot),
     ScanPage(u64, Bound, Bound, bool),
-    CaptureReadView(Option<sto_core::protocol::write_reservations::Scope>),
+    CaptureReadView(Option<sto_core::protocol::scope_set::ScopeSet>),
     CheckReadView,
     AdmitWrite,
-    AdmitScoped(sto_core::protocol::write_reservations::Claim),
+    AdmitCatalogs(sto_core::protocol::write_reservations::ClaimSet),
     BindExclusionSource(Arc<mako_runtime::retained_client::RetainedReadView>),
-    ExcludeReaders,
+    ExcludeReaders(sto_core::protocol::write_reservations::Scope),
     BindConnectionSource(Arc<mako_runtime::retained_connection::RetainedConnection>),
-    ExcludeConnections,
+    ExcludeConnections(sto_core::protocol::write_reservations::Scope),
     ExportReadView,
     ExportConnection,
     Get(u64, Vec<u8>),
@@ -583,7 +584,7 @@ struct NativeSession {
     connection: Option<Arc<NativeConnection>>,
     access: TableScope,
     captured: bool,
-    admitted: Option<WriteMode>,
+    admitted: Option<SqlWriteModes>,
 }
 impl NativeSession {
     fn ensure_sql_read_view(&mut self) -> Result<()> {
@@ -592,9 +593,10 @@ impl NativeSession {
         }
         Ok(())
     }
-    fn admit_sql_mutation(&mut self) -> Result<()> {
-        if matches!(self.access, TableScope::Sql(_)) {
-            let admission = self.admit_write_mode(WriteMode::Shared)?;
+    fn admit_sql_mutation(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        if let TableScope::Sql(scopes) = &self.access {
+            let scope = scopes.scope_for_point(table, key)?.clone();
+            let admission = self.admit_catalog_writes((scope, WriteMode::Shared).into())?;
             crate::scope::admission_result(admission).map_err(|e| e.with_transaction(self.id))?;
         }
         Ok(())
@@ -673,7 +675,13 @@ impl Session for NativeSession {
     fn sql_scope(&self) -> Option<SqlScope> {
         match &self.access {
             TableScope::Raw => None,
-            TableScope::Sql(scope) => Some(scope.clone()),
+            TableScope::Sql(scopes) => scopes.single().ok().cloned(),
+        }
+    }
+    fn sql_scopes(&self) -> Option<SqlScopes> {
+        match &self.access {
+            TableScope::Raw => None,
+            TableScope::Sql(scopes) => Some(scopes.clone()),
         }
     }
     fn admit_write(&mut self) -> Result<bool> {
@@ -687,55 +695,31 @@ impl Session for NativeSession {
         }
     }
     fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
-        self.ensure_sql_read_view()?;
-        let TableScope::Sql(scope) = &self.access else {
-            return match mode {
-                WriteMode::Shared => self.admit_write().map(|yes| {
-                    if yes {
-                        WriteAdmission::Admitted
-                    } else {
-                        WriteAdmission::SnapshotChanged
-                    }
-                }),
-                WriteMode::Reserved => Err(Error::unsupported(
-                    "reserved admission requires a SQL scope",
-                )
-                .with_transaction(self.id)),
-            };
-        };
-        // Ordinary writes keep a previously acquired reservation. Promotion
-        // uses the original native attempt, including its private effects.
-        let mode = if self.admitted == Some(WriteMode::Reserved) {
-            WriteMode::Reserved
-        } else {
-            mode
-        };
-        let Response::Admission(admission) = self.call(Command::AdmitScoped(scope.claim(mode)))?
-        else {
-            unreachable!()
-        };
-        if admission == WriteAdmission::Admitted {
-            self.admitted = Some(mode);
+        if let TableScope::Sql(scopes) = &self.access {
+            return self.admit_catalog_writes(SqlWriteModes::uniform(scopes, mode));
         }
-        Ok(admission)
+        match mode {
+            WriteMode::Shared => self.admit_write().map(|yes| {
+                if yes { WriteAdmission::Admitted } else { WriteAdmission::SnapshotChanged }
+            }),
+            WriteMode::Reserved => Err(Error::unsupported("reserved admission requires SQL scopes")
+                .with_transaction(self.id)),
+        }
+    }
+    fn admit_catalog_writes(&mut self, modes: SqlWriteModes) -> Result<WriteAdmission> {
+        self.admit_catalog_modes(modes)
     }
     fn exclude_readers(&mut self) -> Result<crate::ReaderExclusion> {
-        if !matches!(self.access, TableScope::Sql(_)) || self.admitted != Some(WriteMode::Reserved) {
-            return Err(Error::invalid("reader exclusion requires a Reserved SQL session").with_transaction(self.id));
-        }
-        match self.call(Command::ExcludeReaders)? {
-            Response::Exclusion(admission) => Ok(admission),
-            _ => unreachable!(),
-        }
+        self.exclude_catalog_readers(self.single_sql_scope()?)
+    }
+    fn exclude_catalog_readers(&mut self, scope: SqlScope) -> Result<crate::ReaderExclusion> {
+        self.exclude_catalog(scope, false)
     }
     fn exclude_connections(&mut self) -> Result<crate::ReaderExclusion> {
-        if !matches!(self.access, TableScope::Sql(_)) || self.admitted != Some(WriteMode::Reserved) {
-            return Err(Error::invalid("connection exclusion requires a Reserved SQL session").with_transaction(self.id));
-        }
-        match self.call(Command::ExcludeConnections)? {
-            Response::Exclusion(admission) => Ok(admission),
-            _ => unreachable!(),
-        }
+        self.exclude_catalog_connections(self.single_sql_scope()?)
+    }
+    fn exclude_catalog_connections(&mut self, scope: SqlScope) -> Result<crate::ReaderExclusion> {
+        self.exclude_catalog(scope, true)
     }
     fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
         self.ensure_sql_read_view()?;
@@ -777,9 +761,7 @@ impl Session for NativeSession {
         Ok(connection)
     }
     fn capture_read_view(&mut self) -> Result<()> {
-        let scope = self
-            .sql_scope()
-            .map(|scope| scope.claim(crate::WriteMode::Shared).scope);
+        let scope = self.sql_scopes().map(|scopes| scopes.native());
         self.call(Command::CaptureReadView(scope))?;
         self.captured = true;
         Ok(())
@@ -803,13 +785,13 @@ impl Session for NativeSession {
     }
     fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
         self.access.point(&self.shared, table, key, self.id)?;
-        self.admit_sql_mutation()?;
+        self.admit_sql_mutation(table, key)?;
         self.call(Command::Put(table, key.to_vec(), value.to_vec()))
             .map(|_| ())
     }
     fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
         self.access.point(&self.shared, table, key, self.id)?;
-        self.admit_sql_mutation()?;
+        self.admit_sql_mutation(table, key)?;
         self.call(Command::Delete(table, key.to_vec())).map(|_| ())
     }
     fn scan(
@@ -1026,7 +1008,7 @@ fn serve(
                 .scan_routed_page(&shared.node.schema, table(t), l, u, r)
                 .map(Response::Rows),
             Command::CaptureReadView(scope) => match scope {
-                Some(scope) => tx.capture_scoped_read_view(scope),
+                Some(scopes) => tx.capture_catalog_read_view(scopes),
                 None => tx.capture_read_view(),
             }
             .map(|()| {
@@ -1035,11 +1017,11 @@ fn serve(
             }),
             Command::CheckReadView => tx.read_view_is_current().map(Response::Bool),
             Command::AdmitWrite => tx.admit_write().map(Response::Bool),
-            Command::AdmitScoped(claim) => tx.admit_scoped_write(claim).map(Response::Admission),
+            Command::AdmitCatalogs(claims) => tx.admit_catalog_writes(claims).map(Response::Admission),
             Command::BindExclusionSource(source) => tx.bind_exclusion_source(source).map(|()| Response::Unit),
-            Command::ExcludeReaders => tx.exclude_readers().map(Response::Exclusion),
+            Command::ExcludeReaders(scope) => tx.exclude_catalog_readers(scope).map(Response::Exclusion),
             Command::BindConnectionSource(source) => tx.bind_connection_source(source).map(|()| Response::Unit),
-            Command::ExcludeConnections => tx.exclude_connections().map(Response::Exclusion),
+            Command::ExcludeConnections(scope) => tx.exclude_catalog_connections(scope).map(Response::Exclusion),
             Command::ExportReadView => tx.export_read_view().map(Response::ReadView),
             Command::ExportConnection => tx.export_connection().map(Response::Connection),
             Command::Get(t, k) => tx

@@ -14,10 +14,12 @@ pub mod queued;
 #[cfg(feature = "rocksdb-engine")]
 pub mod runtime;
 mod scope;
+mod write_modes;
 pub mod staged;
 
 pub use error::{Error, ErrorKind, Result};
 pub use scope::{SqlScope, SqlScopes};
+pub use write_modes::SqlWriteModes;
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::reader_exclusion::Admission as ReaderExclusion;
 pub use sto_core::protocol::wire::{Bound, Row};
@@ -48,6 +50,12 @@ pub trait ReadView: Send + Sync {
             WriteMode::Shared => self.begin_successor(),
             WriteMode::Reserved => Err(Error::unsupported("reserved successors are unsupported")),
         }
+    }
+    /// Capture and admit all requested catalog modes before returning a new
+    /// candidate. Failure leaves this completed reader intact. Providers must
+    /// refuse unsupported collections before starting partial admission.
+    fn begin_successor_catalogs(&self, _modes: SqlWriteModes) -> Result<Box<dyn Session>> {
+        Err(Error::unsupported("catalog writer successors are unsupported"))
     }
     fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
     /// Bounded to 1..=4096 rows and the native collection byte budget.
@@ -171,11 +179,30 @@ pub trait Session: Send {
             )),
         }
     }
+    /// Atomically acquire or promote modes in this original attempt. A typed
+    /// refusal preserves all prior modes, private effects and captured readers.
+    /// The default only delegates an exact singleton SQL session.
+    fn admit_catalog_writes(&mut self, modes: SqlWriteModes) -> Result<WriteAdmission> {
+        if let (Some(scopes), [(scope, mode)]) = (self.sql_scopes(), modes.as_slice()) {
+            if scopes.as_slice() == [scope.clone()] {
+                return self.admit_write_mode(*mode);
+            }
+        }
+        Err(Error::unsupported("catalog writer admission is unsupported"))
+    }
     /// Exclude new foreign readers after Reserved SQL writer admission. Pending
     /// and Capacity retain the original transaction and any partial gates.
     /// Errors require ordinary cleanup with the original transaction identity.
     fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
         Err(Error::unsupported("scoped reader exclusion is unsupported"))
+    }
+    /// Exclude readers of this exact catalog while keeping other catalog modes.
+    fn exclude_catalog_readers(&mut self, scope: SqlScope) -> Result<ReaderExclusion> {
+        if self.sql_scopes().is_some_and(|scopes| scopes.as_slice() == [scope]) {
+            self.exclude_readers()
+        } else {
+            Err(Error::unsupported("catalog reader exclusion is unsupported"))
+        }
     }
     /// Export before native writes. Repeated calls share one owner. The source
     /// session activates it after every completion acknowledgement; losing a
@@ -187,6 +214,14 @@ pub trait Session: Send {
     /// connection membership. Typed refusal retains every acquired gate.
     fn exclude_connections(&mut self) -> Result<ReaderExclusion> {
         Err(Error::unsupported("connection exclusion is unsupported"))
+    }
+    /// Exclude readers and idle connection membership for one exact catalog.
+    fn exclude_catalog_connections(&mut self, scope: SqlScope) -> Result<ReaderExclusion> {
+        if self.sql_scopes().is_some_and(|scopes| scopes.as_slice() == [scope]) {
+            self.exclude_connections()
+        } else {
+            Err(Error::unsupported("catalog connection exclusion is unsupported"))
+        }
     }
     /// Export from this certified SQL capture before native writes. Duplicate
     /// calls share one owner. Only confirmed completion activates that owner.

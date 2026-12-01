@@ -52,7 +52,9 @@ impl SqlScope {
         *end.last_mut()? += 1;
         Some(end)
     }
-    #[cfg(feature = "rocksdb-engine")]
+    pub(crate) fn from_native(scope: sto_core::protocol::write_reservations::Scope) -> Self {
+        Self(scope)
+    }
     pub(crate) fn claim(
         &self,
         mode: crate::WriteMode,
@@ -80,6 +82,25 @@ impl SqlScopes {
 
     pub fn as_slice(&self) -> &[SqlScope] {
         &self.0
+    }
+
+    pub(crate) fn scope_for_point(&self, table: u64, key: &[u8]) -> Result<&SqlScope> {
+        self.0.iter().find(|scope| scope.table() == table && scope.contains(key))
+            .ok_or_else(|| Error::invalid("key is outside these SQL storage scopes"))
+    }
+
+    pub(crate) fn single(&self) -> Result<&SqlScope> {
+        match self.as_slice() {
+            [scope] => Ok(scope),
+            _ => Err(Error::invalid("operation requires an explicit SQL catalog scope")),
+        }
+    }
+
+    #[cfg(feature = "rocksdb-engine")]
+    pub(crate) fn native(&self) -> sto_core::protocol::scope_set::ScopeSet {
+        sto_core::protocol::scope_set::ScopeSet::new(
+            self.0.iter().map(|scope| scope.0.clone()).collect(),
+        ).expect("validated SQL scopes")
     }
 
     pub(crate) fn check_point(&self, table: u64, key: &[u8]) -> Result<()> {

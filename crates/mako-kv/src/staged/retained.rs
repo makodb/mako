@@ -28,10 +28,32 @@ impl RetainedSession {
     }
     pub fn begin_successor_mode(&mut self, mode: WriteMode) -> Result<StagedSession> {
         self.state.healthy()?;
+        if let Some(scopes) = &self.state.scope {
+            if scopes.as_slice().len() > 1 {
+                return self.begin_successor_catalogs(SqlWriteModes::uniform(scopes, mode));
+            }
+        }
         let inner = self.base.begin_successor_mode(mode)?;
         let mut candidate =
             StagedSession::capture_scoped(inner, self.state.limits, self.state.scope.clone())?;
-        candidate.write_mode = Some(mode);
+        if let Some(scopes) = &candidate.scope {
+            candidate.catalog_modes = Some(SqlWriteModes::uniform(scopes, mode));
+        } else {
+            candidate.write_mode = Some(mode);
+        }
+        Ok(candidate)
+    }
+    pub fn begin_successor_catalogs(&mut self, modes: SqlWriteModes) -> Result<StagedSession> {
+        self.state.healthy()?;
+        let scopes = self.state.scope.as_ref().ok_or_else(|| {
+            Error::unsupported("catalog successors require SQL scopes").with_transaction(self.id())
+        })?;
+        modes.check_scopes(scopes).map_err(|e| e.with_transaction(self.id()))?;
+        let inner = self.base.begin_successor_catalogs(modes.clone())?;
+        let mut candidate = StagedSession::capture_scoped(
+            inner, self.state.limits, self.state.scope.clone(),
+        )?;
+        candidate.catalog_modes = Some(modes);
         Ok(candidate)
     }
     pub fn id(&self) -> TransactionId {

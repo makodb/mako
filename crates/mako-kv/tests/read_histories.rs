@@ -14,6 +14,8 @@ mod writer_scopes;
 mod connection_leases;
 #[path = "support/worker_reuse.rs"]
 mod worker_reuse;
+#[path = "support/catalog_sessions.rs"]
+mod catalog_sessions;
 
 #[test]
 fn child_node() {
@@ -1413,7 +1415,23 @@ fn queued_lost_commit_reply_resolves_without_overwriting_later_writes() {
     later.put(1, b"row", b"two").unwrap();
     later.put(2, b"index", b"two").unwrap();
     later.commit().unwrap();
-    assert_eq!(queue.resolve().unwrap(), mako_kv::Outcome::Commit);
+    // Background cleanup can own the original lane while resolve observes it.
+    // Busy is retryable; every retry must still name the original transaction.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        assert_eq!(queue.transaction_id(), Some(id));
+        match queue.resolve() {
+            Ok(outcome) => {
+                assert_eq!(outcome, mako_kv::Outcome::Commit);
+                break;
+            }
+            Err(error) if error.kind() == ErrorKind::Busy => {
+                assert!(std::time::Instant::now() < deadline, "resolution stayed Busy: {error}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err(error) => panic!("original queued commit did not resolve: {error}"),
+        }
+    }
     let mut fresh = backend.begin().unwrap();
     assert_eq!(fresh.get(1, b"row").unwrap(), Some(b"two".to_vec()));
     assert_eq!(fresh.get(2, b"index").unwrap(), Some(b"two".to_vec()));

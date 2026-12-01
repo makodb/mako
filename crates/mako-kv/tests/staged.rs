@@ -1,7 +1,7 @@
 use mako_kv::{
     staged::{Limits, StagedSession},
     Backend, Bound, Error, ErrorKind, Outcome, ReaderExclusion, Result, Row, Session, SqlScope,
-    SqlScopes, TransactionId, WriteAdmission, WriteMode,
+    SqlScopes, SqlWriteModes, TransactionId, WriteAdmission, WriteMode,
 };
 use std::{
     collections::BTreeMap,
@@ -16,6 +16,8 @@ mod retained;
 mod scoped_staging;
 #[path = "support/multi_scope_staging.rs"]
 mod multi_scope_staging;
+#[path = "support/catalog_modes.rs"]
+mod catalog_modes;
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
 
@@ -87,6 +89,8 @@ struct State {
     requested_scope_sets: Vec<SqlScopes>,
     admissions: std::collections::VecDeque<WriteAdmission>,
     admitted_modes: Vec<WriteMode>,
+    catalog_requests: Vec<SqlWriteModes>,
+    catalog_exclusions: Vec<(SqlScope, bool)>,
     exclusions: std::collections::VecDeque<Result<ReaderExclusion>>,
     exclusion_calls: usize,
 }
@@ -208,6 +212,27 @@ impl Session for Attempt {
         } else {
             WriteAdmission::SnapshotChanged
         })
+    }
+    fn admit_catalog_writes(&mut self, modes: SqlWriteModes) -> Result<WriteAdmission> {
+        self.model.0.lock().unwrap().catalog_requests.push(modes.clone());
+        if let [(scope, mode)] = modes.as_slice() {
+            if self.scopes.as_ref().is_some_and(|scopes| scopes.as_slice() == [scope.clone()]) {
+                return self.admit_write_mode(*mode);
+            }
+        }
+        let mut state = self.model.0.lock().unwrap();
+        Ok(state.admissions.pop_front().unwrap_or_else(|| {
+            if state.version == self.version { WriteAdmission::Admitted }
+            else { WriteAdmission::SnapshotChanged }
+        }))
+    }
+    fn exclude_catalog_readers(&mut self, scope: SqlScope) -> Result<ReaderExclusion> {
+        self.model.0.lock().unwrap().catalog_exclusions.push((scope, false));
+        self.exclude_readers()
+    }
+    fn exclude_catalog_connections(&mut self, scope: SqlScope) -> Result<ReaderExclusion> {
+        self.model.0.lock().unwrap().catalog_exclusions.push((scope, true));
+        self.exclude_readers()
     }
     fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
         let mut state = self.model.0.lock().unwrap();
