@@ -1,0 +1,403 @@
+//! A secondary source retains its index incarnation while aggregation owns
+//! projection, cardinality, buffering and output batch state.
+use super::*;
+use crate::{
+    merge_slots::Slots, secondary_merge::Merge, secondary_scan::Index, secondary_step::Scan,
+};
+
+pub(super) struct Secondary {
+    index: Index,
+    scan: Option<Scan>,
+    positions: Slots,
+    merge: Option<Merge>,
+    trial: Option<crate::secondary_trial::Executor>,
+    prefetch_count: bool,
+    count_cache: Option<usize>,
+    sort_components: Option<Vec<usize>>,
+}
+
+impl Secondary {
+    fn new(
+        index: Index,
+        query: &Query,
+        sort: Option<&crate::sort::Sort>,
+        allow_trials: bool,
+        output: crate::plan_trial::Output,
+        cardinality: Vec<crate::plan_trial::Cardinality>,
+    ) -> Result<(Self, bool, Option<Query>)> {
+        let bounds = crate::secondary_bounds::Plan::new(&index, query)?;
+        let dedup = index
+            .paths
+            .as_ref()
+            .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()));
+        if allow_trials {
+            if let Some(plans) = query.secondary_trial_plans(&index)? {
+                let mut candidates = Vec::with_capacity(plans.len());
+                for (plan, prefix, filter) in plans {
+                    let direction = match sort {
+                        Some(sort) => crate::secondary_scan::index_order(&index, sort, &plan)?,
+                        None => Some(false),
+                    };
+                    let Some(reverse) = direction else {
+                        candidates.clear();
+                        break;
+                    };
+                    candidates.push((plan, prefix, reverse, filter));
+                }
+                if !candidates.is_empty() {
+                    let trial = crate::secondary_trial::Executor::with_output(
+                        candidates,
+                        dedup,
+                        output,
+                        cardinality,
+                    );
+                    return Ok((
+                        Self {
+                            index,
+                            scan: None,
+                            positions: Slots::new(1),
+                            merge: None,
+                            trial: Some(trial),
+                            prefetch_count: false,
+                            count_cache: None,
+                            sort_components: None,
+                        },
+                        sort.is_some(),
+                        None,
+                    ));
+                }
+            }
+        }
+        let direction = sort
+            .map(|sort| crate::secondary_scan::index_order(&index, sort, &bounds))
+            .transpose()?
+            .flatten();
+        let merge = if direction.is_none() {
+            sort.and_then(|sort| Merge::plan(&index, &bounds, sort))
+        } else {
+            None
+        };
+        let ordered = direction.is_some() || merge.is_some();
+        let residual = merge
+            .as_ref()
+            .map(|_| query.secondary_residual(&bounds))
+            .transpose()?;
+        let mut sort_components = None;
+        if !ordered {
+            if let (Some(sort), Some(paths)) = (sort, index.paths.as_ref()) {
+                let mut residual = query.secondary_residual(&bounds)?;
+                residual.optimize()?;
+                if residual.match_all() {
+                    sort_components = sort
+                        .fields
+                        .iter()
+                        .map(|(path, _)| {
+                            bounds.components.iter().enumerate().find_map(|(i, field)| {
+                                (field.name == path.join(".") && paths[i].is_empty()).then_some(i)
+                            })
+                        })
+                        .collect();
+                }
+            }
+        }
+        let scan = if merge.is_none() {
+            Some(Scan::new(bounds, direction.unwrap_or(false), dedup, 0))
+        } else {
+            None
+        };
+        Ok((
+            Self {
+                index,
+                scan,
+                positions: Slots::new(1),
+                merge,
+                trial: None,
+                prefetch_count: false,
+                count_cache: None,
+                sort_components,
+            },
+            ordered,
+            residual,
+        ))
+    }
+
+    pub fn has_trial(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    pub fn trial_drained(&self) -> bool {
+        self.count_cache.map_or_else(
+            || self.trial.as_ref().is_some_and(|trial| trial.drained()),
+            |count| count == 0,
+        )
+    }
+
+    pub fn prepare(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
+        if let Some(trial) = &mut self.trial {
+            trial.prepare(tx, &self.index, database, collection, 0, None)?;
+            if self.prefetch_count && self.count_cache.is_none() {
+                // A direct count lowers to the reference's blocking GROUP above
+                // the selected scan. Its first result is prepared before an
+                // empty opening batch. Retain only the count, while preserving
+                // the index dependency until the source consumes that result.
+                let mut count = 0usize;
+                while trial.next(tx, &self.index)?.is_some() {
+                    count = count
+                        .checked_add(1)
+                        .ok_or_else(|| Error::new(15, "Overflow", "source count overflow"))?;
+                }
+                self.count_cache = Some(count);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn next_trial(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Value>> {
+        if let Some(count) = &mut self.count_cache {
+            if *count == 0 {
+                return Ok(None);
+            }
+            *count -= 1;
+            return Ok(Some(Value::object(Vec::new())));
+        }
+        self.trial.as_mut().unwrap().next(tx, &self.index)
+    }
+
+    pub fn validate(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
+        tx.validate_secondary_cursor(database, collection, &self.index.id)
+    }
+
+    pub fn late_fetch(&self) -> bool {
+        self.sort_components.is_some()
+    }
+
+    pub fn next_sort_input(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+    ) -> Result<Option<(Value, Vec<Value>)>> {
+        use crate::index_scan::Step;
+        let scan = self.scan.as_mut().unwrap();
+        let (key, record) = loop {
+            match scan.work(tx, &self.index, &mut self.positions)? {
+                Step::Advanced(entry) => break entry,
+                Step::NeedTime => (),
+                Step::Eof => return Ok(None),
+            }
+        };
+        let binary = |bytes| {
+            Value::from_bson(Bson::Binary(bson::Binary {
+                subtype: bson::spec::BinarySubtype::Generic,
+                bytes,
+            }))
+        };
+        let mut offset = 0;
+        let mut components = Vec::with_capacity(scan.plan.components.len());
+        for field in &scan.plan.components {
+            let length = crate::ordered_key::component_len(&key[offset..], field.descending)?;
+            let mask = if field.descending { 255 } else { 0 };
+            components.push(binary(
+                key[offset..offset + length]
+                    .iter()
+                    .map(|byte| byte ^ mask)
+                    .collect(),
+            )?);
+            offset += length;
+        }
+        let keys = self
+            .sort_components
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|position| components[*position].clone())
+            .collect();
+        let (record, generation) = record.into_parts();
+        let row = Value::object(vec![
+            ("key".into(), binary(key)?),
+            ("record".into(), binary(record)?),
+            (
+                "generation".into(),
+                binary(generation.map_or_else(Vec::new, |generation| generation.to_vec()))?,
+            ),
+        ]);
+        Ok(Some((row, keys)))
+    }
+
+    pub fn fetch_sort_row(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        row: &Value,
+    ) -> Result<Option<Value>> {
+        let bytes = |name| -> &[u8] {
+            let crate::expression_value::Data::Scalar(Bson::Binary(binary)) =
+                row.get(name).unwrap().data()
+            else {
+                unreachable!("sort record reference")
+            };
+            &binary.bytes
+        };
+        let generation = bytes("generation");
+        let generation = if generation.is_empty() {
+            None
+        } else {
+            Some(generation.try_into().expect("record generation"))
+        };
+        let record = crate::storage::RecordRef::from_parts(bytes("record").to_vec(), generation);
+        tx.fetch_secondary_reference(&self.index, bytes("key"), &record)?
+            .map(Value::from_document)
+            .transpose()
+    }
+
+    pub fn next(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {
+        if let Some(merge) = &mut self.merge {
+            loop {
+                let Some((key, record)) = merge.next(tx, &self.index)? else {
+                    return Ok(None);
+                };
+                if let Some(document) = tx.fetch_secondary_reference(&self.index, &key, &record)? {
+                    return Ok(Some(document));
+                }
+            }
+        }
+        crate::secondary_scan::next_document(
+            self.scan.as_mut().unwrap(),
+            &mut self.positions,
+            tx,
+            &self.index,
+        )
+    }
+}
+
+impl Pipeline {
+    pub fn resolve_hint(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        hint: &Hint,
+        exists: bool,
+    ) -> Result<()> {
+        if !self.secondary_hint {
+            return hint.validate_collection(exists);
+        }
+        let Hint::Index(value) = hint else {
+            unreachable!()
+        };
+        let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
+            return Ok(());
+        };
+        let query = match self.stages.first() {
+            Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
+            _ => Query::parse(&Document::new())?,
+        };
+        let sort = self
+            .source_sort
+            .and_then(|position| match &self.stages[position] {
+                Stage::Sort(sort) => sort.index_pattern(),
+                _ => unreachable!(),
+            });
+        use crate::plan_trial::{Cardinality, Output};
+        let mut cardinality = Vec::new();
+        let mut transform = None;
+        for stage in &self.stages[..self.source_end] {
+            match stage {
+                Stage::Skip(count) => cardinality.push(Cardinality::Skip(*count)),
+                Stage::Limit(count) => cardinality.push(Cardinality::Limit(*count)),
+                Stage::Sort(sort) => {
+                    if let Some(count) = sort.top {
+                        cardinality.push(Cardinality::Limit(count));
+                    }
+                }
+                Stage::Transform(value) => transform = Some(value.clone()),
+                _ => (),
+            }
+        }
+        let output = Output::Pipeline {
+            transform,
+            projection: self.source_projection.clone(),
+            empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
+            materialized: self.source_materialized,
+        };
+        let (mut source, ordered, residual) = Secondary::new(
+            index,
+            &query,
+            sort,
+            self.source_sort.is_none() || sort.is_some(),
+            output,
+            cardinality,
+        )?;
+        if let Some(query) = residual {
+            if let Some(Stage::Match(original)) = self.stages.first_mut() {
+                *original = query;
+            }
+        }
+        source.prefetch_count = source.has_trial()
+            && matches!(self.stages.get(self.source_end), Some(Stage::Count { .. }));
+        self.secondary_sorted = ordered;
+        self.secondary = Some(source);
+        Ok(())
+    }
+
+    pub(super) fn secondary_limit_exhausted(&self) -> bool {
+        self.secondary_sorted && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.ordered_limit_exhausted()))
+    }
+
+    pub(super) fn secondary_row(&mut self, document: Document) -> Result<Option<Value>> {
+        if self.secondary_sorted {
+            let index = self.source_sort.unwrap();
+            let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? else {
+                return Ok(None);
+            };
+            let Stage::Sort(sort) = &mut self.stages[index] else {
+                unreachable!()
+            };
+            if !sort.accept_ordered() {
+                return Ok(None);
+            }
+            self.apply_range(row, index + 1, self.source_end)
+        } else {
+            self.apply_range(Value::from_document(document)?, 0, self.source_end)
+        }
+    }
+
+    pub(super) fn consume_secondary_query(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        batch: &mut Batch,
+    ) -> Result<()> {
+        loop {
+            if self.cutoff.is_some() || self.secondary_limit_exhausted() {
+                self.close_source(self.source_end);
+                return Ok(());
+            }
+            let trial = self.secondary.as_ref().unwrap().has_trial();
+            if trial {
+                let Some(row) = self.secondary.as_mut().unwrap().next_trial(tx)? else {
+                    self.close_source(self.source_end);
+                    return Ok(());
+                };
+                self.emit(row, batch)?;
+            } else {
+                let Some(document) = self.secondary.as_mut().unwrap().next(tx)? else {
+                    self.close_source(self.source_end);
+                    return Ok(());
+                };
+                if let Some(row) = self.secondary_row(document)? {
+                    self.emit(row, batch)?;
+                }
+            }
+            if batch.full() || self.pending.is_some() {
+                return Ok(());
+            }
+        }
+    }
+}

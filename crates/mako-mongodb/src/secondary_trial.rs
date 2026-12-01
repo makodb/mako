@@ -8,6 +8,7 @@ use crate::{
     },
     index_scan::Step,
     merge_slots::Slots,
+    plan_trial::{Cardinality, Output},
     projection::Projection,
     query::Query,
     secondary_bounds::Plan,
@@ -29,13 +30,19 @@ struct Candidate {
     fetched: usize,
     skip: usize,
     limit: Option<usize>,
+    cardinality: Vec<Cardinality>,
     results: VecDeque<Row>,
     failed: bool,
 }
 
 impl Candidate {
     fn exhausted(&self) -> bool {
-        self.limit == Some(0) || self.scan.exhausted()
+        self.limit == Some(0)
+            || self
+                .cardinality
+                .iter()
+                .any(|stage| matches!(stage, Cardinality::Limit(0)))
+            || self.scan.exhausted()
     }
 
     fn work(
@@ -43,8 +50,7 @@ impl Candidate {
         tx: &mut DocumentTransaction<'_>,
         index: &Index,
         slots: &mut Slots,
-        query: &Query,
-        projection: &Projection,
+        output: &Output,
     ) -> Result<Step<Value>> {
         self.works += 1;
         if self.exhausted() {
@@ -71,7 +77,17 @@ impl Candidate {
         if let Some(limit) = &mut self.limit {
             *limit -= 1;
         }
-        projection.apply_shared(document, query).map(Step::Advanced)
+        for stage in &mut self.cardinality {
+            match stage {
+                Cardinality::Skip(remaining) if *remaining != 0 => {
+                    *remaining -= 1;
+                    return Ok(Step::NeedTime);
+                }
+                Cardinality::Skip(_) => (),
+                Cardinality::Limit(remaining) => *remaining -= 1,
+            }
+        }
+        output.apply(document).map(Step::Advanced)
     }
 
     fn score(&self) -> f64 {
@@ -87,8 +103,8 @@ pub(crate) struct Executor {
     candidates: Vec<Candidate>,
     slots: Slots,
     rows: Rows,
-    query: Query,
-    projection: Projection,
+    output: Output,
+    result_budget: usize,
     pending: Option<Value>,
     prepared: bool,
 }
@@ -100,6 +116,30 @@ impl Executor {
         query: Query,
         projection: Projection,
     ) -> Self {
+        Self::with_output(
+            plans,
+            dedup,
+            Output::Find {
+                query: Box::new(query),
+                projection: Box::new(projection),
+            },
+            Vec::new(),
+        )
+    }
+
+    pub fn with_output(
+        plans: Vec<(Plan, u64, bool, Query)>,
+        dedup: bool,
+        output: Output,
+        cardinality: Vec<Cardinality>,
+    ) -> Self {
+        let mut maximum: Option<u64> = None;
+        for stage in &cardinality {
+            maximum = match stage {
+                Cardinality::Skip(count) => maximum.map(|old| old.saturating_sub(*count)),
+                Cardinality::Limit(count) => Some(maximum.map_or(*count, |old| old.min(*count))),
+            };
+        }
         Self {
             slots: Slots::new(plans.len()),
             candidates: plans
@@ -113,13 +153,15 @@ impl Executor {
                     fetched: 0,
                     skip: 0,
                     limit: None,
+                    cardinality: cardinality.clone(),
                     results: VecDeque::new(),
                     failed: false,
                 })
                 .collect(),
             rows: Rows::new(),
-            query,
-            projection,
+            output,
+            result_budget: maximum
+                .map_or(MAX_RESULTS, |limit| limit.min(MAX_RESULTS as u64) as usize),
             pending: None,
             prepared: false,
         }
@@ -170,7 +212,7 @@ impl Executor {
             candidate.skip = skip;
             candidate.limit = limit;
         }
-        let result_budget = limit.unwrap_or(MAX_RESULTS).min(MAX_RESULTS);
+        let result_budget = limit.unwrap_or(MAX_RESULTS).min(self.result_budget);
         let mut max_works = MIN_WORKS;
         let mut round = 0;
         loop {
@@ -182,7 +224,7 @@ impl Executor {
                 if candidate.failed {
                     continue;
                 }
-                match candidate.work(tx, index, &mut self.slots, &self.query, &self.projection) {
+                match candidate.work(tx, index, &mut self.slots, &self.output) {
                     Ok(Step::Advanced(value)) => {
                         candidate.results.push_back(self.rows.push(&value)?);
                         done |= candidate.results.len() >= result_budget;
@@ -255,7 +297,11 @@ impl Executor {
             .collect()
     }
 
-    fn next(&mut self, tx: &mut DocumentTransaction<'_>, index: &Index) -> Result<Option<Value>> {
+    pub fn next(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        index: &Index,
+    ) -> Result<Option<Value>> {
         if let Some(value) = self.pending.take() {
             return Ok(Some(value));
         }
@@ -264,12 +310,19 @@ impl Executor {
             return self.rows.take(row).map(Some);
         }
         loop {
-            match candidate.work(tx, index, &mut self.slots, &self.query, &self.projection)? {
+            match candidate.work(tx, index, &mut self.slots, &self.output)? {
                 Step::Advanced(value) => return Ok(Some(value)),
                 Step::NeedTime => (),
                 Step::Eof => return Ok(None),
             }
         }
+    }
+
+    pub fn drained(&self) -> bool {
+        self.prepared
+            && self.pending.is_none()
+            && self.candidates[0].results.is_empty()
+            && self.candidates[0].exhausted()
     }
 
     pub fn page(

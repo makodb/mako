@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 #[path = "aggregate_plan.rs"]
 mod plan;
+#[path = "aggregate_secondary.rs"]
+mod secondary;
 #[path = "aggregate_sort.rs"]
 mod sorting;
 #[path = "aggregate_source.rs"]
@@ -38,6 +40,9 @@ pub(crate) struct Pipeline {
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
     source_branches: Option<crate::index_branches::Cursor>,
     source_trial: Option<Box<crate::plan_trial::Executor>>,
+    secondary: Option<secondary::Secondary>,
+    secondary_hint: bool,
+    secondary_sorted: bool,
     source_match_in_branches: bool,
     hinted: bool,
     natural_hint: bool,
@@ -385,7 +390,9 @@ impl Pipeline {
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
         let mut source_bounds: Option<crate::index_bounds::Bounds> = None;
-        if !natural_hint {
+        let secondary_hint = hint.secondary();
+        let primary_plan = !natural_hint && !secondary_hint;
+        if primary_plan {
             for stage in &stages[..source_end] {
                 let Stage::Match(query) = stage else {
                     break;
@@ -401,8 +408,8 @@ impl Pipeline {
             }
         }
         let query_plan = source_end == stages.len();
-        let source_branches = match (natural_hint, stages.first()) {
-            (false, Some(Stage::Match(query))) if source_end != 0 => {
+        let source_branches = match (primary_plan, stages.first()) {
+            (true, Some(Stage::Match(query))) if source_end != 0 => {
                 let direction = source_plan.sort.and_then(|index| match &stages[index] {
                     Stage::Sort(sort) => sort.identifier_direction(),
                     _ => unreachable!(),
@@ -430,8 +437,8 @@ impl Pipeline {
         } else {
             32
         };
-        let source_trial = match (natural_hint, stages.first()) {
-            (false, Some(Stage::Match(query))) if source_end != 0 => {
+        let source_trial = match (primary_plan, stages.first()) {
+            (true, Some(Stage::Match(query))) if source_end != 0 => {
                 let direction = source_plan.sort.and_then(|index| match &stages[index] {
                     Stage::Sort(sort) => sort.identifier_direction(),
                     _ => unreachable!(),
@@ -499,6 +506,9 @@ impl Pipeline {
             source_match_in_branches: source_branches.is_some(),
             source_branches,
             source_trial,
+            secondary: None,
+            secondary_hint,
+            secondary_sorted: false,
             hinted: hint.explicit(),
             natural_hint,
             source_projection: source_plan.projection,
@@ -623,6 +633,7 @@ impl Pipeline {
     fn close_source(&mut self, finish: usize) {
         self.source_branches = None;
         self.source_trial = None;
+        self.secondary = None;
         self.source_done = true;
         self.finish = self.finish.max(finish);
         self.after = None;
@@ -639,12 +650,17 @@ impl Pipeline {
         let unique = !self.hinted
             && (self.source_sort.is_none() || self.point_sort_elided())
             && matches!(self.stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some() && (unprojected || query.literal_id));
-        let sorted_limit = !self.natural_hint && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
+        let sorted_limit = !self.natural_hint && !self.secondary_hint && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.identifier_limit_exhausted()));
         if !first
             && self.pending.is_none()
             && (self.cutoff.is_some()
                 || unique
                 || sorted_limit
+                || self.secondary_limit_exhausted()
+                || self
+                    .secondary
+                    .as_ref()
+                    .is_some_and(|source| source.trial_drained())
                 || self
                     .source_trial
                     .as_ref()
@@ -679,7 +695,15 @@ impl Pipeline {
                 "collection was dropped or renamed",
             ));
         }
+        if self.query_plan && !self.source_done {
+            if let Some(secondary) = &self.secondary {
+                secondary.validate(tx, database, collection)?;
+            }
+        }
         if generation.is_some() {
+            if let Some(secondary) = &mut self.secondary {
+                secondary.prepare(tx, database, collection)?;
+            }
             if let Some(trial) = &mut self.source_trial {
                 trial.prepare(tx, database, collection)?;
             }
@@ -722,6 +746,14 @@ impl Pipeline {
                         return Ok(self.full_batch(batch, first));
                     }
                 }
+            }
+        } else if self.secondary.is_some()
+            && !self.source_done
+            && (self.source_sort.is_none() || self.secondary_sorted)
+        {
+            self.consume_secondary_query(tx, &mut batch)?;
+            if batch.full() || self.pending.is_some() {
+                return Ok(self.full_batch(batch, first));
             }
         } else if self.source_sort.is_some() && !self.source_done {
             self.consume_query_sort(tx, database, collection, generation, &mut batch)?;

@@ -960,7 +960,10 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
-            hint.validate_collection(cursor.generation.is_some())?;
+            let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
+                unreachable!()
+            };
+            pipeline.resolve_hint(tx, database, collection, &hint, cursor.generation.is_some())?;
             cursor.data_page(tx, batch_size, true)
         })?;
         self.first_batch(cursor, batch, more)

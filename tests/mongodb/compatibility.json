@@ -39,7 +39,8 @@
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
-        "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete"
+        "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
+        "secondary hints support shared entry/seek scans, suffix merges and eligible nonblocking FETCH/IXSCAN cold trials; covered and automatic plans, general OR, intersection, blocking-sort and merge trials, full cursor/cache/resource and concurrency audit remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -82,7 +83,11 @@
         "crates/mako-mongodb/src/plan_trial.rs",
         "tests/mongodb/cursor_api_cases.py",
         "tests/mongodb/cursor_api_lifetime_cases.py",
-        "tests/mongodb/insert_growth_read_cases.py"
+        "tests/mongodb/insert_growth_read_cases.py",
+        "tests/mongodb/secondary_aggregate_cases.py",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "tests/mongodb/secondary_aggregate_driver.mjs"
       ]
     },
     "analyzeShardKey": {
@@ -1056,7 +1061,11 @@
         "tests/mongodb/secondary_type_boundary_cases.py",
         "tests/mongodb/secondary_predicate_error_cases.py",
         "tests/mongodb/insert_growth_read_cases.py",
-        "tests/mongodb/secondary_depth_cases.py"
+        "tests/mongodb/secondary_depth_cases.py",
+        "tests/mongodb/secondary_aggregate_cases.py",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "tests/mongodb/secondary_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_sort.rs"
       ]
     }
   },

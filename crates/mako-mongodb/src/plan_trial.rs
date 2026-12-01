@@ -58,7 +58,7 @@ impl Output {
         }
     }
 
-    fn apply(&self, document: Document) -> Result<Value> {
+    pub(crate) fn apply(&self, document: Document) -> Result<Value> {
         match self {
             Self::Find { query, projection } => projection.apply_shared(document, query),
             Self::Pipeline {

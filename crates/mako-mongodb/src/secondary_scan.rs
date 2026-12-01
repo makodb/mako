@@ -267,7 +267,7 @@ impl Cursor {
     }
 }
 
-fn next_document(
+pub(crate) fn next_document(
     scan: &mut Scan,
     positions: &mut Slots,
     tx: &mut DocumentTransaction<'_>,
@@ -286,7 +286,7 @@ fn next_document(
     }
 }
 
-fn index_order(
+pub(crate) fn index_order(
     index: &Index,
     sort: &Sort,
     plan: &crate::secondary_bounds::Plan,

@@ -240,8 +240,8 @@ no logical session timeout. This negotiation does not claim full API support.
   durability claims.
 
 Unsupported query shapes and options return errors. Geospatial predicates,
-projection metadata, remaining expressions, metadata sorts, secondary index hints,
-remaining pipeline expressions/options, secondary indexes, remaining aggregation stages,
+projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
+remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
 sessions, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
@@ -453,7 +453,8 @@ Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads
 retain only a range observation in STO and preserve conflict certification.
 
-Explicit `find` hints can use ordinary secondary indexes by name or key pattern.
+Explicit `find` and `aggregate` hints can use ordinary secondary indexes by name
+or key pattern.
 Secondary reads validate the BSON depth of each visited index key, including
 all compound fields and descending components. Builds and writes compare encoded
 keys and can accept a boundary value that later overflows when read through the
@@ -504,6 +505,29 @@ Retained continuation keys and physical record keys share an 8 MiB cache, spilli
 excess bytes to one anonymous file with reusable slots. Sort comparisons read
 spilled spans in 8 KiB chunks. Fetching or resuming one branch can temporarily
 materialize its full key; the wider transient-allocation audit remains pending.
+
+Aggregation retains its own source projections, skip/limit stages, source byte
+budgets and residual pipeline buffers while using the shared secondary entry/seek
+and merge executors. A compatible index supplies sort order directly; other source
+sorts use the aggregation sorter. Index identities remain dependencies until the
+source is drained, so buffered residual rows can survive index removal after EOF.
+Deep-key errors preserve the distinction between opening a cursor and advancing it.
+When the index supplies every sort field and the bounds enforce the query,
+blocking sorts retain encoded index keys and record incarnations, then fetch each
+document as it is requested. This preserves updates made after sorting and skips
+records whose original index entry was removed. Encoded keys retain their lexical
+order through anonymous-file spill runs.
+
+Eligible aggregation FETCH/IXSCAN alternatives reuse the secondary cold-trial
+executor. Its output adapter shares the pipeline projection, materialization and
+empty-document representation with primary-index trials. Each candidate owns its
+cardinality counters and results before the first batch, including batch size zero.
+A direct `$count` after an eligible trial prepares its blocking result before
+opening that batch, matching the reference's group lowering. It retains a count
+and the index dependency until the source consumes the result.
+Covered plans, automatic secondary selection, other command families, general OR,
+intersection, blocking-sort and merge trial families, and the full resource and
+concurrency audit remain incomplete.
 
 Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener

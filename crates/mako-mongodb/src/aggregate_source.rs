@@ -110,6 +110,12 @@ impl Pipeline {
                 "collection was dropped or renamed",
             ));
         }
+        if let Some(secondary) = &self.secondary {
+            secondary.validate(tx, database, collection)?;
+        }
+        if self.secondary.is_some() && (self.source_sort.is_none() || self.secondary_sorted) {
+            return self.load_secondary_source(tx);
+        }
         if self.source_trial.is_some() {
             let mut bytes = 0usize;
             loop {
@@ -150,10 +156,7 @@ impl Pipeline {
             self.prepare_sort_source(tx, database, collection, index)?;
             let mut bytes = 0usize;
             loop {
-                let Stage::Sort(sort) = &mut self.stages[index] else {
-                    unreachable!()
-                };
-                let Some(row) = sort.next()? else {
+                let Some(row) = self.next_sort_row(tx, index)? else {
                     self.close_source(self.source_end);
                     break;
                 };
@@ -247,7 +250,7 @@ impl Pipeline {
     }
 
     fn identifier_direction(&self, index: usize) -> Option<bool> {
-        if self.natural_hint || self.point_sort_elided() {
+        if self.natural_hint || self.secondary_hint || self.point_sort_elided() {
             return None;
         }
         match &self.stages[index] {
@@ -370,6 +373,94 @@ impl Pipeline {
         Ok(())
     }
 
+    fn load_secondary_source(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<()> {
+        let mut bytes = 0usize;
+        loop {
+            if self.cutoff.is_some() || self.secondary_limit_exhausted() {
+                self.close_source(self.source_end);
+                self.cutoff = None;
+                break;
+            }
+            if self.secondary.as_ref().unwrap().has_trial() {
+                let Some(row) = self.secondary.as_mut().unwrap().next_trial(tx)? else {
+                    self.close_source(self.source_end);
+                    break;
+                };
+                bytes =
+                    bytes.saturating_add(self.source_batch.push(row, self.source_materialized)?);
+                if self.secondary.as_ref().unwrap().trial_drained() {
+                    self.close_source(self.source_end);
+                    break;
+                }
+            } else {
+                let Some(document) = self.secondary.as_mut().unwrap().next(tx)? else {
+                    self.close_source(self.source_end);
+                    break;
+                };
+                if let Some(row) = self.secondary_row(document)? {
+                    bytes = bytes.saturating_add(self.push_source(row)?);
+                }
+            }
+            if self.cutoff.is_some() || self.secondary_limit_exhausted() {
+                self.close_source(self.source_end);
+                self.cutoff = None;
+                break;
+            }
+            if bytes > SOURCE_BYTES
+                || (self.source_batch_count != 0
+                    && self.source_batch.len() >= self.source_batch_count)
+            {
+                if self.source_batch_count != 0
+                    && self.source_batch.len() >= self.source_batch_count
+                {
+                    self.source_batch_count = self.source_batch_count.checked_mul(2).unwrap_or(0);
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn push_sort_source(&mut self, document: Document, index: usize) -> Result<()> {
+        if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {
+            let Stage::Sort(sort) = &self.stages[index] else {
+                unreachable!()
+            };
+            let key = if self.point_sort_elided() {
+                Vec::new()
+            } else {
+                sort.key(&row)?
+            };
+            let row = if matches!(self.source_batch, SourceBatch::Empty { .. }) {
+                Value::object(Vec::new())
+            } else if let Some(projection) = &self.source_projection {
+                projection.apply_pipeline(&row)?
+            } else if let Some(Stage::Transform(transform)) =
+                self.stages.get(self.source_end.saturating_sub(1))
+            {
+                let Stage::Sort(sort) = &self.stages[index] else {
+                    unreachable!()
+                };
+                if transform.source_projection(false)
+                    && sort
+                        .paths()
+                        .all(|path| transform.input_path(path).as_deref() == Some(path))
+                {
+                    transform.apply(&row)?
+                } else {
+                    row
+                }
+            } else {
+                row
+            };
+            let Stage::Sort(sort) = &mut self.stages[index] else {
+                unreachable!()
+            };
+            sort.push_keyed(row, key)?;
+        }
+        Ok(())
+    }
+
     fn prepare_sort_source(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -380,63 +471,68 @@ impl Pipeline {
         if self.source_sort_loaded {
             return Ok(());
         }
-        let bounds = self.source_bounds.clone();
-        let mut branches = self.source_branches.take();
-        tx.visit_documents_after(
-            database,
-            collection,
-            None,
-            crate::storage::Scan {
-                order: self.source_order,
-                bounds: bounds.as_deref(),
-                branches: branches.as_mut(),
-            },
-            |_, document| {
-                if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {
-                    let Stage::Sort(sort) = &self.stages[index] else {
-                        unreachable!()
-                    };
-                    let key = if self.point_sort_elided() {
-                        Vec::new()
-                    } else {
-                        sort.key(&row)?
-                    };
-                    let row = if matches!(self.source_batch, SourceBatch::Empty { .. }) {
-                        Value::object(Vec::new())
-                    } else if let Some(projection) = &self.source_projection {
-                        projection.apply_pipeline(&row)?
-                    } else if let Some(Stage::Transform(transform)) =
-                        self.stages.get(self.source_end.saturating_sub(1))
-                    {
-                        let Stage::Sort(sort) = &self.stages[index] else {
-                            unreachable!()
-                        };
-                        if transform.source_projection(false)
-                            && sort
-                                .paths()
-                                .all(|path| transform.input_path(path).as_deref() == Some(path))
-                        {
-                            transform.apply(&row)?
-                        } else {
-                            row
-                        }
-                    } else {
-                        row
-                    };
-                    let Stage::Sort(sort) = &mut self.stages[index] else {
-                        unreachable!()
-                    };
-                    sort.push_keyed(row, key)?;
-                }
-                Ok(true)
-            },
-        )?;
+        if self
+            .secondary
+            .as_ref()
+            .is_some_and(|source| source.late_fetch())
+        {
+            let Stage::Sort(sort) = &mut self.stages[index] else {
+                unreachable!()
+            };
+            sort.use_encoded_keys();
+            while let Some((row, key)) = self.secondary.as_mut().unwrap().next_sort_input(tx)? {
+                sort.push_keyed(row, key)?;
+            }
+        } else if self.secondary.is_some() {
+            while let Some(document) = self.secondary.as_mut().unwrap().next(tx)? {
+                self.push_sort_source(document, index)?;
+            }
+        } else {
+            let bounds = self.source_bounds.clone();
+            let mut branches = self.source_branches.take();
+            tx.visit_documents_after(
+                database,
+                collection,
+                None,
+                crate::storage::Scan {
+                    order: self.source_order,
+                    bounds: bounds.as_deref(),
+                    branches: branches.as_mut(),
+                },
+                |_, document| {
+                    self.push_sort_source(document, index)?;
+                    Ok(true)
+                },
+            )?;
+        }
         let Stage::Sort(sort) = &mut self.stages[index] else {
             unreachable!()
         };
         sort.finish()?;
         self.source_sort_loaded = true;
         Ok(())
+    }
+
+    fn next_sort_row(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        index: usize,
+    ) -> Result<Option<Value>> {
+        loop {
+            let Stage::Sort(sort) = &mut self.stages[index] else {
+                unreachable!()
+            };
+            let Some(row) = sort.next()? else {
+                return Ok(None);
+            };
+            if let Some(source) = self.secondary.as_ref().filter(|source| source.late_fetch()) {
+                if let Some(row) = source.fetch_sort_row(tx, &row)? {
+                    return Ok(Some(row));
+                }
+            } else {
+                return Ok(Some(row));
+            }
+        }
     }
 
     pub(super) fn consume_query_sort(
@@ -457,10 +553,7 @@ impl Pipeline {
         }
         self.prepare_sort_source(tx, database, collection, index)?;
         loop {
-            let Stage::Sort(sort) = &mut self.stages[index] else {
-                unreachable!()
-            };
-            let Some(row) = sort.next()? else {
+            let Some(row) = self.next_sort_row(tx, index)? else {
                 self.close_source(self.source_end);
                 return Ok(());
             };

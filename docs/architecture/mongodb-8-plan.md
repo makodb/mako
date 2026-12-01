@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -1669,3 +1669,47 @@ Mako operation has actually completed.
   scenarios is prepared outside its frozen inputs and guarded on verified
   success. The subsequent full target is 184,599 Python checks, 614 Rust
   tests/doctests and seven Node scenarios; it has not started.
+- Aggregation now resolves ordinary secondary hints by name or pattern and uses
+  the shared entry/seek and suffix-merge executors. Source sort order, projection,
+  skip/limit stages and residual buffering retain aggregation semantics. The
+  source keeps its index incarnation until EOF; drained residual buffers can
+  continue after index removal. A blocking `_id` sort under a secondary hint does
+  not inherit primary-index EOF shortcuts.
+- Eligible aggregation FETCH/IXSCAN alternatives now share the cold-trial
+  executor with find. Pipeline output adapters preserve source projections,
+  materialized document caches and empty-row compression. Candidate cardinality
+  stages run before trial output, and owned rows survive later updates/deletes.
+  Covered and automatic secondary plans, general OR,
+  intersection, blocking-sort and merge trials and the wider resource/concurrency
+  audit remain open. Arithmetic expressions such as `$add` remain a separate
+  existing gap; the hint matrix uses implemented `$ifNull` projections.
+- Mutation probes exposed two additional aggregation execution differences.
+  Direct `$count` after eligible trials lowers to a blocking group on the
+  reference and prepares its result before an empty first batch. Mako now
+  retains that count in constant space while keeping the index dependency.
+  A transform before the count preserves the residual pipeline's later read.
+- When a secondary index supplies all sort fields and its bounds enforce the
+  predicate, the reference sorts keys before fetching documents. Aggregation now
+  retains encoded sort keys and record incarnations, fetching each row when it
+  is requested. Later unindexed updates remain visible; moved, deleted or
+  replaced index entries are skipped. Other sorts continue to retain fetched
+  rows. A native spill test checks lexical encoded-key order independently of
+  BSON binary length order. Further covered plans and exact memory accounting
+  remain open.
+- Aggregation validation passes 9,022 new differential scenarios: 1,920 hint
+  cases, 1,440 multikey plans, 270 index/collection lifetimes, 360 depth failures,
+  4,572 trial cases, 144 trial mutations, 28 source-byte boundaries and 288
+  mutations after sorting. The final candidate also passes 10,032 existing hint
+  cases, 3,448 aggregate cases and 1,041 aggregate-sort cases: 23,543 Python
+  comparisons on that executable. The unchanged shared find-trial adapter passed
+  another 4,276 regressions on the preceding candidate.
+- All 110 library tests, 21 native integration tests, eight Node scenarios,
+  formatting, all-target Clippy and inventory validation pass. The new Node
+  scenario exercises aggregate hints, sorted merges, index replacement, retained
+  residual buffers and trial-owned results across writes.
+- The full size run on `978424910` remains protected and active. Registration
+  of the 1,007 wire/identifier/secondary-depth checks, 9,022 aggregation cases
+  and additional Node scenario is prepared outside its frozen inputs and guarded
+  on verified completion. The subsequent full target is 193,621 Python checks,
+  615 Rust tests/doctests and eight Node scenarios. It has not started, and these
+  focused checks do not establish complete support.

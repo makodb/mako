@@ -31,6 +31,7 @@ pub(super) struct Sorting {
     allow_disk: bool,
     returned: u64,
     memory_limit: usize,
+    encoded_keys: bool,
 }
 
 struct Record {
@@ -130,6 +131,7 @@ impl Sorting {
             allow_disk,
             returned: 0,
             memory_limit: MEMORY_LIMIT,
+            encoded_keys: false,
         })
     }
 
@@ -211,7 +213,16 @@ impl Sorting {
         for ((left, right), (_, ascending)) in
             left.key.iter().zip(&right.key).zip(&self.pattern.fields)
         {
-            let order = compare_values(left, right)?;
+            let order = if self.encoded_keys {
+                let (Data::Scalar(Bson::Binary(left)), Data::Scalar(Bson::Binary(right))) =
+                    (left.data(), right.data())
+                else {
+                    unreachable!("encoded sort key")
+                };
+                left.bytes.cmp(&right.bytes)
+            } else {
+                compare_values(left, right)?
+            };
             if order != Ordering::Equal {
                 return Ok(if *ascending { order } else { order.reverse() });
             }
@@ -359,6 +370,26 @@ impl Sorting {
         Ok(record.map(|record| record.row))
     }
 
+    pub fn use_encoded_keys(&mut self) {
+        self.encoded_keys = true;
+    }
+
+    pub fn index_pattern(&self) -> Option<&Sort> {
+        (!self.has_metadata).then_some(&self.pattern)
+    }
+
+    pub fn ordered_limit_exhausted(&self) -> bool {
+        self.top.is_some_and(|top| self.returned >= top)
+    }
+
+    pub fn accept_ordered(&mut self) -> bool {
+        if self.ordered_limit_exhausted() {
+            return false;
+        }
+        self.returned += 1;
+        true
+    }
+
     pub fn identifier_limit_exhausted(&self) -> bool {
         !self.has_metadata
             && self.pattern.sorts_identifier()
@@ -482,6 +513,35 @@ impl Run {
 mod tests {
     use super::*;
     use bson::{doc, Regex};
+
+    #[test]
+    fn encoded_keys_keep_lexical_order_across_spill_runs() {
+        let mut sort = Sorting::parse(&Bson::Document(doc! {"v": 1}), true).unwrap();
+        sort.memory_limit = 256;
+        sort.use_encoded_keys();
+        let keys = [vec![2], vec![1, 2, 3], vec![1], vec![1, 2], vec![3, 0]];
+        for (id, key) in keys.iter().enumerate() {
+            sort.push_keyed(
+                Value::from_document(doc! {"_id": id as i32}).unwrap(),
+                vec![Value::from_bson(Bson::Binary(bson::Binary {
+                    subtype: bson::spec::BinarySubtype::Generic,
+                    bytes: key.clone(),
+                }))
+                .unwrap()],
+            )
+            .unwrap();
+        }
+        assert!(sort.runs.iter().any(Option::is_some));
+        sort.finish().unwrap();
+        let mut ids = Vec::new();
+        while let Some(value) = sort.next().unwrap() {
+            let Bson::Document(row) = value.materialize(INTERNAL_BYTES).unwrap() else {
+                panic!("row")
+            };
+            ids.push(row.get_i32("_id").unwrap());
+        }
+        assert_eq!(ids, [2, 3, 1, 0, 4]);
+    }
 
     #[test]
     fn external_runs_merge_top_keys_and_release_retained_rows() {
