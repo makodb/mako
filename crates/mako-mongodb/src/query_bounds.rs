@@ -20,6 +20,10 @@ pub(crate) struct IdentifierBranches {
 }
 
 impl Query {
+    pub fn secondary_field_bounds(&self, field: &str) -> Result<Option<Bounds>> {
+        field_expression(&self.root, field)
+    }
+
     /// Competing access paths for a bounded OR beneath common identifier
     /// predicates. General Boolean factoring and multiple OR choices are
     /// handled separately from this initial enumeration path.
@@ -576,12 +580,16 @@ fn condition_shape(value: &Condition, path: &str) -> Shape {
 }
 
 fn expression(value: &Expression) -> Result<Option<Bounds>> {
+    field_expression(value, "_id")
+}
+
+fn field_expression(value: &Expression, field: &str) -> Result<Option<Bounds>> {
     match value {
-        Expression::Field(path, predicate) if path.as_ref() == ["_id"] => condition(predicate),
+        Expression::Field(path, predicate) if path.join(".") == field => condition(predicate),
         Expression::And(children) => {
             let mut bounds: Option<Bounds> = None;
             for child in children {
-                if let Some(next) = expression(child)? {
+                if let Some(next) = field_expression(child, field)? {
                     bounds = Some(bounds.map_or_else(|| next.clone(), |old| old.intersect(&next)));
                 }
             }
@@ -590,14 +598,14 @@ fn expression(value: &Expression) -> Result<Option<Bounds>> {
         Expression::Or(children) => {
             let mut bounds = Bounds::empty();
             for child in children {
-                let Some(next) = expression(child)? else {
+                let Some(next) = field_expression(child, field)? else {
                     return Ok(None);
                 };
                 bounds = bounds.union(next);
             }
             Ok(Some(bounds))
         }
-        Expression::Computed(value) => value.identifier_bounds(),
+        Expression::Computed(value) if field == "_id" => value.identifier_bounds(),
         Expression::Always(false) => Ok(Some(Bounds::empty())),
         _ => Ok(None),
     }

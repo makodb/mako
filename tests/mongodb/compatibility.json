@@ -216,7 +216,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/",
       "gaps": [
-        "secondary query access, hints and numeric array positions",
+        "secondary range bounds, automatic query plans, aggregate/count/distinct hints and numeric array positions",
         "nonbinary collation, partial, TTL, hashed, text, geo, wildcard and remaining index options",
         "large multikey build/write budgets, memory accounting and full resource limits",
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
@@ -334,7 +334,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropindexes/",
       "gaps": [
-        "secondary query cursor and planning invalidation for the index being removed",
+        "remaining secondary planning and aggregation cursor invalidation; explicit find cursors track the removed index identity",
         "complete generic-option, deadline, Stable API, namespace, UUID, BSON, validation precedence and error-payload audit",
         "remaining concurrent build, rename, cancellation and failure interleavings",
         "views, clustered, frozen and specialized index families",
@@ -345,7 +345,11 @@
         "crates/mako-mongodb/src/storage/index_drop.rs",
         "crates/mako-mongodb/src/storage/index_build.rs",
         "tests/mongodb/drop_index_cases.py",
-        "tests/mongodb/drop_index_driver.mjs"
+        "tests/mongodb/drop_index_driver.mjs",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "tests/mongodb/secondary_hint_cases.py",
+        "tests/mongodb/secondary_hint_driver.mjs"
       ]
     },
     "dropRole": {
@@ -382,13 +386,14 @@
       "gaps": [
         "remaining query operators and predicate validation",
         "projection metadata, remaining expressions and positional optimizer/error cases",
-        "metadata sorts, secondary index hints and full hint validation audit",
+        "metadata sorts and full hint validation audit",
         "collation and remaining sort planner/error cases",
-        "exact sort memory accounting, secondary indexed sorts and dotted/computed projection planning",
+        "exact sort memory accounting, full secondary indexed-sort planning and dotted/computed projection planning",
         "remaining find options and validation",
         "read concern",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
-        "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete"
+        "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
+        "secondary scan range bounds and compound bound combination, covered plans, automatic selection, complete multikey planning, expression/filter timing and legacy indexes with unknown multikey history"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -425,7 +430,11 @@
         "crates/mako-mongodb/src/query_cache.rs",
         "crates/mako-mongodb/src/plan_trial.rs",
         "tests/mongodb/cursor_api_cases.py",
-        "tests/mongodb/cursor_api_lifetime_cases.py"
+        "tests/mongodb/cursor_api_lifetime_cases.py",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "tests/mongodb/secondary_hint_cases.py",
+        "tests/mongodb/secondary_hint_driver.mjs"
       ]
     },
     "findAndModify": {
@@ -962,7 +971,11 @@
         "tests/mongodb/cursor_batch_cases.py",
         "tests/mongodb/index_catalog_cases.py",
         "tests/mongodb/cursor_api_cases.py",
-        "tests/mongodb/cursor_api_lifetime_cases.py"
+        "tests/mongodb/cursor_api_lifetime_cases.py",
+        "crates/mako-mongodb/src/secondary_scan.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "tests/mongodb/secondary_hint_cases.py",
+        "tests/mongodb/secondary_hint_driver.mjs"
       ]
     }
   },

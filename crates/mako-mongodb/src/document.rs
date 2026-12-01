@@ -41,6 +41,7 @@ struct Cursor {
 
 enum CursorSource {
     Aggregate(Box<crate::aggregate::Pipeline>),
+    Secondary(Box<crate::secondary_scan::Cursor>),
     Trial(Box<crate::plan_trial::Executor>),
     Data {
         query: Query,
@@ -92,6 +93,17 @@ impl Cursor {
         }
         if self.generation.is_none() {
             return Ok((Vec::new(), false));
+        }
+        if let CursorSource::Secondary(source) = &mut self.source {
+            return source.page(
+                tx,
+                &self.database,
+                &self.collection,
+                batch_size,
+                first,
+                &mut self.skip,
+                &mut self.remaining,
+            );
         }
         if let CursorSource::Trial(executor) = &mut self.source {
             return executor.page(
@@ -1005,14 +1017,17 @@ impl Context {
         } else {
             sort
         };
-        let index_sort = direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
-        let trial = if !plan_eof && direction.is_none() && (sort.is_none() || index_sort) {
-            query.identifier_trials()?
-        } else {
-            None
-        };
+        let secondary = hint.secondary();
+        let index_sort =
+            !secondary && direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
+        let trial =
+            if !secondary && !plan_eof && direction.is_none() && (sort.is_none() || index_sort) {
+                query.identifier_trials()?
+            } else {
+                None
+            };
         let trial_reverse = index_sort.then(|| !sort.as_ref().unwrap().fields[0].1);
-        let branches = if direction.is_none() {
+        let branches = if !secondary && direction.is_none() {
             query.identifier_branches()?.map(|branches| {
                 let order = if index_sort {
                     crate::index_branches::Order::Sorted(!sort.as_ref().unwrap().fields[0].1)
@@ -1024,7 +1039,7 @@ impl Context {
         } else {
             None
         };
-        let bounds = if direction.is_none() {
+        let bounds = if !secondary && direction.is_none() {
             query.identifier_bounds()?.map(Arc::new)
         } else {
             None
@@ -1052,7 +1067,11 @@ impl Context {
             collection: collection.into(),
             api: command::ApiParameters::from_validated(command),
             generation: None,
-            source: if let Some(plans) = trial {
+            source: if secondary {
+                CursorSource::Secondary(Box::new(crate::secondary_scan::Cursor::new(
+                    query, projection, sort, allow_disk, plan_eof,
+                )))
+            } else if let Some(plans) = trial {
                 CursorSource::Trial(Box::new(
                     crate::plan_trial::Executor::new(
                         plans,
@@ -1085,7 +1104,11 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
-            hint.validate_collection(cursor.generation.is_some())?;
+            if let CursorSource::Secondary(source) = &mut cursor.source {
+                source.resolve(tx, database, collection, &hint)?;
+            } else {
+                hint.validate_collection(cursor.generation.is_some())?;
+            }
             cursor.data_page(tx, batch_size, true)
         })?;
         self.first_batch(cursor, batch, more && !single_batch)

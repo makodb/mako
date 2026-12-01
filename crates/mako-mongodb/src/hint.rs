@@ -52,6 +52,14 @@ impl Hint {
         matches!(self, Self::Index(_))
     }
 
+    pub fn secondary(&self) -> bool {
+        match self {
+            Self::Index(Bson::String(name)) => name != "_id_",
+            Self::Index(Bson::Document(key)) => key.len() != 1 || !key.contains_key("_id"),
+            _ => false,
+        }
+    }
+
     pub fn natural_direction(&self) -> Result<Option<bool>> {
         match self {
             Self::Natural(value) => crate::sort::natural_direction(value),

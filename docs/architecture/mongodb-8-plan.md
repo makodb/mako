@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Persistent ordered `_id` traversal, typed ranges, sorted range branches, hints and restart backfills implemented; ready identifier index listing implemented; remaining plans, secondary index commands and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history and explicit find hints implemented; secondary range planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
@@ -1264,7 +1264,30 @@ Mako operation has actually completed.
 - The three new library tests and all 90 prior tests pass, along with 20 native
   integration tests, all 637 create/drop reference comparisons, formatting and all-target
   Clippy. Existing index entries and root formats remain readable.
-- Current next work: connect secondary query hints, bounds and access. Continue the remaining build and option audits. Continue remaining
+- Explicit secondary hints in `find` now resolve ordinary ready indexes by name
+  or key pattern. Hidden indexes are excluded; ambiguous patterns return error
+  27. The cursor scans the selected tree, applies the query and projection, and
+  retains its index identity so dropping/recreating that name kills the old
+  cursor. Unrelated index removal leaves it usable, including buffered sorts.
+- Multikey scans use the deduplication decision made during planning and an
+  exact record-incarnation set with bounded memory and spill storage. Scalar
+  scans retain the reference's ability to return moved records again. Compatible
+  index prefixes supply sort order; bounds on overlapping multikey paths require
+  a blocking sort. Large-result batching preserves already projected rows across
+  subsequent updates. Legacy indexes with unknown array history use conservative
+  deduplication and blocking sorts.
+- New differential coverage passes 1,826 comparisons: 1,200 hint/shape cases,
+  30 cursor lifetimes, 12 mutation cases, 576 pagination/limit cases and eight
+  large-document/resource scenarios. Native coverage includes query restart and
+  index replacement, bringing the library total to 94, plus 20 integration tests.
+  All 10,032 prior hint comparisons, seven Node scenarios, formatting and
+  all-target Clippy pass on the final candidate.
+  The new scans currently visit the full selected index; secondary range bounds,
+  compound bound combination, covered plans, full sort/error timing audits and
+  automatic selection remain incomplete. Other command families still need
+  secondary access integration. The compatibility inventory remains partial.
+- Current next work: implement secondary range bounds and automatic query plans,
+  then connect aggregate/count/distinct access. Continue the remaining build and option audits. Continue remaining
   candidate/cache semantics, grouping and the remaining expressions and stages. Keep source cache layouts, deprecated
   BSON memory accounting, source
   plan rewrites and metadata sorts in the conformance audit. Continue the

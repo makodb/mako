@@ -36,6 +36,7 @@ mod projection;
 mod query;
 mod record_set;
 mod regex;
+mod secondary_scan;
 pub mod server;
 mod sort;
 pub mod storage;

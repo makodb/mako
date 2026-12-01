@@ -1,0 +1,99 @@
+use super::*;
+
+fn killed() -> Error {
+    Error::new(
+        175,
+        "QueryPlanKilled",
+        "the index used by this cursor was dropped",
+    )
+}
+
+impl DocumentTransaction<'_> {
+    pub(crate) fn resolve_secondary_hint(
+        &mut self,
+        database: &str,
+        collection: &str,
+        value: &Bson,
+    ) -> Result<Option<crate::secondary_scan::Index>> {
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(None);
+        };
+        let mut matching = Vec::new();
+        for index in metadata.indexes {
+            if index.build.is_some() || index.spec.get_bool("hidden").unwrap_or(false) {
+                continue;
+            }
+            let matches = match value {
+                Bson::String(name) => index.spec.get_str("name") == Ok(name.as_str()),
+                Bson::Document(_) => {
+                    crate::compare::compare(
+                        index.spec.get("key").expect("normalized index"),
+                        value,
+                    )? == std::cmp::Ordering::Equal
+                }
+                _ => false,
+            };
+            if matches {
+                matching.push(index);
+            }
+        }
+        match matching.len() {
+            0 => Err(Error::bad_value(
+                "hint does not correspond to an existing index",
+            )),
+            1 => {
+                let index = matching.remove(0);
+                let mut tree =
+                    Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?;
+                if !tree.root()?.is_some_and(|root| root.ready) {
+                    return Err(Error::new(
+                        1,
+                        "InternalError",
+                        "secondary index is not ready",
+                    ));
+                }
+                let paths = tree.multikey_paths()?;
+                Ok(Some(crate::secondary_scan::Index {
+                    id: index.id,
+                    spec: index.spec,
+                    paths,
+                }))
+            }
+            _ => Err(Error::new(
+                27,
+                "IndexNotFound",
+                "hint matches multiple indexes; identify by name",
+            )),
+        }
+    }
+
+    pub(crate) fn validate_secondary_cursor(
+        &mut self,
+        database: &str,
+        collection: &str,
+        id: &[u8; 12],
+    ) -> Result<()> {
+        let metadata = self
+            .lookup_collection(database, collection)?
+            .ok_or_else(killed)?;
+        if !metadata
+            .indexes
+            .iter()
+            .any(|index| index.id == *id && index.build.is_none())
+        {
+            return Err(killed());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn visit_secondary_cursor(
+        &mut self,
+        index: &crate::secondary_scan::Index,
+        after: Option<&[u8]>,
+        reverse: bool,
+        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+            .visit(after, reverse, visitor)
+    }
+}
