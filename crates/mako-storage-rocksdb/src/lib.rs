@@ -119,6 +119,12 @@ pub fn native_database(database: &api::Database) -> api::Result<Arc<sto::Databas
 }
 struct Rocks(Arc<Shared>);
 impl api::Backend for Rocks {
+    fn capture_read_view(&self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
+        Ok(Arc::new(read_view::View {
+            shared: self.0.clone(),
+            view: self.0.db.capture_read_view().map_err(error)?,
+        }))
+    }
     fn persistent(&self) -> Option<Arc<dyn api::PersistentApplication>> {
         Some(Arc::new(persistent::Application(self.0.db.clone())))
     }
@@ -526,6 +532,12 @@ impl Guard<'_> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn independent_read_views() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, true).unwrap();
+        mako_storage_api::conformance::independent_read_views_preserve_active_participants(&db);
+    }
     #[test]
     fn retained_read_view() {
         let directory = tempfile::tempdir().unwrap().keep();

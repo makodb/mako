@@ -37,6 +37,9 @@ pub fn database() -> api::Result<api::Database> {
 }
 struct Masstree(native::Database);
 impl api::Backend for Masstree {
+    fn capture_read_view(&self) -> api::Result<Arc<dyn api::OwnedReadViewBackend>> {
+        Ok(Arc::new(View(self.0.capture_read_view().map_err(error)?)))
+    }
     fn kind(&self) -> api::EngineKind {
         api::EngineKind::Masstree
     }
@@ -319,6 +322,12 @@ mod tests {
     #[test]
     fn masstree_retained_read_view_contract() {
         mako_storage_api::conformance::retained_read_view_survives_later_writes(
+            &super::database().unwrap(),
+        );
+    }
+    #[test]
+    fn independent_read_views() {
+        mako_storage_api::conformance::independent_read_views_preserve_active_participants(
             &super::database().unwrap(),
         );
     }
