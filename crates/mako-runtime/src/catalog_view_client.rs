@@ -31,15 +31,14 @@ impl Transaction<'_, '_> {
         self.attempt(|this| {
             let started = Instant::now();
             this.maintain_read_view()?;
-            if this.writes
-                || this
+            if this
                     .read_scopes
                     .as_ref()
                     .is_none_or(|scopes| !scopes.contains_scope(&scope))
             {
                 return Err(Error::new(
                     ErrorCode::Invalid,
-                    "alias capture requires an authorized, effect-free catalog",
+                    "alias capture requires an authorized catalog",
                 ));
             }
             let owners = this.read_view.clone().ok_or_else(|| {

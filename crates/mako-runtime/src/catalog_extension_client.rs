@@ -20,12 +20,6 @@ impl Transaction<'_, '_> {
                 return Ok(Admission::Admitted);
             }
             let extension = Extension::new(expected, desired.clone())?;
-            if this.writes {
-                return Err(Error::new(
-                    ErrorCode::Invalid,
-                    "catalog extension must precede native mutations",
-                ));
-            }
             let owners = this
                 .read_view
                 .clone()

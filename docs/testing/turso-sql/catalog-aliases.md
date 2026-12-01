@@ -244,6 +244,43 @@ a module prefix as an exact case name and selected no cases; that failed run
 is not counted. Qualification names all 18 exact cases. The broader 183-case
 runtime results remain bound to the preceding shared-storage checkpoint.
 
+Distributed writer admission stages every owner before checking any owner's
+catalog facts, then confirms every pending owner. Each operation carries the
+exact alias and admission attempt. Typed stale, contention and capacity refusals
+cancel every newly pending owner, including after an earlier cancellation
+fails. Cancellation restores prior writer modes and leaves earlier aliases'
+private effects intact. Lost or mismatched replies fence the original
+transaction and require resolution of that identity. Confirmation cannot
+return a recoverable refusal after the first owner confirms.
+
+Alias mutations use the original participant, native private rows and canonical
+journal table IDs. The runtime retains the original immutable authority before
+effects, so later alias capture and scope extension can preserve earlier writes.
+An old alias can remain readable while a fresh alias of the same catalog commits.
+Only the admitted alias sees its private effects. Pending admission blocks
+mutation, completion and competing legacy claim controls. A delayed successful
+reply cannot revive an expired transaction or release a replacement writer's
+claim.
+
+The distributed writer gate passes 183 protocol tests, 215 runtime histories
+per engine and 100 shared-KV histories per engine. The runtime inventories each
+include all 48 catalog-view histories, with 30 new writer histories. Two new
+wire tests check bounded requests and exact round identities. Strict protocol,
+runtime and KV Clippy also pass. The 380-input record is
+`/build/logs/sql-alias-writers-qualified-01.json` and includes the native archive,
+test binary and log hashes. The prior full SQL composition gate remains bound
+to `224e2e862`.
+
+The new histories cover staged admission on all owners before validation,
+publication between stages and after checks, partial claim promotion refusal,
+lost replies at every control phase, delayed final confirmation after lease
+expiry, original mutation fencing, lost prepare/commit resolution, canonical
+redo and reopening configured table IDs. The first Masstree development fixture
+opened a second worker on an already attached thread. Moving its verification
+to a scoped thread fixed the fixture; no native ownership rule changed.
+Shared-KV alias sessions, retained exports, sibling-reader exclusion and Turso
+ATTACH still require their own integration work and qualification.
+
 Run these component gates inside the development container:
 
 ```sh

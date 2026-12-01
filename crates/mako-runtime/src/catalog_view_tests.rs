@@ -444,3 +444,5 @@ mod interleaving;
 
 #[path = "catalog_view_binding_tests.rs"]
 mod binding;
+#[path = "catalog_alias_writer_tests.rs"]
+mod writers;

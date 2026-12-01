@@ -23,6 +23,8 @@ mod catalog_view_client;
 pub use catalog_view_client::{CatalogCapture, CatalogReadView};
 #[path = "catalog_writers.rs"]
 mod catalog_writers;
+#[path = "catalog_alias_writer_client.rs"]
+mod catalog_alias_writer_client;
 
 pub struct Client {
     network: Arc<Network>,
@@ -185,6 +187,7 @@ impl Client {
             read_view: None,
             read_scopes: None,
             catalog_view_serial: 0,
+            catalog_writer_serial: 0,
             catalog_views: BTreeMap::new(),
             exclusion_source: None,
             connection_source: None,
@@ -330,6 +333,7 @@ pub struct Transaction<'client, 'worker> {
     read_view: Option<Vec<u32>>,
     read_scopes: Option<sto_core::protocol::scope_set::ScopeSet>,
     catalog_view_serial: u64,
+    catalog_writer_serial: u64,
     catalog_views: BTreeMap<u64, sto_core::protocol::catalog_view::Descriptor>,
     exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
     connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,

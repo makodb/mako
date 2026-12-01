@@ -1,5 +1,9 @@
 //! An alias view belongs to one original transaction and one exact catalog.
-use super::{scope_set::Admission, wire::*, write_reservations::Scope};
+use super::{
+    scope_set::Admission,
+    wire::*,
+    write_reservations::{Mode, Scope},
+};
 use crate::clock::distributed::CommitTime;
 use serde::{Deserialize, Serialize};
 
@@ -62,15 +66,54 @@ pub enum Operation {
         #[serde(with = "serde_bytes")]
         request: Vec<u8>,
     },
+    StageWriter {
+        attempt: u64,
+        mode: Mode,
+    },
+    CheckWriter {
+        attempt: u64,
+    },
+    ConfirmWriter {
+        attempt: u64,
+    },
+    CancelWriter {
+        attempt: u64,
+    },
+    Mutate {
+        access: Access,
+        mutation: Mutation,
+        #[serde(with = "serde_bytes")]
+        key: Vec<u8>,
+        #[serde(with = "serde_bytes")]
+        value: Vec<u8>,
+    },
 }
 impl Operation {
     pub fn valid(&self) -> bool {
         match self {
             Self::Get { key, .. } => key.len() <= MAX_KEY,
             Self::ScanPage { request, .. } => request.len() <= SCAN_REQUEST_CAPACITY,
+            Self::StageWriter { attempt, .. }
+            | Self::CheckWriter { attempt }
+            | Self::ConfirmWriter { attempt }
+            | Self::CancelWriter { attempt } => {
+                *attempt != 0 && *attempt <= crate::catalog::adoption::MAX_ATTEMPT
+            }
+            Self::Mutate { key, value, .. } => key.len() <= MAX_KEY && value.len() <= MAX_VALUE,
             _ => true,
         }
     }
+}
+
+/// Pending owns only tentative native/claim changes. AlreadyWritable retains
+/// earlier admission and must never become this round's cancellation target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum WriterAdmission {
+    Pending,
+    AlreadyWritable,
+    SnapshotChanged,
+    WriterBusy,
+    Capacity,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -86,6 +129,16 @@ pub enum Reply {
     Page {
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
+    },
+    Writer {
+        attempt: u64,
+        admission: WriterAdmission,
+    },
+    WriterDone {
+        attempt: u64,
+    },
+    Mutated {
+        changed: bool,
     },
 }
 
@@ -111,5 +164,100 @@ mod tests {
                 view
             );
         }
+    }
+
+    #[test]
+    fn writer_controls_validate_attempt_bounds_and_preserve_wire_identity() {
+        for attempt in [
+            0,
+            1,
+            crate::catalog::adoption::MAX_ATTEMPT,
+            crate::catalog::adoption::MAX_ATTEMPT + 1,
+            u64::MAX,
+        ] {
+            for operation in [
+                Operation::StageWriter {
+                    attempt,
+                    mode: Mode::Reserved,
+                },
+                Operation::CheckWriter { attempt },
+                Operation::ConfirmWriter { attempt },
+                Operation::CancelWriter { attempt },
+            ] {
+                assert_eq!(
+                    operation.valid(),
+                    attempt != 0 && attempt <= crate::catalog::adoption::MAX_ATTEMPT
+                );
+                let decoded: Operation =
+                    bincode::deserialize(&bincode::serialize(&operation).unwrap()).unwrap();
+                assert_eq!(decoded, operation);
+                assert_eq!(decoded.valid(), operation.valid());
+            }
+        }
+        for admission in [
+            WriterAdmission::Pending,
+            WriterAdmission::AlreadyWritable,
+            WriterAdmission::SnapshotChanged,
+            WriterAdmission::WriterBusy,
+            WriterAdmission::Capacity,
+        ] {
+            let reply = Reply::Writer {
+                attempt: 17,
+                admission,
+            };
+            assert_eq!(
+                bincode::deserialize::<Reply>(&bincode::serialize(&reply).unwrap()).unwrap(),
+                reply
+            );
+            assert_ne!(
+                reply,
+                Reply::Writer {
+                    attempt: 18,
+                    admission
+                }
+            );
+        }
+        for (tag, operation) in [
+            Operation::Capture,
+            Operation::Check,
+            Operation::Confirm,
+            Operation::Cancel,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                &bincode::serialize(&operation).unwrap()[..4],
+                &(tag as u32).to_le_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn alias_mutations_obey_existing_key_and_value_limits() {
+        let mut operation = Operation::Mutate {
+            access: Access {
+                table: TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                route: None,
+            },
+            mutation: Mutation::Put,
+            key: vec![0; MAX_KEY],
+            value: vec![0; MAX_VALUE],
+        };
+        assert!(operation.valid());
+        let Operation::Mutate { key, .. } = &mut operation else {
+            unreachable!()
+        };
+        key.push(0);
+        assert!(!operation.valid());
+        let Operation::Mutate { key, value, .. } = &mut operation else {
+            unreachable!()
+        };
+        key.pop();
+        value.push(0);
+        assert!(!operation.valid());
     }
 }

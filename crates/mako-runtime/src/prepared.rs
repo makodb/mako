@@ -179,9 +179,6 @@ impl NativeEngine {
             return Err(Error::new(ErrorCode::Invalid, "catalog capture must confirm before prepare"));
         }
         self.catalog_views.check()?;
-        if !read_only_view && !self.catalog_views.is_empty() {
-            return Err(Error::new(ErrorCode::Invalid, "alias views require read-only completion until writer adoption"));
-        }
         if self.snapshot_only {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -661,6 +658,13 @@ impl ParticipantEngine for NativeEngine {
         let origin = self.writer_origin();
         let preflight = (|| {
             self.catalog_views.check()?;
+            if self.catalog_views.writers_pending() && matches!(request.action,
+                Action::AcquireWriter { .. } | Action::PromoteWriter { .. }
+                | Action::ConfirmWriterPromotion { .. } | Action::RevertWriterPromotion { .. }
+                | Action::CancelWriter { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. })
+            {
+                return Err(Error::new(ErrorCode::Invalid, "alias admission owns its pending claim changes"));
+            }
             if !self.catalog_views.is_empty() && matches!(request.action, Action::Stage { .. }) {
                 return Err(Error::new(ErrorCode::Invalid, "alias views require explicit catalog writer adoption before mutation"));
             }
@@ -743,6 +747,7 @@ impl ParticipantEngine for NativeEngine {
                 };
                 capture.and_then(|()| {
                     participant.capture_read_view().map_err(engine)?;
+                    self.catalog_views.retain_original(&mut participant)?;
                     self.captured_view = true;
                     Ok(Value::Done)
                 })

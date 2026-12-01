@@ -5,18 +5,23 @@ use sto_core::protocol::catalog_view::{
     Descriptor, Operation, Reply, MAX_DESCRIPTOR_BYTES, MAX_VIEWS,
 };
 use sto_core::protocol::scope_set::Admission;
+#[path = "catalog_alias_writers.rs"]
+mod writers;
+use writers::WriterRound;
 
 #[derive(Default)]
 pub(super) struct Views {
     slots: BTreeMap<u64, Slot>,
     highest: u64,
     bytes: usize,
+    original: Option<Arc<dyn sto::OwnedReadViewBackend>>,
 }
 struct Slot {
     descriptor: Descriptor,
     view: Arc<dyn sto::CatalogReadViewBackend>,
     checked: bool,
     alias: Option<sto::CatalogAlias>,
+    writer: Option<WriterRound>,
 }
 impl Views {
     pub(super) fn clear(&mut self) {
@@ -26,9 +31,23 @@ impl Views {
         self.slots.is_empty()
     }
     pub(super) fn pending(&self) -> bool {
-        self.slots.values().any(|slot| slot.alias.is_none())
+        self.slots.values().any(|slot| slot.alias.is_none()) || self.writers_pending()
+    }
+    pub(super) fn writers_pending(&self) -> bool {
+        self.slots
+            .values()
+            .any(|slot| slot.writer.as_ref().is_some_and(WriterRound::pending))
+    }
+    pub(super) fn retain_original(&mut self, participant: &mut sto::Participant<'_>) -> Result<()> {
+        if self.original.is_none() {
+            self.original = Some(participant.export_read_view().map_err(engine)?);
+        }
+        Ok(())
     }
     pub(super) fn check(&self) -> Result<()> {
+        if let Some(original) = &self.original {
+            original.check_lifetime().map_err(engine)?;
+        }
         for slot in self.slots.values() {
             slot.view.check_lifetime().map_err(engine)?;
         }
@@ -48,16 +67,15 @@ impl NativeEngine {
         store.health()?;
         self.protection.as_ref().ok_or_else(invalid)?.check()?;
         self.catalog_views.check()?;
-        let mut participant = self.worker.resume_participant().map_err(engine)?;
-        let facts = participant.check_read_view().map_err(engine);
-        participant.retain();
-        let facts = facts?;
-        if facts.captured_epoch != facts.current_epoch {
-            return Err(Error::new(
-                ErrorCode::Conflict,
-                "catalog view lost the original participant epoch",
-            ));
-        }
+        // This is the original captured base, retained before any writes.
+        // Its lifetime remains checkable after private effects; a fresh alias
+        // cannot substitute its epoch for the original participant's authority.
+        self.catalog_views
+            .original
+            .as_ref()
+            .ok_or_else(invalid)?
+            .check_lifetime()
+            .map_err(engine)?;
         Ok(())
     }
     pub(super) fn catalog_view(
@@ -71,22 +89,20 @@ impl NativeEngine {
         if owner != store.owner
             || !self.captured_view
             || self.snapshot_only
-            || self.staged_writes
             || !matches!(self.phase, Phase::Executing)
             || self.pending_extension.is_some()
-            || self.writer_claims.iter().any(|held| held.promotion_pending)
         {
             return Err(invalid());
         }
         self.catalog_view_authority(store)?;
-        let protection = self.protection.as_ref().ok_or_else(invalid)?;
+        let protection = self.protection.as_ref().ok_or_else(invalid)?.clone();
         let reader = self
             .reader_claim
             .as_ref()
             .and_then(|readers| readers.find(descriptor.scope()))
             .cloned()
             .ok_or_else(invalid)?;
-        reader.check(protection)?;
+        reader.check(&protection)?;
         let serial = descriptor.serial();
         if self
             .catalog_views
@@ -97,6 +113,11 @@ impl NativeEngine {
             return Err(invalid());
         }
         let reply = match operation {
+            Operation::StageWriter { .. }
+            | Operation::CheckWriter { .. }
+            | Operation::ConfirmWriter { .. }
+            | Operation::CancelWriter { .. }
+            | Operation::Mutate { .. } => self.catalog_writer(store, descriptor, operation)?,
             Operation::Capture => {
                 if self.catalog_views.slots.contains_key(&serial) {
                     Reply::Admission(Admission::Admitted)
@@ -129,6 +150,7 @@ impl NativeEngine {
                                         view,
                                         checked: false,
                                         alias: None,
+                                        writer: None,
                                     },
                                 );
                                 Reply::Admission(Admission::Admitted)
@@ -239,7 +261,7 @@ impl NativeEngine {
                 let mut participant = self.worker.resume_participant().map_err(engine)?;
                 let page = crate::scan::produce_catalog_alias(
                     store,
-                    protection,
+                    &protection,
                     (&mut participant, alias),
                     identity,
                     access,
@@ -252,7 +274,7 @@ impl NativeEngine {
                 Reply::Page { bytes }
             }
         };
-        reader.check(protection)?;
+        reader.check(&protection)?;
         self.catalog_view_authority(store)?;
         let value = Value::CatalogView {
             view: descriptor.clone(),

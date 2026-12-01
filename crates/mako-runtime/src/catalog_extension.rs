@@ -24,12 +24,12 @@ impl NativeEngine {
         if owner != store.owner
             || !self.captured_view
             || self.snapshot_only
-            || self.staged_writes
             || !matches!(self.phase, Phase::Executing)
             || self.writer_claims.iter().any(|held| held.promotion_pending)
         {
             return Err(invalid());
         }
+        self.catalog_views.check()?;
         let protection = self.protection.as_ref().ok_or_else(invalid)?;
         protection.check()?;
         let readers = self.reader_claim.as_ref().ok_or_else(invalid)?;

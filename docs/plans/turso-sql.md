@@ -925,14 +925,23 @@ original native participant for points and scan pages. Both engines pass all
 18 alias histories with strict runtime Clippy; two new histories check bounded
 capture cancellation, repeated confirmation and pin release. The 339-input
 record is `sql-catalog-binding-qualified-01.json`. These reads retain native
-observations for writer adoption, which remains disabled at the runtime.
-Distributed multi-owner cancellation remains open.
-In particular, cancel every pending owner after a typed refusal and fence the
-original transaction on uncertain confirmation or cancellation. Qualify those
-RPC histories before exposing writes.
-Shared-KV visibility/exports and Turso
-ATTACH must then pass all 24 pinned SQLite reference histories and failure
-controls. Fetch21 still finds `8fbd65013` included; mainline has no new commits.
+observations for writer adoption.
+The runtime now stages writer admission on every owner, checks catalog facts,
+then confirms the pending owners. Typed refusal cancels every pending change
+while preserving prior modes and private effects. Uncertain replies require
+resolution of the original transaction. Alias mutations use its existing
+native rows and canonical redo; late capture and scope extension retain its
+original authority and earlier writes.
+Shared-KV alias visibility, savepoints and retained exports, alias-aware reader
+exclusion, and Turso ATTACH remain in progress. They must pass all 24 pinned
+SQLite reference histories and the applicable failure controls before ATTACH
+is qualified. The distributed writer checkpoint passes 183 protocol tests,
+215 runtime histories and 100 shared-KV histories on each engine, plus strict
+core, runtime and KV Clippy. Its 380-input record is
+`sql-alias-writers-qualified-01.json`. The runtime suites include 30 new writer
+histories and all 48 catalog-view histories per engine. Fetch24 still finds
+mainline `8fbd65013` already included. The preceding full SQL composition gate
+remains bound to `224e2e862`; this checkpoint does not rerun that gate.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 - Turn the compatibility inventory into executable cases with an owner layer
