@@ -20,6 +20,10 @@ mod attachments;
 #[path = "support/schema_lookup.rs"]
 mod schema_lookup;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/attachment_matrix.rs"]
+mod attachment_matrix;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

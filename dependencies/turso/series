@@ -49,3 +49,4 @@
 0048-prepare-logical-attachments.patch
 0049-route-logical-attachments.patch
 0050-refresh-logical-preparation-schema.patch
+0051-preserve-unread-main-with-attachments.patch

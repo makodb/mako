@@ -483,12 +483,37 @@ recorded in `/build/logs/sql-schema-lookup-qualified-01.json`. The reference at
 `/build/sql-attach-prepare-schema-01/reference.json` confirms that a peer update
 between prepare and step remains visible without changing the parent's write.
 
-ATTACH compatibility remains incomplete. The next gate replays all 32 pinned
-SQLite attachment histories; a fresh reference run passes their 484 steps in
-`/build/sql-attachment-matrix-reference-01/validated.json`. Private memory
-attachments, failure/recovery composition and full SQL regression remain required.
-Five SQLite private-attachment reference histories are recorded separately in
-`/build/sql-private-attachment-reference-01/reference.json`.
+Patch `0051-preserve-unread-main-with-attachments.patch` closes three failures
+from the 32-history attachment matrix. DETACH of a used catalog returns
+SQLITE_ERROR. Work confined to logical attachments does not capture main merely
+to coordinate the shared transaction. A later first read of main therefore sees
+a peer's committed update in both DELETE and WAL policies. Native TEMP/private
+pager coordination still uses the existing path and needs separate qualification.
+
+The matrix stores typed rows, primary result codes and all three connections'
+autocommit states for 484 steps. The checked-in C oracle and Python verifier
+replay the same histories with pinned SQLite 3.50.4. All 32 histories pass on both
+Mako engines. Two parameterized cases cover 20 additional unread-main variants
+across queries, pragmas and schema changes. The combined gate passes 73 focused
+histories per engine, 168 models and strict SQL Clippy, using 940 frozen inputs
+and prepared frontend tree `5120616e467c3d6adac550c02d82b46e65dbc339`.
+`/build/logs/sql-attachment-matrix-qualified-01.json` records hashes and preserves
+the first three failures. The reference replay is in
+`/build/sql-attachment-matrix-reference-02/validated.json`.
+
+Current mainline is merged in `f3941a723`. Its attachment/KV composition passes
+145 native histories per engine, 57 staging models and strict KV Clippy against
+660 frozen inputs. All 171 upper stages pass in 248.61 seconds, within the
+original 300-second limit. Records are
+`/build/logs/sql-attachment-mainline-kv-qualified-01.json` and
+`/build/logs/sql-attachment-mainline-upper-qualified-01.json`.
+
+ATTACH compatibility remains incomplete. Next add a nonmutating connection
+health check before private memory attachment support. An uncertain persistent
+commit must block private statements and retained cursors under the original
+identity without opening a persistent view. Five private-attachment reference
+histories are in `/build/sql-private-attachment-reference-01/reference.json`.
+Full SQL regression, corpus, API and failure/recovery composition remain required.
 
 Run these component gates inside the development container:
 

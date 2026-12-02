@@ -320,3 +320,47 @@ fn sql_attachment_detach_requires_unused_catalog_and_unknown_names_preserve_pare
     conn.execute("COMMIT; DETACH aux").unwrap();
     assert_eq!(query(&conn, "SELECT * FROM main.t"), vec![vec![json!(1)]]);
 }
+
+fn unread_main_after_attached_access(policy: JournalPolicy) {
+    let (database, auxiliary, _) = catalog_handles::fixture(policy);
+    let peer = database.connect().unwrap();
+    peer.execute("CREATE TABLE t(v); INSERT INTO t VALUES(10)")
+        .unwrap();
+    auxiliary.connect().unwrap().execute("CREATE TABLE t(v); INSERT INTO t VALUES(20); CREATE TRIGGER old_trigger AFTER INSERT ON t BEGIN SELECT 1; END").unwrap();
+    for sql in [
+        "SELECT count(*) FROM aux.t",
+        "SELECT * FROM aux.t WHERE 0",
+        "SELECT * FROM aux.t LIMIT 0",
+        "PRAGMA aux.user_version",
+        "PRAGMA aux.user_version=2",
+        "ALTER TABLE aux.t ADD COLUMN x",
+        "CREATE INDEX aux.t_v ON t(v)",
+        "CREATE TRIGGER aux.added AFTER INSERT ON t BEGIN SELECT 1; END",
+        "DROP TRIGGER aux.old_trigger",
+        "ANALYZE aux",
+    ] {
+        peer.execute("UPDATE t SET v=10").unwrap();
+        let conn = database.connect().unwrap();
+        conn.execute("ATTACH 'aux' AS aux; BEGIN").unwrap();
+        conn.execute(sql)
+            .unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+        peer.execute("UPDATE t SET v=30")
+            .unwrap_or_else(|error| panic!("main captured by {sql}: {error:?}"));
+        assert_eq!(
+            query(&conn, "SELECT * FROM main.t"),
+            vec![vec![json!(30)]],
+            "main captured by {sql}"
+        );
+        conn.execute("ROLLBACK").unwrap();
+    }
+}
+
+#[test]
+fn sql_attached_reads_pragmas_and_schema_keep_main_unread_in_delete_mode() {
+    unread_main_after_attached_access(JournalPolicy::Rollback);
+}
+
+#[test]
+fn sql_attached_reads_pragmas_and_schema_keep_main_unread_in_wal_mode() {
+    unread_main_after_attached_access(JournalPolicy::Wal);
+}
