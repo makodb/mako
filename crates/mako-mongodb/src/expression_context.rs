@@ -21,6 +21,7 @@ pub(crate) struct Context {
     next_local: Arc<AtomicUsize>,
     binding: bool,
     query: bool,
+    api_strict: bool,
 }
 
 impl Default for Context {
@@ -33,11 +34,21 @@ impl Default for Context {
             next_local: Arc::new(AtomicUsize::new(0)),
             binding: false,
             query: false,
+            api_strict: false,
         }
     }
 }
 
 impl Context {
+    pub fn with_api_strict(mut self, strict: bool) -> Self {
+        self.api_strict = strict;
+        self
+    }
+
+    pub(super) fn api_strict(&self) -> bool {
+        self.api_strict
+    }
+
     /// Ordinary query execution leaves search metadata unbound. Pipelines
     /// reject its use when no search stage provides it.
     pub fn for_query(&self) -> Self {

@@ -197,6 +197,14 @@ no logical session timeout. This negotiation does not claim full API support.
   Classic execution evaluates every initializer. Newer grouping retains the
   tested constant propagation, unused binding elimination and binding reuse
   behavior, including differences between keys and accumulator inputs.
+- `$map`, `$filter` and `$reduce` evaluate array elements in nested lexical
+  scopes, including local `CURRENT` rebinding and outer command variables.
+  Nullish inputs produce null; empty inputs retain each operator's evaluation
+  order. `$filter.limit` uses a positive integral 32-bit value and is rejected
+  under strict Stable API v1. Mapping and reduction enforce the default 100 MiB
+  memory bound; reduction also checks accumulated nesting depth periodically.
+  These operators force classic expression execution in grouping. Configurable
+  server limits, cancellation and the remaining semantic audit are pending.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during

@@ -168,6 +168,16 @@ impl Expression {
                 }
                 function.body.visit_if(visitor);
             }
+            Self::Iteration(function) => {
+                function.input.visit_if(visitor);
+                if let Some(initial) = &mut function.initial {
+                    initial.visit_if(visitor);
+                }
+                function.body.visit_if(visitor);
+                if let Some(limit) = &mut function.limit {
+                    limit.visit_if(visitor);
+                }
+            }
             Self::UnaryMath(function) => function.operand.visit_if(visitor),
             Self::Conversion(function) => function.operand.visit_if(visitor),
             Self::FieldFunction(function) => {

@@ -26,6 +26,8 @@ mod fields;
 mod initializer;
 #[path = "expression_type.rs"]
 mod inspection;
+#[path = "expression_iteration.rs"]
+mod iteration;
 #[path = "expression_literal.rs"]
 mod literals;
 #[path = "expression_let.rs"]
@@ -66,6 +68,7 @@ pub(crate) enum Expression {
     Field(Vec<String>),
     Variable(usize, Vec<String>),
     Let(Box<local::Function>),
+    Iteration(Box<iteration::Function>),
     Array {
         values: Vec<Expression>,
         classic: bool,
@@ -155,6 +158,7 @@ impl Expression {
             | Self::Accumulator(_)
             | Self::Bounded(_)
             | Self::Bitwise(_)
+            | Self::Iteration(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Measure(function) => {
@@ -208,6 +212,7 @@ impl Expression {
     fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
             Self::Let(function) => function.optimize(classic)?,
+            Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
@@ -278,6 +283,7 @@ impl Expression {
             Self::Field(_)
             | Self::Variable(_, _)
             | Self::Let(_)
+            | Self::Iteration(_)
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
@@ -335,6 +341,9 @@ impl Expression {
                     }
                     match operator.as_str() {
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
+                        "$map" | "$filter" | "$reduce" => Ok(Self::Iteration(Box::new(
+                            iteration::Function::parse(operator, value, context)?,
+                        ))),
                         "$firstN" | "$lastN" | "$minN" | "$maxN" => Ok(Self::Bounded(Box::new(
                             bounded::Function::parse(operator, value, context)?,
                         ))),
@@ -447,6 +456,7 @@ impl Expression {
     fn eval(&self, root: &Scope<'_>, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
             Self::Let(function) => function.evaluate(root)?,
+            Self::Iteration(function) => function.evaluate(root)?,
             Self::Variable(id, path) => {
                 let value = root.variable(*id)?;
                 context::local_variable_path(value.as_ref(), path)

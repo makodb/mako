@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 72 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 75 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2645,3 +2645,43 @@ Mako operation has actually completed.
   and doctests, and 31 Node scenarios. The older full run on `15f19a5e5` remains
   active on its unchanged private runtime. Focused verification does not
   establish a current full-suite pass or complete MongoDB compatibility.
+
+
+## Array mapping, filtering and reduction
+
+- Added `$map`, `$filter` and `$reduce` with nested lexical scopes, outer command
+  variables, `CURRENT` rebinding and independent cursor bindings. Parsing and
+  optimization retain argument and child-error precedence. Nullish inputs,
+  empty inputs, missing body results, reduction initializers and filter early
+  termination follow the pinned reference. All three force classic grouping
+  execution, including when they occur in unused branches.
+- `$filter.limit` accepts positive integral 32-bit values and treats nullish
+  limits as unbounded. Strict Stable API v1 rejects the option during parsing.
+  The API context now reaches expression parsing in find, aggregation, count,
+  update and delete commands, including command bindings and unused branches.
+- Mapping counts each output value against the default 100 MiB memory limit;
+  reduction counts its entire accumulated result. Filtering has no corresponding
+  100 MiB result counter. Reduction checks accumulated nesting depth at the
+  reference's periodic intervals, with exponential backoff when depth stays
+  unchanged. The traversal memoizes shared values and populates object caches.
+  A 128-row reference fixture checks allocation and BSON results through copies
+  and private spill restoration. Boundary tests cover memory and depth limits,
+  early failures, empty reductions and skipped checks between intervals.
+- The final candidate passes 20,392 new Python comparisons and 72,206 existing
+  comparisons, totaling 92,598 on one binary. All 139 library tests, 22 native
+  integration tests and 32 Node scenarios pass, with formatting and all-target
+  Clippy. Production and tests remain unchanged after the candidate freeze.
+  The first resource fixture failed on its reference-side expected boundary:
+  direct strings include 40 bytes of overhead, while the fixture used 24.
+  The corrected fixture passes; that failure and unsuccessful allocation-probe
+  attempts remain preserved separately from the final results.
+- The older full run on `15f19a5e5` has now finished successfully: 561,740 Python
+  checks, 634 Rust tests/doctests and 26 Node scenarios. Its frozen runtime and
+  result record were verified. This validates that revision. The registered
+  current suite expects 709,590 Python checks, 645 Rust tests/doctests and
+  32 Node scenarios; a new isolated full run follows this commit.
+- The expression inventory has 75 partial implementations and 78 pending
+  entries. `$zip` is the next array expression. Remaining expressions, stages,
+  sessions, transactions, security, distributed execution, collation,
+  configurable server limits, cancellation and full semantic/resource audits
+  remain open. Complete support and inventory-audited status remain false.

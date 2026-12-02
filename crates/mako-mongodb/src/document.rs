@@ -391,7 +391,12 @@ impl Context {
     fn count(&mut self, command: &Document) -> Result<Document> {
         let target = crate::count::target(command)?;
         let database = string(command, "$db")?;
-        let context = self.engine.store.expression_context().for_query();
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
+            .for_query();
         let count = self.engine.store.transaction(&mut self.worker, |tx| {
             let collection = tx.resolve_collection_name(database, &target)?;
             let request = crate::count::Request::parse(command, &context)?;
@@ -408,7 +413,12 @@ impl Context {
     fn clear_plan_cache(&mut self, command: &Document) -> Result<Document> {
         use crate::plan_cache_clear::{Request, Selection};
         let request = Request::parse(command)?;
-        let context = self.engine.store.expression_context().for_query();
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
+            .for_query();
         self.engine.store.transaction(&mut self.worker, |tx| {
             let Some(namespace) = tx.plan_cache_namespace(request.database, request.collection)?
             else {
@@ -732,7 +742,11 @@ impl Context {
         let mut inserted = Vec::new();
         // All statements share command-level expression constants. Timestamp
         // generation during an earlier statement must not change this snapshot.
-        let context = self.engine.store.expression_context();
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         for (index, statement) in updates.into_iter().enumerate() {
             let operation = (|| {
                 for name in ["collation", "hint", "sort", "c"] {
@@ -854,7 +868,12 @@ impl Context {
                     .map_err(|_| type_error("q", "object"))?;
                 let query = Query::parse_with_context(
                     query,
-                    &self.engine.store.expression_context().for_query(),
+                    &self
+                        .engine
+                        .store
+                        .expression_context()
+                        .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
+                        .for_query(),
                     false,
                 )?;
                 let generation = self.engine.store.transaction(&mut self.worker, |tx| {
@@ -964,7 +983,12 @@ impl Context {
             _ => return Err(type_error("let", "object")),
         };
         crate::pipeline_stage::validate_envelope(values)?;
-        let context = self.engine.store.expression_context().bind_let(variables)?;
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
+            .bind_let(variables)?;
         let mut pipeline = crate::aggregate::Pipeline::parse(
             values,
             &context,
@@ -1052,6 +1076,7 @@ impl Context {
             .engine
             .store
             .expression_context()
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .for_query()
             .bind_let(variables)?;
         let sort = sort_spec.map(Sort::parse).transpose()?.flatten();
