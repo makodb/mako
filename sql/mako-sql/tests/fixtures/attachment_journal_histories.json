@@ -1,0 +1,71 @@
+{
+  "sqlite_version": "3.50.4",
+  "sqlite_source_id": "2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3",
+  "cases": [
+    {"name": "unqualified-wal-two-persistent-catalogs", "steps": [
+      {"connection":"a","sql":"CREATE TABLE main.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO main.t VALUES(10)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"ATTACH 'aux' AS aux","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"CREATE TABLE aux.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO aux.t VALUES(20)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]}
+    ]},
+    {"name": "later-main-busy-keeps-earlier-aux-transition", "steps": [
+      {"connection":"a","sql":"CREATE TABLE main.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO main.t VALUES(10)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"ATTACH 'aux' AS aux","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"CREATE TABLE aux.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO aux.t VALUES(20)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"SELECT * FROM main.t","result":{"rows":[[["integer","10"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=DELETE","result":{"rows":[],"rc":5,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"$reopen","result":{"reopened":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=DELETE","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]}
+    ]},
+    {"name": "earlier-aux-busy-keeps-main-unchanged", "steps": [
+      {"connection":"a","sql":"CREATE TABLE main.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO main.t VALUES(10)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"ATTACH 'aux' AS aux","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"CREATE TABLE aux.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO aux.t VALUES(20)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"ATTACH 'aux' AS aux","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"SELECT * FROM aux.t","result":{"rows":[[["integer","20"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=DELETE","result":{"rows":[],"rc":5,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"$reopen","result":{"reopened":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=DELETE","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","64656c657465"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]}
+    ]},
+    {"name": "private-mode-change-survives-earlier-aux-busy", "steps": [
+      {"connection":"a","sql":"CREATE TABLE main.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO main.t VALUES(10)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"ATTACH 'aux' AS aux","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"CREATE TABLE aux.t(v)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"INSERT INTO aux.t VALUES(20)","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode=WAL","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"ATTACH ':memory:' AS mem","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"ATTACH 'aux' AS aux","result":{"rows":[],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"SELECT * FROM aux.t","result":{"rows":[[["integer","20"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=OFF","result":{"rows":[],"rc":5,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA mem.journal_mode","result":{"rows":[[["text","6f6666"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","77616c"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"b","sql":"$reopen","result":{"reopened":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA journal_mode=OFF","result":{"rows":[[["text","6f6666"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA main.journal_mode","result":{"rows":[[["text","6f6666"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]},
+      {"connection":"a","sql":"PRAGMA aux.journal_mode","result":{"rows":[[["text","6f6666"]]],"rc":0,"autocommit":true},"autocommit":[1,1,1]}
+    ]}
+  ]
+}

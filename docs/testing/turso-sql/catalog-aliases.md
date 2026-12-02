@@ -523,15 +523,42 @@ against 942 frozen inputs. Prepared tree
 `957b4b36f1d0402d1066abb1cd9431e337c30874` and the original failure are recorded in
 `/build/logs/sql-connection-health-qualified-01.json`.
 
-ATTACH compatibility remains incomplete. The next implementation adds exact
-`:memory:` and empty-name private attachments. Twenty-one SQLite reference
-histories cover 269 steps in
-`/build/sql-private-attachment-reference-02/reference.json`. Four more histories
-in `/build/sql-attachment-journal-boundaries-reference-02/reference.json` cover
-57 steps and show that each unqualified journal transition completes separately;
-a later busy catalog keeps earlier successful transitions. These are reference
-results, not Mako qualification. Full SQL regression, corpus, API and recovery
-composition remain required.
+Patch `0053-private-logical-attachments.patch` adds exact `:memory:` and
+empty-name private attachments. Other names still require configured Mako
+catalogs. Private pagers keep local rows, indexes and schema, inherit immutable
+readonly permission, and participate in savepoint and completion handling.
+Private-only SQL and TEMP-only SQL leave an unread main catalog lazy.
+
+Unqualified journal setters visit attached catalogs before main. Each implicit
+persistent class transition completes independently, preserving an earlier
+successful transition if a later catalog is busy. A lost intermediate commit
+reply retains its original transaction identity and stops before changing main.
+Memory attachments accept MEMORY/OFF; empty-name private catalogs retain their
+rollback-mode settings. Active modifications prevent private mode changes.
+
+Twenty-five checked-in reference histories compare 326 SQL steps with pinned
+SQLite 3.50.4. Four further native histories exercise exact names and isolation,
+private DDL during persistent schema probes, reused attachment slots and unknown
+completion. All 119 focused histories pass on each engine, with strict SQL
+Clippy and 170 logical models. Two new models pause or fail between two private
+pager completions after a known main commit. Reset, drop and interrupt preserve
+that single committed main outcome; a private completion failure fences all SQL.
+
+The 946 frozen input hashes, prepared tree
+`67eb75326db8807d8c9298e862f71578bc680248`, binary hashes and preserved development
+failures are in `/build/logs/sql-private-attachments-qualified-01.json`.
+The pinned reference records are
+`/build/sql-private-attachment-reference-validated-01/validated.json` and
+`/build/sql-attachment-journal-reference-validated-01/validated.json`.
+The development failures include obsolete memory-attachment rejection tests,
+a failure-hook identity collision and a fault injected into an earlier schema
+probe. The final model run restores the original hook identity and injects
+between actual private pager completions; the corrected native fault targets
+the journal statement after preparation.
+
+Full compatibility is still open. Direct query, consume and batch compilation
+need the same failure check as prepare and step. Complete combined SQL gates,
+broader corpus, application APIs and distributed recovery remain required.
 
 Run these component gates inside the development container:
 

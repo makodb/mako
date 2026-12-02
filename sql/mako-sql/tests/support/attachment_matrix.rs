@@ -33,8 +33,11 @@ fn value(value: &SqlValue) -> Value {
 }
 
 fn replay(name: &str) {
-    let reference: Value =
-        serde_json::from_str(include_str!("../fixtures/attachment_histories.json")).unwrap();
+    replay_fixture(include_str!("../fixtures/attachment_histories.json"), name);
+}
+
+pub(super) fn replay_fixture(fixture: &str, name: &str) {
+    let reference: Value = serde_json::from_str(fixture).unwrap();
     let case = reference["cases"]
         .as_array()
         .unwrap()

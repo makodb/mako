@@ -87,15 +87,21 @@ def main():
             str(ROOT / "scripts/sql/oracles/attachment_histories.c"),
             str(engine), "-lm", "-ldl", "-lpthread", "-o", str(oracle),
         ], check=True)
-        fixture = Path(tempfile.mkdtemp(prefix="attachment-histories-", dir=output))
-        subprocess.run([
-            "python3", str(ROOT / "scripts/sql/check_attachment_histories.py"),
-            "--oracle", str(oracle),
-            "--fixtures", str(ROOT / "sql/mako-sql/tests/fixtures/attachment_histories.json"),
-            "--pin", str(ROOT / "dependencies/sqlite-oracle/pin.toml"),
-            "--evidence", str(fixture / "reference"),
-        ], check=True)
-        print(f"Attachment reference evidence: {fixture}")
+        for name, count in [
+            ("attachment_histories", 32),
+            ("private_attachment_histories", 21),
+            ("attachment_journal_histories", 4),
+        ]:
+            fixture = Path(tempfile.mkdtemp(prefix=name + "-", dir=output))
+            subprocess.run([
+                "python3", str(ROOT / "scripts/sql/check_attachment_histories.py"),
+                "--oracle", str(oracle),
+                "--fixtures", str(ROOT / f"sql/mako-sql/tests/fixtures/{name}.json"),
+                "--expected-cases", str(count),
+                "--pin", str(ROOT / "dependencies/sqlite-oracle/pin.toml"),
+                "--evidence", str(fixture / "reference"),
+            ], check=True)
+            print(f"Attachment reference evidence: {fixture}")
     if args.check_readonly:
         oracle = output / "readonly"
         subprocess.run([

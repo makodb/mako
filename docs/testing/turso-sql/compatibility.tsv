@@ -1,7 +1,7 @@
 area	feature	upstream_status	upstream_notes	mako_status	evidence
 Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	ANALYZE	✅ Yes		unqualified	
-Statements	ATTACH DATABASE	✅ Yes		unqualified	
+Statements	ATTACH DATABASE	✅ Yes		partial	catalog-aliases.md
 Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md; wal-policy.md
 Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md; successor-writers.md
 Statements	CHECK	✅ Yes		partial	sql-differential.md
@@ -12,7 +12,7 @@ Statements	CREATE TRIGGER	✅ Yes		partial	sql-cli.md; sql-differential.md
 Statements	CREATE VIEW	✅ Yes		unqualified	
 Statements	CREATE VIRTUAL TABLE	✅ Yes		unqualified	
 Statements	DELETE	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
-Statements	DETACH DATABASE	✅ Yes		unqualified	
+Statements	DETACH DATABASE	✅ Yes		partial	catalog-aliases.md
 Statements	DROP INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md
 Statements	DROP TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
 Statements	DROP TRIGGER	✅ Yes		partial	sql-differential.md

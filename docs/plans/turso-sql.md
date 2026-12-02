@@ -82,18 +82,27 @@ Its 942 frozen inputs pass 90 focused native histories per engine, 168 models
 and strict SQL Clippy. The original failing constant-preparation case is kept
 with `sql-connection-health-qualified-01.json`.
 
+Patch 0053 adds connection-private `:memory:` and empty-name attachments.
+Twenty-five SQLite reference histories cover 326 steps, including lazy main
+capture, schema/savepoint rollback, readonly permissions and journal modes.
+Unqualified journal transitions finish each catalog separately and preserve
+an earlier success when a later catalog is busy. Four further native histories
+cover exact names, isolated connections, schema reuse and uncertain completion.
+The checkpoint passes 119 focused histories per engine, 170 logical models and
+strict SQL Clippy against 946 frozen inputs. Its record is
+`sql-private-attachments-qualified-01.json`.
+
 The next checkpoints are:
 
-1. Run full SQL composition on both engines for the combined attachment,
-   connection-health, range-cache and current-mainline source.
-2. Implement private memory and empty-name attachments against 21 SQLite
-   reference histories, covering 269 steps. Preserve lazy main capture,
-   per-attachment journal policy, schema and savepoint rollback, readonly
-   inheritance and failure fences. Four additional journal references show that
-   unqualified class transitions finish each catalog separately and keep earlier
-   successful transitions when a later catalog is busy; this also needs work.
-3. Finish the remaining full-corpus, application API, recovery, sanitizer and
-   performance/package gates. Full SQLite compatibility remains incomplete.
+1. Close the remaining preparation entry point gap. Direct query, consume and
+   batch APIs reach compilation without the existing preparation check;
+   compilation-time PRAGMAs must not change settings on a failed connection.
+   Preserve the original uncertain transaction identity after resolution.
+2. Integrate the private attachment chain and finish full SQL composition on
+   both engines with current mainline and the qualified range cache.
+3. Run the broader Mako SQL corpus, including attached-catalog cases, and close
+   the remaining application API, recovery, sanitizer and performance/package
+   gates. Full SQLite compatibility remains incomplete.
 
 ## Architecture and ownership
 

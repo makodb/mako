@@ -153,6 +153,13 @@ own. The main session implements both interfaces. The prepared tree is
 Clippy and seven native successor/journal histories pass. Mako also separates
 catalog format and journal settings from its shared transaction owner. Attached
 catalog dispatch, schema loading and lifetime handling remain in development.
+Patches 0048 through 0052 add configured catalog preparation, persistent ATTACH,
+per-catalog schema refresh, lazy main capture and connection-wide failure checks.
+Patch 0053 adds private memory and empty-name attachments, including their schema,
+rollback and journal policy. Its focused qualification passes 119 native histories
+on each Mako engine, 170 logical models and strict SQL Clippy. Full composition
+and the direct compilation failure check remain in progress. See the
+[catalog qualification](../../docs/testing/turso-sql/catalog-aliases.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

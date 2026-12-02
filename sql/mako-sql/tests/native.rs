@@ -28,6 +28,10 @@ mod attachment_matrix;
 #[path = "support/connection_health.rs"]
 mod connection_health;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/private_attachments.rs"]
+mod private_attachments;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 
