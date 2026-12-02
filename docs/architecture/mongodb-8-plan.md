@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 77 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2924,3 +2924,49 @@ Reference behavior was checked against the pinned server and its
 [value serialization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/document_value/value.cpp),
 [query-expression cloning](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression_expr.cpp)
 and [projection serialization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/projection_node.cpp).
+
+
+### String concatenation, splitting, case conversion and comparison
+
+- Added `$concat`, `$split`, `$strcasecmp`, `$toLower` and `$toUpper` in Rust,
+  with parser validation, canonical serialization, constant folding, lexical
+  scopes, command variables, queries, updates, grouping and cursor execution.
+  Case conversion is ASCII-only and length-aware across embedded NUL bytes.
+- BSON coercion preserves six-significant-digit Double formatting, negative
+  zero, Decimal128 cohorts and special encodings, Gregorian date boundaries,
+  unsigned timestamps, and legacy Symbol/Code behavior. Native groups format
+  timestamps differently and reject Code values accepted by classic execution.
+  Out-of-range dates throw in classic execution; native case conversion returns
+  the reference's formatted status text. Split and case-insensitive comparison
+  select classic grouping during parsing, including when later folded away.
+- Concatenation preserves sequential classic evaluation, reverse native
+  binding order, adjacent-constant folding and group-key binding inlining.
+  Operand use counts follow the balanced null/type checks. Classic strings
+  require fewer than 16 MiB; construction also enforces the 125 MiB buffer cap.
+  Native strings can remain larger intermediates. Entering a residual classic
+  stage validates every string in a native group result before that stage can
+  discard fields. Adjacent native groups and native count retain their paths.
+- The final candidate passes 14,379 focused differential comparisons, 7,011
+  captured reference comparisons, 89,810 regressions and eight additional
+  boundary comparisons: 111,208 Python comparisons in total. It also passes
+  160 library tests, 22 native integration tests and 37 Node scenarios, with
+  formatting and all-target Clippy. Fixtures cover 3,644 BSON formats, 300
+  allocation/storage observations and 31 new canonical expressions.
+- Preserved failed candidates identified 22 initial native simplification
+  differences, 42 extended pruning/size differences, and 20 pipeline-boundary
+  differences. Corrected cases pass on the final candidate. Versioned source
+  archives and `expression-strings-verified-evidence.json` retain the evidence.
+- The registered full suite now expects 750,443 Python comparisons, 666 Rust
+  tests and doctests, and 37 Node scenarios. The older array-sorting full run
+  continues in its private runtime; this commit does not claim a new full-suite
+  pass. The inventory has 153 expressions: 82 partial and 71 pending. Complete
+  support and inventory-audited status remain false. Remaining expression
+  families, sessions, transactions, security, distribution, collation and full
+  semantic/resource audits remain open. String lengths, substrings and byte/
+  code-point search are next.
+
+Behavior was checked against MongoDB 8.0.38 and its
+[classic expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[native string conversion](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp),
+[string allocation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/document_value/value_internal.h)
+and [native constant evaluation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/optimizer/rewrites/const_eval.cpp).

@@ -156,6 +156,14 @@ no logical session timeout. This negotiation does not claim full API support.
   output-size and nesting checks. `$tsSecond` and `$tsIncrement` return unsigned
   timestamp components as BSON Int64 values. Nullish inputs produce null.
   Expression literals validate restricted binary subtypes recursively.
+- `$concat`, `$split`, `$strcasecmp`, `$toLower` and `$toUpper` support the
+  tested read, write, group and variable contexts. Case conversion changes ASCII
+  letters and preserves embedded NULs and non-ASCII bytes. BSON text coercion
+  preserves the tested numeric, date, timestamp and legacy Symbol/Code formats,
+  including differences between classic and native grouping. Concatenation
+  retains executor-specific null handling, operand order and constant folding.
+  String allocation and buffer checks also apply when native group results
+  enter classic pipeline stages, including fields those stages discard.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,

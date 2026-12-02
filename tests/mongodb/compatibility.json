@@ -1766,8 +1766,27 @@
       ]
     },
     "$concat": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/concat/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/concat/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_strings.rs",
+        "crates/mako-mongodb/src/expression_string_format.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/string_formats.tsv",
+        "crates/mako-mongodb/tests/fixtures/string_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
+        "tests/mongodb/expression_string_cases.py",
+        "tests/mongodb/expression_string_raw_cases.py",
+        "tests/mongodb/expression_string_resource_cases.py",
+        "tests/mongodb/expression_string_boundary_cases.py",
+        "tests/mongodb/expression_string_context_cases.py",
+        "tests/mongodb/expression_string_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, malformed UTF-8, error payload, optimizer, resource and cross-command audit"
+      ]
     },
     "$concatArrays": {
       "status": "partial",
@@ -2794,8 +2813,27 @@
       ]
     },
     "$split": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/split/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/split/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_strings.rs",
+        "crates/mako-mongodb/src/expression_string_format.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/string_formats.tsv",
+        "crates/mako-mongodb/tests/fixtures/string_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
+        "tests/mongodb/expression_string_cases.py",
+        "tests/mongodb/expression_string_raw_cases.py",
+        "tests/mongodb/expression_string_resource_cases.py",
+        "tests/mongodb/expression_string_boundary_cases.py",
+        "tests/mongodb/expression_string_context_cases.py",
+        "tests/mongodb/expression_string_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, malformed UTF-8, error payload, optimizer, resource and cross-command audit"
+      ]
     },
     "$sqrt": {
       "status": "pending",
@@ -2826,8 +2864,27 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/strlencp/"
     },
     "$strcasecmp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/strcasecmp/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/strcasecmp/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_strings.rs",
+        "crates/mako-mongodb/src/expression_string_format.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/string_formats.tsv",
+        "crates/mako-mongodb/tests/fixtures/string_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
+        "tests/mongodb/expression_string_cases.py",
+        "tests/mongodb/expression_string_raw_cases.py",
+        "tests/mongodb/expression_string_resource_cases.py",
+        "tests/mongodb/expression_string_boundary_cases.py",
+        "tests/mongodb/expression_string_context_cases.py",
+        "tests/mongodb/expression_string_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, malformed UTF-8, error payload, optimizer, resource and cross-command audit"
+      ]
     },
     "$substr": {
       "status": "pending",
@@ -2911,8 +2968,27 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tolong/"
     },
     "$toLower": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tolower/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tolower/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_strings.rs",
+        "crates/mako-mongodb/src/expression_string_format.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/string_formats.tsv",
+        "crates/mako-mongodb/tests/fixtures/string_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
+        "tests/mongodb/expression_string_cases.py",
+        "tests/mongodb/expression_string_raw_cases.py",
+        "tests/mongodb/expression_string_resource_cases.py",
+        "tests/mongodb/expression_string_boundary_cases.py",
+        "tests/mongodb/expression_string_context_cases.py",
+        "tests/mongodb/expression_string_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, malformed UTF-8, error payload, optimizer, resource and cross-command audit"
+      ]
     },
     "$toObjectId": {
       "status": "pending",
@@ -2927,8 +3003,27 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/touuid/"
     },
     "$toUpper": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toupper/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toupper/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_strings.rs",
+        "crates/mako-mongodb/src/expression_string_format.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/string_formats.tsv",
+        "crates/mako-mongodb/tests/fixtures/string_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
+        "tests/mongodb/expression_string_cases.py",
+        "tests/mongodb/expression_string_raw_cases.py",
+        "tests/mongodb/expression_string_resource_cases.py",
+        "tests/mongodb/expression_string_boundary_cases.py",
+        "tests/mongodb/expression_string_context_cases.py",
+        "tests/mongodb/expression_string_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, malformed UTF-8, error payload, optimizer, resource and cross-command audit"
+      ]
     },
     "$trim": {
       "status": "pending",

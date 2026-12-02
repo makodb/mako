@@ -75,6 +75,36 @@ pub(crate) enum Data {
 }
 
 impl Value {
+    /// Native group output enters the classic pipeline as allocated Values.
+    /// Validate the entire result before a residual stage can discard fields.
+    pub fn validate_classic_strings(&self) -> Result<()> {
+        if self.bytes() < crate::MAX_BSON_BYTES {
+            return Ok(());
+        }
+        let mut pending = vec![self];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(value) = pending.pop() {
+            if value.bytes() < crate::MAX_BSON_BYTES || !visited.insert(value.identity()) {
+                continue;
+            }
+            match value.data() {
+                Data::Scalar(Bson::String(text)) if text.len() >= crate::MAX_BSON_BYTES => {
+                    return Err(Error::new(
+                        16493,
+                        "Location16493",
+                        "string exceeds classic allocation limit",
+                    ));
+                }
+                Data::Array(values) => pending.extend(values),
+                Data::Object { fields, .. } => {
+                    pending.extend(fields.iter().map(|(_, value)| value))
+                }
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
     pub fn from_bson(value: Bson) -> Result<Self> {
         match value {
             Bson::Document(document) => Self::document(document, true),

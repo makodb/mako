@@ -53,6 +53,7 @@ pub(crate) struct Pipeline {
     source_batch: source::SourceBatch,
     source_batch_count: usize,
     group_replay: bool,
+    classic_group_input: Option<usize>,
 }
 
 enum Stage {
@@ -573,6 +574,19 @@ impl Pipeline {
             }
             _ => None,
         };
+        let mut native_group = false;
+        let classic_group_input = stages.iter().enumerate().find_map(|(index, stage)| {
+            match stage {
+                Stage::Group(group) if !group.classic => native_group = true,
+                // Count lowers to a native count group, which consumes no
+                // payload fields from the preceding group.
+                Stage::Count { .. } => native_group = false,
+                Stage::Skip(0) => (),
+                _ if native_group => return Some(index),
+                _ => (),
+            }
+            None
+        });
         Ok(Self {
             stages,
             after: None,
@@ -601,6 +615,7 @@ impl Pipeline {
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
             group_replay,
+            classic_group_input,
         })
     }
 
@@ -641,6 +656,9 @@ impl Pipeline {
 
     fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
+            if self.classic_group_input == Some(index) {
+                value.validate_classic_strings()?;
+            }
             match stage {
                 Stage::Group(group) => {
                     group.push(value)?;

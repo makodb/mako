@@ -55,6 +55,8 @@ mod sequence;
 mod serialization;
 #[path = "expression_sort_array.rs"]
 mod sort_array;
+#[path = "expression_strings.rs"]
+mod strings;
 #[path = "expression_zip.rs"]
 mod zip;
 use scope::Scope;
@@ -107,6 +109,7 @@ pub(crate) enum Expression {
     Bitwise(bitwise::Function),
     Measure(measure::Function),
     Sequence(sequence::Function),
+    Strings(strings::Function),
     Set(sets::Function),
     Lookup(lookup::Function),
     Conversion(conversion::Function),
@@ -190,6 +193,10 @@ impl Expression {
             Self::SortArray(function) => function.input.parsed_classic_group(),
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::Strings(function) => {
+                function.requires_classic()
+                    || function.operands.iter().any(Self::parsed_classic_group)
+            }
             Self::Conversion(function) => function.operand.parsed_classic_group(),
             Self::Lookup(function) => {
                 function.requires_classic()
@@ -245,6 +252,7 @@ impl Expression {
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
             Self::Measure(function) => Self::Measure(function.optimize(classic)?),
             Self::Sequence(function) => Self::Sequence(function.optimize(classic)?),
+            Self::Strings(function) => Self::Strings(function.optimize(classic)?),
             Self::Set(function) => Self::Set(function.optimize(classic)?),
             Self::Lookup(function) => function.optimize(classic)?,
             Self::Conversion(function) => Self::Conversion(function.optimize(classic)?),
@@ -330,6 +338,7 @@ impl Expression {
             Self::Bitwise(function) => function.is_constant(),
             Self::Measure(function) => function.operand.is_constant(),
             Self::Sequence(function) => function.is_constant(),
+            Self::Strings(function) => function.is_constant(),
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
@@ -388,6 +397,9 @@ impl Expression {
                         "$bitAnd" | "$bitOr" | "$bitXor" | "$bitNot" => Ok(Self::Bitwise(
                             bitwise::Function::parse(operator, value, context)?,
                         )),
+                        "$concat" | "$split" | "$strcasecmp" | "$toLower" | "$toUpper" => Ok(
+                            Self::Strings(strings::Function::parse(operator, value, context)?),
+                        ),
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
                         )),
@@ -503,6 +515,7 @@ impl Expression {
             Self::Bitwise(function) => Some(function.evaluate(root)?),
             Self::Measure(function) => Some(function.evaluate(root)?),
             Self::Sequence(function) => function.evaluate(root)?,
+            Self::Strings(function) => Some(function.evaluate(root)?),
             Self::Set(function) => Some(function.evaluate(root)?),
             Self::Lookup(function) => Some(function.evaluate(root)?),
             Self::Conversion(function) => Some(function.evaluate(root)?),
