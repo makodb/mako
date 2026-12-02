@@ -236,3 +236,16 @@ The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
 [storage inventory](../../docs/testing/turso-sql/storage-boundary.md).
+
+
+Patch 0071 adds callback access flags, trusted_schema and schema-expression
+ownership checks. Its C consumer matches 1,770 pinned SQLite observations on
+the standalone frontend. The prepared tree is
+`2c1ee47f707b30b5a2f459cb64b01cb6a048c529`. Generated window inputs are marked
+used, and unused scalar projection pruning follows a SQLite dialect policy.
+The 833 affected window cases, broad frontend regression and full 24,150-case
+Turso corpus pass, with 873 existing corpus skips. The native cached-access
+matrix first hit its process timeout. Its independent scenarios now run in
+smaller groups with streamed output. Both engines pass all 25 native cases,
+2,706 C observations, four ownership tests and the component audit checks.
+General unused-expression behavior and wider SQL/application gates remain open.

@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 int mako_sql_check_scalar_abi(sqlite3 *db);
 int mako_sql_check_statement_lifecycle(sqlite3 *db);
@@ -14,6 +15,7 @@ int mako_sql_check_function_overloads(const char *name);
 int mako_sql_check_step_errors(const char *name);
 int mako_sql_check_function_resolution(const char *name);
 int mako_sql_check_function_determinism(const char *name, const char *suite);
+int mako_sql_check_function_access(const char *name, const char *suite);
 
 static void check(int code, mako_sql_error *error) {
     if (code == SQLITE_OK) { assert(error == NULL); return; }
@@ -50,9 +52,14 @@ int main(int argc, char **argv) {
     check(code, error);
     mako_sql_runtime_close(runtime);
     if (argc == 3) {
-        assert(mako_sql_check_function_determinism("c-application", argv[2]) == 0);
+        if (!strncmp(argv[2], "access-", 7)) {
+            assert(mako_sql_check_function_access("c-application", argv[2] + 7) == 0);
+            puts("C application: function access passed");
+        } else {
+            assert(mako_sql_check_function_determinism("c-application", argv[2]) == 0);
+            puts("C application: function determinism passed");
+        }
         mako_sql_catalog_unregister(catalog);
-        puts("C application: function determinism passed");
         return 0;
     }
     assert(mako_sql_check_failed_open("c-application-missing-catalog") == 0);
