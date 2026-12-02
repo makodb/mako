@@ -22,6 +22,7 @@ const SPILL_BYTES: usize = 32 * 1024 * 1024;
 pub(super) struct Grouping {
     key: Expression,
     key_field: Option<String>,
+    named_key: bool,
     accumulators: Vec<Spec>,
     classic_required: bool,
     buckets: HashMap<u64, Vec<usize>>,
@@ -48,11 +49,30 @@ impl Grouping {
             .ok_or_else(|| error(15947, "$group needs an object"))?;
         let mut key = None;
         let mut key_field = None;
+        let mut named_key = false;
         let mut accumulators = Vec::new();
         for (name, value) in object {
             if name == "_id" {
+                // The group-key object has a legacy inclusion-style check
+                // before its fields are parsed as ordinary expressions.
+                if let Bson::Document(fields) = value {
+                    if fields
+                        .keys()
+                        .next()
+                        .is_none_or(|name| !name.starts_with('$'))
+                        && fields.values().any(|value| {
+                            matches!(value, Bson::Boolean(_)) || crate::compare::rank(value) == 10
+                        })
+                    {
+                        return Err(error(
+                            17390,
+                            "group keys do not support inclusion-style expressions",
+                        ));
+                    }
+                }
                 let mut expression = Expression::parse(value, context)?;
                 if let Expression::Object(fields) = &mut expression {
+                    named_key = !fields.is_empty();
                     if fields.len() == 1 {
                         let (name, child) = fields.pop().unwrap();
                         key_field = Some(name);
@@ -67,6 +87,7 @@ impl Grouping {
         Ok(Self {
             key: key.ok_or_else(|| error(15955, "$group requires an _id expression"))?,
             key_field,
+            named_key,
             accumulators,
             classic_required: false,
             buckets: HashMap::new(),
@@ -102,10 +123,22 @@ impl Grouping {
             .clone()
             .optimize_for_group(&mut self.classic_required)?;
         for spec in &mut self.accumulators {
+            if let Some(initializer) = &mut spec.initializer {
+                *initializer = initializer
+                    .clone()
+                    .optimize_for_group(&mut self.classic_required)?;
+            }
             spec.expression = spec
                 .expression
                 .clone()
                 .optimize_for_group(&mut self.classic_required)?;
+        }
+        Ok(())
+    }
+
+    pub fn validate_open(&self) -> Result<()> {
+        for spec in &self.accumulators {
+            spec.validate_open()?;
         }
         Ok(())
     }
@@ -138,7 +171,11 @@ impl Grouping {
             None => {
                 let index = self.groups.len();
                 self.bytes = self.bytes.saturating_add(128).saturating_add(key.memory());
-                let states: Vec<_> = self.accumulators.iter().map(State::new).collect();
+                let states: Vec<_> = self
+                    .accumulators
+                    .iter()
+                    .map(|spec| State::new(spec, &key, self.named_key))
+                    .collect::<Result<_>>()?;
                 for state in &states {
                     self.bytes = self.bytes.saturating_add(state.memory());
                 }
@@ -241,7 +278,11 @@ impl Grouping {
         let Some(first) = first else { return Ok(None) };
         let mut record = Record {
             key: first.get("key").unwrap().clone(),
-            states: self.accumulators.iter().map(State::new).collect(),
+            states: self
+                .accumulators
+                .iter()
+                .map(|spec| State::new(spec, first.get("key").unwrap(), self.named_key))
+                .collect::<Result<_>>()?,
         };
         record.merge(&first, &self.accumulators)?;
         while let Some(next) = sort.next()? {
@@ -291,6 +332,7 @@ fn error(code: i32, message: &str) -> Error {
         15947 => "Location15947",
         15955 => "Location15955",
         15952 => "Location15952",
+        17390 => "Location17390",
         40234 => "Location40234",
         40235 => "Location40235",
         40236 => "Location40236",
@@ -298,6 +340,18 @@ fn error(code: i32, message: &str) -> Error {
         40238 => "Location40238",
         40400 => "Location40400",
         5911200 => "Location5911200",
+        31109 => "Location31109",
+        5787801 => "Location5787801",
+        5787901 => "Location5787901",
+        5787902 => "Location5787902",
+        5787903 => "Location5787903",
+        5787906 => "Location5787906",
+        5787907 => "Location5787907",
+        5787908 => "Location5787908",
+        7548600 => "Location7548600",
+        7695201 => "Location7695201",
+        7548606 => "Location7548606",
+        7548607 => "Location7548607",
         _ => unreachable!("registered group error"),
     };
     Error::new(code, name, message)
@@ -440,5 +494,45 @@ mod tests {
                 .code,
             292
         );
+    }
+
+    #[test]
+    fn n_accumulators_merge_bounded_sequences_across_many_spills() {
+        for classic in [false, true] {
+            let operand = Bson::Document(doc! {
+                "_id": {"n": "$n"},
+                "first": {"$firstN": {"n": "$n", "input": "$v"}},
+                "last": {"$lastN": {"n": "$n", "input": "$v"}},
+            });
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.optimize().unwrap();
+            grouped.set_classic(classic);
+            grouped.memory_limit = 1024;
+            for value in 0..120 {
+                grouped
+                    .push(Value::from_document(doc! {"n": value % 3 + 1, "v": value}).unwrap())
+                    .unwrap();
+            }
+            assert!(grouped.spill.is_some());
+            grouped.finish().unwrap();
+            let mut count = 0;
+            while let Some(value) = grouped.next().unwrap() {
+                let Bson::Document(value) = value.materialize(1024 * 1024).unwrap() else {
+                    panic!()
+                };
+                let n = value.get_document("_id").unwrap().get_i32("n").unwrap();
+                let input: Vec<_> = (0..120)
+                    .filter(|v| v % 3 + 1 == n)
+                    .map(Bson::Int32)
+                    .collect();
+                assert_eq!(value.get_array("first").unwrap(), &input[..n as usize]);
+                assert_eq!(
+                    value.get_array("last").unwrap(),
+                    &input[input.len() - n as usize..]
+                );
+                count += 1;
+            }
+            assert_eq!(count, 3);
+        }
     }
 }

@@ -776,6 +776,13 @@ impl Pipeline {
                 secondary.validate(tx, database, collection)?;
             }
         }
+        if first && generation.is_some() {
+            for stage in &self.stages {
+                if let Stage::Group(group) = stage {
+                    group.validate_open()?;
+                }
+            }
+        }
         if generation.is_some() {
             if let Some(secondary) = &mut self.secondary {
                 secondary.prepare(tx, database, collection)?;

@@ -1889,3 +1889,42 @@ Mako operation has actually completed.
   and indexed first/last rewrites, covered plans, broader optimizer/error-context
   behavior, resource accounting, collation and distributed execution remain open.
   Complete MongoDB 8.0 support remains false.
+
+
+### First and last N accumulators
+
+- Added native `$firstN` and `$lastN`. Each group evaluates `n` against its
+  expanded key. Bounded sequences retain input order through spill merges, and
+  large legal capacities allocate storage only as rows arrive. FirstN continues
+  evaluating input expressions after retaining enough values. Missing inputs
+  become null; raw BSON tests preserve undefined, symbol and nested values.
+- Constant, dynamic and classic initializers retain the reference's distinct
+  validation timing and error codes. Newer groups validate constant capacities
+  before reading existing collections, even for empty first batches. Classic
+  groups defer validation until their first row. Decimal boundary tests include
+  the classic conversion's rounding and double-comparison behavior. Conditional
+  initializer tests also cover the reference's early conversion failures and
+  whole-root versus field access.
+- Fixed group-key inclusion syntax and expression-object field-name validation.
+  Numeric or Boolean fields directly inside a group-key object are rejected
+  unless expressed explicitly as constants. Constructed expression objects
+  reject invalid field names; `$literal` continues to preserve BSON data.
+- The final candidate passes 14,040 new Python comparisons and 40,522 existing
+  aggregation and expression checks, for 54,562 total. All 118 library tests,
+  21 native integration tests and twelve Node scenarios pass, along with
+  formatting and all-target Clippy. A native test forces repeated spills with
+  different per-group capacities. The preceding candidate separately passed
+  40,447 group/source regressions before the shared field-name validation fix;
+  its source archive records that distinction. `group-n-verified-evidence.json`
+  and `group-n-v5-source.zip` preserve the final executable and 194 input hashes.
+- Registered the new cases and Node scenario in the main suite. It now includes
+  32,076 group comparisons; the next full target is 238,379 Python checks,
+  623 Rust tests/doctests and twelve Node scenarios. The current full run remains
+  pinned to the private snapshot of `ee6cac839`, with its original target of
+  224,339 Python checks. The prepared next full run waits for that run's result.
+- Fourteen group accumulators now have partial implementations; nine remain
+  pending. Next are minN and maxN, including their exact BSON tie ordering and
+  bounded merges. Their expression and window forms, other accumulators,
+  remaining initializer/executor optimizations, indexed rewrites, exact memory
+  accounting, concurrency, collation and distributed execution remain pending.
+  The completion gate continues to reject a complete-support claim.

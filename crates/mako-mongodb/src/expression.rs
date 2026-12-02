@@ -10,6 +10,8 @@ mod arrays;
 mod comparison;
 #[path = "expression_control.rs"]
 mod control;
+#[path = "expression_initializer.rs"]
+mod initializer;
 #[path = "expression_type.rs"]
 mod inspection;
 #[path = "expression_paths.rs"]
@@ -53,6 +55,7 @@ pub(crate) enum Expression {
     Object(Vec<(String, Expression)>),
     Remove,
     ClusterTime,
+    EmptyGroupRoot,
     Slice(Vec<Expression>),
     Control(control::Control),
     Compare(comparison::Operator, Box<[Expression; 2]>),
@@ -129,7 +132,11 @@ impl Expression {
                         .is_some_and(|value| value.parsed_classic_group())
                 }
             },
-            Self::Constant(_) | Self::Field(_) | Self::Remove | Self::ClusterTime => false,
+            Self::Constant(_)
+            | Self::Field(_)
+            | Self::Remove
+            | Self::ClusterTime
+            | Self::EmptyGroupRoot => false,
         }
     }
 
@@ -182,7 +189,7 @@ impl Expression {
     pub fn is_constant(&self) -> bool {
         match self {
             Self::Constant(_) | Self::Remove => true,
-            Self::Field(_) | Self::ClusterTime => false,
+            Self::Field(_) | Self::ClusterTime | Self::EmptyGroupRoot => false,
             Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
@@ -350,7 +357,10 @@ impl Expression {
                     Ok(Self::Object(
                         document
                             .iter()
-                            .map(|(name, value)| Ok((name.clone(), Self::parse(value, context)?)))
+                            .map(|(name, value)| {
+                                validate_field_name(name)?;
+                                Ok((name.clone(), Self::parse(value, context)?))
+                            })
                             .collect::<Result<_>>()?,
                     ))
                 }
@@ -373,6 +383,7 @@ impl Expression {
             Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),
             Self::Remove => None,
+            Self::EmptyGroupRoot => Some(Value::object(Vec::new())),
             Self::ClusterTime => {
                 return Err(Error::new(
                     51144,
@@ -560,40 +571,52 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
         ));
     }
     for part in &parts {
-        if part.is_empty() {
-            return Err(Error::new(
-                15998,
-                "Location15998",
-                "field path contains an empty component",
-            ));
-        }
-        if part.starts_with('$')
-            && !matches!(
-                part.as_str(),
-                "$ref"
-                    | "$id"
-                    | "$db"
-                    | "$sortKey"
-                    | "$recordId"
-                    | "$searchScore"
-                    | "$searchSortValues"
-            )
-        {
-            return Err(Error::new(
-                16410,
-                "Location16410",
-                "field path component starts with '$'",
-            ));
-        }
-        if part.contains('\0') {
-            return Err(Error::new(
-                16411,
-                "Location16411",
-                "field path component contains NUL",
-            ));
-        }
+        validate_field_name(part)?;
     }
     Ok(parts)
+}
+
+fn validate_field_name(part: &str) -> Result<()> {
+    if part.is_empty() {
+        return Err(Error::new(
+            15998,
+            "Location15998",
+            "field path contains an empty component",
+        ));
+    }
+    if part.starts_with('$')
+        && !matches!(
+            part,
+            "$ref"
+                | "$id"
+                | "$db"
+                | "$sortKey"
+                | "$recordId"
+                | "$searchScore"
+                | "$searchSortValues"
+        )
+    {
+        return Err(Error::new(
+            16410,
+            "Location16410",
+            "field path component starts with '$'",
+        ));
+    }
+    if part.contains('\0') {
+        return Err(Error::new(
+            16411,
+            "Location16411",
+            "field path component contains NUL",
+        ));
+    }
+    if part.contains('.') {
+        return Err(Error::new(
+            16412,
+            "Location16412",
+            "expression field names must not contain '.'",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn slice<T: Clone>(values: &[T], skip: i64, limit: usize) -> Vec<T> {
