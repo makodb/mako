@@ -1,0 +1,74 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 276f68578..e25817b5f 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1210,7 +1210,7 @@ impl Connection {
+         sql: impl AsRef<str>,
+         origin: StatementOrigin,
+     ) -> Result<Statement> {
+-        self.check_logical_temp_completion()?;
++        self.check_logical_connection()?;
+         if self.is_closed() {
+             return Err(LimboError::InternalError("Connection closed".to_string()));
+         }
+@@ -1299,7 +1299,7 @@ impl Connection {
+         input: &str,
+         origin: StatementOrigin,
+     ) -> Result<Statement> {
+-        self.check_logical_temp_completion()?;
++        self.check_logical_connection()?;
+         if self.is_closed() {
+             return Err(LimboError::InternalError("Connection closed".to_string()));
+         }
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 28f27c03f..937f242fb 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -71,6 +71,14 @@ impl Connection {
+         Ok(false)
+     }
+ 
++    pub(crate) fn check_logical_connection(&self) -> Result<()> {
++        self.check_logical_temp_completion()?;
++        if let Some(session) = &self.logical_session {
++            session.check_connection()?;
++        }
++        Ok(())
++    }
++
+     pub(crate) fn check_logical_temp_completion(&self) -> Result<()> {
+         if !self.logical_temp_failed.load(Ordering::Acquire) {
+             return Ok(());
+diff --git a/core/statement.rs b/core/statement.rs
+index 33154b234..c0ca5d69d 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -585,7 +585,7 @@ impl Statement {
+     /// gated behind cheap flag tests and kept out of line. A row in the middle
+     /// of a scan runs only the interpreter call and the result-row bookkeeping.
+     fn _step(&mut self, waker: Option<&Waker>) -> Result<StepResult> {
+-        self.connection.check_logical_temp_completion()?;
++        self.connection.check_logical_connection()?;
+         self.stepped = true;
+         // ANALYZE already ran to Done; only its stats refresh is outstanding.
+         // Checked first: the root-statement count was released at Done, so
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index c67a95f8d..c986d782f 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -193,6 +193,15 @@ pub trait Attachment: Send + Sync {
+ /// Savepoints, writer reservation and completion cover the entire transaction.
+ /// The inherited Catalog methods select the main catalog.
+ pub trait Session: Catalog {
++    /// Check connection-wide failure and lease state before any SQL use,
++    /// including constant expressions and connection-private storage. Providers
++    /// with an uncertain outcome must return the original failure even after
++    /// external resolution. This must not open a transaction, capture a catalog,
++    /// change savepoints or submit completion. Cleanup uses its existing path.
++    fn check_connection(&self) -> Result<()> {
++        Ok(())
++    }
++
+     /// Prepare committed schema and idle membership for an exact configured
+     /// catalog name. Unknown persistent names must never fall back to file I/O.
+     fn prepare_attachment(&self, _name: &str) -> Result<Box<dyn Attachment>> {

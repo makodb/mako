@@ -23,7 +23,7 @@ pub(crate) struct Writer {
     pub table: u64,
     alias: Option<CatalogAlias>,
     next_object: u64,
-    modified: bool,
+    modified: std::collections::BTreeSet<Option<u64>>,
 }
 pub(crate) struct Reader {
     pub session: RetainedSession,
@@ -36,7 +36,7 @@ impl Writer {
             table,
             alias: None,
             next_object: 0,
-            modified: false,
+            modified: std::collections::BTreeSet::new(),
         }
     }
     pub fn capture(mut session: StagedSession, scope: SqlScope) -> mako_kv::Result<Self> {
@@ -73,6 +73,21 @@ impl Writer {
             .as_ref()
             .expect("SQL execution owns a catalog alias")
     }
+    /// Select an existing alias while retaining this transaction's allocator,
+    /// undo state and completion identity. The provider validates the exact
+    /// handle again on each data or admission operation.
+    pub fn select_alias(&mut self, alias: CatalogAlias) -> mako_kv::Result<()> {
+        if alias.transaction_id() != self.session.id() {
+            return Err(Error::new(
+                ErrorKind::InvalidArgument,
+                "SQL alias belongs to another attempt",
+            )
+            .with_transaction(self.session.id()));
+        }
+        self.table = alias.scope().table();
+        self.alias = Some(alias);
+        Ok(())
+    }
     pub fn admit_write(&mut self, mode: mako_kv::WriteMode) -> mako_kv::Result<()> {
         self.session.admit_alias_write(&self.alias().clone(), mode)
     }
@@ -95,8 +110,9 @@ impl Writer {
         self.session
             .bind_alias_connection(&self.alias().clone(), source)
     }
-    pub fn is_modified(&self) -> bool {
-        self.modified
+    pub fn is_modified(&self, alias: Option<&CatalogAlias>) -> bool {
+        alias.is_none_or(|alias| alias.transaction_id() == self.session.id())
+            && self.modified.contains(&alias.map(CatalogAlias::serial))
     }
 }
 impl Read for Writer {
@@ -167,7 +183,8 @@ impl Write for Writer {
             None => self.session.put(self.table, key, value),
         }
         .map_err(Failure::Kv)?;
-        self.modified = true;
+        self.modified
+            .insert(self.alias.as_ref().map(CatalogAlias::serial));
         Ok(())
     }
     fn delete(&mut self, key: &[u8]) -> Result<(), Failure> {
@@ -176,7 +193,8 @@ impl Write for Writer {
             None => self.session.delete(self.table, key),
         }
         .map_err(Failure::Kv)?;
-        self.modified = true;
+        self.modified
+            .insert(self.alias.as_ref().map(CatalogAlias::serial));
         Ok(())
     }
     fn allocate_id(&mut self) -> Result<Id, Failure> {

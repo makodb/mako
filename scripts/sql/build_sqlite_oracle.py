@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--check-journal-options", action="store_true")
     parser.add_argument("--check-constraint-codes", action="store_true")
     parser.add_argument("--check-readonly", action="store_true")
+    parser.add_argument("--check-attachment-histories", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -79,6 +80,22 @@ def main():
         raise SystemExit(f"Unexpected SQLite oracle identity: {identity}")
     print(identity)
     print(f"SQLite oracle: {binary}")
+    if args.check_attachment_histories:
+        oracle = output / "attachment-histories"
+        subprocess.run([
+            "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(output),
+            str(ROOT / "scripts/sql/oracles/attachment_histories.c"),
+            str(engine), "-lm", "-ldl", "-lpthread", "-o", str(oracle),
+        ], check=True)
+        fixture = Path(tempfile.mkdtemp(prefix="attachment-histories-", dir=output))
+        subprocess.run([
+            "python3", str(ROOT / "scripts/sql/check_attachment_histories.py"),
+            "--oracle", str(oracle),
+            "--fixtures", str(ROOT / "sql/mako-sql/tests/fixtures/attachment_histories.json"),
+            "--pin", str(ROOT / "dependencies/sqlite-oracle/pin.toml"),
+            "--evidence", str(fixture / "reference"),
+        ], check=True)
+        print(f"Attachment reference evidence: {fixture}")
     if args.check_readonly:
         oracle = output / "readonly"
         subprocess.run([

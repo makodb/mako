@@ -45,3 +45,9 @@
 0044-prepare-cached-page-size.patch
 0045-preserve-catalog-names.patch
 0046-inherit-temp-page-size-hint.patch
+0047-separate-logical-catalog-access.patch
+0048-prepare-logical-attachments.patch
+0049-route-logical-attachments.patch
+0050-refresh-logical-preparation-schema.patch
+0051-preserve-unread-main-with-attachments.patch
+0052-check-logical-connection-before-sql.patch

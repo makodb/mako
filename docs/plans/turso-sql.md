@@ -48,8 +48,7 @@ that initialization event. Process suites run serially because their listener
 ranges overlap. Earlier missing-manager and port-collision failures remain
 recorded too.
 
-Persistent ATTACH execution is implemented in the isolated `feature/turso-attach`
-checkout. Configured catalogs share one Mako transaction owner. Data, metadata,
+Persistent ATTACH execution is now integrated into `feature/turso-sql`. Configured catalogs share one Mako transaction owner. Data, metadata,
 journal settings and integrity checks select the catalog; schema rollback and
 cursor invalidation are per catalog. The first frontend checkpoint passes 32
 focused histories per engine, 168 logical models and strict SQL Clippy.
@@ -75,12 +74,18 @@ strict KV Clippy against 660 frozen inputs. The records are
 `sql-attachment-mainline-upper-qualified-01.json` and
 `sql-attachment-mainline-kv-qualified-01.json`.
 
+Patch 0052 checks connection health before preparation and every statement step.
+An uncertain persistent outcome blocks constant SQL, private statements and
+retained TEMP cursors under the original transaction identity, even after
+external resolution. The check opens no data view and preserves savepoints.
+Its 942 frozen inputs pass 90 focused native histories per engine, 168 models
+and strict SQL Clippy. The original failing constant-preparation case is kept
+with `sql-connection-health-qualified-01.json`.
+
 The next checkpoints are:
 
-1. Complete the connection-health gate, then integrate the attachment chain
-   with the qualified main alias routing and range cache. Rerun full composition.
-   All 90 focused health histories and strict SQL Clippy pass on RocksDB; the
-   Masstree run is active. All 168 logical models pass.
+1. Run full SQL composition on both engines for the combined attachment,
+   connection-health, range-cache and current-mainline source.
 2. Implement private memory and empty-name attachments against 21 SQLite
    reference histories, covering 269 steps. Preserve lazy main capture,
    per-attachment journal policy, schema and savepoint rollback, readonly
@@ -1065,6 +1070,13 @@ Metadata initialization still uses one ordinary scoped transaction. The full
 comparisons and 144 KV histories per engine, with strict SQL Clippy. The record
 is `sql-main-alias-qualified-04.json`. The immutable alias range cache retains
 its original scope and OCC dependency; it passes all 92 RocksDB component tests.
+Turso now exposes catalog operations separately from its connection-wide session.
+Only the session owns reservations, savepoints and completion. Patch 0047 passes
+168 logical models; the matching Mako catalog-state refactor passes strict SQL
+Clippy and seven native successor/journal histories. The next implementation
+binds configured attachment names to catalog handles and routes every persistent
+database ID through the common owner. Schema preparation must keep attached
+catalog data snapshots lazy and preserve the connection's symbols and dialect.
 Full corpus, main checkpoint behavior and application API work remain required.
 
 The core reader registry has a separate alias ownership checkpoint. Same-origin
@@ -1075,8 +1087,8 @@ reader-exclusion histories include eight new alias cases; 183 protocol library
 tests, strict Clippy and all 92 protocol decision proofs pass. Both new semantic
 rejection controls fail as intended. The record is
 `sql-alias-readers-core-qualified-01.json`. The combined runtime and upper
-results above supersede this core-only checkpoint. Joint retained successors
-and SQL integration remain required for SQLite DELETE-mode behavior.
+results above supersede this core-only checkpoint. SQL integration remains
+required for SQLite DELETE-mode behavior.
 
 - Turn the compatibility inventory into executable cases with an owner layer
   and exact expected result. Run the applicable upstream Turso corpus and SQLite

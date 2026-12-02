@@ -4,6 +4,30 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/catalog_handles.rs"]
+mod catalog_handles;
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/attachment_probe.rs"]
+mod attachment_probe;
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/attachments.rs"]
+mod attachments;
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/schema_lookup.rs"]
+mod schema_lookup;
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/attachment_matrix.rs"]
+mod attachment_matrix;
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/connection_health.rs"]
+mod connection_health;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

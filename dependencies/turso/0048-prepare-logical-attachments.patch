@@ -1,0 +1,58 @@
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index fa17311fd..ac5c713f4 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -87,6 +87,15 @@ pub trait Backend: Send + Sync {
+ /// transaction; they cannot commit independently. Every yielding operation
+ /// resumes the same attempt when called again.
+ pub trait Catalog: Send + Sync {
++    /// Remove an unused attachment. A captured view or live storage cursor
++    /// must refuse removal. Old handles must remain invalid after detachment,
++    /// even if the frontend later reuses its own database ID.
++    fn detach(&self) -> Result<()> {
++        Err(crate::LimboError::InvalidArgument(
++            "DETACH is not implemented for logical storage".into(),
++        ))
++    }
++
+     /// Begin or upgrade the current transaction. A read begin and savepoints
+     /// before the first storage access must not capture a snapshot. A write
+     /// begin upgrades the current view without silently replacing it.
+@@ -150,10 +159,37 @@ pub trait Catalog: Send + Sync {
+     fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()>;
+ }
+ 
++/// Committed schema metadata observed during attachment preparation. These
++/// records do not establish a data view for later SQL reads. The frontend must
++/// parse them with the parent connection's dialect, symbols and database IDs.
++pub struct AttachmentSchema {
++    pub cookie: i64,
++    pub records: Vec<Vec<u8>>,
++    pub readonly: bool,
++}
++
++/// A prepared attachment owns only opening metadata and any idle connection
++/// membership. Dropping it before publication must release those resources.
++/// Its read-only schema attempt has already completed; it cannot finish or
++/// replace the parent SQL transaction. Publication returns a catalog handle of
++/// that parent's one transaction owner, with data capture still lazy.
++pub trait Attachment: Send + Sync {
++    fn schema(&self) -> &AttachmentSchema;
++    fn publish(self: Box<Self>) -> Result<Arc<dyn Catalog>>;
++}
++
+ /// One connection-wide owner for the main catalog and every attached catalog.
+ /// Savepoints, writer reservation and completion cover the entire transaction.
+ /// The inherited Catalog methods select the main catalog.
+ pub trait Session: Catalog {
++    /// Prepare committed schema and idle membership for an exact configured
++    /// catalog name. Unknown persistent names must never fall back to file I/O.
++    fn prepare_attachment(&self, _name: &str) -> Result<Box<dyn Attachment>> {
++        Err(crate::LimboError::InvalidArgument(
++            "ATTACH is not implemented for logical storage".into(),
++        ))
++    }
++
+     /// Acquire explicit writer ownership in the current transaction. This call
+     /// completes without an I/O yield, so dropping a suspended BEGIN cannot
+     /// strand an unacknowledged promotion of an existing writer. Contention

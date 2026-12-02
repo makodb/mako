@@ -1,0 +1,138 @@
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 752b40fe7..fa17311fd 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -45,7 +45,7 @@ impl Tree {
+     }
+ }
+ 
+-/// Intent for the main logical database. Explicit modes must retain their
++/// Intent for the logical connection. Explicit modes must retain their
+ /// semantics even when the connection already owns an ordinary writer.
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+ pub enum ReservationMode {
+@@ -83,9 +83,10 @@ pub trait Backend: Send + Sync {
+     fn connect(&self) -> Result<Arc<dyn Session>>;
+ }
+ 
+-/// Every yielding operation resumes the same attempt when called again.
+-/// Cursor operations and metadata belong to the session's active transaction.
+-pub trait Session: Send + Sync {
++/// Access to one catalog of a connection. Handles share the session's original
++/// transaction; they cannot commit independently. Every yielding operation
++/// resumes the same attempt when called again.
++pub trait Catalog: Send + Sync {
+     /// Begin or upgrade the current transaction. A read begin and savepoints
+     /// before the first storage access must not capture a snapshot. A write
+     /// begin upgrades the current view without silently replacing it.
+@@ -97,15 +98,6 @@ pub trait Session: Send + Sync {
+     fn begin_schema_probe(&self) -> IOResultOr<()> {
+         self.begin(false)
+     }
+-    /// Acquire explicit writer ownership in the current transaction. This call
+-    /// completes without an I/O yield, so dropping a suspended BEGIN cannot
+-    /// strand an unacknowledged promotion of an existing writer. Contention
+-    /// preserves any existing view and private effects. Providers opt in.
+-    fn reserve(&self, mode: ReservationMode) -> Result<()> {
+-        Err(crate::LimboError::InvalidArgument(format!(
+-            "{mode:?} transaction mode is not implemented for logical storage"
+-        )))
+-    }
+     /// Query or select the provider's SQL-visible journal policy. The provider
+     /// owns persistence; this callback must not use the local execution pager.
+     /// Stage a requested change and report its transaction ownership. Never
+@@ -156,6 +148,21 @@ pub trait Session: Send + Sync {
+     fn clear_tree(&self, tree: i64) -> IOResultOr<u64>;
+     fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64>;
+     fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()>;
++}
++
++/// One connection-wide owner for the main catalog and every attached catalog.
++/// Savepoints, writer reservation and completion cover the entire transaction.
++/// The inherited Catalog methods select the main catalog.
++pub trait Session: Catalog {
++    /// Acquire explicit writer ownership in the current transaction. This call
++    /// completes without an I/O yield, so dropping a suspended BEGIN cannot
++    /// strand an unacknowledged promotion of an existing writer. Contention
++    /// preserves any existing view and private effects. Providers opt in.
++    fn reserve(&self, mode: ReservationMode) -> Result<()> {
++        Err(crate::LimboError::InvalidArgument(format!(
++            "{mode:?} transaction mode is not implemented for logical storage"
++        )))
++    }
+     /// A mark covers rows, indexes, allocated tree IDs and metadata together.
+     fn savepoint(&self) -> Result<u64>;
+     /// Changes whenever a write is attempted, including writes later undone.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index c64b442aa..66d79311d 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -193,7 +193,7 @@ impl ModelSession {
+         Ok(())
+     }
+ }
+-impl Session for ModelSession {
++impl Catalog for ModelSession {
+     fn page_size(&self, requested: Option<u32>) -> Result<u32> {
+         let mut local = self.local.lock().unwrap();
+         if local.failed_cleanup {
+@@ -241,7 +241,6 @@ impl Session for ModelSession {
+             self.model.integrity_error.lock().unwrap().clone(),
+         ))
+     }
+-
+     fn journal_mode(
+         &self,
+         requested: Option<&str>,
+@@ -283,23 +282,6 @@ impl Session for ModelSession {
+             },
+         })
+     }
+-    fn reserve(&self, mode: ReservationMode) -> Result<()> {
+-        {
+-            let mut calls = self.model.reservation_calls.lock().unwrap();
+-            let Some(calls) = calls.as_mut() else {
+-                return Err(LimboError::InvalidArgument(
+-                    "model reservations disabled".into(),
+-                ));
+-            };
+-            calls.push(mode);
+-        }
+-        // This opt-in recorder checks frontend dispatch and lifecycle only.
+-        // Distributed ownership and contention have separate native histories.
+-        match self.begin(!self.model.readonly)? {
+-            IOResult::Done(()) => self.capture(&mut self.local.lock().unwrap()),
+-            IOResult::IO(_) => panic!("model begin is synchronous"),
+-        }
+-    }
+     fn begin(&self, write: bool) -> IOResultOr<()> {
+         if write && self.model.readonly {
+             return Err(LimboError::ReadOnly.into());
+@@ -436,6 +418,27 @@ impl Session for ModelSession {
+         })?;
+         Ok(IOResult::Done(()))
+     }
++}
++
++impl Session for ModelSession {
++    fn reserve(&self, mode: ReservationMode) -> Result<()> {
++        {
++            let mut calls = self.model.reservation_calls.lock().unwrap();
++            let Some(calls) = calls.as_mut() else {
++                return Err(LimboError::InvalidArgument(
++                    "model reservations disabled".into(),
++                ));
++            };
++            calls.push(mode);
++        }
++        // This opt-in recorder checks frontend dispatch and lifecycle only.
++        // Distributed ownership and contention have separate native histories.
++        match self.begin(!self.model.readonly)? {
++            IOResult::Done(()) => self.capture(&mut self.local.lock().unwrap()),
++            IOResult::IO(_) => panic!("model begin is synchronous"),
++        }
++    }
++
+     fn write_generation(&self) -> u64 {
+         self.local.lock().unwrap().generation
+     }

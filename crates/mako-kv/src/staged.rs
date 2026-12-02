@@ -222,6 +222,11 @@ impl StagedSession {
     pub fn id(&self) -> TransactionId {
         self.id
     }
+    /// The exact authorized catalogs, including earlier successful extensions.
+    /// This metadata does not establish transaction liveness or read freshness.
+    pub fn catalog_scopes(&self) -> Option<&SqlScopes> {
+        self.scope.as_ref()
+    }
     pub fn export_connection(&mut self) -> Result<std::sync::Arc<dyn crate::ConnectionLease>> {
         self.healthy()?;
         if self.scope.is_none() {
