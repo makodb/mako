@@ -141,13 +141,25 @@ Patch 0073 adds ordinary aggregate registration through
 finalization calls the finalizer even for empty input. Error cleanup invokes
 it only after a positive context-size request, matching SQLite's lifecycle.
 Variadic arguments, replacement/removal and access flags are supported.
-`sqlite3_create_window_function` remains unimplemented.
+Patch 0074 adds `sqlite3_create_window_function`, as described below.
 
 The final binding and pinned SQLite match 157 aggregate observations and all
 3,316 retained C comparisons. Both Mako engines pass the full candidate08
 native suite of 38 cases and 3,457 observations. After the allocation-cleanup
 correction, both repeat eight aggregate cases and 157 observations, with
 ownership, strict Clippy, C/C++ header and production dependency checks.
-The default native suite now has 39 cases. Full SQLite compatibility remains
+That checkpoint's native suite has 39 cases. Full SQLite compatibility remains
 incomplete; the previous full native run and corrected binding follow-up have
 separate source and executable records.
+
+Patch 0074 adds window registration with value/inverse callbacks, per-window
+state, typed results, access flags and cleanup that preserves SQLite's write
+completion order. The revised frontend supports synchronous callback writes,
+statement rollback and retained child RETURNING statements on logical storage.
+It passes 836 window observations and all 3,473 retained C observations.
+Twenty-four window groups bring the default C API suite to 63 cases and
+4,309 observations. Both Mako engines pass this full native suite, ownership
+tests, strict Clippy, C/C++ headers and the production dependency checks.
+A recursive registration destructor-count discrepancy remains open. See the
+[window callback checkpoint](../../docs/testing/turso-sql/window-callbacks.md)
+for its exact scope and the separately retained unsupported callback-close probe.

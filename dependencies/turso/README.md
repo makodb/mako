@@ -275,4 +275,19 @@ Both engines pass candidate08's full 38-case native suite and 3,457 C
 observations. Candidate09 fixes nine allocation-cleanup count differences in
 two binding files; both engines repeat all eight aggregate cases and 157
 observations, with ownership, strict Clippy, header and dependency checks.
-Window callbacks and the remaining compatibility/recovery gates stay open.
+The following window checkpoint extends this implementation. Remaining
+compatibility and recovery gates stay open.
+
+Patch 0074 adds application window registration, value/inverse operations,
+fallible accumulator cleanup and statement journals for aggregate errors.
+The revised frontend tree is `8ed1d505880df60aab80229667f3494f227862bc`.
+It also supports synchronous callback writes, preserves finalizer visibility
+before commit, and keeps logical statement marks until retained children finish.
+It passes 24,162 SQL cases, the component suites including 179 logical-storage
+tests, 3,473 retained C observations, 836 window observations and strict C binding
+Clippy. Both Mako engines pass all 63 native C API cases and 4,309 observations,
+plus ownership, header, strict Clippy and dependency checks. Each engine also
+passes 305 native SQL, eight replication, eight distributed and 36 differential
+cases after the transaction changes. A recursive
+destructor registration discrepancy remains open in the
+[window checkpoint](../../docs/testing/turso-sql/window-callbacks.md).

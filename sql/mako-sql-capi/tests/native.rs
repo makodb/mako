@@ -520,27 +520,187 @@ fn c_aggregate_constant_errors_and_nomem() {
 
 #[test]
 fn c_aggregate_callback_ownership() {
-    run_c_application(Some("aggregate-ownership"), 25, "aggregate callbacks passed");
+    run_c_application(
+        Some("aggregate-ownership"),
+        25,
+        "aggregate callbacks passed",
+    );
 }
 
 #[test]
 fn c_aggregate_callback_replacement() {
-    run_c_application(Some("aggregate-replacement"), 33, "aggregate callbacks passed");
+    run_c_application(
+        Some("aggregate-replacement"),
+        33,
+        "aggregate callbacks passed",
+    );
 }
 
 #[test]
 fn c_aggregate_registration_flags() {
-    run_c_application(Some("aggregate-registration"), 27, "aggregate callbacks passed");
+    run_c_application(
+        Some("aggregate-registration"),
+        27,
+        "aggregate callbacks passed",
+    );
 }
 
 #[test]
 fn c_aggregate_allocation_cleanup() {
-    run_c_application(Some("aggregate-allocation"), 16, "aggregate callbacks passed");
+    run_c_application(
+        Some("aggregate-allocation"),
+        16,
+        "aggregate callbacks passed",
+    );
 }
 
 #[test]
 fn c_aggregate_value_types() {
     run_c_application(Some("aggregate-values"), 11, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_window_queries_1() {
+    run_c_application(Some("window-queries-1"), 19, "window callbacks passed");
+}
+
+#[test]
+fn c_window_queries_2() {
+    run_c_application(Some("window-queries-2"), 19, "window callbacks passed");
+}
+
+#[test]
+fn c_window_queries_3() {
+    run_c_application(Some("window-queries-3"), 19, "window callbacks passed");
+}
+
+#[test]
+fn c_window_queries_4() {
+    run_c_application(Some("window-queries-4"), 19, "window callbacks passed");
+}
+
+#[test]
+fn c_window_registration() {
+    run_c_application(Some("window-registration"), 16, "window callbacks passed");
+}
+
+#[test]
+fn c_window_allocation() {
+    run_c_application(Some("window-allocation"), 32, "window callbacks passed");
+}
+
+#[test]
+fn c_window_value_allocation() {
+    run_c_application(
+        Some("window-value-allocation"),
+        32,
+        "window callbacks passed",
+    );
+}
+
+#[test]
+fn c_window_writes() {
+    run_c_application(Some("window-writes"), 16, "window callbacks passed");
+}
+
+#[test]
+fn c_window_access_1() {
+    run_c_application(Some("window-access-1"), 32, "window callbacks passed");
+}
+
+#[test]
+fn c_window_access_2() {
+    run_c_application(Some("window-access-2"), 32, "window callbacks passed");
+}
+
+#[test]
+fn c_window_access_3() {
+    run_c_application(Some("window-access-3"), 32, "window callbacks passed");
+}
+
+#[test]
+fn c_window_access_4() {
+    run_c_application(Some("window-access-4"), 32, "window callbacks passed");
+}
+
+#[test]
+fn c_window_values() {
+    run_c_application(Some("window-values"), 11, "window callbacks passed");
+}
+
+#[test]
+fn c_window_ownership() {
+    run_c_application(Some("window-ownership"), 119, "window callbacks passed");
+}
+
+#[test]
+fn c_window_nested_writes() {
+    run_c_application(Some("window-nested-writes"), 32, "window callbacks passed");
+}
+
+#[test]
+fn c_window_nested_errors_1() {
+    run_c_application(
+        Some("window-nested-errors-1"),
+        24,
+        "window callbacks passed",
+    );
+}
+
+#[test]
+fn c_window_nested_errors_2() {
+    run_c_application(
+        Some("window-nested-errors-2"),
+        24,
+        "window callbacks passed",
+    );
+}
+
+#[test]
+fn c_window_nested_codes_1() {
+    run_c_application(Some("window-nested-codes-1"), 72, "window callbacks passed");
+}
+
+#[test]
+fn c_window_nested_codes_2() {
+    run_c_application(Some("window-nested-codes-2"), 72, "window callbacks passed");
+}
+
+#[test]
+fn c_window_nested_codes_3() {
+    run_c_application(Some("window-nested-codes-3"), 72, "window callbacks passed");
+}
+
+#[test]
+fn c_window_nested_codes_4() {
+    run_c_application(Some("window-nested-codes-4"), 72, "window callbacks passed");
+}
+
+#[test]
+fn c_window_retained_writer() {
+    run_c_application(
+        Some("window-retained-writer"),
+        12,
+        "window callbacks passed",
+    );
+}
+
+#[test]
+fn c_window_commit_visibility() {
+    run_c_application(
+        Some("window-commit-visibility"),
+        8,
+        "window callbacks passed",
+    );
+}
+
+#[test]
+fn c_window_ordinary_writes() {
+    run_c_application(
+        Some("window-ordinary-writes"),
+        18,
+        "window callbacks passed",
+    );
 }
 
 fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
@@ -565,6 +725,7 @@ fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
         let label = if suite.starts_with("access-")
             || suite.starts_with("projection-")
             || suite.starts_with("aggregate-")
+            || suite.starts_with("window-")
         {
             suite.to_owned()
         } else {
