@@ -52,14 +52,31 @@ SQL Clippy. The records are `sql-attachment-frontend-qualified-01.json` and
 `sql-schema-lookup-qualified-01.json`. These focused checks do not replace the
 complete SQL regression gate after integration.
 
+Patch 0051 passes all 32 persistent attachment reference histories, preserving
+484 SQL steps and every connection's transaction state. Attached logical access
+no longer captures an unread main catalog, and DETACH returns SQLite's error for
+a busy catalog. Twenty additional SQL variants cover lazy main reads after
+attached queries, pragmas and DDL. The combined checkpoint passes 73 focused
+histories per engine, 168 models and strict SQL Clippy against 940 frozen inputs.
+Evidence is in `sql-attachment-matrix-qualified-01.json`.
+
+The attachment checkout also includes current mainline through merge `f3941a723`.
+All 171 upper stages pass in 248.61 seconds under the original 300-second limit.
+The merged KV composition passes 145 histories per engine, 57 staging models and
+strict KV Clippy against 660 frozen inputs. The records are
+`sql-attachment-mainline-upper-qualified-01.json` and
+`sql-attachment-mainline-kv-qualified-01.json`.
+
 The next checkpoints are:
 
-1. Complete the Masstree main-catalog SQL gate and integrate the qualified range
-   cache, current mainline and attachment chain. Rerun affected composition.
-2. Replay all 32 pinned SQLite attachment histories against Mako on both engines,
-   preserving expected rows, result codes and every connection's transaction
-   state. The fresh SQLite reference replay passes all 484 steps. Then implement
-   private memory attachments and qualify schema, cursor and recovery failures.
+1. Complete the Masstree main-catalog SQL gate and integrate its qualified range
+   cache with the attachment chain. Rerun affected composition. The original
+   Masstree replication initialization failure remains recorded; its exact
+   binary passes the diagnostic replay and the resumed replication suite passes.
+2. Add a nonmutating connection health check that preserves an uncertain commit's
+   identity and blocks private SQL/cursor use without capturing persistent data.
+   Then implement private memory attachments and qualify schema, cursor,
+   savepoint, journal and recovery behavior against the SQLite references.
 3. Finish the remaining full-corpus, application API, recovery, sanitizer and
    performance/package gates. Full SQLite compatibility remains incomplete.
 
