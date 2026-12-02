@@ -12,6 +12,8 @@ use crate::{
 use bson::{Bson, Document};
 use std::sync::Arc;
 
+#[path = "aggregate_group.rs"]
+mod grouping;
 #[path = "aggregate_plan.rs"]
 mod plan;
 #[path = "aggregate_secondary.rs"]
@@ -50,6 +52,7 @@ pub(crate) struct Pipeline {
     source_materialized: bool,
     source_batch: source::SourceBatch,
     source_batch_count: usize,
+    group_replay: bool,
 }
 
 enum Stage {
@@ -60,6 +63,7 @@ enum Stage {
     Count { field: String, count: u64 },
     Unwind(Box<unwind::Unwind>),
     Sort(Box<sorting::Sorting>),
+    Group(Box<grouping::Grouping>),
 }
 
 struct Batch {
@@ -269,6 +273,9 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                "$group" => Stage::Group(Box::new(grouping::Grouping::parse(
+                    operand, context, allow_disk,
+                )?)),
                 "$sort" => Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?)),
                 "$unwind" => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 "$match" => {
@@ -367,6 +374,7 @@ impl Pipeline {
         for stage in &mut stages {
             match stage {
                 Stage::Transform(transform) => transform.optimize()?,
+                Stage::Group(group) => group.optimize()?,
                 Stage::Match(query) => query.optimize()?,
                 _ => (),
             }
@@ -385,10 +393,44 @@ impl Pipeline {
                 sort.validate()?;
             }
         }
+        // In 8.0 a prefix of query stages and inclusion projections can feed
+        // the newer group executor. Replacement, exclusion and unwind stages
+        // retain classic accumulator semantics for all following groups.
+        let mut classic = false;
+        let mut group_replay = false;
+        let mut transformed = false;
+        for stage in &mut stages {
+            match stage {
+                Stage::Group(group) => {
+                    group.set_classic(classic);
+                    group_replay |= !classic;
+                }
+                Stage::Transform(transform) => {
+                    classic |= !transform.inclusion_projection();
+                    transformed = true;
+                }
+                Stage::Sort(_) if transformed => classic = true,
+                Stage::Unwind(_) | Stage::Count { .. } => classic = true,
+                _ => (),
+            }
+        }
         let mut source_order = hint.order()?;
         let natural_hint = hint.natural_direction()?.is_some();
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
+        let point_group = !hint.explicit()
+            && source_plan.sort.is_none_or(|index| matches!(&stages[index], Stage::Sort(sort) if sort.identifier_direction().is_some()))
+            && matches!(stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some()
+                && (query.literal_id || !stages.iter().any(|stage| matches!(stage, Stage::Transform(_)))));
+        if point_group {
+            for stage in &mut stages {
+                if let Stage::Group(group) = stage {
+                    group.set_classic(true);
+                }
+            }
+            group_replay = false;
+        }
+
         let mut source_bounds: Option<crate::index_bounds::Bounds> = None;
         let secondary_hint = hint.secondary();
         let primary_plan = !natural_hint && !secondary_hint;
@@ -480,7 +522,8 @@ impl Pipeline {
                     };
                     Some(Box::new(
                         Executor::with_output(plans, direction, output, cardinality)
-                            .with_cache(cache_key),
+                            .with_cache(cache_key)
+                            .with_replay(group_replay),
                     ))
                 } else {
                     None
@@ -515,6 +558,7 @@ impl Pipeline {
             source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
+            group_replay,
         })
     }
 
@@ -527,6 +571,7 @@ impl Pipeline {
                     match stage {
                         Stage::Unwind(unwind) => unwind.clear(),
                         Stage::Sort(sort) => sort.clear(),
+                        Stage::Group(group) => group.clear(),
                         _ => (),
                     }
                 }
@@ -541,6 +586,7 @@ impl Pipeline {
         for (index, stage) in self.stages.iter_mut().enumerate().rev() {
             let next = match stage {
                 Stage::Unwind(unwind) => unwind.next()?,
+                Stage::Group(group) => group.next()?,
                 Stage::Sort(sort) if index >= self.source_end => sort.next()?,
                 _ => None,
             };
@@ -554,6 +600,10 @@ impl Pipeline {
     fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             match stage {
+                Stage::Group(group) => {
+                    group.push(value)?;
+                    return Ok(None);
+                }
                 Stage::Sort(sort) => {
                     sort.push(value)?;
                     return Ok(None);
@@ -821,8 +871,10 @@ impl Pipeline {
             }
             let index = self.finish;
             self.finish += 1;
-            if let Stage::Sort(sort) = &mut self.stages[index] {
-                sort.finish()?;
+            match &mut self.stages[index] {
+                Stage::Sort(sort) => sort.finish()?,
+                Stage::Group(group) => group.finish()?,
+                _ => (),
             }
             if let Stage::Count { field, count } = &self.stages[index] {
                 if *count != 0 {

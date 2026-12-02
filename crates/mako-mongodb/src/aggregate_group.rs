@@ -1,0 +1,422 @@
+//! Hash aggregation with shared keys and bounded, ordered partial-state runs.
+//! Spill records keep input order between runs for $first, $last and $push.
+use super::sorting::Sorting;
+use crate::{
+    error::{Error, Result},
+    expression::{compare_values, Context, Dependencies, Expression},
+    expression_value::{Data, Value},
+};
+use bson::{doc, Bson};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, VecDeque},
+};
+
+#[path = "aggregate_group_accumulator.rs"]
+mod accumulator;
+use accumulator::{Spec, State};
+
+const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
+const SPILL_BYTES: usize = 32 * 1024 * 1024;
+
+pub(super) struct Grouping {
+    key: Expression,
+    key_field: Option<String>,
+    accumulators: Vec<Spec>,
+    buckets: HashMap<u64, Vec<usize>>,
+    groups: Vec<Record>,
+    bytes: usize,
+    memory_limit: usize,
+    allow_disk: bool,
+    spill: Option<Sorting>,
+    sequence: i64,
+    output: Option<VecDeque<Record>>,
+    pending: Option<Value>,
+    finished: bool,
+}
+
+struct Record {
+    key: Value,
+    states: Vec<State>,
+}
+
+impl Grouping {
+    pub fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Self> {
+        let object = operand
+            .as_document()
+            .ok_or_else(|| error(15947, "$group needs an object"))?;
+        let mut key = None;
+        let mut key_field = None;
+        let mut accumulators = Vec::new();
+        for (name, value) in object {
+            if name == "_id" {
+                let mut expression = Expression::parse(value, context)?;
+                if let Expression::Object(fields) = &mut expression {
+                    if fields.len() == 1 {
+                        let (name, child) = fields.pop().unwrap();
+                        key_field = Some(name);
+                        expression = child;
+                    }
+                }
+                key = Some(expression);
+            } else {
+                accumulators.push(Spec::parse(name, value, context)?);
+            }
+        }
+        Ok(Self {
+            key: key.ok_or_else(|| error(15955, "$group requires an _id expression"))?,
+            key_field,
+            accumulators,
+            buckets: HashMap::new(),
+            groups: Vec::new(),
+            bytes: 0,
+            memory_limit: MEMORY_LIMIT,
+            allow_disk,
+            spill: None,
+            sequence: 0,
+            output: None,
+            pending: None,
+            finished: false,
+        })
+    }
+
+    pub fn set_classic(&mut self, classic: bool) {
+        for spec in &mut self.accumulators {
+            spec.classic = classic;
+        }
+    }
+
+    pub fn optimize(&mut self) -> Result<()> {
+        self.key = self.key.clone().optimize()?;
+        for spec in &mut self.accumulators {
+            spec.expression = spec.expression.clone().optimize()?;
+        }
+        Ok(())
+    }
+
+    pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
+        self.key.dependencies(dependencies);
+        for spec in &mut self.accumulators {
+            spec.expression.dependencies(dependencies);
+        }
+    }
+
+    pub fn push(&mut self, row: Value) -> Result<()> {
+        let key = self.key.evaluate(&row, None)?.unwrap_or_else(Value::null);
+        let key = match &self.key_field {
+            Some(field) => Value::object(vec![(field.clone(), key)]),
+            None => key,
+        };
+        let hash = digest(&key)?;
+        let mut found = None;
+        if let Some(bucket) = self.buckets.get(&hash) {
+            for index in bucket {
+                if compare_values(&self.groups[*index].key, &key)? == Ordering::Equal {
+                    found = Some(*index);
+                    break;
+                }
+            }
+        }
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let index = self.groups.len();
+                self.bytes = self.bytes.saturating_add(128).saturating_add(key.memory());
+                let states: Vec<_> = self.accumulators.iter().map(State::new).collect();
+                for state in &states {
+                    self.bytes = self.bytes.saturating_add(state.memory());
+                }
+                self.groups.push(Record { key, states });
+                self.buckets.entry(hash).or_default().push(index);
+                index
+            }
+        };
+        for (state, spec) in self.groups[index].states.iter_mut().zip(&self.accumulators) {
+            if !state.needs_input(spec) {
+                continue;
+            }
+            let value = spec.expression.evaluate(&row, None)?;
+            self.bytes = self.bytes.saturating_sub(state.memory());
+            state.add(value, spec)?;
+            self.bytes = self.bytes.saturating_add(state.memory());
+        }
+        let threshold = if self.allow_disk {
+            SPILL_BYTES.min(self.memory_limit)
+        } else {
+            self.memory_limit
+        };
+        if self.bytes > threshold {
+            if !self.allow_disk {
+                return Err(Error::new(
+                    292,
+                    "QueryExceededMemoryLimitNoDiskUseAllowed",
+                    "$group exceeded its memory limit without disk use",
+                ));
+            }
+            self.spill_groups()?;
+        }
+        Ok(())
+    }
+
+    fn spill_groups(&mut self) -> Result<()> {
+        if self.spill.is_none() {
+            let mut sort = Sorting::parse(&Bson::Document(doc! {"key": 1, "sequence": 1}), true)?;
+            sort.use_shared_spill(self.memory_limit);
+            self.spill = Some(sort);
+        }
+        let sort = self.spill.as_mut().unwrap();
+        let sequence = Value::from_bson(Bson::Int64(self.sequence))?;
+        for record in self.groups.drain(..) {
+            let state = Value::array(
+                record
+                    .states
+                    .iter()
+                    .map(State::partial)
+                    .collect::<Result<_>>()?,
+            );
+            let row = Value::object(vec![
+                ("key".into(), record.key.clone()),
+                ("state".into(), state),
+            ]);
+            sort.push_keyed(row, vec![record.key, sequence.clone()])?;
+        }
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| error(15, "too many group spill runs"))?;
+        self.groups = Vec::new();
+        self.buckets = HashMap::new();
+        self.bytes = 0;
+        Ok(())
+    }
+
+    pub fn finish(&mut self) -> Result<()> {
+        if self.finished {
+            return Ok(());
+        }
+        if self.spill.is_some() {
+            self.spill_groups()?;
+            self.spill.as_mut().unwrap().finish()?;
+        } else {
+            self.output = Some(std::mem::take(&mut self.groups).into());
+        }
+        self.buckets = HashMap::new();
+        self.finished = true;
+        Ok(())
+    }
+
+    pub fn next(&mut self) -> Result<Option<Value>> {
+        if !self.finished {
+            return Ok(None);
+        }
+        if let Some(output) = &mut self.output {
+            return output
+                .pop_front()
+                .map(|record| record.value(&self.accumulators))
+                .transpose();
+        }
+        let Some(sort) = &mut self.spill else {
+            return Ok(None);
+        };
+        let first = match self.pending.take() {
+            Some(value) => Some(value),
+            None => sort.next()?,
+        };
+        let Some(first) = first else { return Ok(None) };
+        let mut record = Record {
+            key: first.get("key").unwrap().clone(),
+            states: self.accumulators.iter().map(State::new).collect(),
+        };
+        record.merge(&first, &self.accumulators)?;
+        while let Some(next) = sort.next()? {
+            if compare_values(&record.key, next.get("key").unwrap())? != Ordering::Equal {
+                self.pending = Some(next);
+                break;
+            }
+            record.merge(&next, &self.accumulators)?;
+        }
+        record.value(&self.accumulators).map(Some)
+    }
+
+    pub fn clear(&mut self) {
+        self.groups = Vec::new();
+        self.buckets = HashMap::new();
+        self.output = None;
+        self.spill = None;
+        self.pending = None;
+        self.bytes = 0;
+        self.finished = true;
+    }
+}
+
+impl Record {
+    fn value(self, specs: &[Spec]) -> Result<Value> {
+        let mut fields = vec![("_id".into(), self.key)];
+        for (state, spec) in self.states.into_iter().zip(specs) {
+            fields.push((spec.name.clone(), state.value()?));
+        }
+        Ok(Value::object(fields))
+    }
+
+    fn merge(&mut self, partial: &Value, specs: &[Spec]) -> Result<()> {
+        let Data::Array(parts) = partial.get("state").unwrap().data() else {
+            unreachable!("group spill states")
+        };
+        for ((state, spec), part) in self.states.iter_mut().zip(specs).zip(parts) {
+            state.merge(part, spec)?;
+        }
+        Ok(())
+    }
+}
+
+fn error(code: i32, message: &str) -> Error {
+    let name = match code {
+        15 => "Overflow",
+        15947 => "Location15947",
+        15955 => "Location15955",
+        15952 => "Location15952",
+        40234 => "Location40234",
+        40235 => "Location40235",
+        40236 => "Location40236",
+        40237 => "Location40237",
+        40238 => "Location40238",
+        40400 => "Location40400",
+        5911200 => "Location5911200",
+        _ => unreachable!("registered group error"),
+    };
+    Error::new(code, name, message)
+}
+
+/// Hash container shape and canonical scalar values, memoizing shared nodes.
+/// Hash collisions always undergo full BSON comparison before merging groups.
+fn digest(value: &Value) -> Result<u64> {
+    use std::hash::{Hash, Hasher};
+    fn visit(value: &Value, memo: &mut HashMap<usize, u64>) -> Result<u64> {
+        if let Some(hash) = memo.get(&value.identity()) {
+            return Ok(*hash);
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        match value.data() {
+            Data::Scalar(value) => {
+                0u8.hash(&mut hash);
+                crate::ordered_key::encode(value)?.hash(&mut hash);
+            }
+            Data::Array(values) => {
+                1u8.hash(&mut hash);
+                values.len().hash(&mut hash);
+                for value in values {
+                    visit(value, memo)?.hash(&mut hash);
+                }
+            }
+            Data::Object { fields, .. } => {
+                2u8.hash(&mut hash);
+                fields.len().hash(&mut hash);
+                for (name, value) in fields {
+                    name.hash(&mut hash);
+                    visit(value, memo)?.hash(&mut hash);
+                }
+            }
+        }
+        let result = hash.finish();
+        memo.insert(value.identity(), result);
+        Ok(result)
+    }
+    visit(value, &mut HashMap::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spilled_accumulators_preserve_groups_input_order_and_numeric_state() {
+        let operand = Bson::Document(doc! {
+            "_id": "$key", "n": {"$count": {}}, "sum": {"$sum": "$value"},
+            "avg": {"$avg": "$value"}, "first": {"$first": "$value"},
+            "last": {"$last": "$value"}, "min": {"$min": "$value"},
+            "max": {"$max": "$value"}, "push": {"$push": "$value"},
+            "set": {"$addToSet": "$key"}, "object": {"$mergeObjects": "$object"},
+        });
+        for classic in [false, true] {
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.set_classic(classic);
+            grouped.memory_limit = 1024;
+            for index in 0..120 {
+                grouped
+                    .push(
+                        Value::from_document(doc! {
+                            "key": index % 3, "value": index, "object": {"last": index},
+                        })
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+            assert!(grouped.spill.is_some());
+            grouped.finish().unwrap();
+            let mut count = 0;
+            while let Some(value) = grouped.next().unwrap() {
+                let Bson::Document(value) = value.materialize(1024 * 1024).unwrap() else {
+                    panic!()
+                };
+                let key = value.get_i32("_id").unwrap();
+                let numbers: Vec<_> = (0..120).filter(|index| index % 3 == key).collect();
+                let total: i32 = numbers.iter().sum();
+                assert_eq!(value.get_i32("n").unwrap(), 40);
+                assert_eq!(value.get_i32("sum").unwrap(), total);
+                assert_eq!(value.get_f64("avg").unwrap(), f64::from(total) / 40.0);
+                assert_eq!(value.get_i32("first").unwrap(), key);
+                assert_eq!(value.get_i32("last").unwrap(), key + 117);
+                assert_eq!(value.get_i32("min").unwrap(), key);
+                assert_eq!(value.get_i32("max").unwrap(), key + 117);
+                assert_eq!(
+                    value.get_array("push").unwrap(),
+                    &numbers.into_iter().map(Bson::Int32).collect::<Vec<_>>()
+                );
+                assert_eq!(value.get_array("set").unwrap(), &[Bson::Int32(key)]);
+                assert_eq!(
+                    value.get_document("object").unwrap(),
+                    &doc! {"last": key + 117}
+                );
+                count += 1;
+            }
+            assert_eq!(count, 3);
+            grouped.clear();
+            assert!(grouped.next().unwrap().is_none());
+            assert!(grouped.spill.is_none());
+        }
+    }
+
+    #[test]
+    fn group_keys_hash_by_bson_equality_without_expanding_shared_subtrees() {
+        let mut left = Value::from_bson(Bson::Int32(1)).unwrap();
+        let mut right = Value::from_bson(Bson::Decimal128("1.00".parse().unwrap())).unwrap();
+        for _ in 0..80 {
+            left = Value::array(vec![left.clone(), left]);
+            right = Value::array(vec![right.clone(), right]);
+        }
+        assert_eq!(left.bytes(), usize::MAX);
+        assert_eq!(digest(&left).unwrap(), digest(&right).unwrap());
+        let operand = Bson::Document(doc! {"_id": "$key", "n": {"$sum": 1}});
+        let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+        grouped.memory_limit = 512;
+        for key in [left, right] {
+            grouped
+                .push(Value::object(vec![("key".into(), key)]))
+                .unwrap();
+        }
+        grouped.finish().unwrap();
+        let value = grouped.next().unwrap().unwrap();
+        assert_eq!(value.get("n").unwrap().scalar(), Some(&Bson::Int32(2)));
+        assert_eq!(value.get("_id").unwrap().bytes(), usize::MAX);
+        assert!(grouped.next().unwrap().is_none());
+        let mut bounded = Grouping::parse(&operand, &Context::default(), false).unwrap();
+        bounded.memory_limit = 1;
+        assert_eq!(
+            bounded
+                .push(Value::from_document(doc! {"key": 1}).unwrap())
+                .unwrap_err()
+                .code,
+            292
+        );
+    }
+}

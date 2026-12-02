@@ -175,9 +175,15 @@ pub(crate) struct Executor {
     reverse: Option<bool>,
     cardinality: Vec<Cardinality>,
     cache_key: Option<CacheKey>,
+    replay: bool,
 }
 
 impl Executor {
+    pub fn with_replay(mut self, replay: bool) -> Self {
+        self.replay = replay;
+        self
+    }
+
     pub fn with_cache(mut self, key: Option<CacheKey>) -> Self {
         self.cache_key = key;
         self
@@ -235,6 +241,7 @@ impl Executor {
             reverse,
             cardinality,
             cache_key: None,
+            replay: false,
             output,
             rows: Rows::new(),
             pending: None,
@@ -302,6 +309,17 @@ impl Executor {
             }
             index
         };
+        if self.replay {
+            self.candidates[best] = Candidate::new(
+                self.plans.as_ref().unwrap()[best].clone(),
+                self.reverse,
+                self.cardinality.clone(),
+            );
+            self.rows = Rows::new();
+            for candidate in &mut self.candidates {
+                candidate.results.clear();
+            }
+        }
         self.plans = None;
         self.cardinality.clear();
         self.candidates.swap(0, best);

@@ -59,6 +59,10 @@ impl SourcePlan {
                     false
                 }
                 Stage::Count { .. } => true,
+                Stage::Group(group) => {
+                    group.dependencies(&mut dependencies);
+                    true
+                }
                 Stage::Sort(sort) => {
                     sort.dependencies(&mut dependencies);
                     false

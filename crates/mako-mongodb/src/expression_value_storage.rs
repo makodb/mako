@@ -71,6 +71,13 @@ impl Rows {
     }
 }
 
+/// Serialize a shared value without expanding repeated container nodes.
+pub(crate) fn serialize(value: &Value) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    encode(value, &mut HashMap::new(), &mut bytes)?;
+    Ok(bytes)
+}
+
 fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -> Result<i64> {
     if let Some(index) = nodes.get(&value.identity()) {
         return Ok(*index);
@@ -100,7 +107,7 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
     Ok(index)
 }
 
-fn decode(mut bytes: &[u8]) -> Result<Value> {
+pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
     let mut nodes: Vec<Value> = Vec::new();
     while !bytes.is_empty() {
         let header: [u8; 4] = bytes

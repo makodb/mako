@@ -32,6 +32,7 @@ pub(super) struct Sorting {
     returned: u64,
     memory_limit: usize,
     encoded_keys: bool,
+    shared_spill: bool,
 }
 
 struct Record {
@@ -132,6 +133,7 @@ impl Sorting {
             returned: 0,
             memory_limit: MEMORY_LIMIT,
             encoded_keys: false,
+            shared_spill: false,
         })
     }
 
@@ -285,7 +287,7 @@ impl Sorting {
     }
 
     fn spill(&mut self) -> Result<()> {
-        let mut writer = Writer::new()?;
+        let mut writer = Writer::new(self.shared_spill)?;
         for row in self.rows.drain(..) {
             writer.push(&row)?;
         }
@@ -312,7 +314,7 @@ impl Sorting {
     }
 
     fn merge(&self, mut left: Run, mut right: Run) -> Result<Run> {
-        let mut writer = Writer::new()?;
+        let mut writer = Writer::new(self.shared_spill)?;
         let mut a = left.next()?;
         let mut b = right.next()?;
         while a.is_some() || b.is_some() {
@@ -368,6 +370,11 @@ impl Sorting {
             self.returned += 1;
         }
         Ok(record.map(|record| record.row))
+    }
+
+    pub fn use_shared_spill(&mut self, memory_limit: usize) {
+        self.shared_spill = true;
+        self.memory_limit = self.memory_limit.min(memory_limit);
     }
 
     pub fn use_encoded_keys(&mut self) {
@@ -428,10 +435,12 @@ impl Sorting {
 }
 
 struct Writer {
+    shared: bool,
     file: BufWriter<File>,
     count: usize,
 }
 struct Run {
+    shared: bool,
     file: BufReader<File>,
     remaining: usize,
 }
@@ -439,13 +448,24 @@ fn io(error: impl std::fmt::Display) -> Error {
     Error::new(1, "InternalError", format!("aggregate sort spill: {error}"))
 }
 impl Writer {
-    fn new() -> Result<Self> {
+    fn new(shared: bool) -> Result<Self> {
         Ok(Self {
+            shared,
             file: BufWriter::new(tempfile::tempfile().map_err(io)?),
             count: 0,
         })
     }
     fn push(&mut self, record: &Record) -> Result<()> {
+        if self.shared {
+            let value = Value::array(vec![Value::array(record.key.clone()), record.row.clone()]);
+            let bytes = crate::expression_value::storage::serialize(&value)?;
+            self.file
+                .write_all(&(bytes.len() as u64).to_le_bytes())
+                .map_err(io)?;
+            self.file.write_all(&bytes).map_err(io)?;
+            self.count += 1;
+            return Ok(());
+        }
         for value in [
             Value::object(vec![("k".into(), Value::array(record.key.clone()))]),
             record.row.clone(),
@@ -474,6 +494,7 @@ impl Writer {
             .map_err(|error| io(error.into_error()))?;
         file.rewind().map_err(io)?;
         Ok(Run {
+            shared: self.shared,
             file: BufReader::new(file),
             remaining: self.count,
         })
@@ -495,6 +516,29 @@ impl Run {
     fn next(&mut self) -> Result<Option<Record>> {
         if self.remaining == 0 {
             return Ok(None);
+        }
+        if self.shared {
+            let mut length = [0; 8];
+            self.file.read_exact(&mut length).map_err(io)?;
+            let length = usize::try_from(u64::from_le_bytes(length)).map_err(io)?;
+            let mut bytes = vec![0; length];
+            self.file.read_exact(&mut bytes).map_err(io)?;
+            let value = crate::expression_value::storage::decode(&bytes)?;
+            let Data::Array(parts) = value.data() else {
+                return Err(io("invalid shared record"));
+            };
+            let [keys, row] = parts.as_slice() else {
+                return Err(io("invalid shared record arity"));
+            };
+            let Data::Array(key) = keys.data() else {
+                return Err(io("invalid shared record keys"));
+            };
+            self.remaining -= 1;
+            return Ok(Some(Record {
+                key: key.clone(),
+                row: row.clone(),
+                bytes: 0,
+            }));
         }
         let Some(Bson::Array(key)) = self.document()?.remove("k") else {
             return Err(io("invalid run key"));

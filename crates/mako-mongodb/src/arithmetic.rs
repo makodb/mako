@@ -7,6 +7,10 @@ use bson::{Bson, Decimal128};
 use num_bigint::{BigInt, BigUint, Sign};
 use std::cmp::Ordering;
 
+#[path = "arithmetic_sum.rs"]
+mod sum;
+pub(crate) use sum::Sum;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Arithmetic {
     Add,
@@ -148,14 +152,14 @@ impl Decimal {
                         exponent: 0,
                     }
                 } else {
-                    Self::double(*value)
+                    Self::double(*value, 15)
                 }
             }
             _ => unreachable!(),
         }
     }
 
-    fn double(value: f64) -> Self {
+    fn double(value: f64, precision: i32) -> Self {
         let bits = value.to_bits();
         let binary_exponent = ((bits >> 52) & 0x7ff) as i32;
         let mantissa =
@@ -173,8 +177,17 @@ impl Decimal {
                 binary_exponent,
             )
         };
+        if precision == 34 {
+            let mut coefficient = coefficient;
+            let mut exponent = exponent;
+            while exponent < 0 && &coefficient % 10u8 == BigUint::from(0u8) {
+                coefficient /= 10u8;
+                exponent += 1;
+            }
+            return Self::rounded(value.is_sign_negative(), coefficient, exponent);
+        }
         // Convert the exact binary value to Decimal128 first, then quantize
-        // to fifteen significant digits. Both rounds use ties-to-even.
+        // to the requested precision. Both rounds use ties-to-even.
         let Self::Finite {
             negative,
             mut coefficient,
@@ -183,14 +196,14 @@ impl Decimal {
         else {
             unreachable!()
         };
-        let discarded = coefficient.to_str_radix(10).len() as i32 - 15;
+        let discarded = coefficient.to_str_radix(10).len() as i32 - precision;
         if discarded > 0 {
             coefficient = round(coefficient, discarded);
         } else {
             coefficient *= power(-discarded);
         }
         exponent += discarded;
-        if coefficient >= power(15) {
+        if coefficient >= power(precision) {
             coefficient /= 10u8;
             exponent += 1;
         }

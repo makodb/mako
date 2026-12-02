@@ -107,7 +107,8 @@ no logical session timeout. This negotiation does not claim full API support.
   trials run before the command's skip and limit. Unfiltered counts traverse
   index nodes without fetching documents. Positive deadlines, automatic secondary
   planning and remaining count options are still pending. Driver `countDocuments`
-  requires the pending general aggregation `$group` implementation.
+  uses the general aggregation `$group` implementation, including supported
+  predicates, hints, skip and limit.
 - Ascending and descending sorts use exact BSON comparisons, compound keys,
   shared-array correlation and numeric array positions. `skip` counts matching
   rows before projection; query limits apply after sorting and skipping.
@@ -144,7 +145,7 @@ no logical session timeout. This negotiation does not claim full API support.
   projections and array filters enforce their tested expression restrictions.
 - `aggregate` supports collection scans, `$match`, `$skip`, `$limit`, `$count`,
   `$set`, `$addFields`, `$project`, `$unset`, `$replaceRoot`, `$replaceWith` and
-  `$unwind` and `$sort`. Unwind streams array elements across batches, supports dotted paths,
+  `$unwind`, `$sort` and `$group`. Unwind streams array elements across batches, supports dotted paths,
   preserves null/empty inputs when requested and writes BSON Int64 array indexes.
   Nested unwinds retain shared inputs and resume downstream expansions first.
   Limits discard upstream work while allowing downstream expansion to finish.
@@ -177,6 +178,19 @@ no logical session timeout. This negotiation does not claim full API support.
   removed after pipeline validation so they do not obstruct identifier plans.
   Remaining cache layouts and deprecated BSON memory accounting, optimizer
   rewrites, broader sort plans and other stages remain pending.
+- `$group` supports expression keys and `$sum`, `$count`, `$avg`, `$first`,
+  `$last`, `$min`, `$max`, `$push`, `$addToSet` and `$mergeObjects` accumulators.
+  Numeric grouping keys compare across BSON number types. Hash collisions use
+  complete BSON value comparison, and shared keys retain their container graph.
+  Sums retain integer low bits and separate decimal totals; averages preserve
+  the reference's decimal precision. Groups spill bounded partial-state runs
+  when disk use is allowed, preserving input order for first, last and push.
+  Tests cover memory limits, spill cleanup, NaN payloads, composed stages,
+  expression errors and source mutations between cursor batches. Supported
+  source prefixes preserve the reference's classic/newer accumulator differences
+  and rereading of rows after index-plan selection. Remaining accumulators,
+  DISTINCT_SCAN/first/last index rewrites, covered count plans, full optimizer
+  and memory accounting audits, collation and distributed grouping are pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten
   documents or 2 MiB before committing. Predicate errors discard that batch;

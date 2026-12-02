@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twelve aggregate stages and 24 expressions have partial support; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages and 24 expressions have partial support; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -1764,3 +1764,54 @@ Mako operation has actually completed.
   registered in the main suite. Its next full target is 206,303 Python checks,
   616 Rust tests/doctests and nine Node scenarios; this is a new run, not an
   expansion of the completed result.
+
+
+### General grouping and accumulators
+
+- Added a native hash aggregation stage for arbitrary supported key expressions,
+  with sum, count, average, first, last, minimum, maximum, push, add-to-set and
+  merge-objects accumulators. PyMongo and Node `countDocuments` use this general
+  stage with their emitted match, skip and limit pipelines.
+- Numeric sums retain a compensated binary expansion and a separate decimal
+  total. Integer overflow can recover after cancellation; Decimal128 arithmetic
+  uses 34-digit binary conversion and rounded division. Classic and newer group
+  execution retain their observed constant-sum, integer-average, numeric-tie and
+  merge-objects error differences. The reference is the pinned 8.0.38 executable
+  and the public [group](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/group/)
+  and [sum](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sum/)
+  specifications.
+- Group keys use canonical scalar hashes with collision checks over shared
+  containers. External runs serialize the value graph without expanding repeated
+  subtrees. Partial accumulator states preserve numeric precision and input
+  order across spills. Array accumulators enforce their own memory limit.
+  Downstream limits release grouping and spill state.
+- Eligible group source plans rerun the selected index plan after trials, matching
+  the newer executor's ownership of rows at an empty first batch. Classic groups
+  keep trial results. Tests mutate documents, remove indexes and drop collections
+  between the aggregate command and getMore.
+- Raw BSON checks preserve undefined keys, symbols and nested containers,
+  including the reference's missing-to-null rule for a group key object with
+  one field. Point-read plans and sorts after projections retain the observed
+  classic group semantics.
+- The final candidate passes 7,427 new Python checks and 22,411 existing
+  arithmetic, aggregation, sort, index-trial and count regressions: 29,838 total.
+  All 115 library tests, 21 native integration tests and ten Node scenarios pass,
+  as do formatting and all-target Clippy. The verifier checks source/test hashes
+  and archives candidate/log provenance in `group-verified-evidence.json` under
+  the external target directory. The already-running full suite remains pinned
+  to `7b32dfdc4`; its executable and runtime files are protected.
+  Main-suite registration and compatibility-inventory updates for grouping will
+  follow that run's verification, so its report retains its original scope.
+- Group support remains partial. Other accumulators, distinct/first/last index
+  rewrites, covered count paths, broader expression/pipeline rewrites, exact
+  resource accounting across all execution layouts, collation, sessions,
+  transactions and distributed grouping remain open. Accumulator inventory and
+  the expression-name audit (including sum and sample standard deviation) still
+  need explicit coverage in the completion gate. Newer-executor expression type
+  names for deprecated BSON values also remain open: a type projection after a
+  group can report a symbol as a string even though the raw group reply preserves
+  the symbol tag.
+- The prepared next full run copies its executable, runtime tests, fixtures and
+  inventory into a private directory after compilation. Its verifier checks that
+  snapshot, allowing implementation work to continue without changing the run's
+  inputs. The current protected count run is unchanged.

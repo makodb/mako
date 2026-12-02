@@ -44,6 +44,10 @@ impl Scan {
         }
     }
 
+    pub fn restart(&self) -> Self {
+        Self::new(self.plan.clone(), self.reverse, self.seen.is_some(), 0)
+    }
+
     pub fn exhausted(&self) -> bool {
         self.exhausted
     }

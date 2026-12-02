@@ -107,6 +107,7 @@ pub(crate) struct Executor {
     result_budget: usize,
     pending: Option<Value>,
     prepared: bool,
+    replay: Option<Vec<Cardinality>>,
 }
 
 impl Executor {
@@ -164,7 +165,12 @@ impl Executor {
                 .map_or(MAX_RESULTS, |limit| limit.min(MAX_RESULTS as u64) as usize),
             pending: None,
             prepared: false,
+            replay: None,
         }
+    }
+
+    pub fn replay_after_selection(&mut self) {
+        self.replay = Some(self.candidates[0].cardinality.clone());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -193,6 +199,16 @@ impl Executor {
             for row in candidate.results {
                 self.rows.discard(row);
             }
+        }
+        if let Some(cardinality) = self.replay.take() {
+            let candidate = &mut self.candidates[0];
+            candidate.scan = candidate.scan.restart();
+            candidate.cardinality = cardinality;
+            candidate.skip = skip;
+            candidate.limit = limit;
+            candidate.results.clear();
+            self.rows = Rows::new();
+            self.slots = Slots::new(1);
         }
         self.prepared = true;
         Ok(())

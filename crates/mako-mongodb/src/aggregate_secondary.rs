@@ -340,6 +340,11 @@ impl Pipeline {
                 *original = query;
             }
         }
+        if self.group_replay {
+            if let Some(trial) = &mut source.trial {
+                trial.replay_after_selection();
+            }
+        }
         source.prefetch_count = source.has_trial()
             && matches!(self.stages.get(self.source_end), Some(Stage::Count { .. }));
         self.secondary_sorted = ordered;
