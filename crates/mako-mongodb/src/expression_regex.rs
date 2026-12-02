@@ -97,6 +97,8 @@ impl Function {
         }
         constant(&self.input)
             .is_some_and(|input| input.scalar().and_then(Bson::as_string_bytes).is_some())
+            && !matches!(&self.pattern, Expression::UnaryMath(function)
+                if function.known_null_result())
             && !matches!(&self.pattern, Expression::Regex(function)
                 if function.known_null_result() && !function.known_missing_initializer())
             && super::strings::known_null(&self.pattern)

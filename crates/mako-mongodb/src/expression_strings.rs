@@ -292,6 +292,7 @@ pub(super) fn known_null(operand: &Expression) -> bool {
         Expression::Trim(function) => function.known_null_result(),
         Expression::Replace(function) => function.known_null_result(),
         Expression::Regex(function) => function.known_null_result(),
+        Expression::UnaryMath(function) => function.known_null_result(),
         _ => false,
     }
 }

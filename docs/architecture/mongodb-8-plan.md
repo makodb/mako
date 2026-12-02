@@ -3255,3 +3255,39 @@ Behavior was compared with MongoDB 8.0.38 and its
 [classic regex expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
 [native lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp)
 and [native regex functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp).
+
+### Square roots and unary null propagation
+
+- Added `$sqrt` with Double results for integer/double inputs and Decimal128
+  results for decimals. The decimal implementation computes an integer square
+  root, preserves the preferred exponent for exact results, and compares an
+  exact squared midpoint to round irrational results to 34 digits. It retains
+  signed zeros and canonical NaN signs/payloads without a binary conversion.
+  Negative arguments retain distinct classic and native domain errors.
+- Native null propagation now recognizes unary results in enclosing arithmetic
+  and string expressions. A separate regex-initializer rule preserves the
+  observed difference between constant-null and constant-string inputs. The
+  cross-operator tests cover `$abs`, `$ceil` and `$floor` as well as `$sqrt`.
+- The candidate passed 28,915 focused comparisons, 31,287 captured comparisons
+  and 19,026 existing unary, arithmetic and regex regressions: 79,228 Python
+  comparisons in total. The focused tests include 7,563 numeric precision cases,
+  exponent extremes, values beside perfect squares, malformed decimal encodings,
+  parser phases, cursor batches, legacy BSON and update rollback. It also passed
+  173 library tests, 22 native integration tests, 43 Node scenarios, formatting
+  and Clippy. New fixtures retain 8,934 BSON/error observations and 27 canonical
+  forms, bringing canonical coverage to 491 expressions.
+- Versioned captures, source archives and `expression-sqrt-verified-evidence.json`
+  record the candidate and its validation. Complete error payloads, remaining
+  expression dependencies and the broader numeric, optimizer, resource and
+  cross-command audit remain open. The inventory has 98 partial expressions
+  and 55 pending; complete support and inventory-audited status remain false.
+- The registered suite expects 1,095,075 Python checks, including the 24
+  separate reference-crash safety checks, 679 Rust tests and doctests, and 43
+  Node scenarios. The earlier full run and the separate large-subject regex
+  sweep still own their frozen candidates. Their pending results are excluded
+  from this increment's passing totals. The next increment addresses conversion
+  expressions; an initial probe captured 5,516 alias and target-type observations.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[classic square-root expression](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp)
+and [native lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp).

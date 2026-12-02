@@ -219,6 +219,7 @@ impl Function {
                 || matches!(operand, Expression::Constant(value) if value.is_nullish())
                 || matches!(operand, Expression::Replace(function) if function.known_null_result())
                 || matches!(operand, Expression::Regex(function) if function.known_null_result())
+                || matches!(operand, Expression::UnaryMath(function) if function.known_null_result())
         })
     }
 }

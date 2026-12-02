@@ -150,6 +150,13 @@ no logical session timeout. This negotiation does not claim full API support.
   when that result cannot fit. Group execution preserves distinct type and
   integer-absolute-overflow errors. Large shared arrays and objects are validated
   without serializing them as numeric operands.
+- `$sqrt` returns Double for integer/double inputs and Decimal128 for decimals.
+  Decimal square roots preserve exact-result exponents and round in decimal
+  precision without converting through binary floating point. Signed zeros,
+  NaN signs/payloads and distinct classic/native domain errors follow the
+  reference. Tests cover exponent extremes, values beside perfect squares,
+  nested null bindings, group initialization, legacy BSON, cursors and atomic
+  writes. Complete error payloads and the wider semantic/resource audit remain open.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
   Subtraction accepts a date followed by a number or date. Date differences,
   zero divisors, operand error order and leading-null simplification retain the

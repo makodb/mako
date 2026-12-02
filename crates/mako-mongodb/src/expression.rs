@@ -479,7 +479,7 @@ impl Expression {
                         "$round" | "$trunc" => Ok(Self::Rounding(rounding::Function::parse(
                             operator, value, context,
                         )?)),
-                        "$abs" | "$ceil" | "$floor" => Ok(Self::UnaryMath(
+                        "$abs" | "$ceil" | "$floor" | "$sqrt" => Ok(Self::UnaryMath(
                             unary_math::Function::parse(operator, value, context)?,
                         )),
                         "$subtract" | "$divide" | "$mod" => Ok(Self::BinaryMath(
