@@ -1,0 +1,20 @@
+diff --git a/sqlite/conformance/sqlite-sqltests/pragma/default.sqltest b/sqlite/conformance/sqlite-sqltests/pragma/default.sqltest
+index 9b6f55dc8..1b8d7b475 100644
+--- a/sqlite/conformance/sqlite-sqltests/pragma/default.sqltest
++++ b/sqlite/conformance/sqlite-sqltests/pragma/default.sqltest
+@@ -263,13 +263,12 @@ expect {
+     count|1|w|1
+ }
+ 
+-@skip-if sqlite "sqlite reports -4 as narg for iif and if"
+ test pragma-function-list-iif-takes-variable-arg-count {
+     SELECT name, narg FROM pragma_function_list WHERE name IN ('iif', 'if') ORDER BY name;
+ }
+ expect {
+-    if|-1
+-    iif|-1
++    if|-4
++    iif|-4
+ }
+ 
+ test pragma-function-list-scalar {

@@ -22,13 +22,15 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-Patches 0067 and 0068 are in qualification on the function-resolution branch.
+Patches 0067 through 0069 are in qualification on the function-resolution branch.
 They add 342 pinned SQLite observations for builtin overrides and registration
 arity rules, bringing the C consumer to 520. A separate repair addresses
 preexisting custom-dialect rename and CDC COMMIT regressions, including a
-newly exposed asynchronous completion error. The candidate freezes 1,004 inputs.
-Frontend checks and the 64-case randomized C oracle pass; corpus and native
-Mako gates must finish before integration. See the
+newly exposed asynchronous completion error. The candidate freezes 1,006 inputs.
+Frontend checks and the 64-case randomized C oracle pass. The native Turso
+corpus has 24,148 unchanged passes and two corrected arity-fixture passes,
+with 873 existing skips and the original failed run preserved. Native Mako
+gates must finish before integration. See the
 [function-resolution evidence](../testing/turso-sql/c-api-function-resolution.md).
 
 The C binding through patch 0066 passes six fresh-process cases on each engine.

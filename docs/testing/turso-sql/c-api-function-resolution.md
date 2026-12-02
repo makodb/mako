@@ -47,7 +47,7 @@ strings now used by those fixtures, including ADD/DROP COLUMN. The complete
 CDC record comparisons remain intact. The archived patch 0066 binary fails
 nine CDC cases, including those same three formatting expectations.
 
-The candidate frontend tree is
+The production changes through patch 0068 have frontend tree
 `c31a25e3bd36b5bcfc8d024a738b4c2febde6415`, with 1,004 frozen inputs.
 The second qualification run passes all 520 C comparisons, 11 default
 binding tests, one provider test, four Mako ownership tests, strict binding
@@ -56,8 +56,19 @@ All 44 extension, 49 lifecycle, 177 logical-storage, 36 dialect, 82 CDC and
 15 ALTER TABLE cases pass. The unchanged randomized C oracle passes 64 scenarios
 against pinned SQLite 3.50.4 with seed `0xDEC0DE`.
 
-The full native Turso SQL corpus and native Mako qualification on both engines
-remain running or queued. These pending gates are not claimed as passed.
+The full native Turso SQL corpus run passes 24,148 cases and fails two instances
+of the same `if`/`iif` argument-count fixture, with 873 existing skips. That
+fixture expects `-1` and skips SQLite because SQLite returns `-4`. Pinned
+SQLite 3.50.4 confirms `-4`. Patch 0069 changes those expectations and removes
+the SQLite skip. Both corrected cases pass with the exact unchanged executable.
+The original full-run failure remains recorded; coverage comprises its 24,148
+unchanged passing cases and the two corrected cases.
+
+Patch 0069 changes only that upstream fixture. Its frontend tree is
+`80fcce5ff6e4a97ab83b2e19964ab1730790a835`, with 1,006 frozen inputs.
+The third frontend record inherits the second run after checking the complete
+tree difference and every production source and executable identity. Native
+Mako qualification on both engines is running and is not yet claimed as passed.
 
 Evidence under `/build/logs`:
 
@@ -74,7 +85,16 @@ Evidence under `/build/logs`:
 - `sql-dialect-cdc-baseline-01.json` retains the old CDC suite result.
 - `sql-cdc-schema-text-sqlite-reference-01.json` records SQLite's schema strings.
 - `sql-dialect-cdc-repair-patch-01.json` records patch 0068 and its source tree.
-- `sql-capi-function-resolution-inputs-02.json` records the current source set.
+- `sql-capi-function-resolution-inputs-02.json` records the production source set.
+- `sql-capi-function-resolution-inputs-03.json` and
+  `sql-capi-function-resolution-qualified-03.json` record the fixture-only
+  continuation and inherited component checks.
+- `sql-capi-function-resolution-corpus-failed-02.json` retains the full-run
+  result and its executable.
+- `sql-capi-function-arity-list-reference-01.json` records the pinned SQLite
+  argument counts.
+- `sql-capi-function-resolution-corpus-qualified-03.json` records the two
+  corrected cases and inherited corpus coverage.
 - `sql-capi-function-resolution-qualified-02.json` records the passing frontend
   gate and exact source, library, executable and log identities.
 - `sql-capi-pinned-oracle-qualified-07.json` records the randomized comparison.
