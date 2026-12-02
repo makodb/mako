@@ -2449,3 +2449,40 @@ Mako operation has actually completed.
   array set operations. Remaining expression and variable dependencies, stages,
   sessions, transactions, security, distributed execution and semantic/resource
   audits remain open. Complete support and inventory-audited status remain false.
+
+### Array sets and find command variables
+
+- Added `$setDifference`, `$setEquals`, `$setIntersection`, `$setIsSubset` and
+  `$setUnion`. Set membership uses BSON equality, including equivalent numeric
+  types, while retaining representative BSON values. Tests cover constant
+  folding and cached operands, null and type errors, evaluation order, the
+  100-argument execution boundary, update pipelines and nested/grouped results.
+- Native set values retain their distinct allocation cost across owned copies
+  and temporary storage. Union charges only unique values against the default
+  2,147,483,647-byte limit. Boundary tests check the limit and adjacent bytes,
+  duplicate inputs and competing null/error operands. Hashing traverses shared
+  containers iteratively; a 40,000-level shared graph stays bounded on a small
+  thread stack. General deep comparison and full resource audits remain open.
+- Newer execution preserves native-set comparison behavior, including its
+  existence fallback when two sets have no ordering. Set result order is
+  unspecified. Mako uses canonical order for newer set results so equivalent
+  sets remain interchangeable inside group keys and nested sets. Tests normalize
+  only known set-result positions, preserving ordinary nested array order and
+  BSON types.
+- Source query execution discards private set-operand caches; computed projections
+  and residual aggregation matches retain them. Find's separate parser now clears
+  these caches too. Command `let` is accepted by find and binds constants before
+  parsing query expressions, after command-envelope validation. Variables support
+  declaration order, dotted traversal, `CURRENT` rebinding and cursor isolation.
+- The final candidate passes 26,983 new Python comparisons: 25,345 set-expression
+  checks and 1,638 find-variable checks. All 130 library tests, 22 native
+  integration tests and 27 Node scenarios pass, with formatting and all-target
+  Clippy. Another 33,712 comparisons cover query execution, grouping, arrays,
+  aggregation variables, sorts and natural scans. The candidate passes 60,695
+  Python checks in total. The registered full suite now expects 588,723 Python
+  cases, 636 Rust tests/doctests and 27 Node scenarios. The prior commit's full
+  suite is still running; this increment does not claim a passing full suite.
+- Sixty-three expressions have partial support. Remaining expressions and variable
+  dependencies, stages, sessions, transactions, security, distributed execution
+  and complete semantic/resource audits remain open. Complete support and
+  inventory-audited status remain false.

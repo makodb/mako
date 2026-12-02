@@ -251,6 +251,7 @@ impl Query {
         let root = parse_expression(document, 0, mode)?;
         let mut query = Self::from_root(document, root)?;
         query.optimize()?;
+        query.clear_expression_caches();
         Ok(query)
     }
 
@@ -284,6 +285,23 @@ impl Query {
         let root = std::mem::replace(&mut self.root, Expression::Always(false)).optimize()?;
         self.root = if computed { root.normalize() } else { root };
         Ok(())
+    }
+
+    pub fn clear_expression_caches(&mut self) {
+        fn visit(expression: &mut Expression) {
+            match expression {
+                Expression::Computed(expression) => expression.clear_query_caches(),
+                Expression::And(children)
+                | Expression::Or(children)
+                | Expression::Nor(children) => {
+                    for child in children {
+                        visit(child);
+                    }
+                }
+                _ => (),
+            }
+        }
+        visit(&mut self.root);
     }
 
     pub fn matches<'a>(&self, document: impl Into<DocumentView<'a>>) -> Result<bool> {

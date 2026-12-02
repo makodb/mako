@@ -51,6 +51,7 @@ impl Value {
                     depth: value.depth(),
                     budget: value.0.budget.clone(),
                     source_bson: false,
+                    array_set: value.0.array_set,
                     classic_snapshot: value.0.classic_snapshot.clone(),
                 })),
             );
@@ -79,7 +80,13 @@ impl Value {
                 continue;
             }
             let base = match value.data() {
-                Data::Array(_) => 33,
+                Data::Array(_) => {
+                    if value.0.array_set {
+                        57
+                    } else {
+                        33
+                    }
+                }
                 Data::Object { fields, .. } => fields
                     .iter()
                     .fold(81usize, |size, (name, _)| size.saturating_add(name.len())),

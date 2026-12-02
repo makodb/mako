@@ -36,6 +36,8 @@ mod quantiles;
 mod rounding;
 #[path = "expression_sequence.rs"]
 mod sequence;
+#[path = "expression_set.rs"]
+mod sets;
 #[path = "expression_unary_math.rs"]
 mod unary_math;
 pub(crate) use comparison::compare_values;
@@ -66,7 +68,7 @@ pub(crate) enum Expression {
     EmptyGroupRoot,
     Slice(Vec<Expression>),
     Control(control::Control),
-    Compare(comparison::Operator, Box<[Expression; 2]>),
+    Compare(comparison::Operator, Box<[Expression; 2]>, bool),
     Inspect(inspection::Operator, Box<Expression>),
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
@@ -75,6 +77,7 @@ pub(crate) enum Expression {
     Bitwise(bitwise::Function),
     Measure(measure::Function),
     Sequence(sequence::Function),
+    Set(sets::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
     Rounding(rounding::Function),
@@ -84,7 +87,7 @@ pub(crate) enum Expression {
 impl Expression {
     pub fn identifier_bounds(&self) -> Result<Option<crate::index_bounds::Bounds>> {
         use comparison::Operator;
-        let Self::Compare(operator, parts) = self else {
+        let Self::Compare(operator, parts, _) = self else {
             return Ok(None);
         };
         let (value, reversed) = match parts.as_ref() {
@@ -142,6 +145,10 @@ impl Expression {
             }
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::Set(function) => {
+                function.requires_classic()
+                    || function.operands.iter().any(Self::parsed_classic_group)
+            }
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::BinaryMath(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::UnaryMath(function) => function.operand.parsed_classic_group(),
@@ -150,7 +157,7 @@ impl Expression {
             Self::Object { fields, .. } => {
                 fields.iter().any(|(_, value)| value.parsed_classic_group())
             }
-            Self::Compare(_, values) => values.iter().any(Self::parsed_classic_group),
+            Self::Compare(_, values, _) => values.iter().any(Self::parsed_classic_group),
             Self::Control(value) => match value {
                 Control::Boolean { operands, .. } | Control::IfNull(operands) => {
                     operands.iter().any(Self::parsed_classic_group)
@@ -181,6 +188,7 @@ impl Expression {
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
             Self::Measure(function) => Self::Measure(function.optimize(classic)?),
             Self::Sequence(function) => Self::Sequence(function.optimize(classic)?),
+            Self::Set(function) => Self::Set(function.optimize(classic)?),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -188,7 +196,7 @@ impl Expression {
             Self::Inspect(operator, operand) => {
                 Self::Inspect(operator, Box::new(operand.optimize_tracking(classic)?))
             }
-            Self::Compare(operator, parts) => {
+            Self::Compare(operator, parts, execution) => {
                 let [left, right] = *parts;
                 Self::Compare(
                     operator,
@@ -196,6 +204,7 @@ impl Expression {
                         left.optimize_tracking(classic)?,
                         right.optimize_tracking(classic)?,
                     ]),
+                    execution,
                 )
             }
             Self::Control(value) => value.optimize(classic)?,
@@ -248,7 +257,7 @@ impl Expression {
             }
             Self::Object { fields, .. } => fields.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
-            Self::Compare(_, parts) => parts.iter().all(Self::is_constant),
+            Self::Compare(_, parts, _) => parts.iter().all(Self::is_constant),
             Self::Inspect(_, operand) => operand.is_constant(),
             Self::ArrayFunction(function) => function.is_constant(),
             Self::Accumulator(function) => function.is_constant(),
@@ -256,6 +265,7 @@ impl Expression {
             Self::Bitwise(function) => function.is_constant(),
             Self::Measure(function) => function.operand.is_constant(),
             Self::Sequence(function) => function.is_constant(),
+            Self::Set(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -306,6 +316,10 @@ impl Expression {
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
                         )),
+                        "$setDifference" | "$setEquals" | "$setIntersection" | "$setIsSubset"
+                        | "$setUnion" => {
+                            Ok(Self::Set(sets::Function::parse(operator, value, context)?))
+                        }
                         "$binarySize" | "$bsonSize" | "$tsSecond" | "$tsIncrement" => Ok(
                             Self::Measure(measure::Function::parse(operator, value, context)?),
                         ),
@@ -393,6 +407,7 @@ impl Expression {
             Self::Bitwise(function) => Some(function.evaluate(root)?),
             Self::Measure(function) => Some(function.evaluate(root)?),
             Self::Sequence(function) => function.evaluate(root)?,
+            Self::Set(function) => Some(function.evaluate(root)?),
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),
@@ -401,10 +416,10 @@ impl Expression {
             Self::Inspect(operator, operand) => {
                 Some(operator.evaluate(operand.evaluate(root, None)?.as_ref())?)
             }
-            Self::Compare(operator, parts) => {
+            Self::Compare(operator, parts, execution) => {
                 let left = parts[0].evaluate(root, None)?;
                 let right = parts[1].evaluate(root, None)?;
-                Some(operator.evaluate(left.as_ref(), right.as_ref())?)
+                Some(operator.evaluate(left.as_ref(), right.as_ref(), *execution)?)
             }
             Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),

@@ -101,6 +101,7 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
     };
     record.insert("budget", value.0.budget.snapshot());
     record.insert("source_bson", value.0.source_bson);
+    record.insert("array_set", value.0.array_set);
     record.insert(
         "classic_snapshot",
         value
@@ -167,6 +168,8 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
             Budget::restore(record.get_document("budget").map_err(invalid)?)?;
         Arc::get_mut(&mut value.0).unwrap().source_bson =
             record.get_bool("source_bson").map_err(invalid)?;
+        Arc::get_mut(&mut value.0).unwrap().array_set =
+            record.get_bool("array_set").map_err(invalid)?;
         if let Some(Bson::Int64(size)) = record.get("classic_snapshot") {
             Arc::get_mut(&mut value.0).unwrap().classic_snapshot = OnceLock::from(*size as usize);
         }

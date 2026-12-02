@@ -59,10 +59,11 @@ impl Expression {
             Self::BinaryMath(function) => function.known_missing_initializer(),
             Self::Rounding(function) => function.known_missing_initializer(),
             Self::Sequence(function) => function.known_missing_initializer(),
+            Self::Set(function) => function.known_missing_initializer(),
             Self::Inspect(inspection::Operator::IsNumber | inspection::Operator::IsArray, _) => {
                 true
             }
-            Self::Compare(operator, _) => !matches!(operator, Operator::Cmp),
+            Self::Compare(operator, _, _) => !matches!(operator, Operator::Cmp),
             Self::Control(Control::Boolean { .. } | Control::Not(_)) => true,
             _ => false,
         }

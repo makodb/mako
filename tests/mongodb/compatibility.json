@@ -513,7 +513,10 @@
         "tests/mongodb/secondary_predicate_error_cases.py",
         "tests/mongodb/insert_growth_read_cases.py",
         "tests/mongodb/identifier_depth_cases.py",
-        "tests/mongodb/secondary_depth_cases.py"
+        "tests/mongodb/secondary_depth_cases.py",
+        "tests/mongodb/find_let_cases.py",
+        "tests/mongodb/expression_set_context_cases.py",
+        "tests/mongodb/expression_set_driver.mjs"
       ]
     },
     "findAndModify": {
@@ -2441,28 +2444,98 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/second/"
     },
     "$setDifference": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setdifference/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setdifference/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, collation, optimizer and resource audit; native set output order is unspecified"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_set.rs",
+        "crates/mako-mongodb/src/expression_compare.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_set_memory.tsv",
+        "tests/mongodb/expression_set_cases.py",
+        "tests/mongodb/expression_set_context_cases.py",
+        "tests/mongodb/expression_set_resource_cases.py",
+        "tests/mongodb/expression_set_driver.mjs"
+      ]
     },
     "$setEquals": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setequals/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setequals/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, collation, optimizer and resource audit; native set output order is unspecified"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_set.rs",
+        "crates/mako-mongodb/src/expression_compare.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_set_memory.tsv",
+        "tests/mongodb/expression_set_cases.py",
+        "tests/mongodb/expression_set_context_cases.py",
+        "tests/mongodb/expression_set_resource_cases.py",
+        "tests/mongodb/expression_set_driver.mjs"
+      ]
     },
     "$setField": {
       "status": "pending",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setfield/"
     },
     "$setIntersection": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setintersection/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setintersection/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, collation, optimizer and resource audit; native set output order is unspecified"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_set.rs",
+        "crates/mako-mongodb/src/expression_compare.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_set_memory.tsv",
+        "tests/mongodb/expression_set_cases.py",
+        "tests/mongodb/expression_set_context_cases.py",
+        "tests/mongodb/expression_set_resource_cases.py",
+        "tests/mongodb/expression_set_driver.mjs"
+      ]
     },
     "$setIsSubset": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setissubset/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setissubset/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, collation, optimizer and resource audit; native set output order is unspecified"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_set.rs",
+        "crates/mako-mongodb/src/expression_compare.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_set_memory.tsv",
+        "tests/mongodb/expression_set_cases.py",
+        "tests/mongodb/expression_set_context_cases.py",
+        "tests/mongodb/expression_set_resource_cases.py",
+        "tests/mongodb/expression_set_driver.mjs"
+      ]
     },
     "$setUnion": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/setunion/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/setunion/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, collation, optimizer and resource audit; native set output order is unspecified"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_set.rs",
+        "crates/mako-mongodb/src/expression_compare.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_set_memory.tsv",
+        "tests/mongodb/expression_set_cases.py",
+        "tests/mongodb/expression_set_context_cases.py",
+        "tests/mongodb/expression_set_resource_cases.py",
+        "tests/mongodb/expression_set_driver.mjs"
+      ]
     },
     "$sin": {
       "status": "pending",

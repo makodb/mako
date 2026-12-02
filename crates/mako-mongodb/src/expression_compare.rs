@@ -39,12 +39,26 @@ pub(super) fn parse(operator: &str, operand: &Bson, context: &Context) -> Result
         "$cmp" => Operator::Cmp,
         _ => unreachable!("comparison operators are dispatched explicitly"),
     };
-    Ok(Expression::Compare(operator, Box::new(parts)))
+    Ok(Expression::Compare(operator, Box::new(parts), true))
 }
 
 impl Operator {
-    pub fn evaluate(&self, left: Option<&Value>, right: Option<&Value>) -> Result<Value> {
-        let order = compare(left, right, &mut HashSet::new())?;
+    pub fn evaluate(
+        &self,
+        left: Option<&Value>,
+        right: Option<&Value>,
+        classic: bool,
+    ) -> Result<Value> {
+        let order = if classic {
+            compare(left, right, &mut HashSet::new())?
+        } else {
+            native_order(left, right, &mut HashSet::new())?.unwrap_or_else(|| {
+                let exists = |value: Option<&Value>| {
+                    value.is_some_and(|value| !matches!(value.scalar(), Some(Bson::Undefined)))
+                };
+                exists(left).cmp(&exists(right))
+            })
+        };
         Value::from_bson(match self {
             Self::Eq => Bson::Boolean(order == Ordering::Equal),
             Self::Ne => Bson::Boolean(order != Ordering::Equal),
@@ -73,6 +87,60 @@ pub(super) fn contains(value: Option<&Value>, values: &[Value]) -> Result<bool> 
 
 pub(crate) fn compare_values(left: &Value, right: &Value) -> Result<Ordering> {
     compare(Some(left), Some(right), &mut HashSet::new())
+}
+
+// The newer comparator has no ordering between unequal native sets. Its
+// expression lowering falls back to comparing operand existence in that case.
+fn native_order(
+    left: Option<&Value>,
+    right: Option<&Value>,
+    equal: &mut HashSet<(usize, usize)>,
+) -> Result<Option<Ordering>> {
+    let (Some(a), Some(b)) = (left, right) else {
+        return compare(left, right, equal).map(Some);
+    };
+    if rank(left) != rank(right)
+        || a.identity() == b.identity()
+        || matches!((a.data(), b.data()), (Data::Scalar(_), Data::Scalar(_)))
+    {
+        return compare(left, right, equal).map(Some);
+    }
+    let pair = (a.identity(), b.identity());
+    if equal.contains(&pair) {
+        return Ok(Some(Ordering::Equal));
+    }
+    if a.is_array_set() && b.is_array_set() {
+        return Ok((compare_values(a, b)? == Ordering::Equal).then_some(Ordering::Equal));
+    }
+    let order = match (a.data(), b.data()) {
+        (Data::Array(a), Data::Array(b)) => {
+            for (a, b) in a.iter().zip(b) {
+                let order = native_order(Some(a), Some(b), equal)?;
+                if order != Some(Ordering::Equal) {
+                    return Ok(order);
+                }
+            }
+            a.len().cmp(&b.len())
+        }
+        (Data::Object { fields: a, .. }, Data::Object { fields: b, .. }) => {
+            for ((an, a), (bn, b)) in a.iter().zip(b) {
+                let order = rank(Some(a)).cmp(&rank(Some(b))).then_with(|| an.cmp(bn));
+                if order != Ordering::Equal {
+                    return Ok(Some(order));
+                }
+                let order = native_order(Some(a), Some(b), equal)?;
+                if order != Some(Ordering::Equal) {
+                    return Ok(order);
+                }
+            }
+            a.len().cmp(&b.len())
+        }
+        _ => unreachable!("equal comparison ranks have matching shapes"),
+    };
+    if order == Ordering::Equal {
+        equal.insert(pair);
+    }
+    Ok(Some(order))
 }
 
 fn rank(value: Option<&Value>) -> i32 {
@@ -156,7 +224,7 @@ mod tests {
         assert_eq!(left.bytes(), usize::MAX);
         assert_eq!(
             Operator::Cmp
-                .evaluate(Some(&left), Some(&right))
+                .evaluate(Some(&left), Some(&right), true)
                 .unwrap()
                 .scalar(),
             Some(&Bson::Int32(0))
@@ -165,7 +233,7 @@ mod tests {
         let lesser = Value::object(vec![("a".into(), left.clone()), ("b".into(), left)]);
         assert_eq!(
             Operator::Cmp
-                .evaluate(Some(&lesser), Some(&greater))
+                .evaluate(Some(&lesser), Some(&greater), true)
                 .unwrap()
                 .scalar(),
             Some(&Bson::Int32(-1))

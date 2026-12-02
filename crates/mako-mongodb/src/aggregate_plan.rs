@@ -32,6 +32,11 @@ impl SourcePlan {
             }
             end += 1;
         }
+        for stage in &mut stages[..end] {
+            if let Stage::Match(query) = stage {
+                query.clear_expression_caches();
+            }
+        }
         let mut plan = Self {
             end,
             sort,

@@ -7,7 +7,7 @@ server is a local development deployment without authentication or replication.
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
 lists 160 command reference entries, 31 query operators/modifiers and 22 update
-operators/modifiers, 150 expressions and 47 aggregation stages, and explicitly
+operators/modifiers, 152 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
 
@@ -163,6 +163,12 @@ no logical session timeout. This negotiation does not claim full API support.
   Range construction checks its 100 MiB estimate before allocating elements.
   Concatenation and array/object construction enforce the reference's logical
   allocation limit, including stored BSON and computed container costs.
+- `$setDifference`, `$setEquals`, `$setIntersection`, `$setIsSubset` and
+  `$setUnion` deduplicate array members using BSON numeric equality while keeping
+  their BSON types. Tests cover constant caching, operand errors and nulls in
+  classic and newer group execution. Union counts unique values toward its
+  allocation limit. Set result ordering is unspecified; newer execution uses a
+  canonical order for nested sets and group keys.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
@@ -175,6 +181,8 @@ no logical session timeout. This negotiation does not claim full API support.
   folding, and find folds the filter before the projection. Catalog filters
   retain runtime evaluation. Upserts, nested element matches, positional find
   projections and array filters enforce their tested expression restrictions.
+  Find command `let` binds constants for filters and computed projections, with
+  declaration-order evaluation, field-dependency checks and cursor isolation.
 - `aggregate` supports collection scans, `$match`, `$skip`, `$limit`, `$count`,
   `$set`, `$addFields`, `$project`, `$unset`, `$replaceRoot`, `$replaceWith` and
   `$unwind`, `$sort` and `$group`. Unwind streams array elements across batches, supports dotted paths,

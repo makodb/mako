@@ -27,6 +27,7 @@ struct Inner {
     depth: usize,
     budget: Budget,
     source_bson: bool,
+    array_set: bool,
     classic_snapshot: OnceLock<usize>,
 }
 
@@ -94,6 +95,7 @@ impl Value {
                     depth,
                     budget: Budget::Fixed(budget),
                     source_bson: false,
+                    array_set: false,
                     classic_snapshot: OnceLock::new(),
                 })))
             }
@@ -152,12 +154,23 @@ impl Value {
             depth,
             budget,
             source_bson,
+            array_set: false,
             classic_snapshot: OnceLock::new(),
         }))
     }
 
     pub fn array(values: Vec<Self>) -> Self {
         Self::array_with_source(values, false)
+    }
+
+    pub fn is_array_set(&self) -> bool {
+        self.0.array_set
+    }
+
+    pub fn array_set(values: Vec<Self>) -> Self {
+        let mut value = Self::array(values);
+        Arc::get_mut(&mut value.0).unwrap().array_set = true;
+        value
     }
 
     fn array_with_source(values: Vec<Self>, source_bson: bool) -> Self {
@@ -181,6 +194,7 @@ impl Value {
             depth,
             budget: Budget::Array,
             source_bson,
+            array_set: false,
             classic_snapshot: OnceLock::new(),
         }))
     }
@@ -193,6 +207,7 @@ impl Value {
             depth: 0,
             budget: Budget::Fixed(16),
             source_bson: false,
+            array_set: false,
             classic_snapshot: OnceLock::new(),
         }))
     }
@@ -205,6 +220,7 @@ impl Value {
             depth: 0,
             budget: Budget::Fixed(16),
             source_bson: false,
+            array_set: false,
             classic_snapshot: OnceLock::new(),
         }))
     }
@@ -234,6 +250,7 @@ impl Value {
                 depth: self.depth(),
                 budget,
                 source_bson: self.0.source_bson,
+                array_set: self.0.array_set,
                 classic_snapshot: self.0.classic_snapshot.clone(),
             })),
             None => self.clone(),

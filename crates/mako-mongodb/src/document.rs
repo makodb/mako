@@ -1014,6 +1014,7 @@ impl Context {
                 "limit",
                 "batchSize",
                 "singleBatch",
+                "let",
             ],
         )?;
         let database = string(command, "$db")?;
@@ -1024,16 +1025,37 @@ impl Context {
             None => &empty,
             _ => return Err(type_error("filter", "object")),
         };
+        let variables = match command.get("let") {
+            Some(Bson::Document(variables)) => variables,
+            None | Some(Bson::Null | Bson::Undefined) => &empty,
+            _ => return Err(type_error("let", "object")),
+        };
+        let projection_spec = match command.get("projection") {
+            None => &empty,
+            Some(Bson::Document(document)) => document,
+            _ => return Err(type_error("projection", "object")),
+        };
+        let sort_spec = match command.get("sort") {
+            None => None,
+            Some(Bson::Document(spec)) => Some(spec),
+            _ => return Err(type_error("sort", "object")),
+        };
         let limit = find_count(command, "limit", 0)?;
         let skip = find_count(command, "skip", 0)?;
         let allow_disk = boolean(command, "allowDiskUse", true)?;
-        let sort = match command.get("sort") {
-            None => None,
-            Some(Bson::Document(spec)) => Sort::parse(spec)?,
-            _ => return Err(type_error("sort", "object")),
-        };
-        let natural_sort = sort.as_ref().and_then(|sort| sort.natural_reverse);
         let hint = Hint::parse(command.get("hint"))?;
+        let batch_size = find_count(command, "batchSize", 101)?;
+        let single_batch = boolean(command, "singleBatch", false)?;
+        // Envelope validation precedes binding; binding precedes parsing the
+        // sort, filter and projection expressions, even for an empty source.
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .for_query()
+            .bind_let(variables)?;
+        let sort = sort_spec.map(Sort::parse).transpose()?.flatten();
+        let natural_sort = sort.as_ref().and_then(|sort| sort.natural_reverse);
         let natural_hint = hint.natural_direction()?;
         if natural_sort.is_some() && hint.index() {
             return Err(Error::bad_value(
@@ -1052,19 +1074,12 @@ impl Context {
         let reverse = direction.unwrap_or(false);
         let disable_point = direction.is_some() || hint.explicit();
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
-        let batch_size = find_count(command, "batchSize", 101)?;
-        let single_batch = boolean(command, "singleBatch", false)?;
-        let context = self.engine.store.expression_context().for_query();
         let mut query = Query::parse_unoptimized(filter, &context)?;
         // Empty membership selects EOF before sort validation. Folding a
         // constant $expr has different plan behavior, so inspect the original
         // predicate tree before optimization removes or creates this shape.
         let plan_eof = query.trivially_false();
-        let mut projection = match command.get("projection") {
-            None => Projection::parse_unoptimized(&empty, &context)?,
-            Some(Bson::Document(document)) => Projection::parse_unoptimized(document, &context)?,
-            _ => return Err(type_error("projection", "object")),
-        };
+        let mut projection = Projection::parse_unoptimized(projection_spec, &context)?;
         if projection.needs_position() && query.uses_expression() {
             return Err(Error::new(
                 224,
@@ -1073,6 +1088,7 @@ impl Context {
             ));
         }
         query.optimize()?;
+        query.clear_expression_caches();
         projection.optimize()?;
         if projection.needs_position() {
             query.normalize();

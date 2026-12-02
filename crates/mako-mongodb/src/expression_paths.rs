@@ -20,6 +20,16 @@ impl Dependencies {
 }
 
 impl Expression {
+    /// Collection-query construction reparses optimized expressions. Constant
+    /// operands survive, but the set operators' private lookup caches do not.
+    pub fn clear_query_caches(&mut self) {
+        self.visit(&mut |expression| {
+            if let Self::Set(function) = expression {
+                function.clear_cache();
+            }
+        });
+    }
+
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
         self.visit_fields(false, &mut |path| dependencies.insert(path));
     }
@@ -56,6 +66,8 @@ impl Expression {
             Self::Rounding(function) => function.classic = classic,
             Self::Measure(function) => function.classic = classic,
             Self::Sequence(function) => function.classic = classic,
+            Self::Set(function) => function.classic = classic,
+            Self::Compare(_, _, execution) => *execution = classic,
             Self::Array {
                 classic: execution, ..
             }
@@ -109,7 +121,7 @@ impl Expression {
                     value.visit(visitor);
                 }
             }
-            Self::Compare(_, parts) => {
+            Self::Compare(_, parts, _) => {
                 for part in parts.iter_mut() {
                     part.visit(visitor);
                 }
@@ -133,6 +145,11 @@ impl Expression {
             Self::UnaryMath(function) => function.operand.visit(visitor),
             Self::Measure(function) => function.operand.visit(visitor),
             Self::Sequence(function) => {
+                for operand in &mut function.operands {
+                    operand.visit(visitor);
+                }
+            }
+            Self::Set(function) => {
                 for operand in &mut function.operands {
                     operand.visit(visitor);
                 }
