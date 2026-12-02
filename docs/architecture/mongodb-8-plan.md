@@ -1895,8 +1895,9 @@ Mako operation has actually completed.
 
 - Added native `$firstN` and `$lastN`. Each group evaluates `n` against its
   expanded key. Bounded sequences retain input order through spill merges, and
-  large legal capacities allocate storage only as rows arrive. FirstN continues
-  evaluating input expressions after retaining enough values. Missing inputs
+  large legal capacities allocate storage only as rows arrive. Classic firstN
+  continues evaluating inputs after filling; newer firstN skips them (corrected
+  by the ranked-accumulator increment below). Missing inputs
   become null; raw BSON tests preserve undefined, symbol and nested values.
 - Constant, dynamic and classic initializers retain the reference's distinct
   validation timing and error codes. Newer groups validate constant capacities
@@ -1965,3 +1966,49 @@ Mako operation has actually completed.
   initializer and error-context audits, exact resource accounting, tie behavior
   across other reference builds and spill layouts, concurrency, collation,
   transactions and distributed execution. Complete support remains false.
+
+
+### Top and bottom accumulators
+
+- Added `$top`, `$bottom`, `$topN` and `$bottomN`. Bounded heaps store each
+  compound sort key separately from its output, allocate only as inputs arrive,
+  and retain both through spill merges. Both N forms return selected outputs in
+  sort-pattern order. Missing outputs become null; raw BSON values and newer
+  heap permutations are preserved. Classic ties retain input order.
+- Sort-key traversal follows the selected group executor. Classic execution
+  evaluates sort fields as expressions. Newer independent paths use field
+  traversal, while shared prefixes use positional key generation. Indexed
+  terminal arrays remain whole values while participating in parallel-array
+  validation. Tests cover numeric field names, ambiguous paths, nested arrays,
+  compound directions, metadata validation and empty patterns. Metadata patterns
+  select classic grouping.
+- Corrected shared N execution behavior found by input-error probes. Newer
+  firstN stops evaluating input after reaching its capacity; classic firstN
+  continues. Invalid computed nonnumeric state preserves input-error precedence
+  for last/min/max and ranked N operators, including min/max skipping nullish
+  values before reporting the state error. Newer N input switches use their
+  executor-specific error code. The wider expression-context audit remains open.
+- The final candidate passes 24,824 new comparisons, 53,171 existing group/sort
+  comparisons and two oversized-key resource checks: 77,997 Python checks total.
+  All 121 library tests, 21 native integration tests and fourteen Node scenarios
+  pass, with formatting and all-target Clippy. Native tests force repeated ranked
+  spills and verify classic/newer array-path differences.
+  `group-ranked-verified-evidence.json` and `group-ranked-v4-source.zip` identify
+  the final executable and 219 input hashes. Earlier candidates and their
+  array-key failures remain separately archived.
+- The older private full run on `ee6cac839` ended with a reference-server socket
+  timeout while building its second oversized-key index. It is a failed full
+  run. The isolated fixture passes on both servers with a 300-second client
+  timeout; only that resource fixture receives the longer allowance.
+  `full-group-v1-failure.json` records the failure and follow-up evidence.
+- Registered the ranked cases and driver scenario in the main suite, bringing
+  the group total to 76,276 comparisons. The next full target is 282,579 Python
+  checks, 626 Rust tests/doctests and fourteen Node scenarios. Its frozen runtime
+  supersedes the unstarted min/max full run; success requires a terminal passing
+  run and verified report, not just the intended counts.
+- Twenty group accumulators have partial implementations; three remain pending.
+  Next are median and percentile, beginning with their parser, bounded numeric
+  summaries, exceptional values and spill merges. Their expression/window forms,
+  JavaScript accumulators, remaining optimizer/index rewrites, exact resource
+  accounting, error contexts, concurrency, collation, transactions and distributed
+  execution remain open. Complete MongoDB 8.0 support remains false.

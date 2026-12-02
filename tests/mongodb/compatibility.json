@@ -41,7 +41,7 @@
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
         "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
         "secondary hints support shared entry/seek scans, suffix merges and eligible nonblocking FETCH/IXSCAN cold trials; covered and automatic plans, general OR, intersection, blocking-sort and merge trials, full cursor/cache/resource and concurrency audit remain incomplete",
-        "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN and maxN; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete"
+        "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN, maxN, top, bottom, topN and bottomN; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -3121,12 +3121,46 @@
       ]
     },
     "$bottom": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bottom/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bottom/",
+      "gaps": [
+        "remaining optimizer and indexed top/bottom rewrites, full parsing and error-context audit",
+        "tie permutations across reference builds and spill layouts, exact memory accounting, cancellation and concurrency audit",
+        "nonbinary collation, sessions, transactions and distributed grouping"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_group_selection.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "tests/mongodb/group_ranked_cases.py",
+        "tests/mongodb/group_ranked_sort_cases.py",
+        "tests/mongodb/group_n_execution_cases.py",
+        "tests/mongodb/group_ranked_driver.mjs"
+      ]
     },
     "$bottomN": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bottomN/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bottomN/",
+      "gaps": [
+        "remaining optimizer and indexed top/bottom rewrites, full parsing and error-context audit",
+        "tie permutations across reference builds and spill layouts, exact memory accounting, cancellation and concurrency audit",
+        "nonbinary collation, sessions, transactions and distributed grouping"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_group_selection.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "tests/mongodb/group_ranked_cases.py",
+        "tests/mongodb/group_ranked_sort_cases.py",
+        "tests/mongodb/group_n_execution_cases.py",
+        "tests/mongodb/group_ranked_driver.mjs"
+      ]
     },
     "$count": {
       "status": "partial",
@@ -3186,7 +3220,8 @@
         "crates/mako-mongodb/src/aggregate_group_n.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/group_n_cases.py",
-        "tests/mongodb/group_n_driver.mjs"
+        "tests/mongodb/group_n_driver.mjs",
+        "tests/mongodb/group_n_execution_cases.py"
       ]
     },
     "$last": {
@@ -3225,7 +3260,8 @@
         "crates/mako-mongodb/src/aggregate_group_n.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/group_n_cases.py",
-        "tests/mongodb/group_n_driver.mjs"
+        "tests/mongodb/group_n_driver.mjs",
+        "tests/mongodb/group_n_execution_cases.py"
       ]
     },
     "$max": {
@@ -3267,7 +3303,8 @@
         "tests/mongodb/group_n_cases.py",
         "tests/mongodb/group_minmax_cases.py",
         "tests/mongodb/group_minmax_edge_cases.py",
-        "tests/mongodb/group_minmax_driver.mjs"
+        "tests/mongodb/group_minmax_driver.mjs",
+        "tests/mongodb/group_n_execution_cases.py"
       ]
     },
     "$median": {
@@ -3335,7 +3372,8 @@
         "tests/mongodb/group_n_cases.py",
         "tests/mongodb/group_minmax_cases.py",
         "tests/mongodb/group_minmax_edge_cases.py",
-        "tests/mongodb/group_minmax_driver.mjs"
+        "tests/mongodb/group_minmax_driver.mjs",
+        "tests/mongodb/group_n_execution_cases.py"
       ]
     },
     "$percentile": {
@@ -3425,12 +3463,46 @@
       ]
     },
     "$top": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/top/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/top/",
+      "gaps": [
+        "remaining optimizer and indexed top/bottom rewrites, full parsing and error-context audit",
+        "tie permutations across reference builds and spill layouts, exact memory accounting, cancellation and concurrency audit",
+        "nonbinary collation, sessions, transactions and distributed grouping"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_group_selection.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "tests/mongodb/group_ranked_cases.py",
+        "tests/mongodb/group_ranked_sort_cases.py",
+        "tests/mongodb/group_n_execution_cases.py",
+        "tests/mongodb/group_ranked_driver.mjs"
+      ]
     },
     "$topN": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/topN/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/topN/",
+      "gaps": [
+        "remaining optimizer and indexed top/bottom rewrites, full parsing and error-context audit",
+        "tie permutations across reference builds and spill layouts, exact memory accounting, cancellation and concurrency audit",
+        "nonbinary collation, sessions, transactions and distributed grouping"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_group_selection.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "tests/mongodb/group_ranked_cases.py",
+        "tests/mongodb/group_ranked_sort_cases.py",
+        "tests/mongodb/group_n_execution_cases.py",
+        "tests/mongodb/group_ranked_driver.mjs"
+      ]
     }
   }
 }

@@ -2,7 +2,7 @@
 //! needed; the output stream releases sorted rows as downstream stages consume.
 use crate::{
     error::{Error, Result},
-    expression::{compare_values, field_path, Dependencies, MAX_RESULT_BYTES},
+    expression::{compare_values, field_path, Dependencies, Expression, MAX_RESULT_BYTES},
     expression_value::{Data, Value},
     sort::Sort,
 };
@@ -23,6 +23,7 @@ pub(super) struct Sorting {
     signature: Vec<(Vec<String>, bool)>,
     unavailable_metadata: bool,
     has_metadata: bool,
+    ranked_shared_prefix: bool,
     pub top: Option<u64>,
     rows: Vec<Record>,
     bytes: usize,
@@ -58,6 +59,19 @@ impl Sorting {
                 "$sort needs at least one key",
             ));
         }
+        Self::parse_pattern(document, allow_disk)
+    }
+
+    pub fn accumulator_pattern(document: &Document) -> Result<Self> {
+        // Ranked accumulators accept an empty pattern, making all keys equal.
+        Self::parse_pattern(document, false)
+    }
+
+    pub fn directions(&self) -> impl Iterator<Item = bool> + '_ {
+        self.pattern.fields.iter().map(|(_, ascending)| *ascending)
+    }
+
+    fn parse_pattern(document: &Document, allow_disk: bool) -> Result<Self> {
         let mut fields = Vec::new();
         let mut signature = Vec::new();
         let mut unavailable_metadata = false;
@@ -114,6 +128,10 @@ impl Sorting {
             signature.push((path.clone(), direction == 1));
             fields.push((path, direction == 1));
         }
+        let mut prefixes = BTreeSet::new();
+        let ranked_shared_prefix = fields
+            .iter()
+            .any(|(path, _)| !prefixes.insert(path[0].clone()));
         let pattern = Sort {
             fields,
             natural_reverse: None,
@@ -124,6 +142,7 @@ impl Sorting {
             signature,
             unavailable_metadata,
             has_metadata,
+            ranked_shared_prefix,
             top: None,
             rows: Vec::new(),
             bytes: 0,
@@ -169,24 +188,81 @@ impl Sorting {
     }
 
     pub fn key(&self, row: &Value) -> Result<Vec<Value>> {
+        self.key_from_row(row, false)
+    }
+
+    fn key_from_row(&self, row: &Value, ranked: bool) -> Result<Vec<Value>> {
         let mut keys = Vec::new();
         for (path, _) in &self.pattern.fields {
             let mut value = Some(row);
             for part in path {
                 if value.is_some_and(|value| matches!(value.data(), Data::Array(_))) {
-                    return self.array_key(row);
+                    return self.array_key(row, ranked);
                 }
                 value = value.and_then(|value| value.get(part));
             }
             if value.is_some_and(|value| matches!(value.data(), Data::Array(_))) {
-                return self.array_key(row);
+                return self.array_key(row, ranked);
             }
             keys.push(value.cloned().unwrap_or_else(Value::null));
         }
         Ok(keys)
     }
 
-    fn array_key(&self, row: &Value) -> Result<Vec<Value>> {
+    pub fn requires_classic_group(&self) -> bool {
+        self.has_metadata
+    }
+
+    pub fn ranked_key(&self, row: &Value, classic: bool) -> Result<Vec<Value>> {
+        if !classic {
+            // Independent paths use field traversal. Shared prefixes require
+            // the full key generator, including numeric array positions.
+            return self.key_from_row(row, true);
+        }
+        // Classic ranked grouping first evaluates each sort field as an
+        // expression. The resulting arrays are independent key components.
+        let values = self
+            .pattern
+            .fields
+            .iter()
+            .map(|(path, _)| {
+                Expression::Field(path.clone())
+                    .evaluate(row, None)
+                    .map(|value| value.unwrap_or_else(Value::null))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if !values
+            .iter()
+            .any(|value| matches!(value.data(), Data::Array(_)))
+        {
+            return Ok(values);
+        }
+        let fields: Vec<_> = values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect();
+        let pattern = Sort {
+            fields: self
+                .pattern
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(index, (_, ascending))| (vec![index.to_string()], *ascending))
+                .collect(),
+            natural_reverse: None,
+        };
+        let Bson::Document(document) = Value::object(fields).materialize(MAX_RESULT_BYTES)? else {
+            unreachable!()
+        };
+        pattern
+            .key(&document)?
+            .into_iter()
+            .map(Value::from_bson)
+            .collect()
+    }
+
+    fn array_key(&self, row: &Value, ranked: bool) -> Result<Vec<Value>> {
         // The reference serializes the complete top-level fields containing
         // sort paths, so aliases in distinct fields remain parallel arrays.
         let names: BTreeSet<_> = self
@@ -204,11 +280,13 @@ impl Sorting {
         let Bson::Document(document) = subset.materialize(MAX_RESULT_BYTES)? else {
             unreachable!()
         };
-        self.pattern
-            .key(&document)?
-            .into_iter()
-            .map(Value::from_bson)
-            .collect()
+        let key = if ranked {
+            self.pattern
+                .ranked_key(&document, self.ranked_shared_prefix)?
+        } else {
+            self.pattern.key(&document)?
+        };
+        key.into_iter().map(Value::from_bson).collect()
     }
 
     fn compare(&self, left: &Record, right: &Record) -> Result<Ordering> {

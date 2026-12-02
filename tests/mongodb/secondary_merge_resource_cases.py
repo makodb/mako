@@ -73,7 +73,9 @@ def secondary_merge_oversized_keys(addresses, client):
     expected = None
     for address in reversed(addresses):
         actual = []
-        with client(address) as connection:
+        # The full reference run exceeded 30 seconds building this oversized
+        # index. Allow that resource operation time to complete.
+        with client(address, socketTimeoutMS=300000) as connection:
             for direction in [1, -1]:
                 database = connection.secondary_merge_oversized
                 database.rows.insert_many([{'_id': i, 'p': i % 2, 'a': {'payload': prefix + str(i)}}

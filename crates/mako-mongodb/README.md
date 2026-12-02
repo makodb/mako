@@ -180,7 +180,8 @@ no logical session timeout. This negotiation does not claim full API support.
   rewrites, broader sort plans and other stages remain pending.
 - `$group` supports expression keys and `$sum`, `$count`, `$avg`, `$first`,
   `$last`, `$min`, `$max`, `$push`, `$addToSet`, `$mergeObjects`, `$stdDevPop`
-  and `$stdDevSamp` accumulators, plus `$firstN`, `$lastN`, `$minN` and `$maxN`.
+  and `$stdDevSamp` accumulators, plus `$firstN`, `$lastN`, `$minN`, `$maxN`,
+  `$top`, `$bottom`, `$topN` and `$bottomN`.
   Numeric grouping keys compare across BSON number types. Hash collisions use
   complete BSON value comparison, and shared keys retain their container graph.
   Sums retain integer low bits and separate decimal totals; averages preserve
@@ -194,7 +195,17 @@ no logical session timeout. This negotiation does not claim full API support.
   bounded selections. Classic execution retains ordered ties; the newer path
   preserves the pinned reference's heap and output-sort permutations, including
   equal numeric values with different BSON representations. Dynamic switches in
-  newer N initializers use their execution-specific error code.
+  newer N initializers and inputs use their execution-specific error code.
+  Newer firstN stops evaluating inputs after reaching its capacity; classic
+  firstN continues evaluating them. Invalid computed nonnumeric N states preserve
+  input-error precedence, including min/max skipping nullish inputs.
+  Top/bottom keep compound sort keys separately from selected outputs. Their N
+  forms return selections in sort-pattern order. Bounded heaps retain missing
+  outputs as null and preserve BSON types, classic ties and newer heap ordering.
+  Sort-key paths follow each execution path's numeric-field and array traversal
+  rules, including shared-prefix positional keys and parallel-array errors.
+  Metadata sort patterns force classic grouping and validate availability before
+  execution. Spill merges retain both keys and outputs.
   Groups spill bounded partial-state runs
   when disk use is allowed, preserving input order for first, last and push.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,

@@ -38,6 +38,7 @@ struct Part<'a> {
     value: &'a Bson,
     path: &'a [String],
     done: bool,
+    indexed_array: bool,
 }
 
 impl Sort {
@@ -94,6 +95,19 @@ impl Sort {
     }
 
     pub(crate) fn key(&self, document: &Document) -> Result<Vec<Bson>> {
+        self.key_with_positions(document, true, false)
+    }
+
+    pub(crate) fn ranked_key(&self, document: &Document, shared_prefix: bool) -> Result<Vec<Bson>> {
+        self.key_with_positions(document, shared_prefix, shared_prefix)
+    }
+
+    fn key_with_positions(
+        &self,
+        document: &Document,
+        numeric_positions: bool,
+        check_indexed_arrays: bool,
+    ) -> Result<Vec<Bson>> {
         let parts = self
             .fields
             .iter()
@@ -101,17 +115,36 @@ impl Sort {
                 value: document.get(&path[0]).unwrap_or(&NULL),
                 path: &path[1..],
                 done: false,
+                indexed_array: false,
             })
             .collect();
         let mut best = None;
-        self.visit(parts, &mut best)?;
+        self.visit(parts, &mut best, numeric_positions, check_indexed_arrays)?;
         Ok(best.unwrap().into_iter().cloned().collect())
     }
 
-    fn visit<'a>(&self, mut parts: Vec<Part<'a>>, best: &mut Option<Vec<&'a Bson>>) -> Result<()> {
+    fn visit<'a>(
+        &self,
+        mut parts: Vec<Part<'a>>,
+        best: &mut Option<Vec<&'a Bson>>,
+        numeric_positions: bool,
+        check_indexed_arrays: bool,
+    ) -> Result<()> {
         let mut array: Option<&Vec<Bson>> = None;
+        let mut expanding = false;
         for part in &mut parts {
             if part.done {
+                if part.indexed_array {
+                    let Bson::Array(values) = part.value else {
+                        unreachable!()
+                    };
+                    if array.is_some_and(|previous| !std::ptr::eq(previous, values)) {
+                        return Err(Error::bad_value(
+                            "cannot sort with keys that are parallel arrays",
+                        ));
+                    }
+                    array = Some(values);
+                }
                 continue;
             }
             while let Some((head, tail)) = part.path.split_first() {
@@ -135,11 +168,12 @@ impl Sort {
                     ));
                 }
                 array = Some(values);
+                expanding = true;
             } else {
                 part.done = true;
             }
         }
-        let Some(array) = array else {
+        if !expanding {
             let key: Vec<_> = parts.iter().map(|part| part.value).collect();
             let replace = match best.as_ref() {
                 None => true,
@@ -149,7 +183,8 @@ impl Sort {
                 *best = Some(key);
             }
             return Ok(());
-        };
+        }
+        let array = array.unwrap();
         if array.is_empty() {
             for part in &mut parts {
                 if !part.done {
@@ -161,12 +196,13 @@ impl Sort {
                     part.done = true;
                 }
             }
-            return self.visit(parts, best);
+            return self.visit(parts, best, numeric_positions, check_indexed_arrays);
         }
         // A numeric component selects a position only when that position
         // exists. Object fields with the same name then make the path ambiguous.
         for part in &parts {
-            if !part.done
+            if numeric_positions
+                && !part.done
                 && array_position(part.path, array).is_some()
                 && array.iter().any(|value| {
                     value
@@ -181,9 +217,10 @@ impl Sort {
                 ));
             }
         }
-        let positions_only = parts
-            .iter()
-            .all(|part| part.done || array_position(part.path, array).is_some());
+        let positions_only = numeric_positions
+            && parts
+                .iter()
+                .all(|part| part.done || array_position(part.path, array).is_some());
         for value in array
             .iter()
             .take(if positions_only { 1 } else { array.len() })
@@ -191,10 +228,18 @@ impl Sort {
             let mut candidate = parts.clone();
             for part in &mut candidate {
                 if !part.done {
-                    if let Some(index) = array_position(part.path, array) {
+                    if let Some(index) =
+                        array_position(part.path, array).filter(|_| numeric_positions)
+                    {
                         part.value = &array[index];
                         part.path = &part.path[1..];
                         part.done = part.path.is_empty();
+                        // The full ranked key generator retains an indexed
+                        // terminal array as a value, while still rejecting two
+                        // independent arrays in the same compound key.
+                        part.indexed_array = check_indexed_arrays
+                            && part.done
+                            && matches!(part.value, Bson::Array(_));
                     } else {
                         part.value = value;
                         if part.path.is_empty() {
@@ -207,7 +252,7 @@ impl Sort {
                     }
                 }
             }
-            self.visit(candidate, best)?;
+            self.visit(candidate, best, numeric_positions, check_indexed_arrays)?;
         }
         Ok(())
     }

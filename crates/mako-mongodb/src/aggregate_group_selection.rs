@@ -119,7 +119,11 @@ fn comparator(maximum: bool, classic: bool) -> impl Fn(&Entry, &Entry) -> Result
 
 type Compare<'a, T> = &'a dyn Fn(&T, &T) -> Result<Ordering>;
 
-fn push_heap<T>(values: &mut [T], mut position: usize, compare: Compare<'_, T>) -> Result<()> {
+pub(super) fn push_heap<T>(
+    values: &mut [T],
+    mut position: usize,
+    compare: Compare<'_, T>,
+) -> Result<()> {
     while position > 0 {
         let parent = (position - 1) / 2;
         if compare(&values[parent], &values[position])? != Ordering::Less {
@@ -131,7 +135,7 @@ fn push_heap<T>(values: &mut [T], mut position: usize, compare: Compare<'_, T>) 
     Ok(())
 }
 
-fn pop_heap<T>(values: &mut [T], compare: Compare<'_, T>) -> Result<()> {
+pub(super) fn pop_heap<T>(values: &mut [T], compare: Compare<'_, T>) -> Result<()> {
     if values.len() < 2 {
         return Ok(());
     }
@@ -172,7 +176,7 @@ fn adjust_heap<T>(values: &mut [T], mut position: usize, compare: Compare<'_, T>
 // insertion threshold. Its tie permutations are observable for numerically
 // equal BSON values. This independent, fallible implementation keeps that
 // ordering without depending on Rust's evolving unstable-sort algorithm.
-fn compatibility_sort<T>(values: &mut [T], compare: Compare<'_, T>) -> Result<()> {
+pub(super) fn compatibility_sort<T>(values: &mut [T], compare: Compare<'_, T>) -> Result<()> {
     if values.len() < 2 {
         return Ok(());
     }

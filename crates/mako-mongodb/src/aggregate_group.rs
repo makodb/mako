@@ -123,6 +123,10 @@ impl Grouping {
             .clone()
             .optimize_for_group(&mut self.classic_required)?;
         for spec in &mut self.accumulators {
+            self.classic_required |= spec
+                .sort
+                .as_ref()
+                .is_some_and(Sorting::requires_classic_group);
             if let Some(initializer) = &mut spec.initializer {
                 *initializer = initializer
                     .clone()
@@ -132,6 +136,15 @@ impl Grouping {
                 .expression
                 .clone()
                 .optimize_for_group(&mut self.classic_required)?;
+        }
+        Ok(())
+    }
+
+    pub fn validate_patterns(&self) -> Result<()> {
+        for spec in &self.accumulators {
+            if let Some(sort) = &spec.sort {
+                sort.validate()?;
+            }
         }
         Ok(())
     }
@@ -147,6 +160,9 @@ impl Grouping {
         self.key.dependencies(dependencies);
         for spec in &mut self.accumulators {
             spec.expression.dependencies(dependencies);
+            if let Some(sort) = &spec.sort {
+                sort.dependencies(dependencies);
+            }
         }
     }
 
@@ -188,9 +204,8 @@ impl Grouping {
             if !state.needs_input(spec) {
                 continue;
             }
-            let value = spec.expression.evaluate(&row, None)?;
             self.bytes = self.bytes.saturating_sub(state.memory());
-            state.add(value, spec)?;
+            state.add_row(&row, spec)?;
             self.bytes = self.bytes.saturating_add(state.memory());
         }
         let threshold = if self.allow_disk {
@@ -329,6 +344,12 @@ impl Record {
 fn error(code: i32, message: &str) -> Error {
     let name = match code {
         15 => "Overflow",
+        10065 => "Location10065",
+        5788001 => "Location5788001",
+        5788002 => "Location5788002",
+        5788003 => "Location5788003",
+        5788004 => "Location5788004",
+        5788005 => "Location5788005",
         15947 => "Location15947",
         15955 => "Location15955",
         15952 => "Location15952",
@@ -596,6 +617,107 @@ mod tests {
                 count += 1;
             }
             assert_eq!(count, capacities.len());
+        }
+    }
+
+    #[test]
+    fn ranked_accumulators_merge_compound_keys_and_outputs_across_spills() {
+        for classic in [false, true] {
+            let operand = Bson::Document(doc! {
+                "_id": {"n": "$n"},
+                "top": {"$top": {"sortBy": {"rank": 1, "_id": -1}, "output": "$v"}},
+                "bottom": {"$bottom": {"sortBy": {"rank": 1, "_id": -1}, "output": "$v"}},
+                "tops": {"$topN": {"n": "$n", "sortBy": {"rank": 1, "_id": -1}, "output": "$v"}},
+                "bottoms": {"$bottomN": {"n": "$n", "sortBy": {"rank": 1, "_id": -1}, "output": "$v"}},
+            });
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.optimize().unwrap();
+            grouped.set_classic(classic);
+            grouped.memory_limit = 1024;
+            let capacities = [2, 5, 19];
+            for index in 0..600 {
+                let mut row =
+                    doc! {"_id": index, "rank": index % 5, "n": capacities[index as usize % 3]};
+                if index % 17 != 0 {
+                    row.insert("v", index * 11);
+                }
+                grouped.push(Value::from_document(row).unwrap()).unwrap();
+            }
+            assert!(grouped.spill.is_some());
+            grouped.finish().unwrap();
+            let mut count = 0;
+            while let Some(value) = grouped.next().unwrap() {
+                let Bson::Document(value) = value.materialize(1024 * 1024).unwrap() else {
+                    panic!()
+                };
+                let n = value.get_document("_id").unwrap().get_i32("n").unwrap();
+                let mut input: Vec<i32> = (0..600)
+                    .filter(|index| capacities[*index as usize % 3] == n)
+                    .collect();
+                input.sort_by_key(|index| (index % 5, -index));
+                let output: Vec<_> = input
+                    .into_iter()
+                    .map(|index| {
+                        if index % 17 == 0 {
+                            Bson::Null
+                        } else {
+                            Bson::Int32(index * 11)
+                        }
+                    })
+                    .collect();
+                assert_eq!(value.get("top").unwrap(), &output[0]);
+                assert_eq!(value.get("bottom").unwrap(), output.last().unwrap());
+                assert_eq!(value.get_array("tops").unwrap(), &output[..n as usize]);
+                assert_eq!(
+                    value.get_array("bottoms").unwrap(),
+                    &output[output.len() - n as usize..]
+                );
+                count += 1;
+            }
+            assert_eq!(count, capacities.len());
+        }
+    }
+
+    #[test]
+    fn ranked_array_paths_keep_execution_specific_traversal() {
+        for classic in [false, true] {
+            let operand = Bson::Document(
+                doc! {"_id": Bson::Null, "n": {"$topN": {"n": 2, "sortBy": {"a.0": 1}, "output": "$_id"}}},
+            );
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.optimize().unwrap();
+            grouped.set_classic(classic);
+            for row in [
+                doc! {"_id": 0, "a": [{"0": 9}, 1]},
+                doc! {"_id": 1, "a": {"0": 2}},
+            ] {
+                grouped.push(Value::from_document(row).unwrap()).unwrap();
+            }
+            grouped.finish().unwrap();
+            let Bson::Document(value) = grouped.next().unwrap().unwrap().materialize(1024).unwrap()
+            else {
+                panic!()
+            };
+            let expected = if classic {
+                vec![Bson::Int32(1), Bson::Int32(0)]
+            } else {
+                vec![Bson::Int32(0), Bson::Int32(1)]
+            };
+            assert_eq!(value.get_array("n").unwrap(), &expected);
+
+            let operand = Bson::Document(
+                doc! {"_id": Bson::Null, "n": {"$top": {"sortBy": {"a.x": 1, "a.y": 1}, "output": "$_id"}}},
+            );
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.optimize().unwrap();
+            grouped.set_classic(classic);
+            let result = grouped
+                .push(Value::from_document(doc! {"_id": 0, "a": [{"x": 2, "y": 1}]}).unwrap());
+            if classic {
+                assert_eq!(result.unwrap_err().code, 2);
+            } else {
+                result.unwrap();
+            }
         }
     }
 }

@@ -398,8 +398,10 @@ impl Pipeline {
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         validate_expanded_length(&stages)?;
         for stage in &stages {
-            if let Stage::Sort(sort) = stage {
-                sort.validate()?;
+            match stage {
+                Stage::Sort(sort) => sort.validate()?,
+                Stage::Group(group) => group.validate_patterns()?,
+                _ => (),
             }
         }
         // In 8.0 a prefix of query stages and inclusion projections can feed

@@ -1,4 +1,5 @@
 //! Parsed accumulator expressions and mergeable per-group state.
+use super::super::sorting::Sorting;
 use super::{digest, error};
 use crate::{
     arithmetic::{StdDev, Sum},
@@ -11,6 +12,8 @@ use std::{cmp::Ordering, collections::HashMap};
 
 #[path = "aggregate_group_n.rs"]
 mod bounded;
+#[path = "aggregate_group_ranked.rs"]
+mod ranked;
 #[path = "aggregate_group_selection.rs"]
 mod selection;
 
@@ -28,6 +31,10 @@ enum Kind {
     LastN,
     MinimumN,
     MaximumN,
+    Top,
+    Bottom,
+    TopN,
+    BottomN,
     Minimum,
     Maximum,
     Push,
@@ -39,6 +46,7 @@ pub(super) struct Spec {
     pub name: String,
     pub expression: Expression,
     pub initializer: Option<Expression>,
+    pub sort: Option<Sorting>,
     kind: Kind,
     constant: Option<Bson>,
     pub classic: bool,
@@ -58,6 +66,10 @@ pub(super) enum State {
     Selected(Option<Value>),
     Bounded(bounded::Values),
     Selection(selection::Selection),
+    Ranked(ranked::Ranked),
+    Uninitialized {
+        ignore_nullish: bool,
+    },
     Values {
         values: Vec<Value>,
         buckets: HashMap<u64, Vec<usize>>,
@@ -97,13 +109,16 @@ impl Spec {
             "$lastN" => Kind::LastN,
             "$minN" => Kind::MinimumN,
             "$maxN" => Kind::MaximumN,
+            "$top" => Kind::Top,
+            "$bottom" => Kind::Bottom,
+            "$topN" => Kind::TopN,
+            "$bottomN" => Kind::BottomN,
             "$min" => Kind::Minimum,
             "$max" => Kind::Maximum,
             "$push" => Kind::Push,
             "$addToSet" => Kind::Set,
             "$mergeObjects" => Kind::MergeObjects,
-            "$accumulator" | "$bottom" | "$bottomN" | "$median" | "$percentile" | "$top"
-            | "$topN" => {
+            "$accumulator" | "$median" | "$percentile" => {
                 return Err(Error::unsupported(format!(
                     "group accumulator {operator} is not implemented"
                 )));
@@ -114,7 +129,14 @@ impl Spec {
             return Err(error(40237, "group accumulator is unary"));
         }
         let mut initializer = None;
-        let expression = if matches!(
+        let mut sort = None;
+        let expression = if matches!(kind, Kind::Top | Kind::Bottom | Kind::TopN | Kind::BottomN) {
+            let (n, output, pattern) =
+                ranked::parse(operand, context, matches!(kind, Kind::Top | Kind::Bottom))?;
+            initializer = Some(n);
+            sort = Some(pattern);
+            output
+        } else if matches!(
             kind,
             Kind::FirstN | Kind::LastN | Kind::MinimumN | Kind::MaximumN
         ) {
@@ -148,6 +170,7 @@ impl Spec {
             name: name.into(),
             expression,
             initializer,
+            sort,
             kind,
             constant,
             classic: false,
@@ -171,7 +194,14 @@ impl Spec {
 impl State {
     pub fn new(spec: &Spec, key: &Value, named_key: bool) -> Result<Self> {
         Ok(match spec.kind {
-            Kind::FirstN | Kind::LastN | Kind::MinimumN | Kind::MaximumN => {
+            Kind::FirstN
+            | Kind::LastN
+            | Kind::MinimumN
+            | Kind::MaximumN
+            | Kind::Top
+            | Kind::Bottom
+            | Kind::TopN
+            | Kind::BottomN => {
                 let capacity = bounded::initialize(
                     spec.initializer.as_ref().unwrap(),
                     key,
@@ -187,8 +217,28 @@ impl State {
                     } else {
                         failure
                     }
-                })?;
-                if matches!(spec.kind, Kind::MinimumN | Kind::MaximumN) {
+                });
+                let capacity = match capacity {
+                    Ok(capacity) => capacity,
+                    Err(failure) if !spec.classic && failure.code == 7548600 => {
+                        // This conversion leaves no newer accumulator state.
+                        // Its eventual consumer, after evaluating input/key,
+                        // reports the state error. Min/max can first skip nulls.
+                        return Ok(Self::Uninitialized {
+                            ignore_nullish: matches!(spec.kind, Kind::MinimumN | Kind::MaximumN),
+                        });
+                    }
+                    Err(failure) => return Err(failure),
+                };
+                if let Some(sort) = &spec.sort {
+                    Self::Ranked(ranked::Ranked::new(
+                        capacity,
+                        sort,
+                        matches!(spec.kind, Kind::Bottom | Kind::BottomN),
+                        matches!(spec.kind, Kind::Top | Kind::Bottom),
+                        spec.classic,
+                    ))
+                } else if matches!(spec.kind, Kind::MinimumN | Kind::MaximumN) {
                     Self::Selection(selection::Selection::new(
                         capacity,
                         matches!(spec.kind, Kind::MaximumN),
@@ -230,7 +280,11 @@ impl State {
     }
 
     pub fn needs_input(&self, spec: &Spec) -> bool {
-        !matches!((self, spec.kind), (Self::Selected(Some(_)), Kind::First))
+        match (self, spec.kind) {
+            (Self::Selected(Some(_)), Kind::First) => false,
+            (Self::Bounded(values), Kind::FirstN) if !spec.classic => !values.is_full(),
+            _ => true,
+        }
     }
 
     pub fn memory(&self) -> usize {
@@ -238,15 +292,42 @@ impl State {
             Self::Selected(value) => value.as_ref().map_or(0, Value::memory),
             Self::Bounded(values) => values.memory(),
             Self::Selection(values) => values.memory(),
+            Self::Ranked(values) => values.memory(),
             Self::Values { bytes, .. } | Self::Object { bytes, .. } => *bytes,
             _ => 0,
         })
     }
 
+    pub fn add_row(&mut self, row: &Value, spec: &Spec) -> Result<()> {
+        let value = spec.expression.evaluate(row, None).map_err(|failure| {
+            if spec.initializer.is_some() && !spec.classic && failure.code == 40066 {
+                Error::new(7158303, "Location7158303", failure.message)
+            } else {
+                failure
+            }
+        })?;
+        if let Some(sort) = &spec.sort {
+            let key = sort.ranked_key(row, spec.classic)?;
+            if let Self::Ranked(values) = self {
+                return values.add(key, value);
+            }
+        }
+        self.add(value, spec)
+    }
+
     pub fn add(&mut self, value: Option<Value>, spec: &Spec) -> Result<()> {
         match self {
+            Self::Uninitialized { ignore_nullish } => {
+                if !*ignore_nullish || value.as_ref().is_some_and(|value| !value.is_nullish()) {
+                    return Err(error(
+                        7548600,
+                        "N accumulator initializer did not produce its state",
+                    ));
+                }
+            }
             Self::Bounded(values) => values.add(value)?,
             Self::Selection(values) => values.add(value)?,
+            Self::Ranked(_) => unreachable!("ranked input needs a sort key"),
             Self::Deviation { moments, .. } => {
                 if let Some(scalar) = value.as_ref().and_then(Value::scalar) {
                     moments.add(scalar)?;
@@ -358,6 +439,10 @@ impl State {
 
     pub fn value(self) -> Result<Value> {
         match self {
+            Self::Uninitialized { .. } => Err(error(
+                7548600,
+                "N accumulator initializer did not produce its state",
+            )),
             Self::Deviation { moments, sample } => Value::from_bson(moments.value(sample)),
             Self::Sum(sum) => Value::from_bson(sum.value()),
             Self::Average {
@@ -368,6 +453,7 @@ impl State {
             Self::Selected(value) => Ok(value.unwrap_or_else(Value::null)),
             Self::Bounded(values) => Ok(values.value()),
             Self::Selection(values) => values.value(),
+            Self::Ranked(values) => values.value(),
             Self::Values { values, .. } => Ok(Value::array(values)),
             Self::Object { fields, .. } => Ok(Value::object(fields)),
         }
@@ -375,6 +461,7 @@ impl State {
 
     pub fn partial(&self) -> Result<Value> {
         match self {
+            Self::Uninitialized { .. } => Ok(Value::null()),
             Self::Deviation { moments, .. } => Value::from_bson(moments.partial()),
             Self::Sum(sum) => Value::from_bson(sum.partial()),
             Self::Average { sum, count, .. } => Ok(Value::array(vec![
@@ -384,6 +471,7 @@ impl State {
             Self::Selected(value) => Ok(Value::array(value.iter().cloned().collect())),
             Self::Bounded(values) => Ok(values.partial()),
             Self::Selection(values) => Ok(values.partial()),
+            Self::Ranked(values) => Ok(values.partial()),
             Self::Values { values, .. } => Ok(Value::array(values.clone())),
             Self::Object { fields, .. } => Ok(Value::object(fields.clone())),
         }
@@ -391,6 +479,8 @@ impl State {
 
     pub fn merge(&mut self, partial: &Value, spec: &Spec) -> Result<()> {
         match self {
+            Self::Uninitialized { .. } => (),
+            Self::Ranked(values) => values.merge(partial)?,
             Self::Deviation { moments, .. } => moments.merge(&partial.materialize(1024)?)?,
             Self::Sum(sum) => sum.merge(&partial.materialize(1024)?),
             Self::Average { sum, count, .. } => {

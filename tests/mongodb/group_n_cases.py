@@ -8,6 +8,10 @@ from group_cases import grouped, numeric_inputs
 OPERATORS = ['$firstN', '$lastN']
 
 
+def n_accumulator(operator, n, value):
+    return {operator: {'n': n, 'input': value}}
+
+
 def traced(db, pipeline, collection='rows', batch=101, **options):
     trace, phase = [], 'aggregate'
     try:
@@ -59,7 +63,7 @@ def initializer_values():
             Decimal128('1E-6176'), Decimal128('-1E-6176')]
 
 
-def group_n_initializers(addresses, client, operators=OPERATORS):
+def group_n_initializers(addresses, client, operators=OPERATORS, make=n_accumulator):
     cases = list(product(operators, initializer_values(), [False, True], [False, True],
                          ['rows', 'empty', 'missing'], [0, 101]))
     expected = None
@@ -73,7 +77,7 @@ def group_n_initializers(addresses, client, operators=OPERATORS):
             for op, n, dynamic, classic, collection, batch in cases:
                 key = {'n': {'$literal': n}} if dynamic else None
                 pipeline = ([{'$set': {'unused': 1}}] if classic else []) + [
-                    {'$group': {'_id': key, 'n': {op: {'n': '$n' if dynamic else n, 'input': '$v'}}}}]
+                    {'$group': {'_id': key, 'n': make(op, '$n' if dynamic else n, '$v')}}]
                 results.append(traced(db, pipeline, collection, batch))
             compare(results, expected, cases)
             expected = results
@@ -81,7 +85,7 @@ def group_n_initializers(addresses, client, operators=OPERATORS):
     return len(cases)
 
 
-def group_n_roots(addresses, client, operators=OPERATORS):
+def group_n_roots(addresses, client, operators=OPERATORS, make=n_accumulator):
     keys = [None, '$k', '$obj', {'$literal': {'k': 2}}, {'k': '$k'},
             {'k': '$k', 'm': '$missing'}, {'n': '$k'}, {}, [2]]
     expressions = ['$k', '$n', '$_id', '$$ROOT', '$$CURRENT', '$$ROOT.k', '$missing', '$$REMOVE',
@@ -96,7 +100,7 @@ def group_n_roots(addresses, client, operators=OPERATORS):
             connection.drop_database(db.name)
             db.rows.insert_many([{'_id': i, 'v': i, 'k': 2, 'obj': {'k': 2}} for i in range(3)])
             results = [traced(db, ([{'$set': {'unused': 1}}] if classic else []) +
-                              [{'$group': {'_id': key, 'n': {op: {'n': n, 'input': '$v'}}}}], batch=batch)
+                              [{'$group': {'_id': key, 'n': make(op, n, '$v')}}], batch=batch)
                        for op, key, n, classic, batch in cases]
             compare(results, expected, cases)
             expected = results
@@ -104,7 +108,7 @@ def group_n_roots(addresses, client, operators=OPERATORS):
     return len(cases)
 
 
-def group_n_values(addresses, client, operators=OPERATORS):
+def group_n_values(addresses, client, operators=OPERATORS, make=n_accumulator):
     cases = numeric_inputs()
     cases += [[{'a': 1}, [2], None, {'b': [3]}, []], [None, None, None]]
     expected = None
@@ -119,7 +123,7 @@ def group_n_values(addresses, client, operators=OPERATORS):
                     db.rows.insert_many([{'_id': i, 'v': value} for i, value in enumerate(values)] + [{'_id': len(values)}])
                 for op, n, classic in product(operators, [1, 2, 5, 100, Int64(2**63-1)], [False, True]):
                     pipeline = [{'$sort': {'_id': 1}}] + ([{'$set': {'unused': 1}}] if classic else []) + [
-                        {'$group': {'_id': None, 'n': {op: {'n': n, 'input': '$v'}}}}]
+                        {'$group': {'_id': None, 'n': make(op, n, '$v')}}]
                     results.append(grouped(db, pipeline))
                     labels.append((op, n, classic, values))
             compare(results, expected, labels)
@@ -128,7 +132,7 @@ def group_n_values(addresses, client, operators=OPERATORS):
     return len(labels)
 
 
-def group_n_evaluation(addresses, client, operators=OPERATORS):
+def group_n_evaluation(addresses, client, operators=OPERATORS, make=n_accumulator):
     expressions = ['$v', '$missing', '$$REMOVE', '$$ROOT', {'$size': '$v'},
                    {'$ifNull': ['$missing', 9]}, {'$literal': [1, 2]}]
     prefixes = [[], [{'$skip': 10}], [{'$match': {'_id': {'$lt': 0}}}],
@@ -142,7 +146,7 @@ def group_n_evaluation(addresses, client, operators=OPERATORS):
             connection.drop_database(db.name)
             db.rows.insert_many([{'_id': 0, 'v': [1]}, {'_id': 1, 'v': 1}, {'_id': 2, 'v': [1, 2]}])
             results = [traced(db, prefix + ([{'$set': {'unused': 1}}] if classic else []) + [
-                        {'$group': {'_id': None, 'n': {op: {'n': n, 'input': expression}}}}], batch=batch)
+                        {'$group': {'_id': None, 'n': make(op, n, expression)}}], batch=batch)
                        for op, n, expression, prefix, classic, batch in cases]
             compare(results, expected, cases)
             expected = results
@@ -150,7 +154,7 @@ def group_n_evaluation(addresses, client, operators=OPERATORS):
     return len(cases)
 
 
-def group_n_bson(addresses, client, operators=OPERATORS):
+def group_n_bson(addresses, client, operators=OPERATORS, make=n_accumulator):
     from bson.raw_bson import RawBSONDocument
     from group_bson_cases import raw_grouped
     def raw(document, old, new):
@@ -167,7 +171,7 @@ def group_n_bson(addresses, client, operators=OPERATORS):
             db.rows.insert_many(sources)
             results = [raw_grouped(db, [{'$sort': {'_id': 1}}] +
                        ([{'$set': {'unused': 1}}] if classic else []) +
-                       [{'$group': {'_id': None, 'n': {op: {'n': n, 'input': expression}}}}], None)
+                       [{'$group': {'_id': None, 'n': make(op, n, expression)}}], None)
                        for op, n, classic, expression in cases]
             compare(results, expected, cases)
             expected = results
@@ -175,7 +179,7 @@ def group_n_bson(addresses, client, operators=OPERATORS):
     return len(cases)
 
 
-def group_n_memory(addresses, client, operators=OPERATORS):
+def group_n_memory(addresses, client, operators=OPERATORS, make=n_accumulator):
     cases = list(product(operators, [4, 140], [False, True], [False, True]))
     expected = None
     for address in reversed(addresses):
@@ -187,7 +191,7 @@ def group_n_memory(addresses, client, operators=OPERATORS):
             results = []
             for op, n, classic, disk in cases:
                 pipeline = ([{'$set': {'unused': 1}}] if classic else []) + [
-                    {'$group': {'_id': None, 'n': {op: {'n': n, 'input': '$v'}}}},
+                    {'$group': {'_id': None, 'n': make(op, n, '$v')}},
                     {'$project': {'_id': 0, 'size': {'$size': '$n'}}}]
                 results.append(grouped(db, pipeline, allowDiskUse=disk))
             compare(results, expected, cases)
@@ -196,7 +200,7 @@ def group_n_memory(addresses, client, operators=OPERATORS):
     return len(cases)
 
 
-def group_n_cursors(addresses, client, operators=OPERATORS):
+def group_n_cursors(addresses, client, operators=OPERATORS, make=n_accumulator):
     cases = list(product(['plain', 'trial', 'transformed-trial'], [0, 1],
                          ['update', 'dropindex', 'delete', 'dropcollection'], operators))
     expected = None
@@ -211,7 +215,7 @@ def group_n_cursors(addresses, client, operators=OPERATORS):
                 db.rows.create_index([('a', 1), ('b', -1)], name='candidate')
                 pipeline = [] if mode == 'plain' else [{'$match': {'a': {'$lt': 2, '$gt': 8}}}]
                 if mode == 'transformed-trial': pipeline.append({'$set': {'v': {'$ifNull': ['$v', 0]}}})
-                pipeline += [{'$group': {'_id': '$k', 'n': {operator: {'n': 3, 'input': '$v'}}}}, {'$sort': {'_id': 1}}]
+                pipeline += [{'$group': {'_id': '$k', 'n': make(operator, 3, '$v')}}, {'$sort': {'_id': 1}}]
                 cursor = db.command({'aggregate': 'rows', 'pipeline': pipeline, 'hint': 'candidate',
                                      'cursor': {'batchSize': first}})['cursor']
                 trace = [(bool(cursor['id']), [BSON.encode(row).hex() for row in cursor['firstBatch']])]
@@ -233,7 +237,7 @@ def group_n_cursors(addresses, client, operators=OPERATORS):
 
 
 
-def group_n_dynamic(addresses, client, operators=OPERATORS):
+def group_n_dynamic(addresses, client, operators=OPERATORS, make=n_accumulator):
     from group_execution_cases import execution_expressions
     expressions = execution_expressions() + [
         {'$ifNull': ['$missing', 0]}, {'$cond': [{'$eq': ['$k', 2]}, 0, 1]},
@@ -254,7 +258,7 @@ def group_n_dynamic(addresses, client, operators=OPERATORS):
             connection.drop_database(db.name)
             db.rows.insert_many([{'_id': i, 'v': i, 'k': 2, 'x': 1, 'a': [1, 2]} for i in range(3)])
             results = [traced(db, ([{'$set': {'unused': 1}}] if classic else []) +
-                              [{'$group': {'_id': key, 'n': {op: {'n': n, 'input': '$v'}}}}], batch=batch)
+                              [{'$group': {'_id': key, 'n': make(op, n, '$v')}}], batch=batch)
                        for op, n, key, classic, batch in cases]
             compare(results, expected, cases)
             expected = results
@@ -262,7 +266,7 @@ def group_n_dynamic(addresses, client, operators=OPERATORS):
     return len(cases)
 
 
-def group_n_keys(addresses, client, operators=OPERATORS):
+def group_n_keys(addresses, client, operators=OPERATORS, make=n_accumulator):
     keys = [{'n': 1}, {'n': 1.0}, {'n': Decimal128('1')}, {'n': True}, {'n': 'x'},
             {'n': [1]}, {'n': {'x': 1}}, {'n': {'x': True}}, {'n': {'$literal': 2}},
             {'bad.name': 1}, {'$bad': 1}, {'a': 1, 'b': {'$bad': 1}},
@@ -276,7 +280,7 @@ def group_n_keys(addresses, client, operators=OPERATORS):
             db.rows.insert_many([{'_id': i, 'v': i} for i in range(3)])
             db.create_collection('empty')
             results = [traced(db, ([{'$set': {'unused': 1}}] if classic else []) +
-                              [{'$group': {'_id': key, 'n': {op: {'n': 2, 'input': '$v'}}}}], collection, batch)
+                              [{'$group': {'_id': key, 'n': make(op, 2, '$v')}}], collection, batch)
                        for op, key, classic, collection, batch in cases]
             compare(results, expected, cases)
             expected = results

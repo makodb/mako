@@ -147,6 +147,10 @@ impl Values {
         self.bytes
     }
 
+    pub fn is_full(&self) -> bool {
+        self.values.len() == self.capacity
+    }
+
     pub fn add(&mut self, value: Option<Value>) -> Result<()> {
         if self.values.len() == self.capacity {
             if !self.last {
