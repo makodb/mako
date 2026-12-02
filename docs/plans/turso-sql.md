@@ -29,8 +29,10 @@ preexisting custom-dialect rename and CDC COMMIT regressions, including a
 newly exposed asynchronous completion error. The candidate freezes 1,006 inputs.
 Frontend checks and the 64-case randomized C oracle pass. The native Turso
 corpus has 24,148 unchanged passes and two corrected arity-fixture passes,
-with 873 existing skips and the original failed run preserved. Native Mako
-gates must finish before integration. See the
+with 873 existing skips and the original failed run preserved. The native
+C consumer exposed a missing function-precedence delegate in Mako's typed-error
+SQLite dialect. That fix passes Mako unit and strict Clippy checks; corrected
+native gates must finish before integration. See the
 [function-resolution evidence](../testing/turso-sql/c-api-function-resolution.md).
 
 The C binding through patch 0066 passes six fresh-process cases on each engine.

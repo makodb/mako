@@ -67,8 +67,17 @@ unchanged passing cases and the two corrected cases.
 Patch 0069 changes only that upstream fixture. Its frontend tree is
 `80fcce5ff6e4a97ab83b2e19964ab1730790a835`, with 1,006 frozen inputs.
 The third frontend record inherits the second run after checking the complete
-tree difference and every production source and executable identity. Native
-Mako qualification on both engines is running and is not yet claimed as passed.
+tree difference and every production source and executable identity.
+
+The first native Mako run passes five cases, then fails the standalone C
+consumer. Mako's typed-error SQLite dialect wrapper omitted the new
+`application_functions_override_builtins` delegate. Registrations succeeded,
+but SQL retained the trait's builtin-first default. The failed executable,
+production library, C consumer, partial output and database history are
+archived. The wrapper now delegates that policy to `SqliteDialect`. Four
+Mako ownership tests and strict SQL/C-binding Clippy pass after this fix.
+The corrected native gate is running on both engines and is not yet claimed
+as passed. All Turso sources and corpus fixtures are unchanged by the delegate.
 
 Evidence under `/build/logs`:
 
@@ -98,6 +107,11 @@ Evidence under `/build/logs`:
 - `sql-capi-function-resolution-qualified-02.json` records the passing frontend
   gate and exact source, library, executable and log identities.
 - `sql-capi-pinned-oracle-qualified-07.json` records the randomized comparison.
+- `sql-capi-function-resolution-native-rocksdb-failed-03.json` and
+  `sql-capi-function-resolution-native-preserved-03.json` preserve the missing
+  delegate failure and exact artifacts.
+- `sql-capi-function-resolution-qualified-04.json` records the fixed delegate
+  and fresh Mako unit/Clippy checks, with unchanged Turso checks inherited.
 
 Function flags, encoding preferences, aggregate/window callback registration,
 private/URI opens, C attachment configuration and the wider SQLite application
