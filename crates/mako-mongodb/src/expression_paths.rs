@@ -77,6 +77,11 @@ impl Expression {
                 }
             }
             Self::Inspect(_, operand) => operand.visit_fields(empty_root, visitor),
+            Self::Accumulator(function) => {
+                for operand in &mut function.operands {
+                    operand.visit_fields(empty_root, visitor);
+                }
+            }
             Self::Quantile(quantile) => quantile
                 .dependency_input
                 .as_mut()

@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 26 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 32 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2089,3 +2089,45 @@ Mako operation has actually completed.
   families and stages. Window forms, JavaScript accumulators, resource and error
   audits, collation, sessions, transactions, security and distributed execution
   remain open. Complete support and inventory-audited status remain false.
+
+
+### Sum, average, extrema and standard-deviation expressions
+
+- Added `$sum`, `$avg`, `$min`, `$max`, `$stdDevPop` and `$stdDevSamp`
+  expression forms. Single array operands contribute their direct members;
+  multiple operands preserve array values. Numeric reductions share group
+  arithmetic, while extrema preserve the first equal BSON value.
+- Sum and extrema flatten eligible nested expressions and gather constants after
+  variable operands. Single-operand array reductions and fully constant nested
+  reductions retain their boundaries. Tests check rounding, equal numeric types,
+  dead branches, errors on empty collections, group executor selection, variables,
+  update failures, cursor batches and field-renaming pipelines.
+- Moved numeric-to-double conversion into a shared arithmetic helper. This fixes
+  canonical Decimal128 NaN payloads in both standard-deviation group executors
+  and expression forms. Added explicit group regression cases for payload,
+  signaling, sign and canonical-boundary conversion. Registered the previously
+  missing `$sum` and `$stdDevSamp` expression names for projection error mapping.
+- The final candidate passes 49,536 Python checks: 38,430 new expression
+  comparisons, 64 group payload comparisons, 1,422 raw reference cases and
+  9,620 existing numeric/quantile regressions. All 124 library tests, 21 native
+  integration tests and seventeen Node scenarios pass, with formatting and
+  all-target Clippy. `expression-accumulator-verified-evidence.json` records the
+  executable and 231 verified input hashes; source is retained in
+  `expression-accumulator-v2-source.zip`. Initial test failures remain archived:
+  two missing operator registrations, unspecified natural row order in the
+  test, and the Decimal128 payload conversion error.
+- The main suite now targets 332,053 Python checks, 629 Rust tests/doctests and
+  seventeen Node scenarios, including 78,829 group comparisons. These counts
+  describe the next run and do not establish a passing full suite.
+- The earlier ranked full run ended with EOF while a pooled raw connection
+  continued a cursor. All 690 immutable runtime hashes still match, and its
+  626 native tests/doctests passed, but its Python run failed. A 65-second idle
+  probe reproduces the disconnect on Mako; the reference connection stays
+  usable. The server and framing sources match the failed full-run commit.
+  `ranked-full-failure.json` preserves this evidence. Fix the clean-idle socket
+  timeout and rerun the resource fixture before starting the next full run.
+- Thirty-two expressions have partial implementations. After the connection
+  fix, continue with N-array and object-merge expressions. Window stages,
+  JavaScript, remaining operators and stages, sessions, transactions, security,
+  distribution, collation and full resource/error audits remain open. Complete
+  support and inventory-audited status remain false.

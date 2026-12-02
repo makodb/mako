@@ -30,20 +30,8 @@ impl StdDev {
     }
 
     pub fn add(&mut self, value: &Bson) -> Result<()> {
-        let value = match value {
-            Bson::Int32(value) => f64::from(*value),
-            Bson::Int64(value) => *value as f64,
-            Bson::Double(value) => *value,
-            Bson::Decimal128(value) => {
-                let bits = u128::from_le_bytes(value.bytes());
-                if bits >> 122 & 31 == 31 {
-                    // Decimal NaN payloads do not survive conversion to double.
-                    f64::from_bits(((bits >> 64) as u64 & (1 << 63)) | 0x7ff8_0000_0000_0000)
-                } else {
-                    value.to_string().parse::<f64>().expect("decimal number")
-                }
-            }
-            _ => return Ok(()),
+        let Some(value) = super::as_double(value) else {
+            return Ok(());
         };
         self.count = checked_count(self.count, 1)?;
         let delta = float_op(value, self.mean, |a, b| a - b);

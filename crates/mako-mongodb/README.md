@@ -593,6 +593,14 @@ Covered plans, automatic secondary selection, other command families, general OR
 intersection, blocking-sort and merge trial families, and the full resource and
 concurrency audit remain incomplete.
 
+Document-local `$sum`, `$avg`, `$min`, `$max`, `$stdDevPop` and `$stdDevSamp`
+expressions share numeric state with grouping. A single array operand contributes
+its direct members; multiple operands remain separate values. Sum, minimum and
+maximum flatten eligible nested reductions and fold constants after variable
+operands, preserving observed numeric rounding and BSON ties. Average and
+standard deviation retain their reduction boundaries. Decimal128 conversion
+preserves canonical NaN payloads in quantile and standard-deviation expressions.
+
 Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener
 limits active connections to 32 by default. Idle sockets have a timeout. Server shutdown closes live sockets

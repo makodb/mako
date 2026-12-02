@@ -7,8 +7,11 @@ use bson::{Bson, Decimal128};
 use num_bigint::{BigInt, BigUint, Sign};
 use std::cmp::Ordering;
 
+#[path = "arithmetic_numeric.rs"]
+mod numeric;
 #[path = "arithmetic_sum.rs"]
 mod sum;
+pub(crate) use numeric::as_double;
 pub(crate) use sum::Sum;
 
 #[path = "arithmetic_stddev.rs"]

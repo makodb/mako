@@ -1544,8 +1544,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atanh/"
     },
     "$avg": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/avg/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/avg/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, numeric, BSON, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/arithmetic_stddev.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py",
+        "tests/mongodb/expression_accumulator_driver.mjs"
+      ]
     },
     "$binarySize": {
       "status": "pending",
@@ -1947,8 +1959,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/map/"
     },
     "$max": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/max/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/max/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, numeric, BSON, resource and optimizer audit",
+        "nonbinary collation"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/arithmetic_stddev.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py",
+        "tests/mongodb/expression_accumulator_driver.mjs"
+      ]
     },
     "$maxN": {
       "status": "pending",
@@ -1984,8 +2009,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/millisecond/"
     },
     "$min": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/min/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/min/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, numeric, BSON, resource and optimizer audit",
+        "nonbinary collation"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/arithmetic_stddev.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py",
+        "tests/mongodb/expression_accumulator_driver.mjs"
+      ]
     },
     "$minN": {
       "status": "pending",
@@ -2202,8 +2240,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sqrt/"
     },
     "$stdDevPop": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/stddevpop/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/stddevpop/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, numeric, BSON, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/arithmetic_stddev.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py",
+        "tests/mongodb/expression_accumulator_driver.mjs"
+      ]
     },
     "$strLenBytes": {
       "status": "pending",
@@ -2348,12 +2398,36 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/zip/"
     },
     "$sum": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sum/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/sum/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, numeric, BSON, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/arithmetic_stddev.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py",
+        "tests/mongodb/expression_accumulator_driver.mjs"
+      ]
     },
     "$stdDevSamp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/stdDevSamp/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/stddevsamp/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, numeric, BSON, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/arithmetic_stddev.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py",
+        "tests/mongodb/expression_accumulator_driver.mjs"
+      ]
     }
   },
   "update_operators": {
@@ -3492,7 +3566,9 @@
         "tests/mongodb/stddev_driver.mjs",
         "tests/mongodb/group_execution_cases.py",
         "crates/mako-mongodb/src/expression.rs",
-        "crates/mako-mongodb/src/expression_control.rs"
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py"
       ]
     },
     "$stdDevSamp": {
@@ -3511,7 +3587,9 @@
         "tests/mongodb/stddev_driver.mjs",
         "tests/mongodb/group_execution_cases.py",
         "crates/mako-mongodb/src/expression.rs",
-        "crates/mako-mongodb/src/expression_control.rs"
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/arithmetic_numeric.rs",
+        "tests/mongodb/expression_accumulator_cases.py"
       ]
     },
     "$sum": {

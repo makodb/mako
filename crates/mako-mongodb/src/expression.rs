@@ -4,6 +4,8 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::Bson;
 
+#[path = "expression_accumulator.rs"]
+mod accumulators;
 #[path = "expression_array.rs"]
 mod arrays;
 #[path = "expression_compare.rs"]
@@ -42,6 +44,7 @@ pub(crate) enum Expression {
     Inspect(inspection::Operator, Box<Expression>),
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
+    Accumulator(accumulators::Function),
 }
 
 impl Expression {
@@ -93,7 +96,9 @@ impl Expression {
     pub fn parsed_classic_group(&self) -> bool {
         use control::Control;
         match self {
-            Self::ArrayFunction(_) | Self::Slice(_) | Self::Quantile(_) => true,
+            Self::ArrayFunction(_) | Self::Slice(_) | Self::Quantile(_) | Self::Accumulator(_) => {
+                true
+            }
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Array(values) => values.iter().any(Self::parsed_classic_group),
@@ -123,6 +128,7 @@ impl Expression {
 
     fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
+            Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::ArrayFunction(function) => Self::ArrayFunction(function.optimize()?),
             Self::Inspect(operator, operand) => {
                 Self::Inspect(operator, Box::new(operand.optimize_tracking(classic)?))
@@ -177,6 +183,7 @@ impl Expression {
             Self::Compare(_, parts) => parts.iter().all(Self::is_constant),
             Self::Inspect(_, operand) => operand.is_constant(),
             Self::ArrayFunction(function) => function.is_constant(),
+            Self::Accumulator(function) => function.is_constant(),
             // Quantile expressions defer their input evaluation, including
             // constant branches and errors, until a document is visited.
             Self::Quantile(_) => false,
@@ -210,6 +217,11 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$sum" | "$avg" | "$min" | "$max" | "$stdDevPop" | "$stdDevSamp" => {
+                            Ok(Self::Accumulator(accumulators::Function::parse(
+                                operator, value, context,
+                            )?))
+                        }
                         "$median" | "$percentile" => Ok(Self::Quantile(Box::new(
                             quantiles::Quantile::parse(value, context, operator == "$median")?,
                         ))),
@@ -277,6 +289,7 @@ impl Expression {
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,
             Self::Inspect(operator, operand) => {
