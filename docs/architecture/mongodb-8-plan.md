@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 47 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 51 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2347,3 +2347,28 @@ Mako operation has actually completed.
   JavaScript, deployment, security, sessions, transactions, collation and full
   resource/error audits remain open. Complete support and inventory-audited
   status remain false.
+
+
+### Integer bitwise expressions
+
+- Added `$bitAnd`, `$bitOr`, `$bitXor` and `$bitNot` with Int32/Int64 widths,
+  sign extension, null handling, empty identities and numeric/type validation.
+  Variadic expressions flatten matching children and fold constants after
+  dynamic operands. Bitwise expressions select classic group execution even
+  when optimization removes their branch.
+- The candidate passes 134,534 Python checks: 43,206 new live comparisons,
+  26,658 captured reference cases and 64,670 regressions. All 124 library tests,
+  22 native integration tests and twenty-four Node scenarios pass, with
+  formatting and all-target Clippy. The new Node fixture initially expected
+  the wrong division error code; it passes against both implementations after
+  correction. The original failure and corrected run remain in the evidence.
+- `expression-bitwise-verified-evidence.json` checks the candidate and 282
+  inputs archived in `expression-bitwise-v1-verified-source.zip`. The registered
+  full suite now targets 504,509 Python checks, 630 Rust tests/doctests and
+  twenty-four Node scenarios. The ongoing full run on `63535871a` remains tied
+  to its private runtime and earlier target; no verified full pass is claimed.
+- Fifty-one expressions have partial implementations. Next are `$binarySize`,
+  `$bsonSize`, `$tsSecond` and `$tsIncrement`. Remaining expression/stage families,
+  window operations, JavaScript, deployment, security, sessions, transactions,
+  collation and full resource/error audits remain open. Complete support and
+  inventory-audited status remain false.

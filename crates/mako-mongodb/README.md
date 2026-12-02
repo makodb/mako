@@ -629,6 +629,12 @@ uses the reference's decimal conversion of binary doubles, so truncating double
 accepts the inclusive range from -20 through 100. Group keys, accumulators and
 N initializers retain their separate evaluation and error-order behavior.
 
+The `$bitAnd`, `$bitOr`, `$bitXor` and `$bitNot` expressions operate on Int32 and
+Int64 operands, preserving sign extension and result width. Nullish operands
+return null. The variadic operators flatten same-operator children and fold
+constants after dynamic operands. Their presence selects classic group execution,
+including expressions optimized away from a dead branch.
+
 The `$mergeObjects` expression merges object operands in order. A single array
 operand contributes its immediate members; multiple operands must each be an
 object or nullish value. Later fields replace earlier values while retaining

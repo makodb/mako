@@ -1587,20 +1587,60 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/binarysize/"
     },
     "$bitAnd": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitand/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitand/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_bitwise.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_bitwise_cases.py",
+        "tests/mongodb/expression_bitwise_driver.mjs"
+      ]
     },
     "$bitNot": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitnot/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitnot/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_bitwise.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_bitwise_cases.py",
+        "tests/mongodb/expression_bitwise_driver.mjs"
+      ]
     },
     "$bitOr": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitor/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitor/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_bitwise.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_bitwise_cases.py",
+        "tests/mongodb/expression_bitwise_driver.mjs"
+      ]
     },
     "$bitXor": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitxor/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bitxor/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_bitwise.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_bitwise_cases.py",
+        "tests/mongodb/expression_bitwise_driver.mjs"
+      ]
     },
     "$bsonSize": {
       "status": "pending",

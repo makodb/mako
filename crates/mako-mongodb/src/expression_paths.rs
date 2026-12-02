@@ -108,6 +108,11 @@ impl Expression {
                     operand.visit(visitor);
                 }
             }
+            Self::Bitwise(function) => {
+                for operand in &mut function.operands {
+                    operand.visit(visitor);
+                }
+            }
             Self::Math(function) => {
                 for operand in &mut function.operands {
                     operand.visit(visitor);

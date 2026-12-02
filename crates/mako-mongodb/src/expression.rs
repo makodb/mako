@@ -10,6 +10,8 @@ mod accumulators;
 mod arrays;
 #[path = "expression_binary_math.rs"]
 mod binary_math;
+#[path = "expression_bitwise.rs"]
+mod bitwise;
 #[path = "expression_n.rs"]
 mod bounded;
 #[path = "expression_compare.rs"]
@@ -58,6 +60,7 @@ pub(crate) enum Expression {
     Quantile(Box<quantiles::Quantile>),
     Accumulator(accumulators::Function),
     Math(math::Function),
+    Bitwise(bitwise::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
     Rounding(rounding::Function),
@@ -117,7 +120,8 @@ impl Expression {
             | Self::Slice(_)
             | Self::Quantile(_)
             | Self::Accumulator(_)
-            | Self::Bounded(_) => true,
+            | Self::Bounded(_)
+            | Self::Bitwise(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
@@ -154,6 +158,7 @@ impl Expression {
         let expression = match self {
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
+            Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -216,6 +221,7 @@ impl Expression {
             Self::ArrayFunction(function) => function.is_constant(),
             Self::Accumulator(function) => function.is_constant(),
             Self::Math(function) => function.is_constant(),
+            Self::Bitwise(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -259,6 +265,9 @@ impl Expression {
                         | "$mergeObjects" => Ok(Self::Accumulator(accumulators::Function::parse(
                             operator, value, context,
                         )?)),
+                        "$bitAnd" | "$bitOr" | "$bitXor" | "$bitNot" => Ok(Self::Bitwise(
+                            bitwise::Function::parse(operator, value, context)?,
+                        )),
                         "$round" | "$trunc" => Ok(Self::Rounding(rounding::Function::parse(
                             operator, value, context,
                         )?)),
@@ -341,6 +350,7 @@ impl Expression {
             Self::Bounded(function) => Some(function.evaluate(root)?),
             Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Math(function) => Some(function.evaluate(root)?),
+            Self::Bitwise(function) => Some(function.evaluate(root)?),
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),
