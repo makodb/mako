@@ -317,11 +317,27 @@ fn standalone_c_application_uses_the_production_shared_library() {
         .arg(path)
         .output()
         .unwrap();
+    let output = std::path::PathBuf::from(
+        std::env::var_os("MAKO_SQL_CAPI_C_OUTPUT")
+            .expect("set a retained output path for the production C consumer"),
+    );
+    std::fs::write(&output, &result.stdout).unwrap();
+    std::fs::write(output.with_extension("stderr.log"), &result.stderr).unwrap();
     assert!(
         result.status.success(),
         "C consumer failed: {}\n{}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
-    assert!(String::from_utf8_lossy(&result.stdout).contains("close_v2 ownership passed"));
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let observations: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|value| value.get("pass").is_some())
+        .collect();
+    assert_eq!(observations.len(), 75, "incomplete C consumer output");
+    assert!(observations.iter().all(|value| {
+        value["pass"].as_bool() == Some(true) || value["pass"].as_i64() == Some(1)
+    }));
+    assert!(stdout.contains("close_v2 ownership passed"));
 }

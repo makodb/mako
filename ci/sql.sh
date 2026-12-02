@@ -88,6 +88,7 @@ case "${1:-core}" in
         run capi-oracle python3 scripts/sql/build_sqlite_oracle.py \
             --output "$sql_build_dir/sqlite-oracle"
         export MAKO_SQL_CAPI_C_DRIVER="$run_dir/capi-c-consumer"
+        export MAKO_SQL_CAPI_C_OUTPUT="$run_dir/capi-c-consumer-output.log"
         run capi-c-consumer-build cc -std=c11 -Wall -Wextra -Werror \
             sql/mako-sql-capi/tests/c_smoke.c sql/mako-sql-capi/tests/c_scalar.c \
             sql/mako-sql-capi/tests/c_lifecycle.c \
