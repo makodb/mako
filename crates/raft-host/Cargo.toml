@@ -9,6 +9,7 @@ default = []
 test-hooks = []
 
 [dependencies]
+vstd = "=0.0.0-2026-08-02-0125"
 raft-core = { path = "../../src/deptran/raft/core" }
 raft-store = { path = "../../src/deptran/raft/store", features = ["rocksdb"] }
 srpc = { path = "../../src/srpc" }

@@ -549,10 +549,11 @@ fn begin_access(
         }
     };
     match wait.recv() {
-        Ok(Ok(id)) => Ok(Box::new(NativeSession {
+        Ok(Ok((id, authority))) => Ok(Box::new(NativeSession {
             shared: shared.clone(),
             index,
             id,
+            authority,
             send,
             done: Some(done),
             readers: readers.clone(),
@@ -642,6 +643,7 @@ struct NativeSession {
     shared: Arc<Shared>,
     index: usize,
     id: TransactionId,
+    authority: Option<u64>,
     send: SyncSender<Work>,
     done: Option<Receiver<()>>,
     readers: Arc<ReadMaintenance>,
@@ -735,6 +737,9 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn authority(&self) -> Option<u64> {
+        self.authority
+    }
     fn export_alias_connection(&mut self, alias: &crate::CatalogAlias) -> Result<Arc<dyn ConnectionLease>> {
         self.export_alias_membership(alias)
     }
@@ -1007,7 +1012,7 @@ fn lane(
     shared: Arc<Shared>,
     index: usize,
     receive: Receiver<Work>,
-    ready: SyncSender<Result<TransactionId>>,
+    ready: SyncSender<Result<(TransactionId, Option<u64>)>>,
 ) {
     let setup = (|| {
         let mut client = Client::new(
@@ -1150,14 +1155,14 @@ fn serve(
     client: &mut Client,
     worker: &mut mako_storage_api::Worker,
     receive: Receiver<Work>,
-    ready: &SyncSender<Result<TransactionId>>,
+    ready: &SyncSender<Result<(TransactionId, Option<u64>)>>,
 ) -> (w::Result<()>, Option<SyncSender<Result<Response>>>) {
     let mut tx = match client.begin(shared.node.store.clone(), worker) {
         Ok(tx) => tx,
         Err(e) => return (Err(e), None),
     };
     shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Active;
-    if ready.send(Ok(tx.id())).is_err() {
+    if ready.send(Ok((tx.id(), tx.authority()))).is_err() {
         return (tx.abort(), None);
     }
     let mut retained_view = false;

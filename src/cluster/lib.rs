@@ -9,6 +9,15 @@ pub mod registry;
 pub mod rust_storage_core;
 #[cfg(verus_keep_ghost)]
 pub mod rust_storage_bridge;
+// Proof-only composition imports the canonical transaction decisions. The
+// executable sharding crate continues to use its RangeLocks interface.
+#[cfg(verus_keep_ghost)]
+#[path = "../../crates/sto-core/src/protocol/verified/mod.rs"]
+pub mod transaction_core;
+#[cfg(verus_keep_ghost)]
+pub mod transaction_range_bridge;
+#[cfg(verus_keep_ghost)]
+pub mod transaction_progress_bridge;
 pub mod bytes;
 pub mod catalog;
 pub mod directory;

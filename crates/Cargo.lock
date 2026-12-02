@@ -887,6 +887,7 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "srpc",
+ "vstd",
 ]
 
 [[package]]
@@ -1176,6 +1177,7 @@ dependencies = [
  "sha2",
  "sto-core",
  "tempfile",
+ "vstd",
 ]
 
 [[package]]

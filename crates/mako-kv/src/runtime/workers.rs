@@ -10,7 +10,7 @@ struct Attempt {
     shared: Arc<Shared>,
     index: usize,
     receive: Receiver<Work>,
-    ready: SyncSender<Result<TransactionId>>,
+    ready: SyncSender<Result<(TransactionId, Option<u64>)>>,
     done: SyncSender<()>,
 }
 
@@ -33,7 +33,7 @@ impl Workers {
         shared: Arc<Shared>,
         index: usize,
         receive: Receiver<Work>,
-        ready: SyncSender<Result<TransactionId>>,
+        ready: SyncSender<Result<(TransactionId, Option<u64>)>>,
     ) -> Result<Receiver<()>> {
         let send = {
             let mut workers = self.0.lock().expect("coordinator workers");

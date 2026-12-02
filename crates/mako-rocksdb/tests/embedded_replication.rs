@@ -61,6 +61,30 @@ fn linked_replica_child() {
                     Err(e) => json!({"ok": false, "error": e.to_string()}),
                 }
             }
+            "admission" => {
+                let term = db.check_authority(Duration::from_secs(2)).unwrap().term;
+                let view = |expected| {
+                    db.with_transaction_admission(std::sync::Arc::new(move |captured| {
+                        if captured == Some(expected) {
+                            Ok(())
+                        } else {
+                            Err(mako_rocksdb::Error::new(
+                                mako_rocksdb::ErrorKind::TryAgain,
+                                "term mismatch",
+                            ))
+                        }
+                    }))
+                };
+                let admitted = view(term);
+                let written = admitted.put(b"admission", b"captured");
+                let read = admitted.snapshot().get(b"admission");
+                let refused = view(term + 1);
+                let wrong_write = refused.put(b"admission", b"wrong");
+                let wrong_read = refused.snapshot().get(b"admission");
+                json!({"ok": written.is_ok() && read.ok().flatten() == Some(b"captured".to_vec())
+                    && wrong_write.is_err() && wrong_read.is_err()
+                    && db.get(b"admission").ok().flatten() == Some(b"captured".to_vec())})
+            }
             "write" => {
                 let tx = db.transaction();
                 let prepared = tx
@@ -256,6 +280,13 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
         *slot = Some(Application::start(&root, i + 1, &ports));
     }
     let first = leader(&mut apps);
+    assert_eq!(
+        apps[first]
+            .as_mut()
+            .unwrap()
+            .request(json!({"command":"admission"}))["ok"],
+        true
+    );
     let write = apps[first]
         .as_mut()
         .unwrap()

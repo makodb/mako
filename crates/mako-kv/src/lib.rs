@@ -157,6 +157,12 @@ pub trait Backend: Send + Sync {
 /// snapshot through the same durable decision protocol. A failed/uncertain
 /// cleanup retains protection and prevents stream reuse.
 pub trait Session: Send {
+    /// Immutable log authority captured when this attempt begins. Each native
+    /// effect and proposal retains that fence. Providers without term fencing
+    /// return None; the persistent local log reports its fixed term.
+    fn authority(&self) -> Option<u64> {
+        None
+    }
     /// Select relaxed committed history at an HLC boundary. This is distinct
     /// from a certified read view, rejects writes and finishes with rollback.
     fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {

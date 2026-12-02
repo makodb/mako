@@ -27,11 +27,20 @@ class Selection(unittest.TestCase):
         for path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
             self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','integration'})
         for path in ('src/deptran/raft/core/src/retention.rs', 'src/deptran/raft/core/src/lib.rs'):
-            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','replication','integration'})
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','replication','integration','raft_proofs'})
     def test_shared_clock_and_occ_contract_check_both_storage_adapters(self):
         for path in ('crates/sto-core/src/clock/mod.rs', 'crates/sto-core/src/object.rs'):
             result=select([path])
             for name in ('upper','components','masstree_tx','replication','integration'): self.assertTrue(result[name])
+    def test_raft_safety_changes_select_separate_proof_gate(self):
+        for path in ('src/deptran/raft/core/src/node.rs', 'crates/raft-host/src/runtime_membership.rs'):
+            self.assertEqual({k for k,v in select([path]).items() if v},
+                             {'replication','integration','raft_proofs'})
+        for path in ('scripts/raft_membership_proof.py','scripts/verus/verified_functions.txt'):
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'raft_proofs'})
+    def test_shared_proof_tools_select_both_gates(self):
+        for path in ('scripts/upper_check.py', 'scripts/upper_protocol_proof.py'):
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','raft_proofs'})
     def test_unknown_build_change_selects_all(self):
         self.assertTrue(all(select(['Cargo-new-config.toml']).values()))
     def test_scheduled_and_manual_select_all(self):
