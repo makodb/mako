@@ -336,6 +336,9 @@ mod tests {
             "last": {"$last": "$value"}, "min": {"$min": "$value"},
             "max": {"$max": "$value"}, "push": {"$push": "$value"},
             "set": {"$addToSet": "$key"}, "object": {"$mergeObjects": "$object"},
+            "population": {"$stdDevPop": "$value"},
+            "sample": {"$stdDevSamp": "$value"},
+            "empty": {"$stdDevPop": "$missing"},
         });
         for classic in [false, true] {
             let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
@@ -364,6 +367,9 @@ mod tests {
                 assert_eq!(value.get_i32("n").unwrap(), 40);
                 assert_eq!(value.get_i32("sum").unwrap(), total);
                 assert_eq!(value.get_f64("avg").unwrap(), f64::from(total) / 40.0);
+                assert_eq!(value.get_f64("population").unwrap(), 1199.25f64.sqrt());
+                assert_eq!(value.get_f64("sample").unwrap(), 1230.0f64.sqrt());
+                assert_eq!(value.get("empty"), Some(&Bson::Null));
                 assert_eq!(value.get_i32("first").unwrap(), key);
                 assert_eq!(value.get_i32("last").unwrap(), key + 117);
                 assert_eq!(value.get_i32("min").unwrap(), key);

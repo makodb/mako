@@ -1815,3 +1815,39 @@ Mako operation has actually completed.
   inventory into a private directory after compilation. Its verifier checks that
   snapshot, allowing implementation work to continue without changing the run's
   inputs. The current protected count run is unchanged.
+
+### Standard-deviation accumulators
+
+- Added `$stdDevPop` and `$stdDevSamp` to native grouping. Online second moments
+  use double arithmetic for every numeric BSON type and merge partial states
+  across group spills. Missing and non-numeric inputs are ignored. Groups with
+  no numeric inputs return null; sample deviation also returns null for one
+  numeric input. The public [population](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/stddevpop/)
+  and [sample](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/stddevsamp/)
+  specifications and pinned 8.0.38 probes define these behaviors.
+- A 520-observation BSON fixture checks NaN signs, payloads, signaling values,
+  infinities and decimal conversion. Classic accumulation keeps the incoming
+  NaN during addition; the newer executor keeps the existing NaN. Native tests
+  also force multiple group spills and merge empty and populated partial states.
+- The focused matrix covers 2,400 numeric cases, 456 parser cases, 567 composed
+  pipelines, 48 cursor-mutation cases and two memory-limit/spill cases. A Node
+  driver scenario uses strict Stable API v1 and mixed decimal/integer inputs.
+  All 3,473 new Python comparisons pass, alongside 7,427 previous group checks
+  and 22,411 existing arithmetic, aggregation, sort, index and count checks:
+  33,311 focused Python checks in total. All 117 library tests, 21 native
+  integration tests, eleven Node scenarios, formatting and all-target Clippy
+  pass. `stddev-verified-evidence.json` archives the candidate, log hashes and
+  188 source/runtime hashes in the external target directory. No complete-support
+  claim follows from this increment.
+- The prepared registration now includes 10,900 group checks in total and two
+  group driver scenarios. Its next full target is 217,203 Python checks,
+  622 Rust tests/doctests and eleven Node scenarios. The active count run still
+  reads the original files and executable. Registration remains deferred until
+  that run is verified. Twelve accumulators have partial implementations and
+  eleven remain pending; their expression and window-function forms also need
+  separate implementations and audits.
+- Follow-up probes found additional expression-driven switches to classic
+  grouping, including array access, size, type, slice, membership, and logical
+  and/or expressions. These switches can persist after constant folding or dead
+  branch removal. The current prefix-based classifier does not cover them;
+  this remains a concrete optimizer gap for the next increment.

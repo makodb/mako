@@ -1,7 +1,7 @@
 //! Parsed accumulator expressions and mergeable per-group state.
 use super::{digest, error};
 use crate::{
-    arithmetic::Sum,
+    arithmetic::{StdDev, Sum},
     error::{Error, Result},
     expression::{compare_values, Context, Expression},
     expression_value::{Data, Value},
@@ -15,6 +15,8 @@ const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 enum Kind {
     Sum,
     Average,
+    PopulationDeviation,
+    SampleDeviation,
     First,
     Last,
     Minimum,
@@ -34,6 +36,10 @@ pub(super) struct Spec {
 
 pub(super) enum State {
     Sum(Sum),
+    Deviation {
+        moments: StdDev,
+        sample: bool,
+    },
     Average {
         sum: Sum,
         count: u64,
@@ -71,6 +77,8 @@ impl Spec {
         let kind = match operator.as_str() {
             "$sum" | "$count" => Kind::Sum,
             "$avg" => Kind::Average,
+            "$stdDevPop" => Kind::PopulationDeviation,
+            "$stdDevSamp" => Kind::SampleDeviation,
             "$first" => Kind::First,
             "$last" => Kind::Last,
             "$min" => Kind::Minimum,
@@ -79,7 +87,7 @@ impl Spec {
             "$addToSet" => Kind::Set,
             "$mergeObjects" => Kind::MergeObjects,
             "$accumulator" | "$bottom" | "$bottomN" | "$firstN" | "$lastN" | "$maxN" | "$minN"
-            | "$median" | "$percentile" | "$stdDevPop" | "$stdDevSamp" | "$top" | "$topN" => {
+            | "$median" | "$percentile" | "$top" | "$topN" => {
                 return Err(Error::unsupported(format!(
                     "group accumulator {operator} is not implemented"
                 )));
@@ -131,6 +139,10 @@ impl State {
                 count: 0,
                 classic: spec.classic,
             },
+            Kind::PopulationDeviation | Kind::SampleDeviation => Self::Deviation {
+                moments: StdDev::new(spec.classic),
+                sample: matches!(spec.kind, Kind::SampleDeviation),
+            },
             Kind::Push | Kind::Set => Self::Values {
                 values: Vec::new(),
                 buckets: HashMap::new(),
@@ -159,6 +171,11 @@ impl State {
 
     pub fn add(&mut self, value: Option<Value>, spec: &Spec) -> Result<()> {
         match self {
+            Self::Deviation { moments, .. } => {
+                if let Some(scalar) = value.as_ref().and_then(Value::scalar) {
+                    moments.add(scalar)?;
+                }
+            }
             Self::Sum(sum) => {
                 if let Some(scalar) = value.as_ref().and_then(Value::scalar) {
                     sum.add(scalar);
@@ -265,6 +282,7 @@ impl State {
 
     pub fn value(self) -> Result<Value> {
         match self {
+            Self::Deviation { moments, sample } => Value::from_bson(moments.value(sample)),
             Self::Sum(sum) => Value::from_bson(sum.value()),
             Self::Average {
                 sum,
@@ -279,6 +297,7 @@ impl State {
 
     pub fn partial(&self) -> Result<Value> {
         match self {
+            Self::Deviation { moments, .. } => Value::from_bson(moments.partial()),
             Self::Sum(sum) => Value::from_bson(sum.partial()),
             Self::Average { sum, count, .. } => Ok(Value::array(vec![
                 Value::from_bson(sum.partial())?,
@@ -292,6 +311,7 @@ impl State {
 
     pub fn merge(&mut self, partial: &Value, spec: &Spec) -> Result<()> {
         match self {
+            Self::Deviation { moments, .. } => moments.merge(&partial.materialize(1024)?)?,
             Self::Sum(sum) => sum.merge(&partial.materialize(1024)?),
             Self::Average { sum, count, .. } => {
                 let Data::Array(parts) = partial.data() else {

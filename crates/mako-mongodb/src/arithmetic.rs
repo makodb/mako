@@ -11,6 +11,10 @@ use std::cmp::Ordering;
 mod sum;
 pub(crate) use sum::Sum;
 
+#[path = "arithmetic_stddev.rs"]
+mod stddev;
+pub(crate) use stddev::StdDev;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Arithmetic {
     Add,

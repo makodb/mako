@@ -179,11 +179,15 @@ no logical session timeout. This negotiation does not claim full API support.
   Remaining cache layouts and deprecated BSON memory accounting, optimizer
   rewrites, broader sort plans and other stages remain pending.
 - `$group` supports expression keys and `$sum`, `$count`, `$avg`, `$first`,
-  `$last`, `$min`, `$max`, `$push`, `$addToSet` and `$mergeObjects` accumulators.
+  `$last`, `$min`, `$max`, `$push`, `$addToSet`, `$mergeObjects`, `$stdDevPop`
+  and `$stdDevSamp` accumulators.
   Numeric grouping keys compare across BSON number types. Hash collisions use
   complete BSON value comparison, and shared keys retain their container graph.
   Sums retain integer low bits and separate decimal totals; averages preserve
-  the reference's decimal precision. Groups spill bounded partial-state runs
+  the reference's decimal precision. Standard deviation converts numeric inputs
+  to doubles and merges online second moments across spills. Non-numeric values
+  are ignored, and NaN signs and payloads follow the selected execution path.
+  Groups spill bounded partial-state runs
   when disk use is allowed, preserving input order for first, last and push.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,
   expression errors and source mutations between cursor batches. Supported
