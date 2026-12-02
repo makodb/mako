@@ -521,3 +521,68 @@ ownership tests, strict Clippy, C/C++ headers and the production dependency
 audit. Its 1,029 frozen inputs preserve the packaged frontend tree. The
 22 count-only differences, earlier distributed timeout and remaining
 SQL/application compatibility gates remain open.
+
+
+## Ordinary aggregate callbacks
+
+Patch 0073 bridges SQLite step/final callbacks through owned native Rust
+aggregates. Registration and per-group context have separate lifetimes.
+Explicit finalization invokes the finalizer once, including on empty input.
+Aborted cleanup invokes it only after a positive context-size request, even
+if allocation fails. Finalizer results during cleanup do not replace the
+original error. Callback interruption is checked before another step or row.
+
+The shared aggregate fixtures retain 45 grouping/error observations, 25
+ownership, 33 replacement, 27 registration/access and 11 typed-value checks.
+Their records are `sql-capi-aggregate-fixture-qualified-02.json`,
+`sql-capi-aggregate-lifecycle-fixture-qualified-01.json` and
+`sql-capi-aggregate-values-fixture-qualified-01.json`. Types include UTF-8,
+embedded NUL, empty text/blob and discarded step results. All use pinned
+SQLite 3.50.4 and contain explicit reference assertions.
+
+The initial comparisons exposed lost out-of-memory codes and premature
+constant-function errors when WHERE or FILTER supplied no aggregate input.
+The patch preserves SQLITE_NOMEM, caches constant function results after their
+first use and honors explicit per-use evaluation. Five of the 12 new SQL
+cases fail before the fix in `sql-capi-aggregate-constant-baseline-01.json`.
+Candidate06 then failed one custom-type array decoder case in its full run.
+`sql-aggregate-draft-regression-failed-01.json` retains that source and runner.
+Candidate07 fixes the decoder guard and passes 24,162 SQL cases with 873
+existing skips, core 1,874 with nine existing ignores, binding 11, provider 1,
+extensions 44, lifecycle 49, logical storage 178, dialect 36, CDC 82 and ALTER
+15 in `sql-aggregate-draft-regression-qualified-02.json`.
+
+The first package gate stopped at strict Clippy after passing its C and unit
+checks. Candidate08 adds callback transmute types and simplifies an existing
+URI match. `sql-aggregate-package-qualified-02.json` passes the component
+checks. `sql-aggregate-native-qualified-01.json` records both engines with
+38 fresh-process cases and 3,457 exact C observations each, plus four ownership
+tests, strict Clippy, C/C++ headers and production dependency checks.
+
+The later `sql-capi-aggregate-allocation-01.json` adds 32 SQLite controls and
+16 ordinary aggregate comparisons. Candidate08 makes an extra cleanup
+finalizer call after errors without a positive context-size request. The
+shared `sql-capi-aggregate-allocation-fixture-failed-01.json` reproduces exactly
+nine failures and seven controls. Candidate09 fixes the two binding files;
+`sql-capi-aggregate-allocation-fixture-qualified-02.json` passes all 16 cases.
+Its final tree is `2d6b4eb9d9bd62b6db029364ce11e62c8770c987`.
+
+`sql-aggregate-regression-c-qualified-03.json` repeats all 3,316 retained C
+comparisons on candidate09. `sql-aggregate-package-qualified-03.json` passes
+all 157 aggregate comparisons, binding 11, provider 1, Mako ownership 4 and
+strict binding/Mako Clippy and C syntax. The exact binding delta from
+candidate08 is retained by `sql-capi-aggregate-patch-03.json`. Core and runtime
+sources are unchanged; scalar context initialization also sets the new field.
+
+`sql-aggregate-allocation-native-qualified-01.json` freezes 1,044 source inputs
+and repeats all eight affected aggregate process cases and 157 observations
+on each engine, plus ownership, strict Clippy, headers and production dependency
+checks. The other 31 native cases retain their full-run evidence from
+candidate08. The default suite now lists 39 cases. These are separate full-run
+and corrective-run records, not a claim that all 39 ran on candidate09.
+
+Window support remains open. `sql-capi-window-comparison-01.json` records
+30 reference scenarios and the current stub aborting on registration.
+`sql-capi-window-registration-01.json` captures all 16 callback-presence
+combinations in SQLite. The earlier 22 projection callback-count differences,
+distributed timeout and broader SQL/application/recovery gates remain open.

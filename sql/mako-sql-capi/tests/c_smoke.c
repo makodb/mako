@@ -17,6 +17,12 @@ int mako_sql_check_function_resolution(const char *name);
 int mako_sql_check_function_determinism(const char *name, const char *suite);
 int mako_sql_check_function_access(const char *name, const char *suite);
 int mako_sql_check_projection(const char *name, const char *suite);
+int mako_sql_check_aggregate(const char *name, const char *suite);
+int mako_sql_check_aggregate_ownership(const char *name);
+int mako_sql_check_aggregate_replacement(const char *name);
+int mako_sql_check_aggregate_registration(const char *name);
+int mako_sql_check_aggregate_values(const char *name);
+int mako_sql_check_aggregate_allocation(const char *name);
 
 static void check(int code, mako_sql_error *error) {
     if (code == SQLITE_OK) { assert(error == NULL); return; }
@@ -53,7 +59,22 @@ int main(int argc, char **argv) {
     check(code, error);
     mako_sql_runtime_close(runtime);
     if (argc == 3) {
-        if (!strncmp(argv[2], "projection-", 11)) {
+        if (!strncmp(argv[2], "aggregate-", 10)) {
+            const char *suite = argv[2] + 10;
+            if (!strcmp(suite, "ownership"))
+                assert(mako_sql_check_aggregate_ownership("c-application") == 0);
+            else if (!strcmp(suite, "replacement"))
+                assert(mako_sql_check_aggregate_replacement("c-application") == 0);
+            else if (!strcmp(suite, "registration"))
+                assert(mako_sql_check_aggregate_registration("c-application") == 0);
+            else if (!strcmp(suite, "allocation"))
+                assert(mako_sql_check_aggregate_allocation("c-application") == 0);
+            else if (!strcmp(suite, "values"))
+                assert(mako_sql_check_aggregate_values("c-application") == 0);
+            else
+                assert(mako_sql_check_aggregate("c-application", suite) == 0);
+            puts("C application: aggregate callbacks passed");
+        } else if (!strncmp(argv[2], "projection-", 11)) {
             assert(mako_sql_check_projection("c-application", argv[2] + 11) == 0);
             puts("C application: projection evaluation passed");
         } else if (!strncmp(argv[2], "access-", 7)) {

@@ -88,7 +88,7 @@ retry SQL. Twenty-four further observations cover restart, short-query
 interruption and busy-write controls, bringing the shared consumer to 178. See
 the [step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
 All 178 observations pass on both native Mako engines. Text-encoding
-preferences, function flags and aggregate/window callbacks remain incomplete.
+preferences, function flags and aggregate/window callbacks were incomplete at that checkpoint.
 
 Compatibility is incomplete. This first implementation accepts exact registered
 persistent names. URI/private opens, C-side
@@ -114,7 +114,7 @@ lookup. All 936 shared observations and 11 fresh-process cases pass on both
 native engines, with four ownership tests, strict Clippy, C/C++ headers and the
 production dependency audit. The full standalone Turso corpus passes 24,150
 cases with 873 existing skips. DIRECTONLY, INNOCUOUS, trusted_schema, encoding
-preferences and aggregate/window callbacks still require implementation; the
+preferences and aggregate/window callbacks still required implementation then; the
 wider Mako SQL and application compatibility gates remain open.
 
 
@@ -134,3 +134,20 @@ CTE consumers, ordering and callback errors. Each engine passes all 31
 fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
+
+Patch 0073 adds ordinary aggregate registration through
+`sqlite3_create_function_v2` and zeroed per-group storage through
+`sqlite3_aggregate_context`. Registration data outlives its callbacks. Explicit
+finalization calls the finalizer even for empty input. Error cleanup invokes
+it only after a positive context-size request, matching SQLite's lifecycle.
+Variadic arguments, replacement/removal and access flags are supported.
+`sqlite3_create_window_function` remains unimplemented.
+
+The final binding and pinned SQLite match 157 aggregate observations and all
+3,316 retained C comparisons. Both Mako engines pass the full candidate08
+native suite of 38 cases and 3,457 observations. After the allocation-cleanup
+correction, both repeat eight aggregate cases and 157 observations, with
+ownership, strict Clippy, C/C++ header and production dependency checks.
+The default native suite now has 39 cases. Full SQLite compatibility remains
+incomplete; the previous full native run and corrected binding follow-up have
+separate source and executable records.

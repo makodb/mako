@@ -22,6 +22,54 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+Patch 0073 is qualified on `feature/turso-sql-aggregate`, with frontend tree
+`2d6b4eb9d9bd62b6db029364ce11e62c8770c987`. It implements ordinary C aggregate callbacks and
+`sqlite3_aggregate_context` with separate registration and per-group ownership.
+Explicit SQL finalization calls the finalizer once, including on empty input.
+Error and interruption cleanup finalizes only contexts whose callback made a
+positive context-size request, matching SQLite. Registrations preserve arity,
+replacement/removal, access flags, metadata and user-data destruction.
+
+All 157 aggregate observations match pinned SQLite. These cover grouped and
+empty input, DISTINCT/FILTER/ORDER BY, typed values, registration, ownership,
+errors and allocation-sensitive cleanup. All 3,316 retained C comparisons pass
+again on the final candidate09 binding. The unchanged core retains the full
+frontend gate: 24,162 SQL passes with 873 existing skips, core 1,874 with nine
+existing ignores, binding 11, provider 1, extensions 44, lifecycle 49, logical
+storage 178, dialect 36, CDC 82 and ALTER 15. The final binding repeats its
+11 unit tests, provider test, four Mako ownership tests and strict checks.
+
+Both engines pass the complete candidate08 native gate, with 38 fresh-process
+cases and 3,457 exact C observations each. A later allocation probe found nine
+cleanup-count mismatches when an aggregate failed without requesting context.
+Candidate09 changes two binding files to fix that behavior. Both engines then
+repeat all eight aggregate process cases and 157 observations, plus ownership,
+strict Clippy, C/C++ header and production dependency checks. The other 31
+native cases retain their full-run evidence from candidate08; core/runtime
+sources and their C fixtures are unchanged. The final source inventory has
+1,044 inputs. The default native suite now includes 39 cases.
+
+The new aggregate cases also exposed out-of-memory result-code loss and
+premature constant-function evaluation. Patch 0073 preserves SQLITE_NOMEM and
+evaluates constant function expressions at their first use, retaining the
+result in a private register. Explicit requests for evaluation on each use
+still take precedence; PostgreSQL keeps its previous policy. Twelve new SQL
+cases pass, with five failing on the prior patch72 runner. Candidate06's full
+corpus exposed a custom-type array decoder regression; candidate07 fixed it.
+Candidate08 corrected strict binding lint errors. All failed runs remain
+recorded with their source and executable identities.
+
+Next, implement window callback registration, value and inverse operations.
+The separate 30-case baseline records the current window-registration stub
+aborting, and a 16-case SQLite registration matrix fixes the expected callback
+pair and ownership rules. Broader application, Mako corpus and recovery gates
+remain required for full compatibility.
+
+The integration branch is current with `origin/mako-dev` at
+`ad12db5ee44e65f4ed26704054bb92e2a2c49ccb`; mainline check59 required no merge
+changes and verified all 1,030 recorded source inputs. Continue fetching and
+merging mainline at stable checkpoints.
+
 Patch 0072 is qualified on `feature/turso-sql-projection`. Candidate06
 has frontend tree `b5d6ced660fc5fc6bc1e14540421a20766acb888`. It removes
 unused scalar results from ordered subqueries, UNION ALL and CTEs, combines
@@ -52,8 +100,11 @@ lost-commit history passes on Masstree in 17.94 seconds and RocksDB in 26.57
 seconds, with database histories and thread wait-state samples retained.
 These results qualify the diagnostics, not a fix for the original timeout.
 See the [distributed evidence](../testing/turso-sql/distributed.md#local-request-diagnostics).
-Next, investigate that failure with the instrumented executable while retaining
-the original deadline and assertions.
+Six subsequent isolated Masstree repetitions also pass with the same
+instrumented executable and unchanged deadline/assertions. The original failure
+remains open; these passing repetitions do not identify its cause. Preserve its
+history and diagnostics while independent compatibility work continues. A new
+reproduction attempt needs a concrete hypothesis or new evidence.
 
 Candidate03 had a compile error in a slice pattern. Candidate05 incorrectly
 removed an inner sort beneath a generated window query, producing four new
