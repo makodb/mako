@@ -22,46 +22,51 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-Patch 0066 restarts terminal C statements on a new explicit step while preserving
-running busy statements and new cleanup failures. The native frontend also
-observes short-query interrupts at step boundaries. All 178 shared C comparisons,
-binding checks and 1,874 core tests pass, with nine existing ignores. All 44
-native extension, 49 lifecycle, 175 logical-storage and 64 randomized C oracle
-cases also pass. The native uncertain-commit
-fixture now repeats the failed COMMIT itself before and after resolution; this
-still requires native execution. See the
-[step-error evidence](../testing/turso-sql/c-api-step-errors.md).
+Patches 0067 and 0068 are in qualification on the function-resolution branch.
+They add 342 pinned SQLite observations for builtin overrides and registration
+arity rules, bringing the C consumer to 520. A separate repair addresses
+preexisting custom-dialect rename and CDC COMMIT regressions, including a
+newly exposed asynchronous completion error. The candidate freezes 1,004 inputs.
+Frontend checks and the 64-case randomized C oracle pass; corpus and native
+Mako gates must finish before integration. See the
+[function-resolution evidence](../testing/turso-sql/c-api-function-resolution.md).
 
-Patch 0065 adds independent external function registrations by argument count.
-Exact registrations take precedence over variadic callbacks; removing an exact
-registration blocks variadic fallback for that count, as SQLite does. All 154
-shared C observations pass. Default C 11, provider one, Mako ownership four,
-strict binding Clippy and 1,874 core tests pass, with nine existing ignores.
-All 44 native extension, 49 statement lifecycle and 175 logical-storage cases
-also pass, together with 64 randomized C oracle scenarios. Native Mako execution
-is queued separately. Builtin overrides, function flags and encoding preferences,
-aggregate/window callbacks and the wider C API remain open. See the
-[overload evidence](../testing/turso-sql/c-api-function-overloads.md).
+The C binding through patch 0066 passes six fresh-process cases on each engine.
+The standalone application links the production shared library and matches all
+178 pinned SQLite observations. Four Mako ownership tests, strict Clippy,
+C/C++ header checks and the production dependency check also pass. The record
+`sql-capi-step-errors-native-qualified-01.json` freezes 992 inputs at `8ba85d1c4`.
+These callback replacement, arity overload and terminal-step fixes are integrated.
 
-Patch 0064 releases retired C callback data during replacement, refuses
-replacement inside the first callback and restarts a statement on an explicit
-step after `SQLITE_DONE`. All 108 shared C observations and 64 randomized
-scenarios match pinned SQLite. Default C 11, provider one, Mako ownership four
-and strict binding Clippy pass. The strengthened native uncertain-commit case
-must verify that restarting a completed statement cannot replay a write on a
-failed connection. Native Mako qualification remains pending. See the
+The native failure case verifies that neither a completed write nor a failed
+COMMIT can execute again after an uncertain outcome, before or after resolution.
+Frontend checks pass 1,874 core tests, with nine existing ignores, 44 native
+extension tests, 49 lifecycle tests, 175 logical-storage cases and 64 randomized
+C oracle scenarios. See the [step-error evidence](../testing/turso-sql/c-api-step-errors.md),
+[overload evidence](../testing/turso-sql/c-api-function-overloads.md) and
 [replacement evidence](../testing/turso-sql/c-api-function-replacement.md).
+Builtin overrides, function flags, encoding preferences and aggregate/window
+callbacks remain open alongside the wider SQL and application API gates.
 
-The combined source run passes all 300 single-node native SQL histories on each
-engine. RocksDB's remaining composition gates pass. Masstree's distributed run
-stopped on a local participant deadline during a read after resolving a lost
-commit reply. The original fixture and binary are preserved; ATTACH and native
-C gates stopped before execution. Investigate this failure before resuming the
-serial native queue. Do not treat a diagnostic replay as a production fix.
+The attachment corpus passes on both engines at `652878bd7`: 159 cases pass,
+with one existing materialized-view capability skip. Both runner tests, strict
+Clippy and the production dependency check also pass. The qualification freezes
+995 inputs and records the unchanged upstream selection in
+`sql-attachment-corpus-qualified-04.json`. The broader SQL corpus remains open.
+
+The combined gate now includes all 300 native, eight replication, eight
+distributed, 36 differential and 148 KV histories per engine, plus strict SQL
+Clippy. Its Masstree distributed result includes a retained failure and one
+passing diagnostic replay. A read after resolving a lost commit reply failed
+with a local participant deadline. The original history and executable are
+preserved; its cause is unresolved. `sql-combined-capacity-qualified-04.json`
+records the completed remaining checks and inherited evidence. This is not a
+failure-free run or a production fix for the deadline.
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch45 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch48 found no newer commits.
+
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -236,15 +241,14 @@ All eight replica histories and strict Clippy pass on both engines against 955
 frozen inputs. Production code is unchanged. See
 [the replica port evidence](../testing/turso-sql/replica-test-ports.md).
 
-Retain the completed RocksDB native subgate and both engines' replica results;
-only the separate replica fixture changed. Finish the remaining composition
-checks, including the full Masstree native suite. The combined totals remain
-300 native, eight replication, eight distributed, 36 differential and 148 KV
-histories per engine, followed by strict Clippy. Then repeat the 160-case
-attachment corpus and continue the broader Mako corpus, C API, recovery,
-sanitizer and performance/package gates. Full SQLite compatibility is incomplete.
+The continuation retains the completed RocksDB native and both replica results,
+runs the full Masstree native suite, and finishes the remaining composition
+checks. The separate attachment selection then passes on both engines. Keep the
+Masstree distributed deadline open despite its passing replay. Continue native
+C API qualification, the broader Mako corpus, recovery, sanitizer and
+performance/package gates. Full SQLite compatibility is incomplete.
 
-The separate C binding draft adds `mako-sql-capi` to the existing SQL component.
+The experimental C binding adds `mako-sql-capi` to the existing SQL component.
 Patch 0057 gives the C entry points an external open provider; patch 0058 reports
 an unavailable backend as SQLITE_IOERR. Exact registered catalog names reuse a
 caller-owned Mako runtime. Statements retain the original connection through
@@ -259,15 +263,13 @@ from retrying busy writes after a lock is released. All 28 lifecycle and nine
 busy-write C observations match pinned SQLite, with the ten scalar controls
 still passing. The native C consumer includes these shared regressions. See the
 [cleanup evidence](../testing/turso-sql/c-api-cleanup.md).
-Runtime and catalog C handles and two-engine native checks are implemented
-but await execution after the combined and attachment suites. Patch 0062 adds
+Runtime and catalog C handles pass their two-engine native checks. Patch 0062 adds
 failed-open handles without creating a SQL engine connection. They retain the
 opening diagnostic and original Mako outcome authority through unregistering,
 subsequent opens and independently copied errors. Three shared C scenarios
 match pinned SQLite; the 47 existing C observations, 11 default unit cases,
 one provider case, four Mako ownership cases and strict Clippy pass. This
-checkpoint is isolated from the frozen native candidates. Qualify it on both
-Mako engines after those candidates finish, using the same C consumer. See the
+checkpoint is included in the qualified 75-observation native consumer. See the
 [failed-open evidence](../testing/turso-sql/c-api-failed-open.md).
 Private/URI opens, C attachment configuration and the complete C API
 inventory remain required. See the [binding draft](../../sql/mako-sql-capi/README.md).
@@ -284,11 +286,11 @@ initial Mako check stopped during manifest loading because the new worktree
 lacked the committed Lion submodule; initializing that exact pin allowed the
 unchanged source to pass. See the
 [callback ownership evidence](../testing/turso-sql/c-api-function-ownership.md).
-Consolidate the waiting native C drafts onto this latest candidate, preserving
-their frozen snapshots before stopping them. Run its six native cases, including
-the production C consumer and all 75 observations, on both engines after the
-combined and attachment gates. Scalar overloads, function flags and
-aggregate/window callbacks still need compatibility closure.
+The consolidated native candidate passes all six cases on each engine, including
+the production C consumer and all 75 observations. The subsequent replacement,
+arity and terminal-step checkpoints also pass on both engines and are integrated.
+Builtin overrides,
+function flags and aggregate/window callbacks still need compatibility closure.
 
 The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover

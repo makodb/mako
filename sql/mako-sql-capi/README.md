@@ -34,9 +34,10 @@ The package builds shared and static C libraries, plus its Rust library. Include
 Turso's bundled header lacks declarations for some exported entry points.
 `tests/c_smoke.c` is a standalone C consumer. Its shared C checks cover signed
 integer and allocation widths, statement error retention, unread callbacks,
-RETURNING completion, and cleanup after a busy writer releases its lock. These
-47 observations match the pinned SQLite amalgamation through the official C ABI.
-The Mako consumer still awaits native qualification. It requires a running
+RETURNING completion, cleanup after a busy writer releases its lock, failed-open
+diagnostics and scalar callback ownership. All 178 observations match pinned
+SQLite through the production Mako shared library on both engines. The consumer
+requires a running
 configured peer and a node configuration file for its embedded runtime. Native Rust cases
 also require fresh processes and exclusive listener ranges. Use
 `masstree-engine` for the alternate storage engine.
@@ -61,7 +62,7 @@ authority. The Rust API offers the same storage diagnostics and resolution.
 Three shared failed-open C scenarios match pinned SQLite, including both close
 functions and diagnostic retention after attempted execution. Default C unit
 tests, the provider test, four Mako ownership tests and strict Clippy pass.
-Native Mako execution for this checkpoint remains queued. See the
+These checks also pass on both native Mako engines. See the
 [failed-open evidence](../../docs/testing/turso-sql/c-api-failed-open.md).
 
 Scalar callbacks have per-registration owners. Registering the same name on
@@ -86,12 +87,20 @@ while a running busy statement retains its position. Cleanup still does not
 retry SQL. Twenty-four further observations cover restart, short-query
 interruption and busy-write controls, bringing the shared consumer to 178. See
 the [step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
-Native Mako execution remains required. Builtin overrides, text-encoding
+All 178 observations pass on both native Mako engines. Builtin overrides, text-encoding
 preferences, function flags and aggregate/window callbacks remain incomplete.
 
 Compatibility is incomplete. This first implementation accepts exact registered
 persistent names. URI/private opens, C-side
 attachment configuration and the complete SQLite C API inventory remain open.
-Native execution, production dependency checks and packaging qualification must
-pass before this draft is integrated. The repository's SQL plan retains the full
-compatibility target.
+The six native process cases, strict Clippy, production dependency checks and
+C/C++ header checks pass on both engines. Packaging and the wider SQL/application
+compatibility gates remain open. The repository's SQL plan retains the full target.
+
+The current candidate adds builtin override and argument-count compatibility,
+including LIKE/GLOB callbacks and aggregate classification. Its 342 new shared
+checks bring the consumer to 520 observations. Patch 0068 separately repairs
+custom-dialect schema renames and CDC COMMIT lifecycle regressions. Full
+qualification of this candidate remains in progress; the integrated native
+checkpoint remains 178 observations per engine. See the
+[function-resolution evidence](../../docs/testing/turso-sql/c-api-function-resolution.md).
