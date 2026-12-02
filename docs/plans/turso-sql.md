@@ -44,11 +44,16 @@ and strict Clippy. Both native engines pass all 31 fresh-process C cases and
 plus four ownership tests, strict Clippy, C/C++ headers and the production
 dependency audit. The 1,029 frozen source inputs match the qualified frontend.
 
-The earlier distributed local-participant timeout remains unresolved. A
-separate diagnostic worktree records request identity and distinguishes
-an expired wait from a disconnected reply channel. Its four helper tests
-pass; runtime integration and targeted distributed reproduction are next.
-Passing C API qualification does not close that recovery issue.
+The earlier distributed local-participant timeout remains unresolved. Local
+request failures now distinguish an expired wait from a disconnected reply
+channel and record the action, transaction identity, sequence and wait times.
+The runtime's four channel tests and strict library Clippy pass. The targeted
+lost-commit history passes on Masstree in 17.94 seconds and RocksDB in 26.57
+seconds, with database histories and thread wait-state samples retained.
+These results qualify the diagnostics, not a fix for the original timeout.
+See the [distributed evidence](../testing/turso-sql/distributed.md#local-request-diagnostics).
+Next, investigate that failure with the instrumented executable while retaining
+the original deadline and assertions.
 
 Candidate03 had a compile error in a slice pattern. Candidate05 incorrectly
 removed an inner sort beneath a generated window query, producing four new

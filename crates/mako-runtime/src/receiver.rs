@@ -18,6 +18,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "local_call.rs"]
+mod local_call;
+
 enum WorkKind {
     Participant(Request),
     Transaction(TransactionRequest),
@@ -486,6 +489,7 @@ impl Transport for LocalTransport {
         if endpoint != self.endpoint {
             return self.network.call(endpoint, message, timeout);
         }
+        let context = local_call::Context::capture(&message);
         let (send, receive) = mpsc::sync_channel(1);
         self.service.dispatch(
             message,
@@ -493,9 +497,7 @@ impl Transport for LocalTransport {
                 let _ = send.send(reply);
             }),
         );
-        receive
-            .recv_timeout(timeout)
-            .map_err(|_| Error::new(ErrorCode::Transport, "local participant deadline elapsed"))
+        context.receive(&receive, timeout)
     }
 }
 pub(crate) fn fresh_lease() -> Result<u64> {
