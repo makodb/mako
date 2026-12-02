@@ -174,16 +174,33 @@ fn c_unknown_commit_preserves_identity_and_blocks_replay_after_resolution() {
     database.initialize().unwrap();
     let _registration = register(c"capi-unknown", database).unwrap();
     let db = open(c"capi-unknown", sqlite::SQLITE_OPEN_READWRITE);
-    execute(
-        db,
-        "CREATE TABLE t(v); INSERT INTO t VALUES(0); BEGIN; UPDATE t SET v=v+1",
+    execute(db, "CREATE TABLE t(v); INSERT INTO t VALUES(0); BEGIN");
+    let completed_write = prepare(db, c"UPDATE t SET v=v+1");
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(completed_write) },
+        sqlite::SQLITE_DONE
     );
     let constant = prepare(db, c"SELECT 1");
+    let commit = prepare(db, c"COMMIT");
     mako_kv::runtime::drop_next_commit_reply();
-    assert_eq!(exec(db, "COMMIT"), sqlite::SQLITE_IOERR);
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(commit) },
+        sqlite::SQLITE_IOERR
+    );
     let error = storage_error(unsafe { &*db }).unwrap();
     assert_eq!(error.kind(), ErrorKind::UnknownCommit);
     let id = error.transaction_id().unwrap();
+    // Restarting the failed COMMIT must retain the original failure fence.
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(commit) },
+        sqlite::SQLITE_IOERR
+    );
+    // Automatic reset after DONE must still respect the connection's outcome
+    // fence. A caller's next step cannot replay this already-consumed write.
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(completed_write) },
+        sqlite::SQLITE_IOERR
+    );
     assert_eq!(
         unsafe { sqlite::sqlite3_step(constant) },
         sqlite::SQLITE_IOERR
@@ -208,12 +225,25 @@ fn c_unknown_commit_preserves_identity_and_blocks_replay_after_resolution() {
     }
     assert_eq!(outcome, 1);
     assert!(resolution_failure.is_null());
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(commit) },
+        sqlite::SQLITE_IOERR
+    );
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(completed_write) },
+        sqlite::SQLITE_IOERR
+    );
     assert_eq!(exec(db, "SELECT 1"), sqlite::SQLITE_IOERR);
     assert_eq!(
         storage_error(unsafe { &*db }).unwrap().transaction_id(),
         Some(id)
     );
     unsafe {
+        assert_eq!(sqlite::sqlite3_finalize(commit), sqlite::SQLITE_IOERR);
+        assert_eq!(
+            sqlite::sqlite3_finalize(completed_write),
+            sqlite::SQLITE_IOERR
+        );
         assert_eq!(sqlite::sqlite3_finalize(constant), sqlite::SQLITE_IOERR);
         assert_eq!(sqlite::sqlite3_close(db), sqlite::SQLITE_OK);
     }
@@ -335,7 +365,7 @@ fn standalone_c_application_uses_the_production_shared_library() {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|value| value.get("pass").is_some())
         .collect();
-    assert_eq!(observations.len(), 75, "incomplete C consumer output");
+    assert_eq!(observations.len(), 178, "incomplete C consumer output");
     assert!(observations.iter().all(|value| {
         value["pass"].as_bool() == Some(true) || value["pass"].as_i64() == Some(1)
     }));

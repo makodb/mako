@@ -22,13 +22,22 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The C binding through patch 0063 passes its six fresh-process cases on both
-engines. The standalone application links the production shared library and
-matches all 75 pinned SQLite observations on each engine. Four Mako ownership
-tests, strict Clippy, C/C++ header checks and the production dependency check
-also pass. `sql-capi-combined-native-qualified-02.json` binds those results to
-986 inputs at `d6bf589b4`. This checkpoint is integrated here; later callback
-replacement, overload and terminal-step fixes remain separate candidates.
+The C binding through patch 0066 passes six fresh-process cases on each engine.
+The standalone application links the production shared library and matches all
+178 pinned SQLite observations. Four Mako ownership tests, strict Clippy,
+C/C++ header checks and the production dependency check also pass. The record
+`sql-capi-step-errors-native-qualified-01.json` freezes 992 inputs at `8ba85d1c4`.
+These callback replacement, arity overload and terminal-step fixes are integrated.
+
+The native failure case verifies that neither a completed write nor a failed
+COMMIT can execute again after an uncertain outcome, before or after resolution.
+Frontend checks pass 1,874 core tests, with nine existing ignores, 44 native
+extension tests, 49 lifecycle tests, 175 logical-storage cases and 64 randomized
+C oracle scenarios. See the [step-error evidence](../testing/turso-sql/c-api-step-errors.md),
+[overload evidence](../testing/turso-sql/c-api-function-overloads.md) and
+[replacement evidence](../testing/turso-sql/c-api-function-replacement.md).
+Builtin overrides, function flags, encoding preferences and aggregate/window
+callbacks remain open alongside the wider SQL and application API gates.
 
 The attachment corpus passes on both engines at `652878bd7`: 159 cases pass,
 with one existing materialized-view capability skip. Both runner tests, strict
@@ -48,6 +57,7 @@ failure-free run or a production fix for the deadline.
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
 Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch46 found no newer commits.
+
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -268,8 +278,9 @@ lacked the committed Lion submodule; initializing that exact pin allowed the
 unchanged source to pass. See the
 [callback ownership evidence](../testing/turso-sql/c-api-function-ownership.md).
 The consolidated native candidate passes all six cases on each engine, including
-the production C consumer and all 75 observations. Later callback replacement,
-arity overload and terminal-step fixes are queued separately. Builtin overrides,
+the production C consumer and all 75 observations. The subsequent replacement,
+arity and terminal-step checkpoints also pass on both engines and are integrated.
+Builtin overrides,
 function flags and aggregate/window callbacks still need compatibility closure.
 
 The initial capacity reference is retained in

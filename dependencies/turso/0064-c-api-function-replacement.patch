@@ -1,0 +1,184 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 285c40403..aa3c0ccff 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -217,6 +217,9 @@ struct LiveConnection {
+ 
+ struct sqlite3Inner {
+     live: Option<LiveConnection>,
++    /// Registration ownership is separate from references in old compiled
++    /// programs, which may remain alive until their next step or finalize.
++    scalar_callbacks: std::collections::BTreeMap<String, Arc<ScalarCallback>>,
+     pub(crate) err_code: ffi::c_int,
+     pub(crate) err_mask: ffi::c_int,
+     pub(crate) malloc_failed: bool,
+@@ -245,6 +248,9 @@ impl Drop for sqlite3Inner {
+         if let Some(live) = &self.live {
+             let _ = live.conn.close();
+         }
++        for callback in self.scalar_callbacks.values() {
++            callback.retire();
++        }
+         if let Some(path) = &self.temp_path {
+             let base = path.to_string_lossy().into_owned();
+             for suffix in ["", "-wal", "-shm"] {
+@@ -269,6 +275,7 @@ impl sqlite3 {
+                 _db: db,
+                 conn,
+             }),
++            scalar_callbacks: std::collections::BTreeMap::new(),
+             err_code: SQLITE_OK,
+             // Extended result codes are disabled by default, as in SQLite;
+             // sqlite3_extended_result_codes() widens the mask.
+@@ -298,6 +305,7 @@ impl sqlite3 {
+         Self {
+             inner: Mutex::new(sqlite3Inner {
+                 live: None,
++                scalar_callbacks: std::collections::BTreeMap::new(),
+                 err_code: code,
+                 err_mask: 0xff,
+                 malloc_failed: code == SQLITE_NOMEM,
+@@ -404,8 +412,8 @@ pub struct SqliteContext {
+ // SAFETY: SqliteContext is only used single-threaded within a function call.
+ unsafe impl Send for SqliteContext {}
+ 
+-/// The C caller's data belongs to one registration. Core retains the callback
+-/// owner through prepared programs and releases it exactly once.
++/// The C caller's data belongs to one registration. A running invocation pins
++/// it independently, including through a nested call into the C API.
+ struct FunctionOwner {
+     p_app: usize,
+     destroy: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+@@ -420,14 +428,22 @@ impl Drop for FunctionOwner {
+ }
+ 
+ struct ScalarCallback {
+-    owner: FunctionOwner,
++    owner: Mutex<Option<Arc<FunctionOwner>>>,
+     x_func: unsafe extern "C" fn(*mut ffi::c_void, ffi::c_int, *mut *mut ffi::c_void),
+     // Statements retain the enclosing C handle while a callback can execute.
+     db: usize,
+ }
+ 
++impl ScalarCallback {
++    fn retire(&self) {
++        let owner = self.owner.lock().unwrap().take();
++        // Destructors may re-enter SQLite; invoke them outside the owner lock.
++        drop(owner);
++    }
++}
++
+ unsafe extern "C" fn destroy_scalar_callback(context: usize) {
+-    drop(Box::from_raw(context as *mut ScalarCallback));
++    drop(Arc::from_raw(context as *const ScalarCallback));
+ }
+ 
+ unsafe extern "C" fn dispatch_scalar_callback(
+@@ -438,6 +454,11 @@ unsafe extern "C" fn dispatch_scalar_callback(
+     _value_destructor: Option<turso_ext::ValueDestructor>,
+ ) -> ExtValue {
+     let callback = &*(context as *const ScalarCallback);
++    let Some(owner) = callback.owner.lock().unwrap().clone() else {
++        // Expired bytecode must reprepare before calling a retired definition.
++        // Keep a defensive refusal instead of using released C user data.
++        return ExtValue::error_with_message("SQL function registration expired".into());
++    };
+     // The C callback reads these via sqlite3_value_* functions.
+     let mut args: Vec<sqlite3_value> = (0..argc as usize)
+         .map(|i| sqlite3_value::new(Value::from_ffi_ref(&*argv.add(i)).unwrap_or(Value::Null)))
+@@ -449,7 +470,7 @@ unsafe extern "C" fn dispatch_scalar_callback(
+ 
+     let mut ctx = SqliteContext {
+         result: ExtValue::null(),
+-        p_app: callback.owner.p_app as *mut ffi::c_void,
++        p_app: owner.p_app as *mut ffi::c_void,
+         db: callback.db as *mut sqlite3,
+     };
+ 
+@@ -1200,6 +1221,14 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+         return SQLITE_MISUSE;
+     }
+     let stmt = &mut *stmt;
++    if matches!(stmt.last_result, Some((SQLITE_DONE, _))) {
++        // A caller's next step after DONE starts a new execution, retaining
++        // bindings. Cleanup itself never evaluates rows or retries a write.
++        let rc = reset_statement(stmt);
++        if rc != SQLITE_OK {
++            return rc;
++        }
++    }
+     // Do not hold the handle lock across the step. A user-defined function
+     // invoked mid-step may re-enter the C API on the same handle (SQLite
+     // allows e.g. a nested prepare/step from inside a scalar callback), and
+@@ -3174,16 +3203,11 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         .get_syms_functions()
+         .iter()
+         .any(|(name, _, _, _)| name.eq_ignore_ascii_case(func_name));
+-    if replacing {
++    if replacing && conn.has_active_root_statement() {
+         let mut inner = (*db).inner.lock().unwrap();
+-        let mut statement = inner.stmt_list;
+-        while !statement.is_null() {
+-            if (*statement).stmt.is_busy() {
+-                return set_db_err_code(&mut inner, SQLITE_BUSY);
+-            }
+-            statement = (*statement).next;
+-        }
++        return set_db_err_code(&mut inner, SQLITE_BUSY);
+     }
++    let key = func_name.to_ascii_lowercase();
+     let api = conn._build_turso_ext();
+     let Some(func) = func else {
+         let rc = (api.unregister_function)(api.ctx, name);
+@@ -3192,22 +3216,27 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+             rc,
+             turso_ext::ResultCode::OK | turso_ext::ResultCode::NotFound
+         ) {
++            let old = (*db).inner.lock().unwrap().scalar_callbacks.remove(&key);
++            if let Some(old) = old {
++                old.retire();
++            }
+             SQLITE_OK
+         } else {
+             SQLITE_ERROR
+         };
+     };
+-    let callback = Box::into_raw(Box::new(ScalarCallback {
+-        owner,
++    let callback = Arc::new(ScalarCallback {
++        owner: Mutex::new(Some(Arc::new(owner))),
+         x_func: std::mem::transmute(func),
+         db: db as usize,
+-    }));
++    });
++    let core_context = Arc::into_raw(callback.clone()) as usize;
+     let rc = (api.register_scalar_function)(
+         api.ctx,
+         name,
+         n_args,
+         false,
+-        callback as usize,
++        core_context,
+         dispatch_scalar_callback,
+         Some(destroy_scalar_callback),
+         None,
+@@ -3215,9 +3244,18 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+     conn._free_extension_ctx(api);
+     if rc != turso_ext::ResultCode::OK {
+         // A refused core registration has not taken ownership of the context.
+-        destroy_scalar_callback(callback as usize);
++        destroy_scalar_callback(core_context);
+         return SQLITE_ERROR;
+     }
++    let old = (*db)
++        .inner
++        .lock()
++        .unwrap()
++        .scalar_callbacks
++        .insert(key, callback);
++    if let Some(old) = old {
++        old.retire();
++    }
+     SQLITE_OK
+ }
+ 

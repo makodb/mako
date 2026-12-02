@@ -35,7 +35,7 @@ Turso's bundled header lacks declarations for some exported entry points.
 `tests/c_smoke.c` is a standalone C consumer. Its shared C checks cover signed
 integer and allocation widths, statement error retention, unread callbacks,
 RETURNING completion, cleanup after a busy writer releases its lock, failed-open
-diagnostics and scalar callback ownership. All 75 observations match pinned
+diagnostics and scalar callback ownership. All 178 observations match pinned
 SQLite through the production Mako shared library on both engines. The consumer
 requires a running
 configured peer and a node configuration file for its embedded runtime. Native Rust cases
@@ -67,13 +67,28 @@ These checks also pass on both native Mako engines. See the
 
 Scalar callbacks have per-registration owners. Registering the same name on
 another connection preserves the first callback. Replacement and removal are
-refused while a statement is active. Destructors run when the registration's
-last owner is released, including after a deferred close. Twenty-five shared C
+refused while a statement is active. Replacement and removal release the old
+C user data immediately, even when an idle prepared program retains its context.
+An executing callback retains its data until it returns. Twenty-five shared C
 observations cover these lifetimes and registration beyond 32 functions. They
 and the preceding 50 C observations match pinned SQLite. See the
 [callback evidence](../../docs/testing/turso-sql/c-api-function-ownership.md).
-Native Mako execution passes on both engines. Scalar overloads, function flags and
-aggregate/window callbacks remain incomplete.
+Thirty-three further observations cover idle replacement, reentrant refusal and
+explicit step after `SQLITE_DONE`, bringing the shared consumer to 108. See the
+[replacement evidence](../../docs/testing/turso-sql/c-api-function-replacement.md).
+Registrations now retain separate owners for each argument count. Exact counts
+precede variadic callbacks, and a removed exact count blocks that fallback.
+Forty-six further observations cover overloads, targeted removal and adding a
+new argument count during active execution. The shared consumer now has 154
+observations. See the
+[overload evidence](../../docs/testing/turso-sql/c-api-function-overloads.md).
+An explicit step now restarts terminal errors as well as completed statements,
+while a running busy statement retains its position. Cleanup still does not
+retry SQL. Twenty-four further observations cover restart, short-query
+interruption and busy-write controls, bringing the shared consumer to 178. See
+the [step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
+All 178 observations pass on both native Mako engines. Builtin overrides, text-encoding
+preferences, function flags and aggregate/window callbacks remain incomplete.
 
 Compatibility is incomplete. This first implementation accepts exact registered
 persistent names. URI/private opens, C-side
