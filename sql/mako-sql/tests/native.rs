@@ -4,6 +4,9 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/cdc.rs"]
+mod cdc;
+
 #[cfg(feature = "test-hooks")]
 #[path = "support/catalog_handles.rs"]
 mod catalog_handles;

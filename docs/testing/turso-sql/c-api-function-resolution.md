@@ -76,8 +76,32 @@ but SQL retained the trait's builtin-first default. The failed executable,
 production library, C consumer, partial output and database history are
 archived. The wrapper now delegates that policy to `SqliteDialect`. Four
 Mako ownership tests and strict SQL/C-binding Clippy pass after this fix.
-The corrected native gate is running on both engines and is not yet claimed
-as passed. All Turso sources and corpus fixtures are unchanged by the delegate.
+The corrected native gate passes on RocksDB and Masstree. Each engine passes
+six fresh-process cases, including the standalone production C consumer with
+all 520 observations matching the pinned SQLite reference. Four Mako ownership
+tests, strict Clippy, C/C++ header checks and the production dependency audit
+also pass. The failed run remains recorded separately. All Turso sources and
+corpus fixtures are unchanged by the delegate.
+
+Five additional native CDC transaction histories and strict SQL Clippy pass
+on both engines against 1,007 frozen source inputs. Production code matches
+the corrected C gate. The histories establish that:
+
+- COMMIT refuses a suspended sibling writer, then publishes exactly one CDC
+  commit record when that writer finishes. Later empty commits and rollbacks
+  add neither data nor records.
+- A deferred foreign-key failure returns extended code 787 and leaves the
+  transaction open without a commit record. Correcting the row commits once.
+- Empty and read-only transactions finish while another connection owns a
+  writer, in both WAL and rollback policies.
+- A blocked rollback-policy commit removes its attempted CDC record. Retrying
+  after the reader leaves publishes one record with the changed row.
+- A lost commit reply retains its original Mako transaction identity. SQL stays
+  fenced before and after resolution, and a new connection sees one committed
+  row and one CDC commit record.
+
+These are focused native composition checks. They do not replace the broader
+SQL corpus or distributed crash/recovery qualification.
 
 Evidence under `/build/logs`:
 
@@ -112,6 +136,15 @@ Evidence under `/build/logs`:
   delegate failure and exact artifacts.
 - `sql-capi-function-resolution-qualified-04.json` records the fixed delegate
   and fresh Mako unit/Clippy checks, with unchanged Turso checks inherited.
+- `sql-capi-function-resolution-native-qualified-04.json` records both native
+  engines against the same 1,006 source inputs.
+- `sql-cdc-composition-qualified-01.json` records the five native CDC histories
+  and strict Clippy on both engines.
+- `sql-capi-function-flags-baseline-06.json` confirms 18 remaining differences
+  in 58 determinism/access observations after the current patches.
+- `sql-function-schema-reopen-reference-01.json` records 120 pinned SQLite
+  schema-reopen observations for the next flag work. Missing callbacks and
+  callbacks registered with different flags have different outcomes.
 
 Function flags, encoding preferences, aggregate/window callback registration,
 private/URI opens, C attachment configuration and the wider SQLite application

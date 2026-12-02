@@ -87,7 +87,7 @@ while a running busy statement retains its position. Cleanup still does not
 retry SQL. Twenty-four further observations cover restart, short-query
 interruption and busy-write controls, bringing the shared consumer to 178. See
 the [step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
-All 178 observations pass on both native Mako engines. Builtin overrides, text-encoding
+All 178 observations pass on both native Mako engines. Text-encoding
 preferences, function flags and aggregate/window callbacks remain incomplete.
 
 Compatibility is incomplete. This first implementation accepts exact registered
@@ -97,10 +97,12 @@ The six native process cases, strict Clippy, production dependency checks and
 C/C++ header checks pass on both engines. Packaging and the wider SQL/application
 compatibility gates remain open. The repository's SQL plan retains the full target.
 
-The current candidate adds builtin override and argument-count compatibility,
+The latest checkpoint adds builtin override and argument-count compatibility,
 including LIKE/GLOB callbacks and aggregate classification. Its 342 new shared
 checks bring the consumer to 520 observations. Patch 0068 separately repairs
-custom-dialect schema renames and CDC COMMIT lifecycle regressions. Full
-qualification of this candidate remains in progress; the integrated native
-checkpoint remains 178 observations per engine. See the
+custom-dialect schema renames and CDC COMMIT lifecycle regressions. The first
+native run exposed a missing function-precedence delegate in Mako's SQLite
+dialect wrapper. With that delegate in place, all 520 observations and the six
+fresh-process cases pass on both engines. Five native CDC commit/error histories
+and strict SQL Clippy also pass on both engines. See the
 [function-resolution evidence](../../docs/testing/turso-sql/c-api-function-resolution.md).
