@@ -410,6 +410,8 @@ within a database preserves the UUID; renaming across databases assigns a new
 UUID while moving the namespace mapping atomically. Dropping a collection commits
 a cleanup marker with the catalog removal. A dedicated worker removes small
 batches of orphaned records and resumes unfinished cleanup after restart.
+Each batch commits its continuation with the deletions. Later batches skip
+completed record kinds and already deleted keys, including index records.
 
 Database drops atomically advance a persisted generation and enqueue catalog
 cleanup. Readers immediately stop seeing collections from the old generation.

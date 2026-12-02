@@ -2557,3 +2557,24 @@ Mako operation has actually completed.
   and mutation expressions. Remaining expressions, stages, sessions, transactions,
   security, distributed execution, collation and full semantic/resource audits
   remain open. Complete support and inventory-audited status remain false.
+
+### Durable cleanup progress
+
+- Profiling the earlier full run found the cleanup worker repeatedly seeking
+  through deleted prefixes inside RocksDB while holding the document store gate.
+  Foreground requests waited for that gate. The run was still progressing; its
+  frozen runtime and diagnostic stack traces remain preserved.
+- Cleanup now commits a versioned continuation with each batch's deletions.
+  It advances across document, index, generation and locator records, skipping
+  completed prefixes on later batches. Empty legacy markers still work. Namespace
+  validation rejects malformed continuations before deleting records, and the
+  existing identity checks protect recreated collections and indexes.
+- New storage tests cover every record kind, maximum-length keys, rollback,
+  reopening after each batch and neighboring namespace preservation. All 134
+  library tests, 22 native integration tests and 29 Node scenarios pass, alongside
+  2,535 Python catalog, index, cursor and conversion comparisons. Formatting and
+  all-target Clippy pass. This removes repeated prefix scans; it does not claim
+  a fixed latency bound for an individual RocksDB seek.
+- The registered full-suite target remains 653,223 Python checks and 29 Node
+  scenarios, with 640 Rust tests and doctests. The older `15f19a5e5` full run
+  remains active on its unchanged snapshot. No new full-suite pass is claimed.

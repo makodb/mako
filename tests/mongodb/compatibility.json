@@ -343,7 +343,8 @@
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/identifier_index_cases.py",
-        "tests/mongodb/create_index_cases.py"
+        "tests/mongodb/create_index_cases.py",
+        "crates/mako-mongodb/src/storage/cleanup.rs"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -372,7 +373,8 @@
         "tests/mongodb/catalog_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/storage.rs",
-        "tests/mongodb/identifier_index_cases.py"
+        "tests/mongodb/identifier_index_cases.py",
+        "crates/mako-mongodb/src/storage/cleanup.rs"
       ]
     },
     "dropIndexes": {
@@ -394,7 +396,8 @@
         "crates/mako-mongodb/src/secondary_scan.rs",
         "crates/mako-mongodb/src/storage/index_read.rs",
         "tests/mongodb/secondary_hint_cases.py",
-        "tests/mongodb/secondary_hint_driver.mjs"
+        "tests/mongodb/secondary_hint_driver.mjs",
+        "crates/mako-mongodb/src/storage/cleanup.rs"
       ]
     },
     "dropRole": {

@@ -21,6 +21,7 @@ use sto_rocksdb::{
     BlockLayout, Command, Database, Position, RequestId, Transaction, Worker, MAX_KEY_BYTES,
 };
 
+mod cleanup;
 mod index_build;
 mod index_drop;
 #[cfg(test)]
@@ -132,51 +133,7 @@ impl Store {
             // Make progress on both queues so large data deletions cannot
             // starve database catalog cleanup, or vice versa.
             let catalog_progress = tx.reclaim_catalog_batch()?;
-            let Some((marker, _)) = tx.inner.scan(tx.table, &[2], Some(&[3]), 1)?.pop() else {
-                return Ok(catalog_progress);
-            };
-            let id: [u8; 12] = marker
-                .get(1..)
-                .and_then(|bytes| bytes.try_into().ok())
-                .ok_or_else(|| {
-                    Error::new(1, "InternalError", "invalid collection cleanup marker")
-                })?;
-            let (mut start, upper) = scan_range(&id, None)?;
-            for _ in 0..4 {
-                let next = tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop();
-                let next = if next.is_some() {
-                    next
-                } else {
-                    let mut next = None;
-                    for kind in [
-                        identifier_index::NODE_KIND,
-                        identifier_index::ENTRY_KIND,
-                        identifier_index::MULTIKEY_KIND,
-                        RECORD_GENERATION_KIND,
-                        RECORD_LOCATOR_ID_KIND,
-                        RECORD_LOCATOR_KIND,
-                    ] {
-                        let prefix = identifier_index::prefix(kind, &id);
-                        next = tx
-                            .inner
-                            .scan(tx.table, &prefix, Some(&prefix_successor(&prefix)), 1)?
-                            .pop();
-                        if next.is_some() {
-                            break;
-                        }
-                    }
-                    next
-                };
-                let Some((key, _)) = next else {
-                    tx.inner.delete(tx.table, &marker)?;
-                    return Ok(true);
-                };
-                tx.inner.delete(tx.table, &key)?;
-                if key.starts_with(&document_key(&id, &[])) {
-                    start = exclusive_after(&key);
-                }
-            }
-            Ok(true)
+            Ok(tx.reclaim_collection_batch()? || catalog_progress)
         })
     }
 
