@@ -261,6 +261,7 @@ fn sql_page_size_open_during_exclusion_keeps_only_committed_opening_metadata() {
     }
 }
 
+#[cfg(feature = "test-hooks")]
 #[test]
 fn sql_page_size_open_unknown_metadata_completion_preserves_original_identity() {
     let db = format_database(

@@ -575,6 +575,37 @@ retained in `/build/artifacts/sql-compile-health-01`. This extends the preceding
 Full compatibility still requires combined SQL gates, broader corpus,
 application APIs and distributed recovery.
 
+Patch `0055-private-pager-controls-and-cdc-admission.patch` selects the actual
+catalog before rejecting physical page operations. Private attachments use their
+pager for page counts, enforced page limits and integrity checks. Checkpoint
+queries report that these private databases have no public WAL and reject an
+active transaction on that database. Two SQLite reference histories cover 50
+steps, including a full-database error and index-page reuse after DROP.
+
+Change capture now declares its main-database write even when the changed table
+is attached. Native histories cover savepoint undo, whole-transaction rollback,
+refused main admission and an unknown commit without replaying change records.
+The pending-begin model exposed cleanup ownership being recorded after a yield;
+the frontend now records it before starting that operation. The model's rollback
+also clears its abandoned pending-begin marker. The final checkpoint passes 127
+focused native histories on each Mako engine, 172 logical models and strict SQL
+Clippy against 950 frozen inputs. Both 25-step SQLite private-page histories pass.
+The prepared tree is `a57e13378e9c0835f97eaad18b7dbcb58c89bd4b`; evidence is in
+`/build/logs/sql-private-pager-qualified-03.json`, with native executables
+in `/build/artifacts/sql-private-pager-01`.
+
+The original development run failed while opening the temporary-page fixture,
+before executing its SQL steps. Its log remains in
+`/build/logs/sql-private-pager-native-development-01.log`. Both final engine
+runs execute that fixture successfully; no separate initialization fix is
+claimed. A later production-feature compile check found the test module's missing
+`test-hooks` guard and another missing guard on a page-size fault-injection test.
+Adding these guards leaves all qualified test bodies unchanged. Both production feature sets compile and both test-hook feature sets
+pass strict Clippy; record 03 explicitly inherits the native runs from record 01.
+Earlier page-control/CDC failures and pending-begin model failures
+remain linked from the qualification record. Logical main page counts and
+limits remain unsupported at this checkpoint; full composition is still required.
+
 Run these component gates inside the development container:
 
 ```sh

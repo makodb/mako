@@ -1,0 +1,938 @@
+{
+  "sqlite_version": "3.50.4",
+  "sqlite_source_id": "2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3",
+  "cases": [
+    {
+      "name": "private-memory-page-controls",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "ATTACH ':memory:' AS mem",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE mem.t(id INTEGER PRIMARY KEY, x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX mem.idx ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(1,'one'),(2,'two')",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.max_page_count=1000",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1000"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1000"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.integrity_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.quick_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.wal_checkpoint",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ],
+                [
+                  "integer",
+                  "-1"
+                ],
+                [
+                  "integer",
+                  "-1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT id FROM mem.t ORDER BY id",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ],
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.wal_checkpoint",
+          "result": {
+            "rows": [],
+            "rc": 6,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ROLLBACK",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(3,zeroblob(8192))",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT id FROM mem.t ORDER BY id",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ],
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.integrity_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "DROP TABLE mem.t",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE mem.t(id INTEGER PRIMARY KEY, x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX mem.idx ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(1,1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.integrity_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "private-temporary-page-controls",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "ATTACH '' AS mem",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE mem.t(id INTEGER PRIMARY KEY, x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX mem.idx ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(1,'one'),(2,'two')",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.max_page_count=1000",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1000"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1000"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.integrity_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.quick_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.wal_checkpoint",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ],
+                [
+                  "integer",
+                  "-1"
+                ],
+                [
+                  "integer",
+                  "-1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT id FROM mem.t ORDER BY id",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ],
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.wal_checkpoint",
+          "result": {
+            "rows": [],
+            "rc": 6,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ROLLBACK",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(3,zeroblob(8192))",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT id FROM mem.t ORDER BY id",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ],
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.integrity_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "DROP TABLE mem.t",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE mem.t(id INTEGER PRIMARY KEY, x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX mem.idx ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(1,1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA mem.integrity_check",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "6f6b"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    }
+  ]
+}
