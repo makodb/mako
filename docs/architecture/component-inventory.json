@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "344d44115d290c5c9ea9ce41bf331e824cdf14811df9283b4a1a5025d8ccbb3d",
+  "source_sha256": "6691804b71e9503ae25a43b0e7f710463bccd1e913ed42c40c7d9f1a2534bd5c",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -96,14 +96,14 @@
     "mako-runtime": {
       "path": "crates/mako-runtime",
       "kind": "cargo",
-      "source": 21162,
+      "source": 21202,
       "tests": 20977,
       "proofs": 0,
       "auxiliary": 441,
       "generated": 0,
       "files": 128,
-      "lines": 43144,
-      "nloc": 42580,
+      "lines": 43185,
+      "nloc": 42620,
       "pub_hits": 368,
       "out": [
         "mako-sharding",
@@ -3232,7 +3232,7 @@
     {"path": "crates/mako-runtime/src/replication.rs", "component": "mako-runtime", "category": "source", "lines": 343, "nloc": 338, "pub_hits": 5},
     {"path": "crates/mako-runtime/src/retained_client.rs", "component": "mako-runtime", "category": "source", "lines": 404, "nloc": 402, "pub_hits": 8},
     {"path": "crates/mako-runtime/src/retained_connection.rs", "component": "mako-runtime", "category": "source", "lines": 172, "nloc": 171, "pub_hits": 5},
-    {"path": "crates/mako-runtime/src/rpc.rs", "component": "mako-runtime", "category": "source", "lines": 475, "nloc": 469, "pub_hits": 8},
+    {"path": "crates/mako-runtime/src/rpc.rs", "component": "mako-runtime", "category": "source", "lines": 516, "nloc": 509, "pub_hits": 8},
     {"path": "crates/mako-runtime/src/scan.rs", "component": "mako-runtime", "category": "source", "lines": 271, "nloc": 266, "pub_hits": 6},
     {"path": "crates/mako-runtime/src/scoped_connection.rs", "component": "mako-runtime", "category": "source", "lines": 30, "nloc": 28, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/scoped_read_view_tests.rs", "component": "mako-runtime", "category": "tests", "lines": 303, "nloc": 293, "pub_hits": 0},

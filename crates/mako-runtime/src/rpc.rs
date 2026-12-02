@@ -175,7 +175,13 @@ impl Network {
             .try_lock_for(deadline.saturating_duration_since(Instant::now()))
             .ok_or_else(|| Error::new(ErrorCode::Transport, "connection deadline elapsed"))?;
         if let Some(client) = clients.get(endpoint) {
-            return Ok(client.clone());
+            if client.connected() {
+                return Ok(client.clone());
+            }
+            // A peer can close between calls. Replace the closed connection
+            // before sending this request, using the original call deadline.
+            // Failures after send still follow call's conservative handling.
+            clients.remove(endpoint);
         }
         if clients.len() >= self.client_limit {
             return Err(Error::new(
@@ -471,5 +477,40 @@ mod tests {
         assert!(network.clients.lock().is_empty());
         pending.lock().clear();
         server.shutdown();
+    }
+
+    #[test]
+    fn a_closed_cached_connection_is_replaced_before_sending_the_next_request() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let network = Network::bounded(1);
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let seen = delivered.clone();
+        let server = RpcServer::start(&network, "127.0.0.1:0", move |_, reply| {
+            let sequence = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            reply(Reply::Migration {
+                status: sequence as u32,
+                payload: Vec::new(),
+            });
+        })
+        .unwrap();
+        let call = || {
+            network.call(
+                server.address(),
+                Message::ReplicaStatus,
+                Duration::from_secs(1),
+            )
+        };
+        assert!(matches!(call(), Ok(Reply::Migration { status: 1, .. })));
+        let old = network.clients.lock()[server.address()].clone();
+        old.close();
+        assert!(!old.connected());
+        // Keep the closed connection cached, as happens when a peer shuts down
+        // between requests. It must not consume the one-entry cache capacity.
+        assert!(matches!(call(), Ok(Reply::Migration { status: 2, .. })));
+        assert_eq!(delivered.load(Ordering::SeqCst), 2);
+        let clients = network.clients.lock();
+        assert_eq!(clients.len(), 1);
+        assert!(!Arc::ptr_eq(&old, &clients[server.address()]));
+        assert!(clients[server.address()].connected());
     }
 }

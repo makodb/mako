@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch39 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch40 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -176,8 +176,19 @@ also pass. Evidence is in `sql-abort-cause-qualified-01.json` against 955 inputs
 See [the failure and diagnostic record](../testing/turso-sql/abort-diagnostics.md).
 This change improves diagnosis; it does not fix the intermittent matrix failures.
 
-Next, rerun the journal matrices with the permanent diagnostics and investigate
-any recurrence. Finish composition of renewal, private page/CDC and allocation:
+All six journal matrices and SQL strict Clippy pass with the permanent diagnostics
+on both engines, recorded in `sql-journal-final-qualified-01.json`. Recovery on
+a copy of the original uncertain-Commit history exposed reuse of a closed cached
+RPC connection when the CLI restarted. The runtime now replaces closed clients
+before sending a new request, preserving the endpoint and original deadline.
+Five RPC tests, including a failing negative control, and strict runtime Clippy
+pass. Three fresh CLI processes resolve the original Commit, read sum11/WAL,
+then resolve Commit again. The original history is unchanged. See
+[the reconnect evidence](../testing/turso-sql/reconnect.md) and
+`sql-reconnect-qualified-01.json`. This does not establish the cause of the
+earlier local completion deadline or original Busy.
+
+Next, finish composition of renewal, private page/CDC, allocation and reconnect:
 300 native, eight replication, eight distributed, 36 differential and 148 KV
 histories per engine, followed by strict Clippy. Then repeat the 160-case
 attachment corpus and continue the broader Mako corpus, C API, recovery,
