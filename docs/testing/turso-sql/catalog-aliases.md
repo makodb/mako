@@ -463,8 +463,9 @@ An attachment created after a savepoint survives rollback; its schema changes
 are undone. Reusing a detached frontend database ID cannot restore the old
 attachment's schema. Schema rollback invalidates cursors only in catalogs with
 schema changes. Eleven SQL histories pass on each engine, and all 168 existing
-logical models pass. The combined 32-history provider/frontend regression and
-strict Clippy gate is pending.
+logical models pass. The combined provider/frontend gate passes 32 histories on each engine
+and strict SQL Clippy. Its 693 frozen sources, patched tree, logs and binaries
+are recorded in `/build/logs/sql-attachment-frontend-qualified-01.json`.
 
 This checkpoint does not complete ATTACH compatibility. The pinned SQLite probe
 `/build/sql-attach-prepare-schema-01/reference.json` shows that preparing a table
