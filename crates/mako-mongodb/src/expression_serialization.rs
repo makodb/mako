@@ -73,6 +73,14 @@ impl Expression {
             Self::Sequence(function) => nary(function.name(), &function.operands)?,
             Self::Strings(function) => nary(function.name(), &function.operands)?,
             Self::StringPositions(function) => nary(function.name(), &function.operands)?,
+            Self::Replace(function) => object([(
+                "$replaceOne",
+                object([
+                    ("input", function.operands[0].serialize_for_plan()?),
+                    ("find", function.operands[1].serialize_for_plan()?),
+                    ("replacement", function.operands[2].serialize_for_plan()?),
+                ]),
+            )]),
             Self::Trim(function) => {
                 let mut fields = vec![("input", function.input.serialize_for_plan()?)];
                 if let Some(chars) = &function.chars {

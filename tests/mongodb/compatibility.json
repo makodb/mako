@@ -2639,8 +2639,26 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceall/"
     },
     "$replaceOne": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceone/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceone/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_replace.rs",
+        "crates/mako-mongodb/src/expression_strings.rs",
+        "crates/mako-mongodb/src/expression_math.rs",
+        "crates/mako-mongodb/src/expression_binary_math.rs",
+        "crates/mako-mongodb/src/expression_round.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/tests/fixtures/replace_one.tsv",
+        "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
+        "tests/mongodb/expression_replace_one_cases.py",
+        "tests/mongodb/expression_replace_one_context_cases.py",
+        "tests/mongodb/expression_replace_one_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, malformed UTF-8, error payload, optimizer, resource and cross-command audit"
+      ]
     },
     "$reverseArray": {
       "status": "partial",

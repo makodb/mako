@@ -45,6 +45,8 @@ mod reference;
 use reference::Reference;
 #[path = "expression_quantile.rs"]
 mod quantiles;
+#[path = "expression_replace.rs"]
+mod replace;
 #[path = "expression_round.rs"]
 mod rounding;
 #[path = "expression_scope.rs"]
@@ -118,6 +120,7 @@ pub(crate) enum Expression {
     Strings(strings::Function),
     StringPositions(string_positions::Function),
     Trim(Box<trim::Function>),
+    Replace(Box<replace::Function>),
     Set(sets::Function),
     Lookup(lookup::Function),
     Conversion(conversion::Function),
@@ -198,6 +201,7 @@ impl Expression {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
             Self::Let(function) => function.parsed_classic_group(),
+            Self::Replace(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::SortArray(function) => function.input.parsed_classic_group(),
             Self::Trim(function) => {
                 function.input.parsed_classic_group()
@@ -274,6 +278,7 @@ impl Expression {
             Self::Strings(function) => Self::Strings(function.optimize(classic)?),
             Self::StringPositions(function) => Self::StringPositions(function.optimize(classic)?),
             Self::Trim(function) => Self::Trim(Box::new(function.optimize(classic)?)),
+            Self::Replace(function) => Self::Replace(Box::new(function.optimize(classic)?)),
             Self::Set(function) => Self::Set(function.optimize(classic)?),
             Self::Lookup(function) => function.optimize(classic)?,
             Self::Conversion(function) => Self::Conversion(function.optimize(classic)?),
@@ -362,6 +367,7 @@ impl Expression {
             Self::Strings(function) => function.is_constant(),
             Self::StringPositions(function) => function.is_constant(),
             Self::Trim(function) => function.is_constant(),
+            Self::Replace(_) => false,
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
@@ -430,6 +436,9 @@ impl Expression {
                         "$trim" | "$ltrim" | "$rtrim" => Ok(Self::Trim(Box::new(
                             trim::Function::parse(operator, value, context)?,
                         ))),
+                        "$replaceOne" => Ok(Self::Replace(Box::new(replace::Function::parse(
+                            value, context,
+                        )?))),
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
                         )),
@@ -548,6 +557,7 @@ impl Expression {
             Self::Strings(function) => Some(function.evaluate(root)?),
             Self::StringPositions(function) => Some(function.evaluate(root)?),
             Self::Trim(function) => Some(function.evaluate(root)?),
+            Self::Replace(function) => Some(function.evaluate(root)?),
             Self::Set(function) => Some(function.evaluate(root)?),
             Self::Lookup(function) => Some(function.evaluate(root)?),
             Self::Conversion(function) => Some(function.evaluate(root)?),

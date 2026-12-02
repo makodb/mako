@@ -217,6 +217,7 @@ impl Function {
         self.operands.first().is_some_and(|operand| {
             matches!(operand, Expression::Remove)
                 || matches!(operand, Expression::Constant(value) if value.is_nullish())
+                || matches!(operand, Expression::Replace(function) if function.known_null_result())
         })
     }
 }

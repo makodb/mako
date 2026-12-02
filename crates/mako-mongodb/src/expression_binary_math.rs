@@ -112,5 +112,6 @@ impl Function {
         // A literal null eliminates the newer executor's remaining binding.
         // A missing binding, including $$REMOVE, still evaluates its sibling.
         matches!(&self.operands[0], Expression::Constant(value) if value.is_nullish())
+            || matches!(&self.operands[0], Expression::Replace(function) if function.known_null_result())
     }
 }

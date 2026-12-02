@@ -3056,3 +3056,48 @@ Behavior was compared with MongoDB 8.0.38 and its
 [trim utilities](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/str_trim_utils.h),
 [classic expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp)
 and [native expression lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp).
+
+### First string replacement and nested native rewrites
+
+- Added `$replaceOne` in Rust with parsing, canonical serialization, dependency
+  traversal, scoped variables, queries, updates and group execution. It replaces
+  the first matching byte sequence, preserves embedded NULs and prepends once
+  when the match is empty. All three operands evaluate before type checks;
+  invalid non-null types fail before null handling. Classic optimization visits
+  children without folding the replacement expression itself.
+- Native execution preserves binding elimination and error precedence for
+  group keys and nested rewrites. Proving a replacement result is null requires
+  known-valid types for every operand. A child rewrite can also remove unused
+  outer bindings when the child's result remains dynamic. Those two properties
+  stay separate. Surrounding string and arithmetic expressions preserve their
+  captured pruning and N-initializer behavior.
+- The verified candidate passes 40,336 focused Python comparisons, 14,745
+  captured reference comparisons and 139,553 prior string regressions: 194,634
+  comparisons in total. It also passes 163 library tests, 22 native integration
+  tests and 40 Node scenarios, with formatting and all-target Clippy. Fixtures
+  add 4,671 BSON/binding observations and 46 canonical forms, bringing canonical
+  coverage to 292 expressions. Cases include legacy BSON, Unicode, overlapping
+  matches, variables, deferred errors, cursors, update rollback and string limits.
+- Preserved candidates exposed 63 initial binding-order differences, 144
+  nested-null differences and 57 further nested-binding differences. All pass
+  on the final candidate, including the expanded 10,692-case nesting matrix.
+  Versioned archives and `expression-replace-one-verified-evidence.json` retain
+  the source, binary, failure and validation records.
+- The active trim full run owns its immutable runtime at source
+  `4d4dabe5760f2a46eeca8d8ce40fc307646218af`; its 668 Rust tests and doctests
+  passed before the Python/driver run. It remains separate from this increment.
+  The registered suite now expects 915,953 Python comparisons, 669 Rust tests
+  and doctests, and 40 Node scenarios. No current-source full pass is claimed.
+- The inventory has 153 expressions: 93 partial and 60 pending. Complete
+  support and inventory-audited status remain false. `$replaceAll` remains
+  pending: empty matches insert at every byte boundary and can produce malformed
+  UTF-8. Reference captures also show those bytes surviving inserts and pipeline
+  updates. The next increment addresses BSON value, codec, storage and wire
+  representation before implementing that behavior. Full error payloads,
+  optimizer/resource interactions and the broader command/operational gaps
+  remain open.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[classic replacement expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[native lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp)
+and [native string functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp).

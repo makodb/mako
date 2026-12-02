@@ -177,6 +177,12 @@ no logical session timeout. This negotiation does not claim full API support.
   handling, operand evaluation, initialization and intermediate string limits.
   Tests cover canonical forms, legacy BSON, scopes, cursors and atomic updates;
   malformed UTF-8 and the remaining semantic/resource audit remain open.
+- `$replaceOne` replaces the first matching byte sequence and prepends once
+  for an empty match. It preserves argument validation before null handling,
+  deferred classic evaluation and native binding rewrites, including nested
+  replacement results used by strings and arithmetic. Tests cover canonical
+  forms, BSON types, variables, cursor batches, atomic updates and size limits.
+  Arbitrary string bytes and the remaining semantic/resource audit stay open.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,

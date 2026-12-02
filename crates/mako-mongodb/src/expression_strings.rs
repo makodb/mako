@@ -274,6 +274,7 @@ pub(super) fn known_null(operand: &Expression) -> bool {
         Expression::Strings(function) => function.known_missing_initializer(),
         Expression::StringPositions(function) => function.known_null_result(),
         Expression::Trim(function) => function.known_null_result(),
+        Expression::Replace(function) => function.known_null_result(),
         _ => false,
     }
 }
