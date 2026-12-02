@@ -908,6 +908,7 @@ impl Context {
                 "explain",
                 "allowDiskUse",
                 "hint",
+                "let",
             ],
         )?;
         let database = string(command, "$db")?;
@@ -957,9 +958,16 @@ impl Context {
         };
         let batch_size = cursor_batch_size(options, 101)?;
         let hint = Hint::parse(command.get("hint"))?;
+        let variables = match command.get("let") {
+            Some(Bson::Document(variables)) => variables,
+            None | Some(Bson::Null | Bson::Undefined) => &empty,
+            _ => return Err(type_error("let", "object")),
+        };
+        crate::pipeline_stage::validate_envelope(values)?;
+        let context = self.engine.store.expression_context().bind_let(variables)?;
         let mut pipeline = crate::aggregate::Pipeline::parse(
             values,
-            &self.engine.store.expression_context(),
+            &context,
             command.get_bool("allowDiskUse").unwrap_or(true),
             &hint,
         )?;

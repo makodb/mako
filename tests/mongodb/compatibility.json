@@ -35,13 +35,14 @@
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
         "collectionless sources, views, time series, collation and full namespace validation",
-        "explain, let, concerns, bypassDocumentValidation and remaining command options",
+        "explain, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
         "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
         "secondary hints support shared entry/seek scans, suffix merges and eligible nonblocking FETCH/IXSCAN cold trials; covered and automatic plans, general OR, intersection, blocking-sort and merge trials, full cursor/cache/resource and concurrency audit remain incomplete",
-        "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN, maxN, top, bottom, topN and bottomN; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete"
+        "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN, maxN, top, bottom, topN, bottomN, median and percentile; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete",
+        "command let supports sequential constants, CURRENT rebinding and dotted traversal; full expression availability, error payload, resource and cross-command variable audit remains open"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -100,7 +101,12 @@
         "crates/mako-mongodb/src/aggregate_group_n.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/group_n_cases.py",
-        "tests/mongodb/group_n_driver.mjs"
+        "tests/mongodb/group_n_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_group_quantile.rs",
+        "tests/mongodb/group_quantile_cases.py",
+        "tests/mongodb/group_quantile_driver.mjs",
+        "crates/mako-mongodb/src/expression_context.rs",
+        "tests/mongodb/aggregate_let_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -2798,7 +2804,10 @@
         "crates/mako-mongodb/src/aggregate_group_n.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/group_n_cases.py",
-        "tests/mongodb/group_n_driver.mjs"
+        "tests/mongodb/group_n_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_group_quantile.rs",
+        "tests/mongodb/group_quantile_cases.py",
+        "tests/mongodb/group_quantile_driver.mjs"
       ]
     },
     "$indexStats": {
@@ -3308,8 +3317,20 @@
       ]
     },
     "$median": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/median/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/median/",
+      "gaps": [
+        "remaining parser and numeric edge cases, extreme centroid weights and cross-build approximation behavior",
+        "full transient and spill memory accounting, cancellation, concurrency and failure audit",
+        "expression and window forms, bucket stages, sessions, transactions and distributed grouping"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_quantile.rs",
+        "tests/mongodb/group_quantile_cases.py",
+        "tests/mongodb/group_quantile_driver.mjs"
+      ]
     },
     "$mergeObjects": {
       "status": "partial",
@@ -3377,8 +3398,20 @@
       ]
     },
     "$percentile": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/percentile/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/percentile/",
+      "gaps": [
+        "remaining parser and numeric edge cases, extreme centroid weights and cross-build approximation behavior",
+        "full transient and spill memory accounting, cancellation, concurrency and failure audit",
+        "expression and window forms, bucket stages, sessions, transactions and distributed grouping"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_quantile.rs",
+        "tests/mongodb/group_quantile_cases.py",
+        "tests/mongodb/group_quantile_driver.mjs"
+      ]
     },
     "$push": {
       "status": "partial",

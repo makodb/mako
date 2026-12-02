@@ -158,6 +158,10 @@ no logical session timeout. This negotiation does not claim full API support.
   before final BSON serialization. Independent filters move before projections,
   including supported field renames and split conjunctions. Parsing precedes
   expression folding; one clock snapshot applies across stages and cursor batches.
+  Command `let` binds constants in declaration order and retains them across cursor
+  batches. Variables support dotted object/array traversal and `CURRENT` rebinding.
+  Bindings reject document references even in dead branches; each command and
+  cursor retains its own values.
   Source queries and residual stages have separate execution state. Residual
   stages contribute field dependencies before the source cursor is planned.
   Source projections remove unused fields without discarding fields read by an
@@ -181,7 +185,7 @@ no logical session timeout. This negotiation does not claim full API support.
 - `$group` supports expression keys and `$sum`, `$count`, `$avg`, `$first`,
   `$last`, `$min`, `$max`, `$push`, `$addToSet`, `$mergeObjects`, `$stdDevPop`
   and `$stdDevSamp` accumulators, plus `$firstN`, `$lastN`, `$minN`, `$maxN`,
-  `$top`, `$bottom`, `$topN` and `$bottomN`.
+  `$top`, `$bottom`, `$topN`, `$bottomN`, `$median` and `$percentile`.
   Numeric grouping keys compare across BSON number types. Hash collisions use
   complete BSON value comparison, and shared keys retain their container graph.
   Sums retain integer low bits and separate decimal totals; averages preserve
@@ -206,6 +210,10 @@ no logical session timeout. This negotiation does not claim full API support.
   rules, including shared-prefix positional keys and parallel-array errors.
   Metadata sort patterns force classic grouping and validate availability before
   execution. Spill merges retain both keys and outputs.
+  Median and percentile grouping use bounded t-digest summaries with numeric
+  conversion, separate infinity counts and centroid merges across spills. They
+  ignore nonnumeric inputs and NaNs, preserve the requested percentile order and
+  return doubles or nulls. Their expression and window forms remain pending.
   Groups spill bounded partial-state runs
   when disk use is allowed, preserving input order for first, last and push.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,

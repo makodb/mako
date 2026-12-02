@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages and 24 expressions have partial support; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 24 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2012,3 +2012,46 @@ Mako operation has actually completed.
   JavaScript accumulators, remaining optimizer/index rewrites, exact resource
   accounting, error contexts, concurrency, collation, transactions and distributed
   execution remain open. Complete MongoDB 8.0 support remains false.
+
+### Group quantiles and aggregation command variables
+
+- Added `$median` and `$percentile` group accumulators with bounded t-digest
+  summaries, a 6,000-value input buffer and 2,000-point compression scale. Numeric
+  inputs become doubles; NaNs and nonnumeric inputs are ignored, and infinities
+  retain separate counts. Percentile results preserve requested order and
+  duplicates. The implementation preserves the pinned reference's observable
+  signed-zero and endpoint behavior. Spill partials carry weighted centroids and
+  extrema. Native tests force repeated spills and check bounded retained memory.
+- Added aggregation command `let`. Constants bind in declaration order, support
+  dotted object and array traversal, and remain isolated between commands and
+  interleaved cursors. `CURRENT` can be rebound. An unoptimized dependency scan
+  rejects document-field references even in dead branches; runtime errors in
+  unused branches remain unevaluated. Tests cover reserved names, unavailable
+  builtins, missing values, raw BSON, validation precedence and Stable API use.
+- Verification is recorded in `group-quantile-verified-evidence.json`; each run
+  identifies its candidate and source archive. The final parser correction
+  distinguishes a constant missing percentile list from a nonconstant expression.
+  It adds 24 comparisons covering direct, folded and command-bound missing values.
+  The earlier candidate's digest and shared-expression implementation remain
+  byte-identical; its compression and expression-regression evidence is recorded
+  separately from final-candidate checks.
+- The final candidate passes 3,896 differential comparisons, 123 library tests,
+  21 native integration tests and all fifteen Node scenarios, with formatting and
+  all-target Clippy. The unchanged digest and shared-expression components also
+  have 65 compression-boundary, 438 raw quantile and 34,107 expression-regression
+  checks on the preceding candidate: 38,506 executed Python checks across the
+  explicitly recorded versions. All 240 final input hashes match. The completion
+  gate still rejects a complete-support claim, as required by the open inventory.
+- Registered 2,489 quantile and 1,472 command-variable comparisons, plus the Node
+  quantile scenario. The next full target is 286,540 Python checks, 628 Rust
+  tests/doctests and fifteen Node scenarios, including 78,765 group comparisons.
+  These are intended full-run counts, not a passing full-suite claim. The earlier
+  ranked full run uses its own immutable runtime and must finish and be audited
+  before starting the next full run.
+- Twenty-two group accumulators now have partial implementations; the JavaScript
+  accumulator remains pending. Median/percentile expression and window forms,
+  remaining stages and expressions, optimizer/index rewrites, exact memory and
+  failure accounting, error payloads, concurrency, collation, sessions,
+  transactions, security and distributed execution remain open. The expression
+  forms use exact selection and have a separate reference probe ready for the
+  next increment. Complete support and inventory-audited status remain false.

@@ -21,31 +21,9 @@ pub(crate) use paths::Dependencies;
 
 pub(crate) const MAX_RESULT_BYTES: usize = crate::MAX_BSON_BYTES + 16 * 1024;
 
-/// Values bound once for an expression execution context, including every
-/// document processed by one update statement.
-#[derive(Clone)]
-pub(crate) struct Context {
-    now: bson::DateTime,
-    cluster_time: Option<bson::Timestamp>,
-}
-
-impl Default for Context {
-    fn default() -> Self {
-        Self {
-            now: bson::DateTime::now(),
-            cluster_time: None,
-        }
-    }
-}
-
-impl Context {
-    pub fn with_cluster_time(cluster_time: Option<bson::Timestamp>) -> Self {
-        Self {
-            cluster_time,
-            ..Self::default()
-        }
-    }
-}
+#[path = "expression_context.rs"]
+mod context;
+pub(crate) use context::Context;
 
 #[derive(Clone)]
 pub(crate) enum Expression {
@@ -54,7 +32,7 @@ pub(crate) enum Expression {
     Array(Vec<Expression>),
     Object(Vec<(String, Expression)>),
     Remove,
-    ClusterTime,
+    UnavailableBuiltin(&'static str),
     EmptyGroupRoot,
     Slice(Vec<Expression>),
     Control(control::Control),
@@ -135,7 +113,7 @@ impl Expression {
             Self::Constant(_)
             | Self::Field(_)
             | Self::Remove
-            | Self::ClusterTime
+            | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
         }
     }
@@ -189,7 +167,7 @@ impl Expression {
     pub fn is_constant(&self) -> bool {
         match self {
             Self::Constant(_) | Self::Remove => true,
-            Self::Field(_) | Self::ClusterTime | Self::EmptyGroupRoot => false,
+            Self::Field(_) | Self::UnavailableBuiltin(_) | Self::EmptyGroupRoot => false,
             Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
@@ -205,88 +183,7 @@ impl Expression {
 
     pub fn parse(value: &Bson, context: &Context) -> Result<Self> {
         match value {
-            Bson::String(value) if value.starts_with('$') => {
-                let path = if let Some(variable) = value.strip_prefix("$$") {
-                    let (name, rest) = variable.split_once('.').unwrap_or((variable, ""));
-                    if name.is_empty()
-                        || !name.chars().enumerate().all(|(index, ch)| {
-                            !ch.is_ascii()
-                                || ch.is_ascii_alphabetic()
-                                || (index > 0 && (ch.is_ascii_digit() || ch == '_'))
-                        })
-                    {
-                        return Err(Error::new(
-                            9,
-                            "FailedToParse",
-                            "invalid expression variable name",
-                        ));
-                    }
-                    if variable.ends_with('.') {
-                        return Err(Error::new(40353, "Location40353", "field path ends in '.'"));
-                    }
-                    if !rest.is_empty() {
-                        expression_path(rest)?;
-                    }
-                    match name {
-                        "ROOT" | "CURRENT" => rest,
-                        "REMOVE" => return Ok(Self::Remove),
-                        "NOW" | "USER_ROLES" => {
-                            if !rest.is_empty() {
-                                expression_path(rest)?;
-                            }
-                            if name == "NOW" {
-                                return if rest.is_empty() {
-                                    Ok(Self::Constant(Value::from_bson(Bson::DateTime(
-                                        context.now,
-                                    ))?))
-                                } else {
-                                    Ok(Self::Remove)
-                                };
-                            }
-                            return Ok(Self::Constant(Value::array(Vec::new())));
-                        }
-                        "CLUSTER_TIME" => {
-                            return match context.cluster_time {
-                                Some(time) if rest.is_empty() => {
-                                    Ok(Self::Constant(Value::from_bson(Bson::Timestamp(time))?))
-                                }
-                                Some(_) => Ok(Self::Remove),
-                                None => Ok(Self::ClusterTime),
-                            };
-                        }
-                        "SEARCH_META" => {
-                            return Err(Error::new(
-                                6347902,
-                                "Location6347902",
-                                "search metadata is unavailable",
-                            ))
-                        }
-                        _ => {
-                            return Err(Error::new(
-                                17276,
-                                "Location17276",
-                                "undefined expression variable",
-                            ))
-                        }
-                    }
-                } else {
-                    let path = &value[1..];
-                    if path.is_empty() {
-                        return Err(Error::new(
-                            16872,
-                            "Location16872",
-                            "'$' is not a field path",
-                        ));
-                    }
-                    path
-                };
-                let parts = if path.is_empty() {
-                    Vec::new()
-                } else {
-                    expression_path(path)?
-                };
-                Ok(Self::Field(parts))
-            }
+            Bson::String(value) if value.starts_with('$') => context.parse_reference(value),
             Bson::Array(values) => Ok(Self::Array(
                 values
                     .iter()
@@ -384,11 +281,11 @@ impl Expression {
             Self::Constant(value) => Some(value.clone()),
             Self::Remove => None,
             Self::EmptyGroupRoot => Some(Value::object(Vec::new())),
-            Self::ClusterTime => {
+            Self::UnavailableBuiltin(name) => {
                 return Err(Error::new(
                     51144,
                     "Location51144",
-                    "cluster time is unavailable on a standalone server",
+                    format!("Builtin variable {name} is not available"),
                 ))
             }
             Self::Field(path) => {

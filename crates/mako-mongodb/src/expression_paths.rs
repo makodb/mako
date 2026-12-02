@@ -57,7 +57,10 @@ impl Expression {
                     visitor(path);
                 }
             }
-            Self::Constant(_) | Self::Remove | Self::ClusterTime | Self::EmptyGroupRoot => (),
+            Self::Constant(_)
+            | Self::Remove
+            | Self::UnavailableBuiltin(_)
+            | Self::EmptyGroupRoot => (),
             Self::Array(values) | Self::Slice(values) => {
                 for value in values {
                     value.visit_fields(empty_root, visitor);

@@ -123,10 +123,7 @@ impl Grouping {
             .clone()
             .optimize_for_group(&mut self.classic_required)?;
         for spec in &mut self.accumulators {
-            self.classic_required |= spec
-                .sort
-                .as_ref()
-                .is_some_and(Sorting::requires_classic_group);
+            self.classic_required |= spec.requires_classic();
             if let Some(initializer) = &mut spec.initializer {
                 *initializer = initializer
                     .clone()
@@ -374,6 +371,12 @@ fn error(code: i32, message: &str) -> Error {
         7695201 => "Location7695201",
         7548606 => "Location7548606",
         7548607 => "Location7548607",
+        7429703 => "Location7429703",
+        7436100 => "Location7436100",
+        7750300 => "Location7750300",
+        7750301 => "Location7750301",
+        7750302 => "Location7750302",
+        7750303 => "Location7750303",
         _ => unreachable!("registered group error"),
     };
     Error::new(code, name, message)
@@ -676,6 +679,53 @@ mod tests {
             }
             assert_eq!(count, capacities.len());
         }
+    }
+
+    #[test]
+    fn quantile_accumulators_merge_bounded_summaries_across_spills() {
+        let operand = Bson::Document(doc! {
+            "_id": "$group",
+            "median": {"$median": {"input": "$v", "method": "approximate"}},
+            "quantiles": {"$percentile": {"input": "$v", "p": [0.0, 0.25, 0.5, 0.75, 1.0], "method": "approximate"}},
+        });
+        let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+        grouped.optimize().unwrap();
+        grouped.set_classic(false);
+        assert!(grouped.requires_classic());
+        grouped.memory_limit = 8192;
+        let mut expected = [Vec::new(), Vec::new(), Vec::new()];
+        for index in 0..15000 {
+            let group = index % 3;
+            let value = (index * 37 % 15000) as f64;
+            let mut row = doc! {"_id": index, "group": group};
+            if index % 17 != 0 {
+                row.insert("v", value);
+                expected[group as usize].push(value);
+            }
+            grouped.push(Value::from_document(row).unwrap()).unwrap();
+        }
+        assert!(grouped.spill.is_some());
+        grouped.finish().unwrap();
+        let mut count = 0;
+        while let Some(value) = grouped.next().unwrap() {
+            let Bson::Document(row) = value.materialize(1024).unwrap() else {
+                panic!()
+            };
+            let input = &mut expected[row.get_i32("_id").unwrap() as usize];
+            input.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let values = row.get_array("quantiles").unwrap();
+            assert_eq!(row.get("median").unwrap(), &values[2]);
+            assert_eq!(values[0], Bson::Double(input[0]));
+            assert_eq!(values[4], Bson::Double(*input.last().unwrap()));
+            for (value, p) in values.iter().zip([0.0_f64, 0.25, 0.5, 0.75, 1.0]) {
+                let rank = ((input.len() as f64 * p).ceil() as usize).saturating_sub(1);
+                let value = value.as_f64().unwrap();
+                assert!(value >= input[rank.saturating_sub(16)]);
+                assert!(value <= input[(rank + 16).min(input.len() - 1)]);
+            }
+            count += 1;
+        }
+        assert_eq!(count, 3);
     }
 
     #[test]

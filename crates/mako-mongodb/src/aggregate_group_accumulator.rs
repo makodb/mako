@@ -12,6 +12,8 @@ use std::{cmp::Ordering, collections::HashMap};
 
 #[path = "aggregate_group_n.rs"]
 mod bounded;
+#[path = "aggregate_group_quantile.rs"]
+mod quantile;
 #[path = "aggregate_group_ranked.rs"]
 mod ranked;
 #[path = "aggregate_group_selection.rs"]
@@ -35,6 +37,8 @@ enum Kind {
     Bottom,
     TopN,
     BottomN,
+    Median,
+    Percentile,
     Minimum,
     Maximum,
     Push,
@@ -48,6 +52,7 @@ pub(super) struct Spec {
     pub initializer: Option<Expression>,
     pub sort: Option<Sorting>,
     kind: Kind,
+    probabilities: Option<Vec<f64>>,
     constant: Option<Bson>,
     pub classic: bool,
 }
@@ -67,6 +72,7 @@ pub(super) enum State {
     Bounded(bounded::Values),
     Selection(selection::Selection),
     Ranked(ranked::Ranked),
+    Quantiles(Box<quantile::Quantiles>),
     Uninitialized {
         ignore_nullish: bool,
     },
@@ -118,7 +124,9 @@ impl Spec {
             "$push" => Kind::Push,
             "$addToSet" => Kind::Set,
             "$mergeObjects" => Kind::MergeObjects,
-            "$accumulator" | "$median" | "$percentile" => {
+            "$median" => Kind::Median,
+            "$percentile" => Kind::Percentile,
+            "$accumulator" => {
                 return Err(Error::unsupported(format!(
                     "group accumulator {operator} is not implemented"
                 )));
@@ -130,6 +138,7 @@ impl Spec {
         }
         let mut initializer = None;
         let mut sort = None;
+        let mut probabilities = None;
         let expression = if matches!(kind, Kind::Top | Kind::Bottom | Kind::TopN | Kind::BottomN) {
             let (n, output, pattern) =
                 ranked::parse(operand, context, matches!(kind, Kind::Top | Kind::Bottom))?;
@@ -146,6 +155,10 @@ impl Spec {
                 matches!(kind, Kind::MinimumN | Kind::MaximumN),
             )?;
             initializer = Some(n);
+            input
+        } else if matches!(kind, Kind::Median | Kind::Percentile) {
+            let (input, ps) = quantile::parse(operand, context, matches!(kind, Kind::Median))?;
+            probabilities = Some(ps);
             input
         } else if operator == "$count" {
             if !operand
@@ -172,9 +185,18 @@ impl Spec {
             initializer,
             sort,
             kind,
+            probabilities,
             constant,
             classic: false,
         })
+    }
+
+    pub fn requires_classic(&self) -> bool {
+        self.probabilities.is_some()
+            || self
+                .sort
+                .as_ref()
+                .is_some_and(Sorting::requires_classic_group)
     }
 
     pub fn validate_open(&self) -> Result<()> {
@@ -251,6 +273,10 @@ impl State {
                     ))
                 }
             }
+            Kind::Median | Kind::Percentile => Self::Quantiles(Box::new(quantile::Quantiles::new(
+                spec.probabilities.as_ref().unwrap(),
+                matches!(spec.kind, Kind::Median),
+            ))),
             Kind::Sum => Self::Sum(Sum::new(if spec.classic {
                 spec.constant.as_ref()
             } else {
@@ -293,6 +319,7 @@ impl State {
             Self::Bounded(values) => values.memory(),
             Self::Selection(values) => values.memory(),
             Self::Ranked(values) => values.memory(),
+            Self::Quantiles(values) => values.memory(),
             Self::Values { bytes, .. } | Self::Object { bytes, .. } => *bytes,
             _ => 0,
         })
@@ -325,6 +352,7 @@ impl State {
                     ));
                 }
             }
+            Self::Quantiles(values) => values.add(value.as_ref())?,
             Self::Bounded(values) => values.add(value)?,
             Self::Selection(values) => values.add(value)?,
             Self::Ranked(_) => unreachable!("ranked input needs a sort key"),
@@ -454,6 +482,7 @@ impl State {
             Self::Bounded(values) => Ok(values.value()),
             Self::Selection(values) => values.value(),
             Self::Ranked(values) => values.value(),
+            Self::Quantiles(values) => values.value(),
             Self::Values { values, .. } => Ok(Value::array(values)),
             Self::Object { fields, .. } => Ok(Value::object(fields)),
         }
@@ -472,6 +501,7 @@ impl State {
             Self::Bounded(values) => Ok(values.partial()),
             Self::Selection(values) => Ok(values.partial()),
             Self::Ranked(values) => Ok(values.partial()),
+            Self::Quantiles(values) => values.partial(),
             Self::Values { values, .. } => Ok(Value::array(values.clone())),
             Self::Object { fields, .. } => Ok(Value::object(fields.clone())),
         }
@@ -481,6 +511,7 @@ impl State {
         match self {
             Self::Uninitialized { .. } => (),
             Self::Ranked(values) => values.merge(partial)?,
+            Self::Quantiles(values) => values.merge(partial)?,
             Self::Deviation { moments, .. } => moments.merge(&partial.materialize(1024)?)?,
             Self::Sum(sum) => sum.merge(&partial.materialize(1024)?),
             Self::Average { sum, count, .. } => {
