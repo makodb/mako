@@ -312,9 +312,14 @@ no logical session timeout. This negotiation does not claim full API support.
   and memory accounting audits, collation and distributed grouping are pending.
 - `delete` uses the same predicates for one or all matching documents, with
   ordered/unordered batches and write counts. Multi-deletes stage up to ten
-  documents or 2 MiB before committing. Predicate errors discard that batch;
-  previously committed batches survive. Failed statements contribute no delete
-  count. Generation checks prevent resuming in a recreated collection.
+  documents or 2 MiB before committing. Timed yields release the transaction;
+  staged records are then refetched and checked against the original predicate.
+  Record incarnations protect replacements, and collection generation checks
+  reject dropped or renamed collections. Draining has a default 5 ms budget
+  and resumes remaining records in a new transaction. Predicate errors discard
+  the current batch; previously committed batches survive. Failed statements
+  contribute no delete count. Custom budgets, natural record order, index-backed
+  delete plans, cancellation and distributed execution remain pending.
 - `update` supports replacements, `$set`, `$unset`, `$setOnInsert`, `$inc`,
   `$mul`, `$min`, `$max`, `$rename`, `$currentDate`, `$bit`, `$push`, `$addToSet`,
   `$pop`, `$pull`, `$pullAll`, dotted

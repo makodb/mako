@@ -2713,12 +2713,11 @@ Mako operation has actually completed.
   differed in batch order and was corrected with an explicit final sort. Another
   failed to compile a boxed transform pattern. Two later reference-side boundary
   assertions exposed timed multi-delete rechecks and cached index constants.
-- Timed multi-delete rechecks remain an explicit open gap. The reference can
-  yield after staging a match and then reevaluate its original predicate, with
-  different constant allocation from the scan predicate. Scan boundary tests
-  use a false multi-delete predicate to isolate scan accounting; they do not
-  establish compatibility for that recheck path. Proper timed staging and
-  snapshot rechecks are the next follow-up, before `$sortArray`.
+- The zip boundary checks exposed a timed multi-delete recheck gap. The
+  reference can reevaluate its original predicate after yielding, with different
+  constant allocation from the scan predicate. Zip scan tests use a false
+  multi-delete predicate to isolate scan accounting. The following delete
+  staging work addresses the separate recheck path.
 - The final candidate passes 5,382 new Python comparisons and 92,598 earlier
   comparisons, totaling 97,980 on one binary. All 145 library tests, 22 native
   integration tests and 33 Node driver scenarios pass, with formatting and
@@ -2731,3 +2730,47 @@ Mako operation has actually completed.
   entries. Remaining commands, expressions, stages, transactions, security,
   distributed execution, collation and semantic/resource audits remain open.
   Complete support and inventory-audited status remain false.
+
+
+## Timed delete staging and snapshot rechecks
+
+- Deletes retain staged record identities across real transaction boundaries.
+  The default staging yield interval is 10 ms. A stage that reaches ten matches,
+  2 MiB or end of scan drains immediately; a single delete removes its match
+  in that same transaction. Otherwise a timed yield releases the store gate
+  before staging resumes.
+- A staged record from an earlier snapshot is refetched and checked against
+  the original optimized predicate. The scan predicate keeps its own planned
+  constant layout. Updated records use their current values; missing records,
+  replaced incarnations and records that no longer match are skipped.
+  Collection generation checks reject drop, recreation and rename.
+- Batches drain in reverse staging order, with a default 5 ms budget. Remaining
+  staged rows resume in another transaction and require rechecking. Refetches
+  use transaction-aware reads so they can follow earlier writes in the same
+  batch. A predicate error rolls back that batch while preserving earlier
+  commits. Failed statements still contribute no count to the command reply.
+- Eight new native tests force actual transaction boundaries without relying
+  on wall-clock timing. They cover interleaved updates, record replacement,
+  rollback after an earlier deletion, partial drains, document and byte caps,
+  single deletes, nonmatching scans and collection identity changes. The 104
+  new live comparisons cover default memory boundaries, byte-cap behavior,
+  prior commits and partial drains under the actual default timer, against
+  MongoDB 8.0.38. They are registered in the full suite.
+- Earlier candidate failures remain preserved. One failed Clippy's test-module
+  ordering check. Another used a read-only refetch helper after staged writes
+  and failed four storage tests. A later test expected an obsolete division
+  error code; a reference probe confirmed code 2 and the expectation was fixed.
+- Custom staging/yield parameters, natural record order, index-backed delete
+  planning, a broader concurrency/resource audit, cancellation and distributed
+  execution remain open. Delete stays partial. The next array expression is
+  `$sortArray`; complete support and inventory-audited status remain false.
+- The final candidate passes all 104 new comparisons and 7,831 existing
+  comparisons on the same binary. The 40 older staging checks also ran
+  separately. All 153 library tests, 22 native integration tests and 33 Node
+  scenarios pass, with formatting and all-target Clippy. Production sources
+  and the original tests did not change after the candidate freeze; the
+  supplemental timed-drain tests have their own frozen input archive.
+- The registered suite now expects 715,076 Python checks, 659 Rust tests and
+  doctests, and 33 Node scenarios. The full run on `196a5daea` is still active
+  on its private runtime; these focused checks do not establish a current
+  full-suite pass.

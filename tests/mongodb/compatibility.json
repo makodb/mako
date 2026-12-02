@@ -314,13 +314,17 @@
         "collation",
         "hint",
         "write concern variants",
-        "time-based batch draining, custom staging parameters and concurrent/index-backed delete plans",
-        "after a timed multi-delete yield, recheck using original predicate constant layout; captured allocation difference remains open"
+        "custom staging and yield parameters",
+        "natural record order, index-backed delete plans and full concurrency/resource audit",
+        "cancellation, timeouts and distributed delete execution"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/query_expression_cases.py",
+        "tests/mongodb/delete_yield_cases.py",
+        "tests/mongodb/delete_drain_cases.py",
+        "crates/mako-mongodb/src/storage/deletion.rs",
         "tests/mongodb/identifier_index_cases.py",
         "tests/mongodb/identifier_depth_cases.py"
       ]

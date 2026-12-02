@@ -22,6 +22,8 @@ use sto_rocksdb::{
 };
 
 mod cleanup;
+mod deletion;
+pub(crate) use deletion::DeleteCursor;
 mod index_build;
 mod index_drop;
 #[cfg(test)]
@@ -216,6 +218,7 @@ pub struct ScanBatch {
     pub has_more: bool,
 }
 
+#[cfg(test)]
 pub(crate) struct DeletedBatch {
     pub after: Option<Vec<u8>>,
     pub count: usize,
@@ -1489,98 +1492,6 @@ impl DocumentTransaction<'_> {
                 modified: false,
                 inserted: Some(id),
             }));
-        }
-        Ok(None)
-    }
-
-    pub(crate) fn delete_next(
-        &mut self,
-        database: &str,
-        collection: &str,
-        generation: Option<[u8; 12]>,
-        after: Option<&[u8]>,
-        query: &Query,
-    ) -> Result<Option<Vec<u8>>> {
-        Ok(self
-            .delete_next_sized(database, collection, generation, after, query)?
-            .map(|(key, _)| key))
-    }
-
-    pub(crate) fn delete_batch(
-        &mut self,
-        database: &str,
-        collection: &str,
-        generation: Option<[u8; 12]>,
-        after: Option<&[u8]>,
-        query: &Query,
-    ) -> Result<DeletedBatch> {
-        let mut batch = DeletedBatch {
-            after: after.map(Vec::from),
-            count: 0,
-            exhausted: false,
-        };
-        let mut bytes = 0;
-        // The reference's default multi-delete staging limits are ten
-        // documents or 2 MiB, including 144 bytes per fetched document.
-        // Any predicate error aborts this staged batch before publication.
-        while batch.count < 10 && bytes < 2 * 1024 * 1024 {
-            let Some((key, size)) = self.delete_next_sized(
-                database,
-                collection,
-                generation,
-                batch.after.as_deref(),
-                query,
-            )?
-            else {
-                batch.exhausted = true;
-                break;
-            };
-            batch.after = Some(key);
-            batch.count += 1;
-            bytes += size + 144;
-        }
-        Ok(batch)
-    }
-
-    fn delete_next_sized(
-        &mut self,
-        database: &str,
-        collection: &str,
-        generation: Option<[u8; 12]>,
-        after: Option<&[u8]>,
-        query: &Query,
-    ) -> Result<Option<(Vec<u8>, usize)>> {
-        let metadata = self.metadata(database, collection, false)?;
-        if metadata.as_ref().map(|collection| collection.generation) != generation {
-            return Err(Error::new(
-                175,
-                "QueryPlanKilled",
-                "collection was dropped or renamed",
-            ));
-        }
-        let Some(metadata) = metadata else {
-            return Ok(None);
-        };
-        if let Some(id) = query.point_id() {
-            if after.is_some() {
-                return Ok(None);
-            }
-            let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
-            let Some(value) = value else {
-                return Ok(None);
-            };
-            self.erase_record(&metadata, &decode_document(&value)?, &key)?;
-            return Ok(Some((key, value.len())));
-        }
-        let (mut start, upper) = scan_range(&metadata.id, after)?;
-        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
-            let size = value.len();
-            if query.matches(&decode_document(value)?)? {
-                let document = self.inner.get(self.table, &key)?.expect("scanned record");
-                self.erase_record(&metadata, &decode_document(document)?, &key)?;
-                return Ok(Some((key, size)));
-            }
-            start = exclusive_after(&key);
         }
         Ok(None)
     }

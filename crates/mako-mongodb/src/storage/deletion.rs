@@ -1,0 +1,514 @@
+//! Staged deletes retain record incarnations across real transaction boundaries.
+use super::*;
+use std::time::{Duration, Instant};
+
+struct Staged {
+    record: RecordRef,
+    document: Document,
+    snapshot: u64,
+}
+
+pub(crate) struct DeleteCursor {
+    original: Query,
+    query: Query,
+    generation: Option<[u8; 12]>,
+    after: Option<Vec<u8>>,
+    staged: Vec<Staged>,
+    staged_bytes: usize,
+    exhausted: bool,
+    draining: bool,
+    snapshot: u64,
+    one: bool,
+    yield_period: Option<Duration>,
+    batch_period: Option<Duration>,
+}
+
+pub(crate) struct DeleteProgress {
+    pub deleted: usize,
+    pub done: bool,
+}
+
+impl DeleteCursor {
+    pub fn new(query: Query, generation: Option<[u8; 12]>, one: bool) -> Result<Self> {
+        let mut scan = query.clone();
+        scan.clear_expression_caches();
+        if scan.uses_expression() {
+            scan.prepare_expression_constants(scan.identifier_bounds()?.is_some());
+        }
+        Ok(Self {
+            original: query,
+            query: scan,
+            generation,
+            after: None,
+            staged: Vec::new(),
+            staged_bytes: 0,
+            exhausted: false,
+            draining: false,
+            snapshot: 0,
+            one,
+            yield_period: Some(Duration::from_millis(10)),
+            batch_period: Some(Duration::from_millis(5)),
+        })
+    }
+
+    /// Each call must run in a fresh store transaction. Returning without a
+    /// completed batch releases its snapshot and the store gate; staged rows
+    /// then need refetching and the original predicate on the next call.
+    /// Discard the cursor after any transaction error: its in-memory progress
+    /// is not rolled back along with the storage writes.
+    pub fn advance(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<DeleteProgress> {
+        let started = Instant::now();
+        self.snapshot = self.snapshot.wrapping_add(1);
+        let metadata = tx.metadata(database, collection, false)?;
+        if metadata.as_ref().map(|value| value.generation) != self.generation {
+            return Err(Error::new(
+                175,
+                "QueryPlanKilled",
+                "collection was dropped or renamed",
+            ));
+        }
+        let Some(metadata) = metadata else {
+            return Ok(DeleteProgress {
+                deleted: 0,
+                done: true,
+            });
+        };
+        loop {
+            if !self.draining && !self.exhausted {
+                self.stage(tx, &metadata)?;
+                self.draining = self.exhausted
+                    || self.staged.len() >= if self.one { 1 } else { 10 }
+                    || self.staged_bytes >= 2 * 1024 * 1024;
+            }
+            // A stage which reaches a batch cap or EOF drains immediately.
+            // Otherwise the executor can yield between staging and deleting.
+            if self.draining {
+                let deleted = self.drain(tx, &metadata)?;
+                self.draining = !self.staged.is_empty();
+                if !self.draining {
+                    self.staged_bytes = 0;
+                }
+                return Ok(DeleteProgress {
+                    deleted,
+                    done: (self.one && deleted != 0) || self.exhausted && self.staged.is_empty(),
+                });
+            }
+            if self
+                .yield_period
+                .is_some_and(|limit| started.elapsed() >= limit)
+            {
+                return Ok(DeleteProgress {
+                    deleted: 0,
+                    done: false,
+                });
+            }
+        }
+    }
+
+    fn stage(&mut self, tx: &mut DocumentTransaction<'_>, metadata: &Collection) -> Result<()> {
+        let candidate = if let Some(id) = self.query.point_id() {
+            if self.after.is_some() {
+                None
+            } else {
+                let (key, value) = tx.locate(&metadata.id, &encode_id(id)?)?;
+                value.map(|value| (key, value))
+            }
+        } else {
+            let (start, upper) = scan_range(&metadata.id, self.after.as_deref())?;
+            tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop()
+        };
+        let Some((key, bytes)) = candidate else {
+            self.exhausted = true;
+            return Ok(());
+        };
+        self.after = Some(key.clone());
+        let size = bytes.len();
+        let document = decode_document(bytes)?;
+        if self.query.point_id().is_some() || self.query.matches(&document)? {
+            self.staged.push(Staged {
+                record: tx.deletion_reference(key)?,
+                document,
+                snapshot: self.snapshot,
+            });
+            self.staged_bytes += size + 144;
+        }
+        Ok(())
+    }
+
+    fn drain(&mut self, tx: &mut DocumentTransaction<'_>, metadata: &Collection) -> Result<usize> {
+        let started = Instant::now();
+        let mut deleted = 0;
+        let mut processed = 0;
+        let mut oplog_bytes = 256usize;
+        // Drain the most recently staged records first, as the reference does.
+        while let Some(staged) = self.staged.last() {
+            let refreshed;
+            let document = if staged.snapshot == self.snapshot {
+                &staged.document
+            } else {
+                refreshed = tx.refetch_for_deletion(&staged.record)?;
+                let Some(document) = refreshed.as_ref() else {
+                    self.staged.pop();
+                    processed += 1;
+                    continue;
+                };
+                if !self.original.matches(document)? {
+                    self.staged.pop();
+                    processed += 1;
+                    continue;
+                }
+                document
+            };
+            let id = document.get("_id").expect("stored identifier");
+            let id_bytes = crate::codec::encode(&doc! {"_id": id.clone()})?.len() - 5;
+            oplog_bytes = oplog_bytes.saturating_add(256 + id_bytes);
+            if oplog_bytes > MAX_BSON_BYTES && processed != 0 {
+                break;
+            }
+            tx.erase_record(metadata, document, &staged.record.key)?;
+            self.staged.pop();
+            processed += 1;
+            deleted += 1;
+            if self
+                .batch_period
+                .is_some_and(|limit| started.elapsed() >= limit)
+            {
+                break;
+            }
+        }
+        Ok(deleted)
+    }
+}
+
+impl DocumentTransaction<'_> {
+    // Delete batches can already contain writes when they refetch a later row.
+    // The read-only cursor helpers reject that state and cannot be used here.
+    fn deletion_reference(&mut self, key: Vec<u8>) -> Result<RecordRef> {
+        let generation = self
+            .inner
+            .get(self.table, &record_generation_key(&key)?)?
+            .map(|value| {
+                value
+                    .try_into()
+                    .map_err(|_| Error::new(1, "InternalError", "invalid document incarnation"))
+            })
+            .transpose()?;
+        Ok(RecordRef { key, generation })
+    }
+
+    fn refetch_for_deletion(&mut self, reference: &RecordRef) -> Result<Option<Document>> {
+        if self.deletion_reference(reference.key.clone())?.generation != reference.generation {
+            return Ok(None);
+        }
+        self.inner
+            .get(self.table, &reference.key)?
+            .map(decode_document)
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+impl DocumentTransaction<'_> {
+    pub(crate) fn delete_next(
+        &mut self,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        after: Option<&[u8]>,
+        query: &Query,
+    ) -> Result<Option<Vec<u8>>> {
+        let mut cursor = DeleteCursor::new(query.clone(), generation, true)?;
+        cursor.after = after.map(Vec::from);
+        cursor.yield_period = None;
+        let progress = cursor.advance(self, database, collection)?;
+        Ok((progress.deleted != 0).then_some(cursor.after).flatten())
+    }
+
+    /// Existing storage invariants use one deterministic batch per transaction.
+    /// Yield and partial-drain behavior has separate interleaving tests below.
+    pub(crate) fn delete_batch(
+        &mut self,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        after: Option<&[u8]>,
+        query: &Query,
+    ) -> Result<DeletedBatch> {
+        let mut cursor = DeleteCursor::new(query.clone(), generation, false)?;
+        cursor.after = after.map(Vec::from);
+        cursor.yield_period = None;
+        cursor.batch_period = None;
+        let progress = cursor.advance(self, database, collection)?;
+        Ok(DeletedBatch {
+            after: cursor.after,
+            count: progress.deleted,
+            exhausted: progress.done,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        worker: Worker,
+        store: Arc<Store>,
+        _directory: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new(rows: impl IntoIterator<Item = Document>) -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    for row in rows {
+                        tx.insert("test", "rows", &row)?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            Self {
+                worker,
+                store,
+                _directory: directory,
+            }
+        }
+
+        fn cursor(&mut self, predicate: Document, one: bool) -> DeleteCursor {
+            let generation = self
+                .store
+                .transaction(&mut self.worker, |tx| {
+                    tx.collection_generation("test", "rows")
+                })
+                .unwrap();
+            let mut query =
+                Query::parse_unoptimized(&predicate, &self.store.expression_context().for_query())
+                    .unwrap();
+            query.optimize().unwrap();
+            let mut cursor = DeleteCursor::new(query, generation, one).unwrap();
+            // Force actual transaction boundaries without timing assumptions.
+            cursor.yield_period = Some(Duration::ZERO);
+            cursor.batch_period = None;
+            cursor
+        }
+
+        fn advance(&mut self, cursor: &mut DeleteCursor) -> Result<DeleteProgress> {
+            self.store
+                .transaction(&mut self.worker, |tx| cursor.advance(tx, "test", "rows"))
+        }
+
+        fn update(&mut self, id: i32, fields: Document) {
+            self.store
+                .transaction(&mut self.worker, |tx| {
+                    let update = Update::parse(&Bson::Document(doc! {"$set": fields}), false, &[])?;
+                    tx.update_next(
+                        "test",
+                        "rows",
+                        None,
+                        &Query::parse(&doc! {"_id": id})?,
+                        &update,
+                        false,
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+
+        fn rows(&mut self) -> Vec<Document> {
+            self.store
+                .transaction(&mut self.worker, |tx| tx.scan("test", "rows", None, 100))
+                .unwrap()
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect()
+        }
+
+        fn position(&self) -> u64 {
+            self.store.database.applied().unwrap().index
+        }
+    }
+
+    #[test]
+    fn yielded_deletes_recheck_updates_and_skip_recreated_records() {
+        let mut fixture = Fixture::new((0..3).map(|id| doc! {"_id": id, "a": 1}));
+        let mut cursor = fixture.cursor(doc! {"a": 1}, false);
+        for id in 0..3 {
+            let before = fixture.position();
+            let progress = fixture.advance(&mut cursor).unwrap();
+            assert_eq!(progress.deleted, 0);
+            assert!(!progress.done);
+            assert_eq!(fixture.position(), before);
+            match id {
+                0 => fixture.update(id, doc! {"a": 0}),
+                1 => fixture.update(id, doc! {"changed": true}),
+                _ => fixture
+                    .store
+                    .transaction(&mut fixture.worker, |tx| {
+                        assert!(tx.delete("test", "rows", &Bson::Int32(id))?);
+                        tx.insert("test", "rows", &doc! {"_id": id, "a": 1, "new": true})?;
+                        Ok(())
+                    })
+                    .unwrap(),
+            }
+        }
+        let progress = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(progress.deleted, 1);
+        assert!(progress.done);
+        assert_eq!(
+            fixture.rows(),
+            vec![
+                doc! {"_id": 0, "a": 0},
+                doc! {"_id": 2, "a": 1, "new": true}
+            ]
+        );
+    }
+
+    #[test]
+    fn recheck_error_rolls_back_earlier_writes_in_the_same_batch() {
+        let mut fixture = Fixture::new((0..2).map(|id| doc! {"_id": id, "n": 1}));
+        let mut cursor = fixture.cursor(doc! {"$expr": {"$divide": [1, "$n"]}}, false);
+        for _ in 0..2 {
+            assert_eq!(fixture.advance(&mut cursor).unwrap().deleted, 0);
+        }
+        fixture.update(0, doc! {"n": 0});
+        let before = fixture.position();
+        let error = fixture.advance(&mut cursor).err().unwrap();
+        assert_eq!(error.code, 2);
+        assert_eq!(fixture.position(), before);
+        assert_eq!(
+            fixture.rows(),
+            vec![doc! {"_id": 0, "n": 0}, doc! {"_id": 1, "n": 1}]
+        );
+    }
+
+    #[test]
+    fn partial_drains_commit_in_reverse_order_and_recheck_the_remainder() {
+        let mut fixture = Fixture::new((0..3).map(|id| doc! {"_id": id, "a": 1}));
+        let mut cursor = fixture.cursor(doc! {"a": 1}, false);
+        cursor.yield_period = None;
+        // A private zero-duration budget ends each batch after its first write.
+        cursor.batch_period = Some(Duration::ZERO);
+        let before = fixture.position();
+        let first = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(first.deleted, 1);
+        assert!(!first.done);
+        assert_eq!(fixture.position(), before + 1);
+        assert_eq!(
+            fixture.rows(),
+            vec![doc! {"_id": 0, "a": 1}, doc! {"_id": 1, "a": 1}]
+        );
+        fixture.update(1, doc! {"a": 0});
+        let second = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(second.deleted, 1);
+        assert!(second.done);
+        assert_eq!(fixture.rows(), vec![doc! {"_id": 1, "a": 0}]);
+    }
+
+    #[test]
+    fn reaching_the_document_cap_drains_before_another_yield() {
+        let mut fixture = Fixture::new((0..10).map(|id| doc! {"_id": id}));
+        let mut cursor = fixture.cursor(doc! {}, false);
+        let before = fixture.position();
+        for _ in 0..9 {
+            let progress = fixture.advance(&mut cursor).unwrap();
+            assert_eq!(progress.deleted, 0);
+            assert!(!progress.done);
+            assert_eq!(fixture.position(), before);
+        }
+        let progress = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(progress.deleted, 10);
+        assert!(!progress.done);
+        assert_eq!(fixture.position(), before + 1);
+        assert!(fixture.rows().is_empty());
+        assert!(fixture.advance(&mut cursor).unwrap().done);
+    }
+
+    #[test]
+    fn reaching_the_byte_cap_drains_in_the_staging_transaction() {
+        let mut fixture = Fixture::new([doc! {"_id": 0, "padding": "x".repeat(2 * 1024 * 1024)}]);
+        let mut cursor = fixture.cursor(doc! {}, false);
+        let progress = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(progress.deleted, 1);
+        assert!(!progress.done);
+        assert!(fixture.rows().is_empty());
+        assert!(fixture.advance(&mut cursor).unwrap().done);
+    }
+
+    #[test]
+    fn single_delete_yields_while_scanning_but_deletes_a_match_immediately() {
+        let mut fixture = Fixture::new((0..3).map(|id| doc! {"_id": id, "a": id}));
+        let mut cursor = fixture.cursor(doc! {"a": {"$gte": 1}}, true);
+        let progress = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(progress.deleted, 0);
+        assert!(!progress.done);
+        let progress = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(progress.deleted, 1);
+        assert!(progress.done);
+        assert_eq!(
+            fixture.rows(),
+            vec![doc! {"_id": 0, "a": 0}, doc! {"_id": 2, "a": 2}]
+        );
+    }
+
+    #[test]
+    fn nonmatching_scans_make_progress_without_publishing_writes() {
+        let mut fixture = Fixture::new((0..3).map(|id| doc! {"_id": id}));
+        let mut cursor = fixture.cursor(doc! {"a": 1}, false);
+        let before = fixture.position();
+        for _ in 0..3 {
+            let progress = fixture.advance(&mut cursor).unwrap();
+            assert_eq!(progress.deleted, 0);
+            assert!(!progress.done);
+        }
+        let progress = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(progress.deleted, 0);
+        assert!(progress.done);
+        assert_eq!(fixture.position(), before);
+        assert_eq!(fixture.rows().len(), 3);
+    }
+
+    #[test]
+    fn staged_deletes_reject_dropped_recreated_or_renamed_collections() {
+        for change in 0..3 {
+            let mut fixture = Fixture::new([doc! {"_id": 0}]);
+            let mut cursor = fixture.cursor(doc! {}, false);
+            assert_eq!(fixture.advance(&mut cursor).unwrap().deleted, 0);
+            fixture
+                .store
+                .transaction(&mut fixture.worker, |tx| {
+                    if change == 2 {
+                        tx.rename_collection(("test", "rows"), ("test", "moved"), false)?;
+                    } else {
+                        tx.drop_collection("test", "rows")?;
+                        if change == 1 {
+                            tx.insert("test", "rows", &doc! {"_id": 0, "new": true})?;
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let before = fixture.position();
+            assert_eq!(fixture.advance(&mut cursor).err().unwrap().code, 175);
+            assert_eq!(fixture.position(), before);
+            if change == 1 {
+                assert_eq!(fixture.rows(), vec![doc! {"_id": 0, "new": true}]);
+            } else if change == 2 {
+                let row = fixture
+                    .store
+                    .transaction(&mut fixture.worker, |tx| {
+                        tx.get("test", "moved", &Bson::Int32(0))
+                    })
+                    .unwrap();
+                assert_eq!(row, Some(doc! {"_id": 0}));
+            }
+        }
+    }
+}

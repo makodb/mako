@@ -179,6 +179,8 @@ from secondary_aggregate_cases import (secondary_aggregate_hints,
 from conditional_cases import conditional_cases
 from comparison_cases import comparison_cases
 from query_expression_cases import query_expression_cases
+from delete_yield_cases import delete_yield_memory, delete_yield_byte_cap, delete_yield_prior_commits
+from delete_drain_cases import delete_timed_drains
 from type_expression_cases import type_expression_cases
 from array_expression_cases import array_expression_cases
 from aggregate_cases import aggregate_cases
@@ -681,6 +683,10 @@ def main():
                     conditionals = conditional_cases(addresses, client)
                     comparisons = comparison_cases(addresses, client)
                     query_expressions = query_expression_cases(addresses, client)
+                    delete_yields = (delete_yield_memory(addresses, client)
+                                     + delete_yield_byte_cap(addresses, client)
+                                     + delete_yield_prior_commits(addresses, client)
+                                     + delete_timed_drains(addresses, client))
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
                     zip_expressions = (expression_zip_parser(addresses, client)
@@ -1037,6 +1043,7 @@ def main():
                               "python_conditional_cases": conditionals,
                               "python_comparison_cases": comparisons,
                               "python_query_expression_cases": query_expressions,
+                              "python_delete_yield_cases": delete_yields,
                               "python_type_expression_cases": type_expressions,
                               "python_array_expression_cases": array_expressions,
                               "python_connection_idle_cases": idle_connections,

@@ -869,7 +869,7 @@ impl Context {
                 let query = deletion
                     .get_document("q")
                     .map_err(|_| type_error("q", "object"))?;
-                let mut query = Query::parse_with_context(
+                let mut query = Query::parse_unoptimized(
                     query,
                     &self
                         .engine
@@ -877,36 +877,22 @@ impl Context {
                         .expression_context()
                         .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
                         .for_query(),
-                    false,
                 )?;
-                if query.uses_expression() {
-                    query.prepare_expression_constants(query.identifier_bounds()?.is_some());
-                }
+                query.optimize()?;
                 let generation = self.engine.store.transaction(&mut self.worker, |tx| {
                     tx.collection_generation(database, collection)
                 })?;
-                let mut after = None;
+                let mut cursor = crate::storage::DeleteCursor::new(query, generation, limit == 1)?;
                 let mut count = 0;
                 loop {
-                    if limit == 1 {
-                        count += i64::from(
-                            self.engine
-                                .store
-                                .transaction(&mut self.worker, |tx| {
-                                    tx.delete_next(database, collection, generation, None, &query)
-                                })?
-                                .is_some(),
-                        );
-                        break;
-                    }
-                    let batch = self.engine.store.transaction(&mut self.worker, |tx| {
-                        tx.delete_batch(database, collection, generation, after.as_deref(), &query)
+                    let progress = self.engine.store.transaction(&mut self.worker, |tx| {
+                        cursor.advance(tx, database, collection)
                     })?;
-                    count += batch.count as i64;
-                    after = batch.after;
-                    if batch.exhausted {
+                    count += progress.deleted as i64;
+                    if progress.done {
                         break;
                     }
+                    std::thread::yield_now();
                 }
                 Ok(count)
             })();
