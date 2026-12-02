@@ -416,7 +416,7 @@ impl Values {
     }
 }
 
-fn digest(root: &Value, memo: &mut HashMap<usize, u64>) -> Result<u64> {
+pub(super) fn digest(root: &Value, memo: &mut HashMap<usize, u64>) -> Result<u64> {
     let mut pending = vec![(root, false)];
     while let Some((value, visited)) = pending.pop() {
         if memo.contains_key(&value.identity()) {

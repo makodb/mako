@@ -1508,8 +1508,19 @@
       ]
     },
     "$allElementsTrue": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/allelementstrue/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/allelementstrue/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_lookup.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_lookup_cases.py",
+        "tests/mongodb/expression_lookup_context_cases.py",
+        "tests/mongodb/expression_lookup_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit"
+      ]
     },
     "$and": {
       "status": "partial",
@@ -1528,8 +1539,19 @@
       ]
     },
     "$anyElementTrue": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/anyelementtrue/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/anyelementtrue/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_lookup.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_lookup_cases.py",
+        "tests/mongodb/expression_lookup_context_cases.py",
+        "tests/mongodb/expression_lookup_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit"
+      ]
     },
     "$arrayElemAt": {
       "status": "partial",
@@ -1975,12 +1997,27 @@
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "tests/mongodb/expression_lookup_cases.py",
+        "tests/mongodb/expression_lookup_context_cases.py",
+        "tests/mongodb/expression_lookup_driver.mjs"
       ]
     },
     "$indexOfArray": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexofarray/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexofarray/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_lookup.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_lookup_cases.py",
+        "tests/mongodb/expression_lookup_context_cases.py",
+        "tests/mongodb/expression_lookup_driver.mjs"
+      ],
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit",
+        "collation"
+      ]
     },
     "$indexOfBytes": {
       "status": "pending",

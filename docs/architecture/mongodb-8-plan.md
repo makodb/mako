@@ -2486,3 +2486,37 @@ Mako operation has actually completed.
   dependencies, stages, sessions, transactions, security, distributed execution
   and complete semantic/resource audits remain open. Complete support and
   inventory-audited status remain false.
+
+### Array truth tests and index lookup
+
+- Added `$allElementsTrue`, `$anyElementTrue` and `$indexOfArray`, and expanded
+  coverage of the existing `$in` expression. Truth tests inspect array members
+  without flattening nested arrays. Tests cover all BSON value classes, numeric
+  representations, NaNs and legacy undefined/symbol values.
+- Index lookup returns the first equal element inside optional bounds. Bounds
+  must be exact, nonnegative integers that fit signed 32-bit values. Evaluation
+  checks the array, start and end before evaluating the search value. Nullish
+  input skips the remaining operands; constant-folding errors still precede
+  that runtime shortcut. Constant non-array inputs retain the optimizer's
+  distinct validation error.
+- Constant arrays use a hash lookup that retains every occurrence and checks
+  equality after hash collisions. The shared BSON digest traverses container
+  graphs without expanding repeated values. Tests cover duplicate positions,
+  forced collisions, deep shared values and 400,000-element constant arrays.
+  Source queries discard private lookup caches; projections and residual
+  aggregation expressions retain them.
+- `$allElementsTrue`, `$indexOfArray` and `$in` preserve the reference's classic
+  execution requirement, including expressions removed during optimization.
+  `$anyElementTrue` can use newer group execution and retains that executor's
+  array-type error. Reads, update pipelines, command variables, field renames,
+  group contexts and interleaved cursor batches have differential coverage.
+- The candidate passes 41,002 new Python comparisons and 39,224 regressions,
+  totaling 80,226 checks on the same binary. All 131 library tests, 22 native
+  integration tests and 28 Node scenarios pass, with formatting and all-target
+  Clippy. The registered full suite now expects 629,725 Python cases, 637 Rust
+  tests/doctests and 28 Node scenarios. The earlier full run on `15f19a5e5`
+  remains active; this increment does not claim a passing full suite.
+- Sixty-six expressions have partial support. Remaining expression and variable
+  dependencies, stages, sessions, transactions, security, distributed execution,
+  collation and full semantic/resource audits remain open. Complete support and
+  inventory-audited status remain false.

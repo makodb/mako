@@ -169,6 +169,13 @@ no logical session timeout. This negotiation does not claim full API support.
   classic and newer group execution. Union counts unique values toward its
   allocation limit. Set result ordering is unspecified; newer execution uses a
   canonical order for nested sets and group keys.
+- `$allElementsTrue` and `$anyElementTrue` test array members without flattening
+  nested arrays. `$in` compares array members using BSON equality. `$indexOfArray`
+  returns the first matching position within optional bounds that fit nonnegative
+  32-bit integers, or `-1`. Constant input arrays retain all matching positions in a lookup cache.
+  Index lookup checks its input and bounds before evaluating the search value;
+  nullish input returns null. Tests preserve the distinct classic/newer errors
+  for array truth tests and the parser's group-execution compatibility decisions.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
