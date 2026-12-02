@@ -425,6 +425,7 @@ impl Query {
                     | Bson::Double(_)
                     | Bson::Decimal128(_)
                     | Bson::String(_)
+                    | Bson::RawString(_)
                     | Bson::Document(_)
                     | Bson::Binary(_)
                     | Bson::ObjectId(_)

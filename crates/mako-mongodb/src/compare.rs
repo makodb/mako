@@ -11,7 +11,7 @@ pub(crate) fn rank(value: &Bson) -> i32 {
         Bson::Undefined => 0,
         Bson::Null => 5,
         Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => 10,
-        Bson::String(_) | Bson::Symbol(_) => 15,
+        Bson::String(_) | Bson::RawString(_) | Bson::Symbol(_) => 15,
         Bson::Document(_) => 20,
         Bson::Array(_) => 25,
         Bson::Binary(_) => 30,
@@ -43,8 +43,16 @@ pub(crate) fn compare(left: &Bson, right: &Bson) -> Result<Ordering> {
     if rank(left) == 10 {
         return compare_numbers(left, right);
     }
+    if rank(left) == 15 {
+        fn bytes(value: &Bson) -> &[u8] {
+            match value {
+                Bson::Symbol(text) => text.as_bytes(),
+                value => value.as_string_bytes().expect("string comparison rank"),
+            }
+        }
+        return Ok(bytes(left).cmp(bytes(right)));
+    }
     Ok(match (left, right) {
-        (Bson::String(l) | Bson::Symbol(l), Bson::String(r) | Bson::Symbol(r)) => l.cmp(r),
         (Bson::Document(l), Bson::Document(r)) => compare_documents(l, r)?,
         (Bson::Array(l), Bson::Array(r)) => {
             for (l, r) in l.iter().zip(r) {

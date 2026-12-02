@@ -57,7 +57,7 @@ impl Function {
             // preceding dynamic operands still evaluate before the failure.
             if let Some(index) = self.operands.iter().position(|operand| {
                 matches!(operand, Expression::Constant(value)
-                    if !value.is_nullish() && !matches!(value.scalar(), Some(Bson::String(_))))
+                    if !value.is_nullish() && value.scalar().and_then(Bson::as_string_bytes).is_none())
             }) {
                 for operand in &self.operands[..index] {
                     operand.eval(root, None)?;
@@ -74,8 +74,8 @@ impl Function {
         for (index, value) in values.iter().enumerate() {
             let text = match value.as_ref().filter(|value| !value.is_nullish()) {
                 None => None,
-                Some(value) => match value.scalar() {
-                    Some(Bson::String(text)) => Some(text.as_str()),
+                Some(value) => match value.scalar().and_then(Bson::as_string_bytes) {
+                    Some(text) => Some(text),
                     _ => {
                         return Err(error(if self.classic {
                             51746 - index as i32
@@ -90,7 +90,7 @@ impl Function {
         let [Some(input), Some(find), Some(replacement)] = strings.as_slice() else {
             return Ok(Value::null());
         };
-        let Some(start) = input.find(find) else {
+        let Some(start) = super::string_format::find_bytes(input, find) else {
             if self.classic && input.len() >= crate::MAX_BSON_BYTES {
                 return Err(error(16493));
             }
@@ -106,11 +106,11 @@ impl Function {
         if self.classic && length >= crate::MAX_BSON_BYTES {
             return Err(error(16493));
         }
-        let mut text = String::with_capacity(length);
-        text.push_str(&input[..start]);
-        text.push_str(replacement);
-        text.push_str(&input[start + find.len()..]);
-        Value::from_bson(Bson::String(text))
+        let mut text = Vec::with_capacity(length);
+        text.extend_from_slice(&input[..start]);
+        text.extend_from_slice(replacement);
+        text.extend_from_slice(&input[start + find.len()..]);
+        Value::from_bson(Bson::from_string_bytes(text))
     }
 
     fn simplifies_native_bindings(&self) -> bool {
@@ -131,7 +131,7 @@ impl Function {
             if super::strings::known_null(operand) {
                 null = true;
             } else if !matches!(operand, Expression::Constant(value)
-                if matches!(value.scalar(), Some(Bson::String(_))))
+                if value.scalar().and_then(Bson::as_string_bytes).is_some())
             {
                 return false;
             }

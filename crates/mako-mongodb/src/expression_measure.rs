@@ -83,6 +83,7 @@ impl Function {
             Operator::BinarySize => {
                 let length = match value.scalar() {
                     Some(Bson::String(value)) => value.len(),
+                    Some(Bson::RawString(value)) => value.len(),
                     // The reference exposes the old binary subtype's embedded
                     // four-byte length as part of its binary content.
                     Some(Bson::Binary(value)) => {

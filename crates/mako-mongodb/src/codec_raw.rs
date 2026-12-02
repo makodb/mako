@@ -1,0 +1,195 @@
+//! BSON string payloads preserve bytes while names and legacy text stay UTF-8.
+use bson::{raw::RawBsonRef, spec::ElementType, Bson, Document, RawDocument};
+type Result<T> = std::result::Result<T, String>;
+fn error(value: impl std::fmt::Display) -> String {
+    value.to_string()
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<Document> {
+    document(RawDocument::from_bytes(bytes).map_err(error)?, 0)
+}
+
+fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(String, Bson)>> {
+    if depth > 200 {
+        return Err("BSON depth exceeds 200".into());
+    }
+    let mut values = Vec::new();
+    let mut offset = 4;
+    for element in raw.iter_elements() {
+        let element = element.map_err(error)?;
+        offset += 1 + element.key().len() + 1;
+        let end = offset + element.len();
+        let body = raw
+            .as_bytes()
+            .get(offset..end)
+            .ok_or("invalid BSON element bounds")?;
+        let value = if element.element_type() == ElementType::String {
+            let declared = body.get(..4).ok_or("truncated string length")?;
+            let len = i32::from_le_bytes(declared.try_into().unwrap());
+            if len < 1 || body.len() != 4 + len as usize || body.last() != Some(&0) {
+                return Err("invalid BSON string length or terminator".into());
+            }
+            Bson::from_string_bytes(body[4..body.len() - 1].to_vec())
+        } else {
+            match element.value().map_err(error)? {
+                RawBsonRef::RegularExpression(regex) => Bson::RegularExpression(bson::Regex {
+                    pattern: regex.pattern.to_owned(),
+                    options: regex.options.to_owned(),
+                }),
+                RawBsonRef::Document(raw) => Bson::Document(document(raw, depth + 1)?),
+                RawBsonRef::Array(_) => Bson::Array(values_from_array(body, depth + 1)?),
+                RawBsonRef::JavaScriptCodeWithScope(code) => {
+                    Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
+                        code: code.code.to_owned(),
+                        scope: document(code.scope, depth + 2)?,
+                    })
+                }
+                raw => raw.to_raw_bson().try_into().map_err(error)?,
+            }
+        };
+        values.push((element.key().to_owned(), value));
+        offset = end;
+    }
+    Ok(values)
+}
+
+fn document(raw: &RawDocument, depth: usize) -> Result<Document> {
+    Ok(values(raw, depth)?.into_iter().collect())
+}
+fn values_from_array(bytes: &[u8], depth: usize) -> Result<Vec<Bson>> {
+    Ok(
+        values(RawDocument::from_bytes(bytes).map_err(error)?, depth)?
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect(),
+    )
+}
+
+pub(super) fn encode(document: &Document) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    write_document(document, &mut output, 0)?;
+    Ok(output)
+}
+
+pub(super) fn encode_array(key: &str, values: &[Bson]) -> Result<Vec<u8>> {
+    let mut output = vec![0; 4];
+    output.push(ElementType::Array as u8);
+    cstring(key, &mut output)?;
+    write_array(values, &mut output, 1)?;
+    output.push(0);
+    finish(&mut output, 0)?;
+    Ok(output)
+}
+
+pub(super) fn value_size(value: &Bson) -> Result<usize> {
+    let mut output = Vec::new();
+    write_value(value, &mut output, 0)?;
+    Ok(output.len())
+}
+fn cstring(value: &str, out: &mut Vec<u8>) -> Result<()> {
+    if value.as_bytes().contains(&0) {
+        return Err("BSON cstring contains NUL".into());
+    }
+    out.extend_from_slice(value.as_bytes());
+    out.push(0);
+    Ok(())
+}
+fn string(value: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    let len = value
+        .len()
+        .checked_add(1)
+        .and_then(|len| i32::try_from(len).ok())
+        .ok_or("BSON string too large")?;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(value);
+    out.push(0);
+    Ok(())
+}
+fn finish(out: &mut [u8], start: usize) -> Result<()> {
+    let len = i32::try_from(out.len() - start).map_err(error)?;
+    out[start..start + 4].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}
+fn write_document(document: &Document, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+    if depth > 200 {
+        return Err("BSON depth exceeds 200".into());
+    }
+    let start = out.len();
+    out.extend_from_slice(&[0; 4]);
+    for (key, value) in document {
+        write_element(key, value, out, depth)?;
+    }
+    out.push(0);
+    finish(out, start)
+}
+fn write_element(key: &str, value: &Bson, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+    out.push(value.element_type() as u8);
+    cstring(key, out)?;
+    write_value(value, out, depth)
+}
+
+fn write_array(values: &[Bson], out: &mut Vec<u8>, depth: usize) -> Result<()> {
+    if depth > 200 {
+        return Err("BSON depth exceeds 200".into());
+    }
+    let start = out.len();
+    out.extend_from_slice(&[0; 4]);
+    for (index, value) in values.iter().enumerate() {
+        write_element(&index.to_string(), value, out, depth)?;
+    }
+    out.push(0);
+    finish(out, start)
+}
+
+fn write_value(value: &Bson, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+    match value {
+        Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => {
+            string(value.as_bytes(), out)?
+        }
+        Bson::RawString(value) => string(value, out)?,
+        Bson::Document(doc) => write_document(doc, out, depth + 1)?,
+        Bson::Array(values) => write_array(values, out, depth + 1)?,
+        Bson::JavaScriptCodeWithScope(code) => {
+            let start = out.len();
+            out.extend_from_slice(&[0; 4]);
+            string(code.code.as_bytes(), out)?;
+            write_document(&code.scope, out, depth + 2)?;
+            finish(out, start)?;
+        }
+        Bson::RegularExpression(regex) => {
+            cstring(&regex.pattern, out)?;
+            cstring(&regex.options, out)?;
+        }
+        Bson::Double(value) => out.extend_from_slice(&value.to_le_bytes()),
+        Bson::Int32(value) => out.extend_from_slice(&value.to_le_bytes()),
+        Bson::Int64(value) => out.extend_from_slice(&value.to_le_bytes()),
+        Bson::DateTime(value) => out.extend_from_slice(&value.timestamp_millis().to_le_bytes()),
+        Bson::Timestamp(value) => {
+            out.extend_from_slice(&value.increment.to_le_bytes());
+            out.extend_from_slice(&value.time.to_le_bytes());
+        }
+        Bson::Decimal128(value) => out.extend_from_slice(&value.bytes()),
+        Bson::ObjectId(value) => out.extend_from_slice(&value.bytes()),
+        Bson::Boolean(value) => out.push(u8::from(*value)),
+        Bson::Null | Bson::Undefined | Bson::MinKey | Bson::MaxKey => (),
+        Bson::Binary(value) => {
+            let length = i32::try_from(value.bytes.len()).map_err(error)?;
+            let old = value.subtype == bson::spec::BinarySubtype::BinaryOld;
+            let outer = length
+                .checked_add(if old { 4 } else { 0 })
+                .ok_or("BSON binary too large")?;
+            out.extend_from_slice(&outer.to_le_bytes());
+            out.push(u8::from(value.subtype));
+            if old {
+                out.extend_from_slice(&length.to_le_bytes());
+            }
+            out.extend_from_slice(&value.bytes);
+        }
+        value @ Bson::DbPointer(_) => {
+            // DbPointer's fields are private. This scalar contains no raw strings.
+            let bytes = bson::to_vec(&bson::doc! { "": value.clone() }).map_err(error)?;
+            out.extend_from_slice(&bytes[6..bytes.len() - 1]);
+        }
+    }
+    Ok(())
+}

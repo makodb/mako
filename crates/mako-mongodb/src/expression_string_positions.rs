@@ -96,7 +96,7 @@ impl Function {
         // remaining search body folds to a constant value or failure first.
         let token = &self.operands[1];
         let invalid_literal = matches!(token, Expression::Constant(value)
-            if !matches!(value.scalar(), Some(Bson::String(_))));
+            if value.scalar().and_then(Bson::as_string_bytes).is_none());
         let folded_call = (token.is_constant() || known_null(token))
             && self.operands[2..].iter().all(Expression::is_constant);
         matches!(&self.operands[0], Expression::Constant(_)) || !(invalid_literal || folded_call)
@@ -124,7 +124,7 @@ impl Function {
                 let length = if self.operator == Operator::BytesLength {
                     text.len()
                 } else {
-                    text.chars().count()
+                    text.iter().filter(|byte| !continuation(**byte)).count()
                 };
                 let code = match self.operator {
                     Operator::CodePointLength => 34472,
@@ -144,7 +144,7 @@ impl Function {
         let input = self.operands[0].eval(root, None)?;
         let start = self.operands[1].eval(root, None)?;
         let length = self.operands[2].eval(root, None)?;
-        let text = string_format::coerce(input.as_ref(), true)?;
+        let text = string_format::coerce_bytes(input.as_ref(), true)?;
         let (start, end) = if self.operator == Operator::BytesSubstring {
             let start = numeric(start.as_ref(), 16034)?;
             let length = numeric(length.as_ref(), 16035)?;
@@ -156,10 +156,10 @@ impl Function {
                 length as usize
             };
             let end = start.saturating_add(length).min(text.len());
-            if start < text.len() && !text.is_char_boundary(start) {
+            if start < text.len() && continuation(text[start]) {
                 return Err(error(28656));
             }
-            if !text.is_char_boundary(end) {
+            if end < text.len() && continuation(text[end]) {
                 return Err(error(28657));
             }
             (start.min(text.len()), end)
@@ -168,19 +168,43 @@ impl Function {
             let length = integer(Some(numeric(length.as_ref(), 34452)?), 34453)?;
             let length = usize::try_from(length).map_err(|_| error(34454))?;
             let start = usize::try_from(start).map_err(|_| error(34455))?;
-            let mut positions = text.char_indices().map(|(position, _)| position);
-            let start = positions.nth(start).unwrap_or(text.len());
-            let end = if length == 0 {
-                start
-            } else {
-                positions.nth(length - 1).unwrap_or(text.len())
-            };
-            (start, end)
+            let mut start_byte = 0;
+            for _ in 0..start {
+                if start_byte >= text.len() {
+                    return Value::from_bson(Bson::String(String::new()));
+                }
+                if continuation(text[start_byte]) {
+                    return Err(error(34456));
+                }
+                let length = point_width(text[start_byte]);
+                if length > 4 {
+                    return Err(error(34457));
+                }
+                start_byte += length;
+            }
+            if start_byte > text.len() {
+                return Err(error(8));
+            }
+            let mut end = start_byte;
+            for _ in 0..length {
+                if end >= text.len() {
+                    break;
+                }
+                if continuation(text[end]) {
+                    return Err(error(34458));
+                }
+                let length = point_width(text[end]);
+                if length > 4 {
+                    return Err(error(34459));
+                }
+                end += length;
+            }
+            (start_byte, end.min(text.len()))
         };
         if end - start >= crate::MAX_BSON_BYTES {
             return Err(error(16493));
         }
-        Value::from_bson(Bson::String(text[start..end].to_owned()))
+        Value::from_bson(Bson::from_string_bytes(text[start..end].to_vec()))
     }
 
     fn index(&self, root: &Scope<'_>) -> Result<Value> {
@@ -262,8 +286,17 @@ impl Function {
             };
             usize::try_from(value).map_err(|_| error(code))
         };
+        let mut scanned = None;
         let (start, end) = if self.classic {
-            (bound(2, 0)?, bound(3, text.len())?)
+            let start = bound(2, 0)?;
+            // Classic CP execution scans input before evaluating the end bound.
+            if code_points {
+                scanned = Some(scan_points(text, start, 40095)?);
+            }
+            (
+                start,
+                bound(3, scanned.map_or(text.len(), |(count, _)| count))?,
+            )
         } else {
             // Native function arguments validate from right to left.
             let end = bound(3, text.len())?;
@@ -272,23 +305,20 @@ impl Function {
         let position = if end < start || start > text.len() {
             None
         } else if !code_points {
-            let bytes = &text.as_bytes()[start..end.min(text.len())];
-            if token.is_empty() {
-                Some(start)
-            } else {
-                bytes
-                    .windows(token.len())
-                    .position(|part| part == token.as_bytes())
-                    .map(|n| n + start)
-            }
+            let bytes = &text[start..end.min(text.len())];
+            string_format::find_bytes(bytes, token).map(|position| position + start)
         } else if text.is_empty() && token.is_empty() {
             Some(0)
         } else {
-            text.char_indices()
-                .enumerate()
-                .take(end)
-                .skip(start)
-                .find_map(|(index, (byte, _))| text[byte..].starts_with(token).then_some(index))
+            let (count, mut byte) = match scanned {
+                Some(scanned) => scanned,
+                None => scan_points(text, start, 5075307)?,
+            };
+            (start..end.min(count)).find(|_| {
+                let matches = text[byte..].starts_with(token);
+                byte += point_width(text[byte]);
+                matches
+            })
         };
         Ok(Value::int32(
             position.map_or(-1, |position| position as i32),
@@ -302,14 +332,42 @@ fn known_null(operand: &Expression) -> bool {
 
 fn known_nonstring(operand: &Expression) -> bool {
     known_null(operand)
-        || matches!(operand, Expression::Constant(value) if !matches!(value.scalar(), Some(Bson::String(_))))
+        || matches!(operand, Expression::Constant(value) if value.scalar().and_then(Bson::as_string_bytes).is_none())
 }
 
-fn string(value: Option<&Value>, code: i32) -> Result<&str> {
-    match value.and_then(Value::scalar) {
-        Some(Bson::String(value)) => Ok(value),
+fn string(value: Option<&Value>, code: i32) -> Result<&[u8]> {
+    match value
+        .and_then(Value::scalar)
+        .and_then(Bson::as_string_bytes)
+    {
+        Some(value) => Ok(value),
         _ => Err(error(code)),
     }
+}
+
+fn continuation(byte: u8) -> bool {
+    byte & 0xc0 == 0x80
+}
+
+fn point_width(byte: u8) -> usize {
+    (byte.leading_ones() as usize).max(1)
+}
+
+fn scan_points(text: &[u8], start: usize, code: i32) -> Result<(usize, usize)> {
+    let mut count = 0;
+    let mut start_byte = 0;
+    let mut position = 0;
+    while position < text.len() {
+        if continuation(text[position]) {
+            return Err(error(code));
+        }
+        if count == start {
+            start_byte = position;
+        }
+        count += 1;
+        position += point_width(text[position]);
+    }
+    Ok((count, start_byte))
 }
 
 fn numeric(value: Option<&Value>, code: i32) -> Result<&Bson> {
@@ -348,6 +406,7 @@ fn coerce_long(value: &Bson) -> Result<i64> {
 
 fn error(code: i32) -> Error {
     let name = match code {
+        8 => "UnknownError",
         16020 => "Location16020",
         16034 => "Location16034",
         16035 => "Location16035",
@@ -362,6 +421,10 @@ fn error(code: i32) -> Error {
         34453 => "Location34453",
         34454 => "Location34454",
         34455 => "Location34455",
+        34456 => "Location34456",
+        34457 => "Location34457",
+        34458 => "Location34458",
+        34459 => "Location34459",
         34470 => "Location34470",
         34471 => "Location34471",
         34472 => "Location34472",
@@ -370,9 +433,11 @@ fn error(code: i32) -> Error {
         40092 => "Location40092",
         40093 => "Location40093",
         40094 => "Location40094",
+        40095 => "Location40095",
         40096 => "Location40096",
         40097 => "Location40097",
         50752 => "Location50752",
+        5075307 => "Location5075307",
         5155800 => "Location5155800",
         5155801 => "Location5155801",
         7158003 => "Location7158003",

@@ -94,12 +94,13 @@ impl Regex {
     }
 
     pub fn parse(document: &Document) -> Result<Self> {
-        let mut pattern = "";
-        let mut options = "";
+        let mut pattern: &[u8] = b"";
+        let mut options: &[u8] = b"";
         for (name, value) in document {
             match name.as_str() {
                 "$regex" => match value {
-                    Bson::String(value) => pattern = value,
+                    Bson::String(value) => pattern = value.as_bytes(),
+                    Bson::RawString(value) => pattern = value,
                     Bson::RegularExpression(value) => {
                         if !value.options.is_empty() {
                             if !options.is_empty() {
@@ -109,14 +110,14 @@ impl Regex {
                                     "options set in both $regex and $options",
                                 ));
                             }
-                            options = &value.options;
+                            options = value.options.as_bytes();
                         }
-                        pattern = &value.pattern;
+                        pattern = value.pattern.as_bytes();
                     }
                     _ => return Err(Error::bad_value("$regex has to be a string")),
                 },
                 "$options" => {
-                    let Bson::String(value) = value else {
+                    let Some(value) = value.as_string_bytes() else {
                         return Err(Error::bad_value("$options has to be a string"));
                     };
                     if !options.is_empty() {
@@ -131,24 +132,46 @@ impl Regex {
                 _ => {}
             }
         }
-        Self::new(pattern, options)
+        // Option validation precedes pattern compilation, including malformed
+        // string bytes. Keep parser type errors ahead of both checks.
+        if options.iter().any(|byte| !b"imsxu".contains(byte)) {
+            return Err(Error::new(51108, "Location51108", "invalid regex option"));
+        }
+        if pattern.contains(&0) {
+            return Err(Error::bad_value(
+                "regular expression cannot contain an embedded null byte",
+            ));
+        }
+        let pattern = std::str::from_utf8(pattern).map_err(|_| {
+            Error::new(
+                51091,
+                "Location51091",
+                "regular expression is not valid UTF-8",
+            )
+        })?;
+        Self::new(
+            pattern,
+            std::str::from_utf8(options).expect("validated ASCII options"),
+        )
     }
 
     pub fn matches(&self, value: &Bson) -> Result<bool> {
         let text = match value {
-            Bson::String(text) | Bson::Symbol(text) => text,
+            Bson::String(text) | Bson::Symbol(text) => text.as_bytes(),
+            Bson::RawString(text) => text,
             Bson::RegularExpression(value) => {
                 return Ok(value.pattern == self.compiled.as_str() && value.options == self.options);
             }
             _ => return Ok(false),
         };
         // MongoDB treats PCRE2 match/depth-limit errors as nonmatches.
-        let Ok(Some(captures)) = self.compiled.captures(text.as_bytes()) else {
+        let Ok(Some(captures)) = self.compiled.captures(text) else {
             return Ok(false);
         };
         for index in 0..captures.len() {
             if let Some(group) = captures.get(index) {
-                if !text.is_char_boundary(group.start()) || !text.is_char_boundary(group.end()) {
+                let boundary = |index| text.get(index).is_none_or(|byte| byte & 0xc0 != 0x80);
+                if !boundary(group.start()) || !boundary(group.end()) {
                     return Err(Error::new(
                         12407700,
                         "Location12407700",

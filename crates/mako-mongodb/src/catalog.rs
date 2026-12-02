@@ -196,7 +196,7 @@ impl Collection {
             });
         }
         let invalid = || Error::new(1, "InternalError", "invalid collection catalog record");
-        let document: Document = bson::from_slice(value).map_err(|_| invalid())?;
+        let document = crate::codec::decode(value).map_err(|_| invalid())?;
         let version = document.get_i32("version").map_err(|_| invalid())?;
         if !matches!(version, 1 | 2) {
             return Err(invalid());
@@ -257,7 +257,8 @@ impl Collection {
                 self.indexes.iter().map(Index::encode).collect::<Vec<_>>(),
             );
         }
-        bson::to_vec(&value).map_err(|error| Error::new(1, "InternalError", error.to_string()))
+        crate::codec::encode(&value)
+            .map_err(|error| Error::new(1, "InternalError", error.to_string()))
     }
 
     pub fn information(&self, name: &str) -> Document {

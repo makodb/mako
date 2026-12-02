@@ -875,7 +875,6 @@ pub(crate) fn slice<T: Clone>(values: &[T], skip: i64, limit: usize) -> Vec<T> {
 pub(crate) fn value_size(value: &Bson) -> Result<usize> {
     // Borrow the value while measuring it; never clone a large value just to
     // check whether the next output field fits.
-    bson::to_vec(&std::collections::BTreeMap::from([("", value)]))
-        .map(|bytes| bytes.len() - 7)
+    crate::codec::value_size(value)
         .map_err(|error| Error::new(1, "InternalError", error.to_string()))
 }

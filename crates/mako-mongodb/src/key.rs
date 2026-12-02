@@ -261,7 +261,7 @@ fn validate_fields(value: &Bson, depth: usize) -> Result<()> {
             // A DBRef starts with a string $ref followed immediately by $id.
             // MongoDB permits any referenced id without validating its fields.
             if fields.peek().is_some_and(|(name, value)| {
-                name.as_str() == "$ref" && matches!(value, Bson::String(_))
+                name.as_str() == "$ref" && value.as_string_bytes().is_some()
             }) {
                 fields.next();
                 if !fields.next().is_some_and(|(name, _)| name == "$id") {
@@ -270,7 +270,7 @@ fn validate_fields(value: &Bson, depth: usize) -> Result<()> {
                 if fields
                     .peek()
                     .is_some_and(|(name, _)| name.as_str() == "$db")
-                    && !matches!(fields.next().unwrap().1, Bson::String(_))
+                    && fields.next().unwrap().1.as_string_bytes().is_none()
                 {
                     return Err(dollar_field());
                 }

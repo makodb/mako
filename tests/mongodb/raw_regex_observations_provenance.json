@@ -1,0 +1,8 @@
+{
+  "reference": "MongoDB 8.0.38",
+  "observations": 528,
+  "capture_sha256": "c6b01383bf16603f96fb37349be10f441c1d78688926fedec14a4daac441b681",
+  "capture_name": "probe_raw_text_paths_v1.json",
+  "parser_order_cases": 112,
+  "complete": false
+}

@@ -130,8 +130,8 @@ impl Function {
             Operator::Compare => {
                 let left = self.operands[0].eval(root, None)?;
                 let right = self.operands[1].eval(root, None)?;
-                let left = formatting::coerce(left.as_ref(), true)?.to_ascii_uppercase();
-                let right = formatting::coerce(right.as_ref(), true)?.to_ascii_uppercase();
+                let left = formatting::coerce_bytes(left.as_ref(), true)?.to_ascii_uppercase();
+                let right = formatting::coerce_bytes(right.as_ref(), true)?.to_ascii_uppercase();
                 Value::from_bson(Bson::Int32(match left.cmp(&right) {
                     std::cmp::Ordering::Less => -1,
                     std::cmp::Ordering::Equal => 0,
@@ -140,13 +140,13 @@ impl Function {
             }
             Operator::Lower | Operator::Upper => {
                 let input = self.operands[0].eval(root, None)?;
-                let mut text = formatting::coerce(input.as_ref(), self.classic)?;
+                let mut text = formatting::coerce_bytes(input.as_ref(), self.classic)?;
                 if self.operator == Operator::Lower {
                     text.make_ascii_lowercase();
                 } else {
                     text.make_ascii_uppercase();
                 }
-                Value::from_bson(Bson::String(text))
+                Value::from_bson(Bson::from_string_bytes(text))
             }
         }
     }
@@ -155,9 +155,9 @@ impl Function {
         if !self.classic && self.known_missing_initializer() {
             return Ok(Value::null());
         }
-        let mut text = String::new();
+        let mut text = Vec::new();
         let mut append = |value: &Value| -> Result<()> {
-            let Some(Bson::String(value)) = value.scalar() else {
+            let Some(value) = value.scalar().and_then(Bson::as_string_bytes) else {
                 return Err(error(
                     if self.classic { 16702 } else { 7158201 },
                     "$concat requires strings",
@@ -166,7 +166,7 @@ impl Function {
             if text.len().saturating_add(value.len()) > 125 * 1024 * 1024 {
                 return Err(error(13548, "string exceeds buffer size limit"));
             }
-            text.push_str(value);
+            text.extend_from_slice(value);
             Ok(())
         };
         if self.classic {
@@ -205,7 +205,7 @@ impl Function {
             if values.iter().any(|value| {
                 !matches!(
                     value.as_ref().unwrap().as_ref().unwrap().scalar(),
-                    Some(Bson::String(_))
+                    Some(Bson::String(_) | Bson::RawString(_))
                 )
             }) {
                 return Err(error(7158201, "$concat requires strings"));
@@ -217,7 +217,7 @@ impl Function {
         if self.classic && text.len() >= crate::MAX_BSON_BYTES {
             return Err(error(16493, "string exceeds classic allocation limit"));
         }
-        Value::from_bson(Bson::String(text))
+        Value::from_bson(Bson::from_string_bytes(text))
     }
 
     fn native_uses(&self) -> Vec<usize> {
@@ -247,21 +247,37 @@ impl Function {
         {
             return Ok(Value::null());
         }
-        let Some(Bson::String(input)) = input.as_ref().unwrap().scalar() else {
+        let Some(input) = input
+            .as_ref()
+            .unwrap()
+            .scalar()
+            .and_then(Bson::as_string_bytes)
+        else {
             return Err(error(40085, "$split requires a string input"));
         };
-        let Some(Bson::String(separator)) = separator.as_ref().unwrap().scalar() else {
+        let Some(separator) = separator
+            .as_ref()
+            .unwrap()
+            .scalar()
+            .and_then(Bson::as_string_bytes)
+        else {
             return Err(error(40086, "$split requires a string separator"));
         };
         if separator.is_empty() {
             return Err(error(40087, "$split requires a nonempty separator"));
         }
-        Ok(Value::array(
-            input
-                .split(separator)
-                .map(|part| Value::from_bson(Bson::String(part.to_owned())))
-                .collect::<Result<_>>()?,
-        ))
+        let mut parts = Vec::new();
+        let mut remaining = input;
+        while let Some(index) = formatting::find_bytes(remaining, separator) {
+            parts.push(Value::from_bson(Bson::from_string_bytes(
+                remaining[..index].to_vec(),
+            ))?);
+            remaining = &remaining[index + separator.len()..];
+        }
+        parts.push(Value::from_bson(Bson::from_string_bytes(
+            remaining.to_vec(),
+        ))?);
+        Ok(Value::array(parts))
     }
 }
 
@@ -288,7 +304,7 @@ fn boolean_uses(operands: &[Expression], uses: &mut [usize], string_check: bool)
             return Some(!string_check);
         }
         if let Expression::Constant(value) = &operands[0] {
-            return Some(string_check && matches!(value.scalar(), Some(Bson::String(_))));
+            return Some(string_check && value.scalar().and_then(Bson::as_string_bytes).is_some());
         }
         uses[0] += 1;
         return None;

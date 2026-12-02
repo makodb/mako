@@ -286,16 +286,30 @@ fn validate_document(document: &bson::RawDocument, depth: usize) -> io::Result<b
         return Ok(false);
     }
     let mut fields = HashSet::new();
-    for element in document.iter() {
-        let (name, value) = element.map_err(|error| invalid(error.to_string()))?;
-        if !fields.insert(name) {
+    for element in document.iter_elements() {
+        let element = element.map_err(|error| invalid(error.to_string()))?;
+        if !fields.insert(element.key()) {
             return Err(invalid("duplicate BSON field"));
         }
-        if !validate_value(value, depth)? {
+        if !validate_element(element, depth)? {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+fn validate_element(element: bson::raw::RawElement<'_>, depth: usize) -> io::Result<bool> {
+    // Raw iteration validates lengths and terminators without interpreting
+    // string payload bytes as UTF-8. Names and other text keep their checks.
+    if element.element_type() == bson::spec::ElementType::String {
+        return Ok(true);
+    }
+    validate_value(
+        element
+            .value()
+            .map_err(|error| invalid(error.to_string()))?,
+        depth,
+    )
 }
 
 fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<bool> {
@@ -306,9 +320,11 @@ fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<bool>
             if depth >= MAX_WIRE_DEPTH {
                 return Ok(false);
             }
-            for value in array {
-                if !validate_value(
-                    value.map_err(|error| invalid(error.to_string()))?,
+            let document = bson::RawDocument::from_bytes(array.as_bytes())
+                .map_err(|error| invalid(error.to_string()))?;
+            for element in document.iter_elements() {
+                if !validate_element(
+                    element.map_err(|error| invalid(error.to_string()))?,
                     depth + 1,
                 )? {
                     return Ok(false);

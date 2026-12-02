@@ -5,6 +5,25 @@ use crate::{
 };
 use bson::Bson;
 
+pub(super) fn coerce_bytes(value: Option<&Value>, classic: bool) -> Result<Vec<u8>> {
+    if let Some(bytes) = value
+        .and_then(Value::scalar)
+        .and_then(Bson::as_string_bytes)
+    {
+        return Ok(bytes.to_vec());
+    }
+    coerce(value, classic).map(String::into_bytes)
+}
+
+pub(super) fn find_bytes(input: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    input
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
 pub(super) fn coerce(value: Option<&Value>, classic: bool) -> Result<String> {
     let Some(value) = value.filter(|value| !value.is_nullish()) else {
         return Ok(String::new());

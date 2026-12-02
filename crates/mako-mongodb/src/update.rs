@@ -775,13 +775,13 @@ fn validate_root(
         }
         let valid = match name.as_str() {
             "$ref" => {
-                matches!(value, Bson::String(_))
+                value.as_string_bytes().is_some()
                     && fields
                         .get(index + 1)
                         .is_some_and(|(name, _)| name.as_str() == "$id")
             }
             "$id" => index > 0 && fields[index - 1].0 == "$ref",
-            "$db" => matches!(value, Bson::String(_)) && index > 0 && fields[index - 1].0 == "$id",
+            "$db" => value.as_string_bytes().is_some() && index > 0 && fields[index - 1].0 == "$id",
             _ => {
                 return Err(Error::new(
                     52,

@@ -1,0 +1,276 @@
+{
+  "reference": "MongoDB 8.0.38",
+  "observations": 7432,
+  "sources": {
+    "probe_raw_replace_v1.json": "ee5ada24582a234ba5ca05fa356b65f937214267385f268a0887b51f39fc2721",
+    "probe_raw_positions_v3.json": "94f226ba63e4d4c22f2de69335b66e8b700d54217a1fee689786efc9a334e0c5"
+  },
+  "reference_abort_cases": [
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          0
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          0
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          0
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          1
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          1
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          1
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          2
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          2
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          2
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          9
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          9
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          1,
+          9
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          0
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          0
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          0
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          1
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          1
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          1
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          2
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          2
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          2
+        ]
+      },
+      "mode": "group_key"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          9
+        ]
+      },
+      "mode": "aggregate"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          9
+        ]
+      },
+      "mode": "group"
+    },
+    {
+      "value": "61c3",
+      "expression": {
+        "$substrCP": [
+          "$v",
+          2,
+          9
+        ]
+      },
+      "mode": "group_key"
+    }
+  ],
+  "abort_note": "These 24 cases are excluded from successful response comparisons. MongoDB aborts when substrCP starts exactly beyond a final truncated sequence. Mako returns UnknownError (8).",
+  "complete": false
+}

@@ -104,6 +104,7 @@ impl Value {
                     | Bson::DateTime(_)
                     | Bson::Timestamp(_) => 9,
                     Bson::String(value) if value.len() <= 7 && !value.contains('\0') => 9,
+                    Bson::RawString(value) if value.len() <= 7 && !value.contains(&0) => 9,
                     _ => value.bytes().saturating_add(9),
                 },
             };

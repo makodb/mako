@@ -261,6 +261,9 @@ from sort_cases import sort_cases
 from natural_cases import natural_cases
 from predicate_cases import predicate_cases
 from regex_cases import regex_cases
+from raw_bson_string_cases import (raw_bson_string_storage, raw_bson_string_identifiers,
+                                   raw_bson_string_values, raw_bson_string_operators,
+                                   raw_bson_string_regex, raw_bson_string_safe_errors)
 
 
 @contextmanager
@@ -786,6 +789,12 @@ def main():
                                           + expression_replace_one_updates(addresses, client)
                                           + expression_replace_one_composition(addresses, client)
                                           + expression_replace_one_resources(addresses, client))
+                    raw_strings = (raw_bson_string_storage(addresses, client)
+                                   + raw_bson_string_identifiers(addresses, client)
+                                   + raw_bson_string_values(addresses, client)
+                                   + raw_bson_string_operators(addresses, client)
+                                   + raw_bson_string_regex(addresses, client))
+                    raw_string_safety = raw_bson_string_safe_errors(addresses, client)
                     planner_expressions = (expression_planner_depth(addresses, client)
                                            + expression_planner_operators(addresses, client)
                                            + expression_planner_phase(addresses, client)
@@ -1167,6 +1176,8 @@ def main():
                               "python_zip_expression_cases": zip_expressions,
                               "python_sort_array_expression_cases": sort_array_expressions,
                               "python_string_expression_cases": string_expressions,
+                              "python_raw_string_cases": raw_strings,
+                              "python_raw_string_safety_cases": raw_string_safety,
                               "python_planner_expression_cases": planner_expressions,
                               "python_field_expression_cases": field_expressions,
                               "python_conversion_expression_cases": conversion_expressions,

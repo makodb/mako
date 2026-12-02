@@ -66,7 +66,7 @@ fn type_name(value: Option<&Value>) -> &'static str {
         Some(Data::Object { .. }) => "object",
         Some(Data::Scalar(value)) => match value {
             Bson::Double(_) => "double",
-            Bson::String(_) => "string",
+            Bson::String(_) | Bson::RawString(_) => "string",
             Bson::Binary(_) => "binData",
             Bson::Undefined => "undefined",
             Bson::ObjectId(_) => "objectId",

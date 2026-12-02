@@ -330,6 +330,7 @@ impl Record {
 fn heap_size(value: &Bson) -> usize {
     match value {
         Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => value.capacity(),
+        Bson::RawString(value) => value.capacity(),
         Bson::Array(values) => {
             values.capacity() * std::mem::size_of::<Bson>()
                 + values.iter().map(heap_size).sum::<usize>()
@@ -654,7 +655,7 @@ impl Sorted {
                     projection.apply(document, query)?
                 }
             };
-            let length = bson::to_vec(&document).map_err(bson_error)?.len();
+            let length = crate::codec::encode(&document).map_err(bson_error)?.len();
             if !budget.accepts(length) {
                 self.pending = Some(document);
                 break;

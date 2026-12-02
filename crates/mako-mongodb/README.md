@@ -11,6 +11,12 @@ operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
 
+BSON string payloads retain arbitrary bytes through reads, writes, indexes,
+expression values, spills and restart. The local `bson` 2.15.0 dependency adds
+an explicit raw-string variant; Mako's codec preserves its BSON string type.
+Malformed field names, variable/field paths and legacy text types remain open
+representation work. Generic Serde conversion rejects raw strings explicitly.
+
 ## Run the tests
 
 Initialize the Rust workspace's Lion dependency in a fresh worktree:
@@ -151,7 +157,7 @@ no logical session timeout. This negotiation does not claim full API support.
   division shares its quotient rounding with `$avg`, including subnormals and
   preferred exponents. Both operators work in projections, queries, update
   pipelines, group keys and accumulators, command variables and field rewrites.
-- `$binarySize` measures UTF-8 strings and binary values, including the legacy
+- `$binarySize` measures string bytes and binary values, including the legacy
   binary subtype's inner length. `$bsonSize` measures objects with the reference's
   output-size and nesting checks. `$tsSecond` and `$tsIncrement` return unsigned
   timestamp components as BSON Int64 values. Nullish inputs produce null.
@@ -170,19 +176,24 @@ no logical session timeout. This negotiation does not claim full API support.
   `$indexOfBytes` and `$indexOfCP` retain their different range and empty-match
   semantics. Tests cover native argument pruning, accumulator initializers,
   canonical forms, legacy BSON, scopes, atomic updates and cursor variables.
-  Malformed UTF-8 and the remaining cross-command/resource audit remain open.
+  Captured malformed-string cases preserve byte counts, boundary checks and
+  executor-specific validation order. For a truncated final sequence, some
+  `$substrCP` start positions abort MongoDB 8.0.38; Mako returns error 8 and
+  retains the connection. These are tracked separately from passing comparisons.
 - `$trim`, `$ltrim` and `$rtrim` remove the reference's default whitespace or a
   custom set of Unicode code points, including embedded NULs. They enforce the
   4,096-byte character-set limit and retain classic/native differences in null
   handling, operand evaluation, initialization and intermediate string limits.
-  Tests cover canonical forms, legacy BSON, scopes, cursors and atomic updates;
-  malformed UTF-8 and the remaining semantic/resource audit remain open.
+  Tests cover canonical forms, legacy BSON, scopes, cursors, atomic updates,
+  malformed string bytes and invalid custom character sequences. The remaining
+  semantic/resource audit stays open.
 - `$replaceOne` replaces the first matching byte sequence and prepends once
   for an empty match. It preserves argument validation before null handling,
   deferred classic evaluation and native binding rewrites, including nested
   replacement results used by strings and arithmetic. Tests cover canonical
   forms, BSON types, variables, cursor batches, atomic updates and size limits.
-  Arbitrary string bytes and the remaining semantic/resource audit stay open.
+  Arbitrary string bytes survive these paths. Malformed field/variable names,
+  full error payloads and the remaining semantic/resource audit stay open.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,

@@ -329,7 +329,7 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
     }
 
     fn append(&mut self, key: &[u8], document: Document) -> Result<bool> {
-        let length = bson::to_vec(&document)
+        let length = crate::codec::encode(&document)
             .map_err(|error| Error::new(1, "InternalError", error.to_string()))?
             .len();
         if !self.budget.accepts(length) {

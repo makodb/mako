@@ -5,7 +5,6 @@ use crate::{
     expression_value::Value,
 };
 use bson::Bson;
-use std::collections::HashSet;
 
 #[derive(Clone)]
 pub(crate) struct Function {
@@ -78,7 +77,7 @@ impl Function {
         }
         if !self.classic && self.group_key {
             if let Expression::Constant(value) = &self.input {
-                if !matches!(value.scalar(), Some(Bson::String(_))) {
+                if value.scalar().and_then(Bson::as_string_bytes).is_none() {
                     return Err(error(5156302));
                 }
             }
@@ -109,40 +108,78 @@ impl Function {
             if chars.len() > 4096 {
                 return Err(error(if self.classic { 12066800 } else { 12066801 }));
             }
-            Some(chars.chars().collect::<HashSet<_>>())
+            code_points(chars)?
         } else {
-            None
+            DEFAULT_CHARACTERS
+                .iter()
+                .map(|bytes| bytes.to_vec())
+                .collect()
         };
-        let matches = |character: char| {
-            characters.as_ref().map_or_else(
-                || default_whitespace(character),
-                |characters| characters.contains(&character),
-            )
-        };
-        let text = if self.name != "$rtrim" {
-            text.trim_start_matches(matches)
-        } else {
-            text
-        };
-        let text = if self.name != "$ltrim" {
-            text.trim_end_matches(matches)
-        } else {
-            text
-        };
+        let mut text = text;
+        if self.name != "$rtrim" {
+            while let Some(bytes) = characters.iter().find(|bytes| text.starts_with(bytes)) {
+                text = &text[bytes.len()..];
+            }
+        }
+        if self.name != "$ltrim" {
+            while let Some(bytes) = characters.iter().find(|bytes| text.ends_with(bytes)) {
+                text = &text[..text.len() - bytes.len()];
+            }
+        }
         if self.classic && text.len() >= crate::MAX_BSON_BYTES {
             return Err(error(16493));
         }
-        Value::from_bson(Bson::String(text.to_owned()))
+        Value::from_bson(Bson::from_string_bytes(text.to_vec()))
     }
 }
 
-fn default_whitespace(character: char) -> bool {
-    matches!(character as u32, 0 | 9..=13 | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a)
+const DEFAULT_CHARACTERS: &[&[u8]] = &[
+    b"\0",
+    b"\t",
+    b"\n",
+    b"\x0b",
+    b"\x0c",
+    b"\r",
+    b" ",
+    b"\xc2\xa0",
+    b"\xe1\x9a\x80",
+    b"\xe2\x80\x80",
+    b"\xe2\x80\x81",
+    b"\xe2\x80\x82",
+    b"\xe2\x80\x83",
+    b"\xe2\x80\x84",
+    b"\xe2\x80\x85",
+    b"\xe2\x80\x86",
+    b"\xe2\x80\x87",
+    b"\xe2\x80\x88",
+    b"\xe2\x80\x89",
+    b"\xe2\x80\x8a",
+];
+
+fn code_points(mut bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let mut points = Vec::new();
+    while let Some(first) = bytes.first() {
+        if first & 0xc0 == 0x80 {
+            return Err(error(5156305));
+        }
+        let length = match first {
+            0xf0..=0xf7 => 4,
+            0xe0..=0xef => 3,
+            0xc0..=0xdf => 2,
+            _ => 1,
+        };
+        if length > bytes.len() {
+            return Err(error(5156304));
+        }
+        points.push(bytes[..length].to_vec());
+        bytes = &bytes[length..];
+    }
+    Ok(points)
 }
 
-fn string(value: &Value, code: i32) -> Result<&str> {
-    match value.scalar() {
-        Some(Bson::String(text)) => Ok(text),
+fn string(value: &Value, code: i32) -> Result<&[u8]> {
+    match value.scalar().and_then(Bson::as_string_bytes) {
+        Some(text) => Ok(text),
         _ => Err(error(code)),
     }
 }
@@ -156,6 +193,8 @@ fn error(code: i32) -> Error {
         50700 => "Location50700",
         5156302 => "Location5156302",
         5156303 => "Location5156303",
+        5156304 => "Location5156304",
+        5156305 => "Location5156305",
         12066800 => "Location12066800",
         12066801 => "Location12066801",
         16493 => "Location16493",

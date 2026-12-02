@@ -62,6 +62,7 @@ fn payload(value: &Bson, output: &mut Vec<u8>) -> Result<()> {
         Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => {
             string(value.as_bytes(), output);
         }
+        Bson::RawString(value) => string(value, output),
         Bson::Document(value) => document(value, output)?,
         Bson::Array(values) => {
             for value in values {
@@ -132,6 +133,10 @@ mod tests {
     #[test]
     fn byte_order_matches_bson_and_distinct_values_have_no_key_prefixes() {
         let mut values = vec![
+            Bson::RawString(vec![0x80]),
+            Bson::RawString(vec![0xff]),
+            Bson::RawString(vec![b'a', 0, 0xff]),
+            Bson::RawString(vec![0xc3, b'X', 0xa9]),
             Bson::MinKey,
             Bson::Undefined,
             Bson::Null,

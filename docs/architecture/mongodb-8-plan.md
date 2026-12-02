@@ -3123,3 +3123,52 @@ and [native string functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/
   `connection-timeout-replay-v1/results.json`. The next full run uses a new
   private snapshot including `$replaceOne`; no full pass or complete support
   is claimed from this focused replay.
+
+### BSON string bytes across storage and expressions
+
+- Added an explicit raw-string value to a local copy of the pinned MIT-licensed
+  `bson` 2.15.0 crate. Valid UTF-8 keeps the existing string representation;
+  malformed payloads retain their exact bytes and BSON String type. The server
+  codec handles nested documents, arrays and JavaScript scopes, preserves regex
+  option order, and keeps field-name, structural and wire-depth validation.
+  Generic Serde conversion rejects the new value instead of changing its type.
+- String bytes now survive indexed reads, raw identifiers, updates, shared-value
+  spills, cursor batches and restart. Comparison, ordered keys, type inspection,
+  size checks and memory accounting recognize the raw representation. Covered
+  concatenation, splitting, case conversion, replacement, trim and position
+  operators follow the reference's byte behavior, including permissive handling
+  that differs from full Unicode validation. Regex subjects with malformed
+  UTF-8 are nonmatches; malformed pattern and option strings retain their
+  distinct error codes and parser precedence.
+- The final production candidate passes 8,878 focused raw-string comparisons,
+  1,123 prior regex comparisons, 170 library tests, 22 native integration tests,
+  40 Node scenarios, formatting and Clippy. Persistence checks compare both
+  servers before and after restart, including nested updates, a unique index,
+  raw identifiers and a 1 MiB payload. A prior candidate passed all 179,889
+  existing string comparisons. Source comparison verifies that its string
+  implementation is unchanged in the final candidate; the subsequent production
+  edits affect only regex parsing/matching and catalog codec calls.
+- Permanent fixtures retain 3,341 exact BSON round trips and 7,432 operator
+  observations. Their provenance distinguishes successful reference responses
+  from 24 requests that abort MongoDB 8.0.38: `$substrCP` starting exactly beyond
+  a truncated final sequence. Mako returns `UnknownError` (8) for those requests
+  and retains the connection. Separate safety checks exercise that behavior;
+  these requests are not counted as passing reference comparisons.
+- Raw field names, malformed variable/field paths, legacy Symbol/Code/regex text,
+  complete error payloads and wider command/resource interactions remain open.
+  A reference probe confirms that `$setField` can create malformed field names,
+  so value-byte support does not close document-name representation work.
+  `$replaceAll` remains pending; its implementation can now use the byte-preserving
+  value and codec path. Inventory counts stay at 153 expressions, with 93 partial
+  and 60 pending; complete support and inventory-audited status remain false.
+- The committed replacement full run remains isolated at source
+  `ed6619cf12cd55e294e97c4a05fdf8419a759535`, with 669 Rust tests and doctests
+  passed before its differential run. The registered suite including this
+  increment expects 924,855 Python checks (including the 24 separate safety
+  checks), 676 Rust tests and doctests, and 40 Node scenarios. No new full-suite
+  pass is inferred from the focused results.
+
+Reference behavior was captured from MongoDB 8.0.38 and checked against its
+[classic expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[string helpers](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/util/str.h)
+and [trim helpers](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/str_trim_utils.cpp).

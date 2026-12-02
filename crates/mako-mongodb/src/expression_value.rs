@@ -88,7 +88,11 @@ impl Value {
                 continue;
             }
             match value.data() {
-                Data::Scalar(Bson::String(text)) if text.len() >= crate::MAX_BSON_BYTES => {
+                Data::Scalar(scalar)
+                    if scalar
+                        .as_string_bytes()
+                        .is_some_and(|text| text.len() >= crate::MAX_BSON_BYTES) =>
+                {
                     return Err(Error::new(
                         16493,
                         "Location16493",
@@ -478,6 +482,7 @@ fn scalar_memory(value: &Bson, bytes: usize) -> usize {
         Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => {
             string(value.len())
         }
+        Bson::RawString(value) => string(value.len()),
         Bson::RegularExpression(value) => string(value.pattern.len() + value.options.len() + 1),
         Bson::Binary(value) => {
             40 + value.bytes.len()
@@ -506,6 +511,26 @@ fn bson_depth(value: &Bson) -> usize {
 mod tests {
     use super::*;
     use bson::{doc, spec::BinarySubtype, Binary, JavaScriptCodeWithScope, Regex};
+
+    #[test]
+    fn raw_string_bytes_sizes_and_shared_spills_survive_materialization() {
+        for bytes in [vec![0xff], vec![0x80, 0, 0xc3], vec![0xff; 1024]] {
+            let bson = Bson::RawString(bytes.clone());
+            let value = Value::from_bson(bson.clone()).unwrap();
+            assert_eq!(value.bytes(), 5 + bytes.len());
+            let shared = Value::array(vec![value.clone(), value]);
+            let restored = storage::decode(&storage::serialize(&shared).unwrap()).unwrap();
+            assert_eq!(
+                restored.materialize(crate::MAX_BSON_BYTES).unwrap(),
+                Bson::Array(vec![bson.clone(), bson])
+            );
+            assert_eq!(restored.bytes(), shared.bytes());
+            assert_eq!(
+                restored.expression_memory(true),
+                shared.expression_memory(true)
+            );
+        }
+    }
 
     #[test]
     fn missing_array_slots_survive_spilling_and_only_disappear_from_bson_views() {
