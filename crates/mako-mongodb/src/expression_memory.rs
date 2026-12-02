@@ -14,6 +14,7 @@ pub(crate) struct Layout {
     used: usize,
     fields: usize,
     buckets: usize,
+    names: Vec<String>,
 }
 
 impl Layout {
@@ -30,6 +31,7 @@ impl Layout {
     }
 
     pub fn insert(&mut self, name: &str) {
+        self.names.push(name.to_owned());
         self.used = self
             .used
             .saturating_add((26 + name.len()).next_multiple_of(8));
@@ -60,7 +62,15 @@ pub(super) enum Budget {
     Fixed(usize),
     Array,
     Object(Layout),
-    Bson { owned: bool, cache: Mutex<Cache> },
+    Bson {
+        owned: bool,
+        cache: Mutex<Cache>,
+    },
+    Edited {
+        backing: usize,
+        order: Vec<String>,
+        layout: Mutex<Layout>,
+    },
 }
 
 impl Clone for Budget {
@@ -72,6 +82,15 @@ impl Clone for Budget {
             Self::Bson { owned, cache } => Self::Bson {
                 owned: *owned,
                 cache: Mutex::new(cache.lock().unwrap().clone()),
+            },
+            Self::Edited {
+                backing,
+                order,
+                layout,
+            } => Self::Edited {
+                backing: *backing,
+                order: order.clone(),
+                layout: Mutex::new(layout.lock().unwrap().clone()),
             },
         }
     }
@@ -92,12 +111,24 @@ impl Budget {
         match self {
             Self::Fixed(size) => doc! {"kind": 0, "size": *size as i64},
             Self::Array => doc! {"kind": 1},
-            Self::Object(value) => doc! {"kind": 2, "layout": layout(value)},
+            Self::Object(value) => {
+                doc! {"kind": 2, "layout": layout(value), "names": value.names.clone()}
+            }
             Self::Bson { owned, cache } => {
                 let cache = cache.lock().unwrap();
                 doc! {"kind": 3, "owned": *owned, "enabled": cache.enabled,
                 "layout": layout(&cache.layout),
+                "names": cache.layout.names.clone(),
                 "fields": cache.fields.iter().map(|n| Bson::Int64(*n as i64)).collect::<Vec<_>>()}
+            }
+            Self::Edited {
+                backing,
+                order,
+                layout: value,
+            } => {
+                let value = value.lock().unwrap();
+                doc! {"kind": 4, "backing": *backing as i64, "order": order.clone(),
+                "layout": layout(&value), "names": value.names.clone()}
             }
         }
     }
@@ -120,6 +151,18 @@ impl Budget {
                 used: number(1)?,
                 fields: number(2)?,
                 buckets: number(3)?,
+                names: document
+                    .get_array("names")
+                    .map_or(Ok(Vec::new()), |names| {
+                        names
+                            .iter()
+                            .map(|v| {
+                                v.as_str()
+                                    .map(str::to_owned)
+                                    .ok_or_else(|| invalid("invalid layout field"))
+                            })
+                            .collect()
+                    })?,
             })
         };
         Ok(match document.get_i32("kind").map_err(invalid)? {
@@ -144,14 +187,42 @@ impl Budget {
                         .collect::<Result<_>>()?,
                 }),
             },
+            4 => Self::Edited {
+                backing: document.get_i64("backing").map_err(invalid)? as usize,
+                order: document
+                    .get_array("order")
+                    .map_err(invalid)?
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| invalid("invalid field order"))
+                    })
+                    .collect::<Result<_>>()?,
+                layout: Mutex::new(layout()?),
+            },
             _ => return Err(invalid("invalid budget kind")),
         })
     }
 
-    pub(super) fn serialized_fields(&self) -> Option<Vec<usize>> {
+    pub(super) fn serialized_fields(&self, value: &Value) -> Option<Vec<usize>> {
         match self {
             Self::Bson { cache, .. } => {
                 Some(cache.lock().unwrap().fields.iter().copied().collect())
+            }
+            Self::Edited { layout, .. } => {
+                let Data::Object { index, .. } = value.data() else {
+                    unreachable!()
+                };
+                Some(
+                    layout
+                        .lock()
+                        .unwrap()
+                        .names
+                        .iter()
+                        .filter_map(|name| index.get(name).copied())
+                        .collect(),
+                )
             }
             _ => None,
         }
@@ -171,6 +242,13 @@ impl Budget {
     }
 
     pub fn cache(&self, position: usize, name: &str) -> bool {
+        if let Self::Edited { layout, .. } = self {
+            let mut layout = layout.lock().unwrap();
+            if !layout.names.iter().any(|n| n == name) {
+                layout.insert(name);
+            }
+            return true;
+        }
         if let Self::Bson { cache, .. } = self {
             let mut cache = cache.lock().unwrap();
             if !cache.enabled {
@@ -182,6 +260,55 @@ impl Budget {
             return true;
         }
         false
+    }
+
+    /// Copy the mutable document's backing BSON and cache, retaining slots for
+    /// deleted fields. A subsequent assignment can restore their old position.
+    pub(super) fn edit(&self, value: &Value, name: &str) -> (Self, Vec<String>) {
+        let visible = || {
+            value
+                .fields()
+                .unwrap()
+                .iter()
+                .map(|(n, _)| n.clone())
+                .collect::<Vec<_>>()
+        };
+        let (backing, mut order, mut layout) = match self {
+            Self::Bson { cache, .. } => (
+                value.bytes(),
+                visible(),
+                cache.lock().unwrap().layout.clone(),
+            ),
+            Self::Object(layout) => (
+                5,
+                if layout.names.is_empty() {
+                    visible()
+                } else {
+                    layout.names.clone()
+                },
+                layout.clone(),
+            ),
+            Self::Edited {
+                backing,
+                order,
+                layout,
+            } => (*backing, order.clone(), layout.lock().unwrap().clone()),
+            _ => unreachable!("only objects have editable fields"),
+        };
+        if !layout.names.iter().any(|n| n == name) {
+            layout.insert(name);
+        }
+        if !order.iter().any(|n| n == name) {
+            order.push(name.to_owned());
+        }
+        (
+            Self::Edited {
+                backing,
+                order: order.clone(),
+                layout: Mutex::new(layout),
+            },
+            order,
+        )
     }
 
     // A reference to an unowned source document becomes owned when used as an
@@ -276,6 +403,22 @@ impl Budget {
                         .fields
                         .iter()
                         .map(|position| &fields[*position].1)
+                        .collect(),
+                )
+            }
+            Self::Edited {
+                backing, layout, ..
+            } => {
+                let layout = layout.lock().unwrap();
+                (
+                    128usize
+                        .saturating_add(*backing)
+                        .saturating_add(layout.capacity),
+                    16,
+                    layout
+                        .names
+                        .iter()
+                        .filter_map(|name| value.get(name))
                         .collect(),
                 )
             }

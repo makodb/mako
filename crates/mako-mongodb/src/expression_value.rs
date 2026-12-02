@@ -128,6 +128,25 @@ impl Value {
         Self::build_object(fields, Budget::Object(layout))
     }
 
+    pub fn with_literal_field(&self, name: &str, value: Option<Self>) -> Self {
+        let (budget, order) = self.0.budget.edit(self, name);
+        let mut fields: BTreeMap<_, _> = self.fields().unwrap().iter().cloned().collect();
+        match value {
+            Some(value) => {
+                fields.insert(name.to_owned(), value);
+            }
+            None => {
+                fields.remove(name);
+            }
+        }
+        let fields = order
+            .into_iter()
+            .filter_map(|name| fields.remove(&name).map(|value| (name, value)))
+            .collect();
+        // Freezing a modified document clears its previous size snapshot.
+        Self::build_object(fields, budget)
+    }
+
     fn build_object(fields: Vec<(String, Value)>, budget: Budget) -> Self {
         let mut bytes = 5usize;
         let mut depth = 1;
@@ -283,7 +302,7 @@ impl Value {
                 Data::Scalar(_) => Vec::new(),
                 Data::Array(values) => values.iter().collect(),
                 Data::Object { fields, .. } => {
-                    if let Some(cached) = value.0.budget.serialized_fields() {
+                    if let Some(cached) = value.0.budget.serialized_fields(value) {
                         cached.into_iter().map(|index| &fields[index].1).collect()
                     } else {
                         fields.iter().map(|(_, value)| value).collect()

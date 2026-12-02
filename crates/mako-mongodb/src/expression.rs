@@ -20,6 +20,8 @@ mod comparison;
 mod control;
 #[path = "expression_conversion.rs"]
 mod conversion;
+#[path = "expression_field.rs"]
+mod fields;
 #[path = "expression_initializer.rs"]
 mod initializer;
 #[path = "expression_type.rs"]
@@ -84,6 +86,7 @@ pub(crate) enum Expression {
     Set(sets::Function),
     Lookup(lookup::Function),
     Conversion(conversion::Function),
+    FieldFunction(fields::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
     Rounding(rounding::Function),
@@ -144,7 +147,8 @@ impl Expression {
             | Self::Quantile(_)
             | Self::Accumulator(_)
             | Self::Bounded(_)
-            | Self::Bitwise(_) => true,
+            | Self::Bitwise(_)
+            | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
@@ -286,7 +290,7 @@ impl Expression {
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
             // Quantile and N expressions defer their input evaluation, including
             // constant branches and errors, until a document is visited.
-            Self::Quantile(_) | Self::Bounded(_) => false,
+            Self::Quantile(_) | Self::Bounded(_) | Self::FieldFunction(_) => false,
         }
     }
 
@@ -330,6 +334,9 @@ impl Expression {
                         )),
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
+                        )),
+                        "$getField" | "$setField" | "$unsetField" => Ok(Self::FieldFunction(
+                            fields::Function::parse(operator, value, context)?,
                         )),
                         "$objectToArray" | "$arrayToObject" => Ok(Self::Conversion(
                             conversion::Function::parse(operator, value, context)?,
@@ -431,6 +438,7 @@ impl Expression {
             Self::Set(function) => Some(function.evaluate(root)?),
             Self::Lookup(function) => Some(function.evaluate(root)?),
             Self::Conversion(function) => Some(function.evaluate(root)?),
+            Self::FieldFunction(function) => function.evaluate(root)?,
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),

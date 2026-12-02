@@ -153,6 +153,7 @@ pub(crate) fn expression(name: &str) -> bool {
             | "$tsIncrement"
             | "$tsSecond"
             | "$type"
+            | "$unsetField"
             | "$week"
             | "$year"
             | "$zip"

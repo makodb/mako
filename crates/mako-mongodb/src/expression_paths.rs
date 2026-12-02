@@ -146,6 +146,13 @@ impl Expression {
             }
             Self::UnaryMath(function) => function.operand.visit(visitor),
             Self::Conversion(function) => function.operand.visit(visitor),
+            Self::FieldFunction(function) => {
+                function.field.visit(visitor);
+                function.input.visit(visitor);
+                if let Some(value) = &mut function.value {
+                    value.visit(visitor);
+                }
+            }
             Self::Measure(function) => function.operand.visit(visitor),
             Self::Sequence(function) => {
                 for operand in &mut function.operands {

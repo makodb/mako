@@ -1949,8 +1949,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/function/"
     },
     "$getField": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getfield/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getfield/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit",
+        "duplicate-field ingestion and diagnostics audit; MongoDB MQL does not support duplicate field names"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_field.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/field_expression_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/field_expression_snapshots.tsv",
+        "tests/mongodb/expression_field_cases.py",
+        "tests/mongodb/expression_field_context_cases.py",
+        "tests/mongodb/expression_field_raw_literal_cases.py",
+        "tests/mongodb/expression_field_resource_cases.py",
+        "tests/mongodb/expression_field_driver.mjs"
+      ]
     },
     "$gt": {
       "status": "partial",
@@ -2548,8 +2565,25 @@
       ]
     },
     "$setField": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setfield/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setfield/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit",
+        "duplicate-field ingestion and diagnostics audit; MongoDB MQL does not support duplicate field names"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_field.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/field_expression_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/field_expression_snapshots.tsv",
+        "tests/mongodb/expression_field_cases.py",
+        "tests/mongodb/expression_field_context_cases.py",
+        "tests/mongodb/expression_field_raw_literal_cases.py",
+        "tests/mongodb/expression_field_resource_cases.py",
+        "tests/mongodb/expression_field_driver.mjs"
+      ]
     },
     "$setIntersection": {
       "status": "partial",
@@ -2846,6 +2880,27 @@
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_type.rs",
         "tests/mongodb/aggregate_transform_cases.py"
+      ]
+    },
+    "$unsetField": {
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unsetfield/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit",
+        "duplicate-field ingestion and diagnostics audit; MongoDB MQL does not support duplicate field names"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_field.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/tests/fixtures/field_expression_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/field_expression_snapshots.tsv",
+        "tests/mongodb/expression_field_cases.py",
+        "tests/mongodb/expression_field_context_cases.py",
+        "tests/mongodb/expression_field_raw_literal_cases.py",
+        "tests/mongodb/expression_field_resource_cases.py",
+        "tests/mongodb/expression_field_driver.mjs"
       ]
     },
     "$week": {
@@ -3240,7 +3295,8 @@
     "authentication and authorization",
     "topology and operational behavior",
     "group and window accumulator inventory, version scope, parser and semantic audit",
-    "Duplicate-field BSON ingestion and diagnostics remain unaudited. MongoDB MQL does not support duplicate field names (https://www.mongodb.com/docs/v8.0/reference/limits/). Pinned raw-input probes are retained separately; differing classic/newer results on unsupported duplicate-source documents are not silently normalized or counted as passing API coverage."
+    "Duplicate-field BSON ingestion and diagnostics remain unaudited. MongoDB MQL does not support duplicate field names (https://www.mongodb.com/docs/v8.0/reference/limits/). Pinned raw-input probes are retained separately; differing classic/newer results on unsupported duplicate-source documents are not silently normalized or counted as passing API coverage.",
+    "The explicit field-expression increment recovered the omitted $unsetField alias, bringing the expression inventory to 153 entries. The complete inventory and scope audit remains open."
   ],
   "protocol": {
     "OP_MSG": "partial",

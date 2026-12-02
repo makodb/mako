@@ -7,7 +7,7 @@ server is a local development deployment without authentication or replication.
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
 lists 160 command reference entries, 31 query operators/modifiers and 22 update
-operators/modifiers, 152 expressions and 47 aggregation stages, and explicitly
+operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
 
@@ -183,6 +183,13 @@ no logical session timeout. This negotiation does not claim full API support.
   field order, while classic execution accepts it. Conversion tests cover
   writes, variables, cursor batches, BSON representation and allocation limits.
   Duplicate fields in source BSON remain an ingestion and diagnostics audit item.
+- `$getField` reads a literal key, including dotted and dollar-prefixed names,
+  and accepts a computed field name. `$setField` and `$unsetField` require a
+  constant string name. Mutations preserve field order and removed field slots;
+  restoring a removed key restores its original position. Nullish inputs return
+  null before evaluating a mutation value. These expressions retain deferred
+  child evaluation and classic execution, with cursor cache and allocation
+  accounting tested against the pinned reference.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during

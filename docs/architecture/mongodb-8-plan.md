@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 68 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 71 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2578,3 +2578,33 @@ Mako operation has actually completed.
 - The registered full-suite target remains 653,223 Python checks and 29 Node
   scenarios, with 640 Rust tests and doctests. The older `15f19a5e5` full run
   remains active on its unchanged snapshot. No new full-suite pass is claimed.
+
+### Literal field access and mutation
+
+- Added `$getField`, `$setField` and `$unsetField`. Field names are literal keys,
+  including dots, dollar prefixes, empty strings and Unicode. `$getField` permits
+  computed names; mutations require constant strings. Parser and runtime tests
+  cover missing inputs, nullish values, error precedence and deferred child
+  evaluation. These operators retain classic execution even in unused branches.
+- Mutation values preserve source BSON backing, cached field slots and original
+  field order. Removing and restoring a field keeps its original position.
+  Mutation resets the cached size snapshot; ordinary reads preserve it. Shared
+  value graphs avoid copying repeated payloads. Two Rust tests check 480 captured
+  allocation/value cases and 27 size-snapshot cases, including spill round trips.
+- The name catalog and inventory had omitted `$unsetField`. A new 144-case test
+  reproduced 24 projection error mismatches on the earlier candidate. Registering
+  the name preserves the child's `InvalidPipelineOperator` error. The final
+  candidate passes those cases. The omitted alias brings the inventory to 153
+  expressions, with 71 partially supported and 82 pending. The inventory audit
+  remains open.
+- The final candidate passes 9,230 new Python comparisons, 136 library tests,
+  22 native integration tests and 30 Node scenarios. Formatting and all-target
+  Clippy pass. Another 40,331 array, query, conditional, group, memory-limit and
+  cursor comparisons pass on that same binary, totaling 49,561 Python checks.
+  Production and test sources remained unchanged after the candidate freeze.
+- The registered full suite now expects 662,453 Python checks, 642 Rust tests
+  and doctests, and 30 Node scenarios. The earlier `15f19a5e5` full run remains
+  active on its unchanged private runtime. This increment does not claim a
+  full-suite pass or complete compatibility. Expression-local `$let` bindings
+  are next; remaining expressions, stages, sessions, transactions, security,
+  distributed execution, collation and semantic/resource audits remain open.
