@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch40 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch42 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -188,7 +188,20 @@ then resolve Commit again. The original history is unchanged. See
 `sql-reconnect-qualified-01.json`. This does not establish the cause of the
 earlier local completion deadline or original Busy.
 
-Next, finish composition of renewal, private page/CDC, allocation and reconnect:
+The next combined run passes all 300 RocksDB native SQL histories, then stops
+when the replica suite cannot bind the old leader's endpoint during restart.
+The new leader had already verified the acknowledged rows, indexes and schema.
+An unchanged replay passes; the socket owner at the original failure was not
+captured. The replica fixture selected listeners inside Linux's ephemeral range,
+where outgoing connections can take a port while its server is down. It now
+excludes the actual kernel ephemeral range and records its selected endpoints.
+All eight replica histories and strict Clippy pass on both engines against 955
+frozen inputs. Production code is unchanged. See
+[the replica port evidence](../testing/turso-sql/replica-test-ports.md).
+
+Retain the completed RocksDB native subgate and both engines' replica results;
+only the separate replica fixture changed. Finish the remaining composition
+checks, including the full Masstree native suite. The combined totals remain
 300 native, eight replication, eight distributed, 36 differential and 148 KV
 histories per engine, followed by strict Clippy. Then repeat the 160-case
 attachment corpus and continue the broader Mako corpus, C API, recovery,
