@@ -76,8 +76,17 @@ but SQL retained the trait's builtin-first default. The failed executable,
 production library, C consumer, partial output and database history are
 archived. The wrapper now delegates that policy to `SqliteDialect`. Four
 Mako ownership tests and strict SQL/C-binding Clippy pass after this fix.
-The corrected native gate is running on both engines and is not yet claimed
-as passed. All Turso sources and corpus fixtures are unchanged by the delegate.
+The corrected native gate passes on RocksDB and Masstree. Each engine passes
+six fresh-process cases, including the standalone production C consumer with
+all 520 observations matching the pinned SQLite reference. Four Mako ownership
+tests, strict Clippy, C/C++ header checks and the production dependency audit
+also pass. The failed run remains recorded separately. All Turso sources and
+corpus fixtures are unchanged by the delegate.
+
+Five additional native CDC transaction histories are being qualified separately.
+They cover sibling writers, deferred foreign-key refusal, read-only commit,
+busy commit/retry and uncertain completion. The C gate does not execute those
+histories and does not establish native CDC coverage.
 
 Evidence under `/build/logs`:
 
@@ -112,6 +121,8 @@ Evidence under `/build/logs`:
   delegate failure and exact artifacts.
 - `sql-capi-function-resolution-qualified-04.json` records the fixed delegate
   and fresh Mako unit/Clippy checks, with unchanged Turso checks inherited.
+- `sql-capi-function-resolution-native-qualified-04.json` records both native
+  engines against the same 1,006 source inputs.
 
 Function flags, encoding preferences, aggregate/window callback registration,
 private/URI opens, C attachment configuration and the wider SQLite application
