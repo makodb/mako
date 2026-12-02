@@ -475,3 +475,49 @@ the erroring-callback comparison drops from 48 to eight success/error difference
 Neither comparison introduces a new mismatch. Shared CTEs, nested demand and
 outer sort elision still need work. Its full SQL regression is running; this
 draft is excluded from patch 0071 qualification and integration.
+
+Patch 0071 is now committed as `c5e51e3b7` and integrated as `58cd705af`.
+`sql-capi-root-integration-source-06.json` verifies all 1,026 tested source
+hashes in the integration. Mainline check55 records a no-op merge at
+`ad12db5ee44e65f4ed26704054bb92e2a2c49ccb`.
+
+Projection candidate02 subsequently passed 1,770 access observations and the
+complete native Turso corpus, 24,150 passes and 873 existing skips. Candidate03
+had a compile error in a slice pattern. Candidate04 corrected it and added a
+statement-wide union of shared CTE column demand plus propagation through plain
+nested projections. It reduced the original erroring-callback comparison to
+two differences. Candidate05 addressed outer sort elision, but the expanded
+ordering matrix caught four new window-input mismatches, including two cases
+where an expected error disappeared. All candidate source and build records
+remain preserved; the failing window behavior was not integrated.
+
+Candidate06 carries tree `b5d6ced660fc5fc6bc1e14540421a20766acb888` and is
+packaged as patch 0072 on `feature/turso-sql-projection`. Its traversal preserves
+generated window inputs. It also handles single-row aggregate ordering intent,
+ordered UNION ALL and shared CTE sorts only when every consumer permits their
+removal. The original value and error matrices, 120 CTE/nesting controls and
+220 ordering controls contain 632 observations. All rows and result codes match.
+The error matrix and ordering controls match callback counts too. Six original
+value observations and sixteen CTE controls still have count-only differences.
+Those 22 observations remain open discovery evidence.
+
+`sql-projection-fixture-generated-01.json` records the 610 exact observations
+selected for the shared C fixture and lists every excluded count-only case.
+`sql-projection-fixture-qualified-01.json` checks six groups against pinned
+SQLite 3.50.4 and the candidate06 standalone library. The native consumer adds
+six fresh-process cases using the same fixture. Draft regression02 now passes
+all 1,770 retained access observations, the full 24,150-case SQL corpus with
+873 existing skips, core 1,874 with nine existing ignores, bindings 11,
+provider 1, extensions 44, lifecycle 49, logical storage 178, dialect 36,
+CDC 82 and ALTER 15. `sql-projection-draft-regression-qualified-02.json`
+records exact sources, binaries and logs. Packaged regression01 passes the
+retained 936 C observations, binding/provider tests, four ownership tests
+and strict Clippy. Fixture02 checks all 610 projection observations against
+the packaged library and the unchanged pinned reference.
+
+`sql-projection-native-qualified-01.json` records both storage engines.
+Each passes 31 fresh-process cases and 3,316 exact C observations, four
+ownership tests, strict Clippy, C/C++ headers and the production dependency
+audit. Its 1,029 frozen inputs preserve the packaged frontend tree. The
+22 count-only differences, earlier distributed timeout and remaining
+SQL/application compatibility gates remain open.

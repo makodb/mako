@@ -22,7 +22,43 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-Patch 0071 is packaged on `feature/turso-sql-function-access` with frontend
+Patch 0072 is qualified on `feature/turso-sql-projection`. Candidate06
+has frontend tree `b5d6ced660fc5fc6bc1e14540421a20766acb888`. It removes
+unused scalar results from ordered subqueries, UNION ALL and CTEs, combines
+every shared CTE consumer's column demand, and propagates demand through plain
+nested projections. Redundant inner sorts are removed only when their consumers
+permit it. LIMIT, explicit materialization, generated window inputs and
+order-sensitive aggregates retain their required evaluation.
+
+All 632 targeted observations match SQLite's rows and result codes. The original
+146 erroring-callback observations and all 220 ordering controls also match
+callback counts. There are 22 count-only differences in the other comparisons;
+they remain recorded and are not claimed fixed. A shared C fixture passes
+610 exact observations on pinned SQLite and the standalone frontend, in six
+groups. Draft regression02 passes the full 24,150-case corpus with 873 existing
+skips, core 1,874 with nine existing ignores, bindings 11, provider 1, extensions
+44, lifecycle 49, logical storage 178, dialect 36, CDC 82 and ALTER 15. The
+packaged library passes the retained 936 C observations, four ownership tests
+and strict Clippy. Both native engines pass all 31 fresh-process C cases and
+3,316 exact observations, including the 610 new projection observations,
+plus four ownership tests, strict Clippy, C/C++ headers and the production
+dependency audit. The 1,029 frozen source inputs match the qualified frontend.
+
+The earlier distributed local-participant timeout remains unresolved. A
+separate diagnostic worktree records request identity and distinguishes
+an expired wait from a disconnected reply channel. Its four helper tests
+pass; runtime integration and targeted distributed reproduction are next.
+Passing C API qualification does not close that recovery issue.
+
+Candidate03 had a compile error in a slice pattern. Candidate05 incorrectly
+removed an inner sort beneath a generated window query, producing four new
+comparison mismatches, including two success/error mismatches. Their sources,
+libraries where built, and logs are preserved. Candidate06 repairs the window
+context and passes those controls. The earlier candidate02 passed the full
+24,150-case corpus with 873 existing skips; that result does not qualify the
+newer code.
+
+Patch 0071 is qualified in `c5e51e3b7` and integrated in `58cd705af` with frontend
 source tree `2c1ee47f707b30b5a2f459cb64b01cb6a048c529`. It carries
 DIRECTONLY/INNOCUOUS through callback registration, implements trusted_schema,
 and checks the owning catalog when schema expressions are compiled. Cached
@@ -54,17 +90,15 @@ the 1,770 observations into 14 groups and stream output before waiting, retainin
 the same assertions and deadline. Full and split C fixtures match without
 omissions or duplicates. Native02 passes all 25 cases and 2,706 observations
 on each Mako engine, plus four ownership tests, strict Clippy, C/C++ headers
-and the production dependency audit. The qualified checkpoint is ready for
-integration. An expanded 146-case projection probe records 56 callback-count differences.
+and the production dependency audit. Its 1,026 tested source hashes match the
+integration. Mainline check55 found no new commits beyond `ad12db5ee`.
+An expanded 146-case projection probe records 56 callback-count differences.
 An erroring callback turns 48 of those observations into success/error
 differences. The next checkpoint addresses unused expressions with ORDER BY,
 CTEs, UNION ALL and scalar subqueries; join/CTE plan count differences remain
 separately recorded. The packaged checkpoint handles only simple projections.
-A separate frontend draft extends pruning to ordered results, UNION ALL,
-single-use CTEs and unused scalar subqueries. Its second candidate reduces
-the comparison to 14 callback-count differences and eight success/error
-differences, with no new mismatches in that matrix. Its broad regression is
-running; it is not part of patch 0071 or native02 qualification.
+The separate projection work above extends that scope. Its code is not part
+of patch 0071 or native02 qualification.
 
 A focused logical-storage test passes 16 query/repair scenarios after a failed
 schema load, including constant views, EXPLAIN, table_info and optimized-away
