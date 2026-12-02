@@ -1,5 +1,6 @@
 //! Conditional expressions retain lazy runtime evaluation. Find optimization
 //! visits children separately, so an unused constant expression can still fail.
+use super::Scope;
 use super::{Context, Expression};
 use crate::error::{Error, Result};
 use crate::expression_value::Value;
@@ -136,31 +137,31 @@ impl Control {
         }
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Option<Value>> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Option<Value>> {
         match self {
             Self::Boolean {
                 conjunction,
                 operands,
             } => {
                 for operand in operands {
-                    if truthy(operand.evaluate(root, None)?.as_ref())? != *conjunction {
+                    if truthy(operand.eval(root, None)?.as_ref())? != *conjunction {
                         return boolean(!conjunction);
                     }
                 }
                 boolean(*conjunction)
             }
-            Self::Not(operand) => boolean(!truthy(operand.evaluate(root, None)?.as_ref())?),
+            Self::Not(operand) => boolean(!truthy(operand.eval(root, None)?.as_ref())?),
             Self::Cond(parts) => {
-                let index = if truthy(parts[0].evaluate(root, None)?.as_ref())? {
+                let index = if truthy(parts[0].eval(root, None)?.as_ref())? {
                     1
                 } else {
                     2
                 };
-                parts[index].evaluate(root, None)
+                parts[index].eval(root, None)
             }
             Self::IfNull(operands) => {
                 for (index, operand) in operands.iter().enumerate() {
-                    let value = operand.evaluate(root, None)?;
+                    let value = operand.eval(root, None)?;
                     if index + 1 == operands.len()
                         || value.as_ref().is_some_and(|value| !value.is_nullish())
                     {
@@ -171,14 +172,14 @@ impl Control {
             }
             Self::Switch { branches, default } => {
                 for (case, then) in branches {
-                    if truthy(case.evaluate(root, None)?.as_ref())? {
-                        return then.evaluate(root, None);
+                    if truthy(case.eval(root, None)?.as_ref())? {
+                        return then.eval(root, None);
                     }
                 }
                 default
                     .as_ref()
                     .ok_or_else(|| invalid(40066, "$switch has no matching branch or default"))?
-                    .evaluate(root, None)
+                    .eval(root, None)
             }
         }
     }

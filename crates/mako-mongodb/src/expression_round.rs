@@ -1,4 +1,5 @@
 //! Round and truncation preserve precision validation and evaluation boundaries.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     arithmetic,
@@ -46,7 +47,7 @@ impl Function {
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         if !self.classic && self.known_missing_initializer() {
             return Ok(Value::null());
         }
@@ -60,13 +61,13 @@ impl Function {
                 }
             }
         }
-        let number = self.operands[0].evaluate(root, None)?;
+        let number = self.operands[0].eval(root, None)?;
         let mut precision = if self.classic {
             None
         } else {
             self.operands
                 .get(1)
-                .map(|value| value.evaluate(root, None))
+                .map(|value| value.eval(root, None))
                 .transpose()?
         };
         let Some(number) = number.filter(|value| !value.is_nullish()) else {
@@ -90,7 +91,7 @@ impl Function {
             precision = self
                 .operands
                 .get(1)
-                .map(|value| value.evaluate(root, None))
+                .map(|value| value.eval(root, None))
                 .transpose()?;
         }
         let place = if let Some(precision) = precision {

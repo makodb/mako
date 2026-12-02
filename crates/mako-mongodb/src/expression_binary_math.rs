@@ -1,4 +1,5 @@
 //! Fixed-arity arithmetic shares optimization and group execution boundaries.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     arithmetic::Binary,
@@ -51,16 +52,16 @@ impl Function {
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         if !self.classic && self.known_missing_initializer() {
             return Ok(Value::null());
         }
         let (left, right) = if self.classic && self.operation != Binary::Modulo {
-            let right = self.operands[1].evaluate(root, None)?;
-            (self.operands[0].evaluate(root, None)?, right)
+            let right = self.operands[1].eval(root, None)?;
+            (self.operands[0].eval(root, None)?, right)
         } else {
-            let left = self.operands[0].evaluate(root, None)?;
-            (left, self.operands[1].evaluate(root, None)?)
+            let left = self.operands[0].eval(root, None)?;
+            (left, self.operands[1].eval(root, None)?)
         };
         let Some(left) = left.filter(|value| !value.is_nullish()) else {
             return Ok(Value::null());

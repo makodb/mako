@@ -1,4 +1,5 @@
 //! Accumulator expressions reduce values within one document.
+use super::Scope;
 use super::{compare_values, Context, Expression};
 use crate::{
     arithmetic::{StdDev, Sum},
@@ -91,7 +92,7 @@ impl Function {
                 operator: self.operator,
                 operands: constants,
             }
-            .evaluate(&Value::object(Vec::new()))?;
+            .evaluate(&Scope::new(&Value::object(Vec::new())))?;
             self.operands.push(Expression::Constant(folded));
         } else {
             self.operands.extend(constants);
@@ -99,7 +100,7 @@ impl Function {
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         let mut sum = Sum::new(None);
         let mut count = 0u64;
         let mut deviation = StdDev::new(true);
@@ -146,7 +147,7 @@ impl Function {
             Ok(())
         };
         if let [operand] = self.operands.as_slice() {
-            let value = operand.evaluate(root, None)?;
+            let value = operand.eval(root, None)?;
             if let Some(Data::Array(values)) = value.as_ref().map(Value::data) {
                 for value in values {
                     add(Some(value))?;
@@ -156,7 +157,7 @@ impl Function {
             }
         } else {
             for operand in &self.operands {
-                add(operand.evaluate(root, None)?.as_ref())?;
+                add(operand.eval(root, None)?.as_ref())?;
             }
         }
         match self.operator {

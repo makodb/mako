@@ -1,4 +1,5 @@
 //! Integer bitwise expressions and their associative constant folding.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     error::{Error, Result},
@@ -79,7 +80,7 @@ impl Function {
                 operator: self.operator,
                 operands: constants,
             }
-            .evaluate(&Value::object(Vec::new()))?;
+            .evaluate(&Scope::new(&Value::object(Vec::new())))?;
             self.operands.push(Expression::Constant(value));
         } else {
             self.operands.extend(constants);
@@ -87,7 +88,7 @@ impl Function {
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         let mut result = if self.operator == Operator::And {
             -1i64
         } else {
@@ -96,7 +97,7 @@ impl Function {
         let mut long = false;
         for operand in &self.operands {
             let Some(value) = operand
-                .evaluate(root, None)?
+                .eval(root, None)?
                 .filter(|value| !value.is_nullish())
             else {
                 return Ok(Value::null());

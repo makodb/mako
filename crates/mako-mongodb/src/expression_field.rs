@@ -1,4 +1,5 @@
 //! Literal field names and ordered object mutation, including deferred children.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     error::{Error, Result},
@@ -90,22 +91,22 @@ impl Function {
         })
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Option<Value>> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Option<Value>> {
         if let Some(name) = &self.name {
-            let Some(input) = self.input.evaluate(root, None)?.filter(|v| !v.is_nullish()) else {
+            let Some(input) = self.input.eval(root, None)?.filter(|v| !v.is_nullish()) else {
                 return Ok(Some(Value::null()));
             };
             if input.fields().is_none() {
                 return Err(error(4161105, "field mutation input must be an object"));
             }
-            let value = self.value.as_ref().unwrap().evaluate(root, None)?;
+            let value = self.value.as_ref().unwrap().eval(root, None)?;
             return Ok(Some(input.with_literal_field(name, value)));
         }
-        let field = self.field.evaluate(root, None)?;
+        let field = self.field.eval(root, None)?;
         let Some(Bson::String(name)) = field.as_ref().and_then(Value::scalar) else {
             return Err(error(3041704, "field must evaluate to a string"));
         };
-        let Some(input) = self.input.evaluate(root, None)? else {
+        let Some(input) = self.input.eval(root, None)? else {
             return Ok(None);
         };
         if input.is_nullish() {

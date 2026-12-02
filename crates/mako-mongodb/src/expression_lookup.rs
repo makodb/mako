@@ -1,4 +1,5 @@
 //! Array truth tests and indexed membership preserve expression evaluation order.
+use super::Scope;
 use super::{compare_values, control, sets, Context, Expression};
 use crate::{
     error::{Error, Result},
@@ -88,8 +89,8 @@ impl Function {
         Ok(Expression::Lookup(self))
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
-        let input = self.operands[0].evaluate(root, None)?;
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
+        let input = self.operands[0].eval(root, None)?;
         if self.operator != Operator::Index {
             let code = match self.operator {
                 Operator::All => 17040,
@@ -116,19 +117,19 @@ impl Function {
         let start = self
             .operands
             .get(2)
-            .map(|operand| bound(operand.evaluate(root, None)?.as_ref()))
+            .map(|operand| bound(operand.eval(root, None)?.as_ref()))
             .transpose()?
             .unwrap_or(0);
         let end = self
             .operands
             .get(3)
-            .map(|operand| bound(operand.evaluate(root, None)?.as_ref()))
+            .map(|operand| bound(operand.eval(root, None)?.as_ref()))
             .transpose()?
             .unwrap_or(values.len())
             .min(values.len());
         // Bounds are validated before the needle, even for an empty range.
         let needle = self.operands[1]
-            .evaluate(root, None)?
+            .eval(root, None)?
             .unwrap_or(Value::from_bson(Bson::Undefined)?);
         let position = if let Some(index) = &self.cached {
             index.find(&needle, start, end)?

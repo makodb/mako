@@ -2,56 +2,150 @@
 use super::{
     comparison::Operator,
     control::{self, Control},
-    inspection, Expression,
+    inspection, Expression, Scope,
 };
 use crate::{
     error::{Error, Result},
     expression_value::Value,
 };
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Position {
+    Root,
+    LetBody,
+    Branch,
+}
+
 impl Expression {
     /// Numeric conversion can fail before ordinary N validation for a known
     /// nonnumeric result. Conditional branches retain that distinction, while
     /// field reads and runtime containers go through ordinary validation.
     pub fn evaluate_group_initializer(&self, root: &Value) -> Result<(Option<Value>, bool)> {
-        self.group_initializer_value(root).map_err(|failure| {
-            if failure.code == 40066 {
-                Error::new(7158303, "Location7158303", failure.message)
-            } else {
-                failure
-            }
-        })
+        self.group_initializer_value(&Scope::new(root), Position::Root)
+            .map_err(|failure| {
+                if failure.code == 40066 {
+                    Error::new(7158303, "Location7158303", failure.message)
+                } else {
+                    failure
+                }
+            })
     }
 
-    fn group_initializer_value(&self, root: &Value) -> Result<(Option<Value>, bool)> {
+    pub(super) fn group_initializer_value(
+        &self,
+        root: &Scope<'_>,
+        position: Position,
+    ) -> Result<(Option<Value>, bool)> {
+        if position == Position::Branch
+            && self.resolved_constant(root).is_some_and(|value| {
+                value.is_some_and(|value| {
+                    value.scalar().is_none_or(|v| crate::compare::rank(v) != 10)
+                })
+            })
+        {
+            return Ok((self.eval(root, None)?, true));
+        }
         match self {
+            Self::Let(function) => function.evaluate_initializer(root),
             Self::Control(Control::Cond(parts)) => {
-                let chosen = if control::truthy(parts[0].evaluate(root, None)?.as_ref())? {
+                let chosen = if control::truthy(parts[0].eval(root, None)?.as_ref())? {
                     1
                 } else {
                     2
                 };
-                parts[chosen].evaluate_group_initializer(root)
+                let branch_position = if parts[0]
+                    .resolved_constant(root)
+                    .is_some_and(|value| value.is_none())
+                    && parts[3 - chosen]
+                        .resolved_constant(root)
+                        .is_some_and(|value| value.is_none())
+                {
+                    Position::LetBody
+                } else {
+                    Position::Branch
+                };
+                parts[chosen].group_initializer_value(root, branch_position)
             }
             Self::Control(Control::Switch { branches, default }) => {
                 for (case, then) in branches {
-                    if control::truthy(case.evaluate(root, None)?.as_ref())? {
-                        return then.evaluate_group_initializer(root);
+                    if control::truthy(case.eval(root, None)?.as_ref())? {
+                        return then.group_initializer_value(root, Position::Branch);
                     }
                 }
                 if let Some(default) = default {
-                    return default.evaluate_group_initializer(root);
+                    let branch_position = if branches.iter().all(|(condition, body)| {
+                        condition
+                            .resolved_constant(root)
+                            .is_some_and(|value| value.is_none())
+                            && body
+                                .resolved_constant(root)
+                                .is_some_and(|value| value.is_none())
+                    }) {
+                        Position::LetBody
+                    } else {
+                        Position::Branch
+                    };
+                    return default.group_initializer_value(root, branch_position);
                 }
-                self.evaluate(root, None).map(|value| (value, false))
+                self.eval(root, None).map(|value| (value, false))
             }
-            Self::Control(Control::IfNull(operands)) if operands[0].known_present_nonnumeric() => {
-                operands[0].evaluate_group_initializer(root)
+            Self::Control(Control::IfNull(operands)) => {
+                let (first, failure) = operands[0].group_initializer_value(root, Position::Root)?;
+                let known = operands[0].known_present_nonnumeric()
+                    || operands[0].resolved_constant(root).is_some_and(|value| {
+                        value.is_some_and(|value| {
+                            !value.is_nullish()
+                                && value.scalar().is_none_or(|v| crate::compare::rank(v) != 10)
+                        })
+                    });
+                if first.as_ref().is_some_and(|v| !v.is_nullish()) {
+                    return Ok((first, failure || known));
+                }
+                for (index, operand) in operands.iter().enumerate().skip(1) {
+                    let value = operand.eval(root, None)?;
+                    if index + 1 == operands.len()
+                        || value.as_ref().is_some_and(|v| !v.is_nullish())
+                    {
+                        return Ok((value, false));
+                    }
+                }
+                unreachable!("ifNull retains at least two operands")
             }
-            _ => Ok((self.evaluate(root, None)?, self.known_nonnumeric())),
+            _ => Ok((
+                self.eval(root, None)?,
+                self.known_nonnumeric()
+                    && !(position == Position::LetBody
+                        && (matches!(self, Self::Constant(_))
+                            || matches!(self, Self::Inspect(inspection::Operator::IsNumber, input)
+                                if input.resolved_constant(root).is_some_and(|value| value.is_none())))),
+            )),
         }
     }
 
-    fn known_nonnumeric(&self) -> bool {
+    fn resolved_constant(&self, root: &Scope<'_>) -> Option<Option<Value>> {
+        match self {
+            Self::Constant(value) => Some(Some(value.clone())),
+            Self::Remove => Some(None),
+            Self::Variable(id, path) if root.is_constant(*id) => root
+                .variable(*id)
+                .ok()
+                .map(|value| super::context::variable_path(value.as_ref(), path)),
+            Self::Let(function) => function.constant_result(),
+            Self::Control(Control::IfNull(operands)) => {
+                let mut last = None;
+                for operand in operands {
+                    last = operand.resolved_constant(root)?;
+                    if last.as_ref().is_some_and(|value| !value.is_nullish()) {
+                        break;
+                    }
+                }
+                Some(last)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn known_nonnumeric(&self) -> bool {
         match self {
             Self::Constant(value) => value.scalar().is_none_or(|v| crate::compare::rank(v) != 10),
             Self::EmptyGroupRoot => true,

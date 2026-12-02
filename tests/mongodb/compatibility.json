@@ -2132,8 +2132,29 @@
       ]
     },
     "$let": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/let/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/let/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete native optimizer, parser, BSON, resource and error-context audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_let.rs",
+        "crates/mako-mongodb/src/expression_let_native.rs",
+        "crates/mako-mongodb/src/expression_scope.rs",
+        "crates/mako-mongodb/src/expression_context.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "crates/mako-mongodb/tests/fixtures/let_expression_memory.tsv",
+        "tests/mongodb/expression_let_cases.py",
+        "tests/mongodb/expression_let_context_cases.py",
+        "tests/mongodb/expression_let_lowering_cases.py",
+        "tests/mongodb/expression_let_initializer_cases.py",
+        "tests/mongodb/expression_let_operator_cases.py",
+        "tests/mongodb/expression_let_reachability_cases.py",
+        "tests/mongodb/expression_let_raw_cases.py",
+        "tests/mongodb/expression_let_resource_cases.py",
+        "tests/mongodb/expression_let_driver.mjs"
+      ]
     },
     "$literal": {
       "status": "partial",

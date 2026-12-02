@@ -28,6 +28,8 @@ mod initializer;
 mod inspection;
 #[path = "expression_literal.rs"]
 mod literals;
+#[path = "expression_let.rs"]
+mod local;
 #[path = "expression_lookup.rs"]
 mod lookup;
 #[path = "expression_math.rs"]
@@ -40,8 +42,11 @@ mod paths;
 mod quantiles;
 #[path = "expression_round.rs"]
 mod rounding;
+#[path = "expression_scope.rs"]
+mod scope;
 #[path = "expression_sequence.rs"]
 mod sequence;
+use scope::Scope;
 #[path = "expression_set.rs"]
 mod sets;
 #[path = "expression_unary_math.rs"]
@@ -59,6 +64,8 @@ pub(crate) use context::Context;
 pub(crate) enum Expression {
     Constant(Value),
     Field(Vec<String>),
+    Variable(usize, Vec<String>),
+    Let(Box<local::Function>),
     Array {
         values: Vec<Expression>,
         classic: bool,
@@ -153,6 +160,7 @@ impl Expression {
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
+            Self::Let(function) => function.parsed_classic_group(),
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::Conversion(function) => function.operand.parsed_classic_group(),
@@ -189,6 +197,7 @@ impl Expression {
             },
             Self::Constant(_)
             | Self::Field(_)
+            | Self::Variable(_, _)
             | Self::Remove
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
@@ -198,6 +207,7 @@ impl Expression {
 
     fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
+            Self::Let(function) => function.optimize(classic)?,
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
@@ -266,6 +276,8 @@ impl Expression {
         match self {
             Self::Constant(_) | Self::Remove => true,
             Self::Field(_)
+            | Self::Variable(_, _)
+            | Self::Let(_)
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
@@ -322,6 +334,7 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
                         "$firstN" | "$lastN" | "$minN" | "$maxN" => Ok(Self::Bounded(Box::new(
                             bounded::Function::parse(operator, value, context)?,
                         ))),
@@ -428,7 +441,16 @@ impl Expression {
     }
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
+        self.eval(&Scope::new(root), limit)
+    }
+
+    fn eval(&self, root: &Scope<'_>, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::Let(function) => function.evaluate(root)?,
+            Self::Variable(id, path) => {
+                let value = root.variable(*id)?;
+                context::local_variable_path(value.as_ref(), path)
+            }
             Self::Bounded(function) => Some(function.evaluate(root)?),
             Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Math(function) => Some(function.evaluate(root)?),
@@ -445,11 +467,11 @@ impl Expression {
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,
             Self::Inspect(operator, operand) => {
-                Some(operator.evaluate(operand.evaluate(root, None)?.as_ref())?)
+                Some(operator.evaluate(operand.eval(root, None)?.as_ref())?)
             }
             Self::Compare(operator, parts, execution) => {
-                let left = parts[0].evaluate(root, None)?;
-                let right = parts[1].evaluate(root, None)?;
+                let left = parts[0].eval(root, None)?;
+                let right = parts[1].eval(root, None)?;
                 Some(operator.evaluate(left.as_ref(), right.as_ref(), *execution)?)
             }
             Self::Control(value) => value.evaluate(root)?,
@@ -465,9 +487,9 @@ impl Expression {
             }
             Self::Field(path) => {
                 if path.is_empty() {
-                    Some(root.owned())
+                    Some(root.root.owned())
                 } else {
-                    extract(root, path)
+                    extract(root.root, path)
                 }
             }
             Self::Array {
@@ -483,12 +505,12 @@ impl Expression {
                     expressions
                         .iter()
                         .rev()
-                        .map(|expression| expression.evaluate(root, limit))
+                        .map(|expression| expression.eval(root, limit))
                         .collect::<Result<Vec<_>>>()?
                 };
                 for expression in expressions {
                     let value = if *classic {
-                        expression.evaluate(root, limit)?
+                        expression.eval(root, limit)?
                     } else {
                         ready.pop().unwrap()
                     }
@@ -523,13 +545,13 @@ impl Expression {
                     expressions
                         .iter()
                         .rev()
-                        .map(|(_, expression)| expression.evaluate(root, limit))
+                        .map(|(_, expression)| expression.eval(root, limit))
                         .collect::<Result<Vec<_>>>()?
                 };
                 for (name, expression) in expressions {
                     layout.insert(name);
                     let value = if *classic {
-                        expression.evaluate(root, limit)?
+                        expression.eval(root, limit)?
                     } else {
                         ready.pop().unwrap()
                     };
@@ -560,7 +582,7 @@ impl Expression {
             Self::Slice(expressions) => {
                 let values = expressions
                     .iter()
-                    .map(|expression| expression.evaluate(root, None))
+                    .map(|expression| expression.eval(root, None))
                     .collect::<Result<Vec<_>>>()?;
                 if values
                     .iter()

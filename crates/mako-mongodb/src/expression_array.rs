@@ -1,4 +1,5 @@
 //! Array expressions access shared values without serializing intermediates.
+use super::Scope;
 use super::{comparison, Context, Expression};
 use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
@@ -62,12 +63,12 @@ impl Function {
         })
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Option<Value>> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Option<Value>> {
         match self {
             Self::At(parts) => {
                 // Both children run before the nullish check and type validation.
-                let value = parts[0].evaluate(root, None)?;
-                let index = parts[1].evaluate(root, None)?;
+                let value = parts[0].eval(root, None)?;
+                let index = parts[1].eval(root, None)?;
                 if nullish(value.as_ref()) || nullish(index.as_ref()) {
                     return Ok(Some(Value::null()));
                 }
@@ -91,7 +92,7 @@ impl Function {
                 Ok(element(values, index))
             }
             Self::First(operand) | Self::Last(operand) => {
-                let value = operand.evaluate(root, None)?;
+                let value = operand.eval(root, None)?;
                 if nullish(value.as_ref()) {
                     return Ok(Some(Value::null()));
                 }
@@ -106,7 +107,7 @@ impl Function {
                 ))
             }
             Self::Size(operand) => {
-                let value = operand.evaluate(root, None)?;
+                let value = operand.eval(root, None)?;
                 let values = array(value.as_ref())
                     .ok_or_else(|| Error::new(17124, "Location17124", "$size requires an array"))?;
                 let size = i32::try_from(values.len())
@@ -115,8 +116,8 @@ impl Function {
                 Ok(Some(Value::from_bson(size)?))
             }
             Self::In(parts) => {
-                let value = parts[0].evaluate(root, None)?;
-                let values = parts[1].evaluate(root, None)?;
+                let value = parts[0].eval(root, None)?;
+                let values = parts[1].eval(root, None)?;
                 let values = array(values.as_ref()).ok_or_else(|| {
                     Error::new(
                         40081,
@@ -185,13 +186,13 @@ mod tests {
         let root = Value::object(Vec::new());
         let array = Value::array(vec![left.clone(), Value::null()]);
         let first = Function::First(Box::new(Expression::Constant(array.clone())))
-            .evaluate(&root)
+            .evaluate(&Scope::new(&root))
             .unwrap()
             .unwrap();
         assert_eq!(first.identity(), left.identity());
         assert_eq!(
             Function::Size(Box::new(Expression::Constant(array.clone())))
-                .evaluate(&root)
+                .evaluate(&Scope::new(&root))
                 .unwrap()
                 .unwrap()
                 .scalar(),
@@ -202,7 +203,7 @@ mod tests {
                 Expression::Constant(right),
                 Expression::Constant(array)
             ]))
-            .evaluate(&root)
+            .evaluate(&Scope::new(&root))
             .unwrap()
             .unwrap()
             .scalar(),

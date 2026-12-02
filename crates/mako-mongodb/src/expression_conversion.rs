@@ -1,4 +1,5 @@
 //! Object/array conversion keeps field order and executor-specific validation.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     error::{Error, Result},
@@ -51,10 +52,10 @@ impl Function {
         }
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         let Some(input) = self
             .operand
-            .evaluate(root, None)?
+            .eval(root, None)?
             .filter(|value| !value.is_nullish())
         else {
             return Ok(Value::null());

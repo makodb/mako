@@ -2,7 +2,13 @@
 use super::{expression_path, extract, Data, Dependencies, Expression, Value};
 use crate::error::{Error, Result};
 use bson::{Bson, Document};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
 
 /// Values bound once for an expression execution context, including every
 /// document processed by one update statement or aggregation command.
@@ -11,6 +17,8 @@ pub(crate) struct Context {
     now: bson::DateTime,
     cluster_time: Option<bson::Timestamp>,
     variables: HashMap<String, Option<Value>>,
+    locals: HashMap<String, usize>,
+    next_local: Arc<AtomicUsize>,
     binding: bool,
     query: bool,
 }
@@ -21,6 +29,8 @@ impl Default for Context {
             now: bson::DateTime::now(),
             cluster_time: None,
             variables: HashMap::new(),
+            locals: HashMap::new(),
+            next_local: Arc::new(AtomicUsize::new(0)),
             binding: false,
             query: false,
         }
@@ -57,16 +67,7 @@ impl Context {
                     format!("Attempt to set internal constant: {name}"),
                 ));
             }
-            if name != "CURRENT"
-                && (name.is_empty()
-                    || !name.chars().enumerate().all(|(index, ch)| {
-                        !ch.is_ascii()
-                            || ch.is_ascii_lowercase()
-                            || (index > 0 && (ch.is_ascii_alphanumeric() || ch == '_'))
-                    }))
-            {
-                return Err(Error::new(9, "FailedToParse", "invalid user variable name"));
-            }
+            validate_name(name)?;
             let mut expression = Expression::parse(value, &self)?;
             // Even an unreachable document reference is illegal. Inspect the
             // parsed tree before folding or evaluating any branches.
@@ -84,6 +85,13 @@ impl Context {
         }
         self.binding = false;
         Ok(self)
+    }
+
+    pub(super) fn define_local(&mut self, name: &str) -> Result<usize> {
+        validate_name(name)?;
+        let id = self.next_local.fetch_add(1, Ordering::Relaxed);
+        self.locals.insert(name.to_owned(), id);
+        Ok(id)
     }
 
     pub(super) fn parse_reference(&self, value: &str) -> Result<Expression> {
@@ -122,6 +130,9 @@ impl Context {
         } else {
             expression_path(path)?
         };
+        if let Some(id) = self.locals.get(name) {
+            return Ok(Expression::Variable(*id, parts));
+        }
         if let Some(value) = self.variables.get(name) {
             return Ok(bound(value.as_ref(), &parts));
         }
@@ -161,7 +172,30 @@ impl Context {
 }
 
 fn bound(value: Option<&Value>, path: &[String]) -> Expression {
-    let value = value.and_then(|value| {
+    variable_path(value, path)
+        .map(Expression::Constant)
+        .unwrap_or(Expression::Remove)
+}
+
+pub(super) fn local_variable_path(value: Option<&Value>, path: &[String]) -> Option<Value> {
+    if !path.is_empty() {
+        match value.map(Value::data) {
+            Some(Data::Object { .. }) => value.unwrap().enable_cursor_cache(),
+            Some(Data::Array(values)) => {
+                for value in values {
+                    if value.fields().is_some() {
+                        value.enable_cursor_cache();
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    variable_path(value, path)
+}
+
+pub(super) fn variable_path(value: Option<&Value>, path: &[String]) -> Option<Value> {
+    value.and_then(|value| {
         if path.is_empty() {
             Some(value.clone())
         } else if let Data::Array(values) = value.data() {
@@ -174,8 +208,19 @@ fn bound(value: Option<&Value>, path: &[String]) -> Expression {
         } else {
             extract(value, path)
         }
-    });
-    value
-        .map(Expression::Constant)
-        .unwrap_or(Expression::Remove)
+    })
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    if name != "CURRENT"
+        && (name.is_empty()
+            || !name.chars().enumerate().all(|(index, ch)| {
+                !ch.is_ascii()
+                    || ch.is_ascii_lowercase()
+                    || (index > 0 && (ch.is_ascii_alphanumeric() || ch == '_'))
+            }))
+    {
+        return Err(Error::new(9, "FailedToParse", "invalid user variable name"));
+    }
+    Ok(())
 }

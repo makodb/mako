@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 71 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 72 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2608,3 +2608,40 @@ Mako operation has actually completed.
   full-suite pass or complete compatibility. Expression-local `$let` bindings
   are next; remaining expressions, stages, sessions, transactions, security,
   distributed execution, collation and semantic/resource audits remain open.
+
+
+## Expression-local lexical bindings
+
+- Added `$let` with outer-scope initializers, nested shadowing, local field paths,
+  and `CURRENT` rebinding. Command variables remain available in outer scopes.
+  Parser checks retain the reference's argument, declaration and child-error
+  precedence. Shared expression trees carry no mutable variable bindings;
+  concurrent evaluations and cursor batches create independent lexical frames.
+- Classic execution evaluates every initializer in declaration order. Native
+  grouping can remove unused bindings, inline aliases and single uses, or retain
+  repeated bindings. Constant branch selection affects those decisions. Group
+  keys receive an additional boolean rewrite pass that accumulator inputs do
+  not receive. Captured reference plans demonstrate that distinction and the
+  treatment of missing constants. N initializers retain conversion behavior
+  across inlined and retained bindings.
+- Local reads preserve BSON values and populate the reference's field caches.
+  A 240-row allocation fixture checks reads, repeated references, nested aliases,
+  mutations, owned copies and private spill restoration. Additional comparisons
+  cover strict Stable API use, updates, command bindings, pipeline rewrites,
+  interleaved cursors, legacy Undefined/Symbol tags, shared values, serialization
+  depth and allocation boundaries.
+- The expression inventory now has 72 partial implementations and 81 pending
+  entries. `$map`, `$filter` and `$reduce` are the next variable-scope consumers.
+  Remaining expressions, stages, sessions, transactions, security, distributed
+  execution, collation and full semantic/resource audits remain open. Complete
+  support and inventory-audited status remain false.
+- The final candidate passes 26,745 new Python comparisons and 45,461
+  regressions, totaling 72,206 Python checks on one binary. All 138 library
+  tests, 22 native integration tests and 31 Node scenarios pass, along with
+  formatting and all-target Clippy. Production and tests remain unchanged
+  after the final candidate freeze; the source archive retains earlier failed
+  candidates and their different results.
+- The registered full suite now expects 689,198 Python checks, 644 Rust tests
+  and doctests, and 31 Node scenarios. The older full run on `15f19a5e5` remains
+  active on its unchanged private runtime. Focused verification does not
+  establish a current full-suite pass or complete MongoDB compatibility.

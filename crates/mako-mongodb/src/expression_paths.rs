@@ -69,6 +69,7 @@ impl Expression {
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
             Self::Conversion(function) => function.classic = classic,
+            Self::Let(function) => function.classic = classic,
             Self::Compare(_, _, execution) => *execution = classic,
             Self::Array {
                 classic: execution, ..
@@ -79,6 +80,9 @@ impl Expression {
             Self::Constant(value) if !classic => *value = value.native_copy(),
             _ => (),
         });
+        if !classic {
+            self.configure_native_bindings(&std::collections::HashMap::new());
+        }
     }
 
     pub fn configure_group_key(&mut self) {
@@ -89,7 +93,11 @@ impl Expression {
             if let Self::Sequence(function) = expression {
                 function.group_key = true;
             }
+            if let Self::Let(function) = expression {
+                function.group_key = true;
+            }
         });
+        self.configure_native_bindings(&std::collections::HashMap::new());
     }
 
     fn visit_fields(&mut self, empty_root: bool, visitor: &mut impl FnMut(&mut Vec<String>)) {
@@ -105,9 +113,19 @@ impl Expression {
     }
 
     fn visit(&mut self, visitor: &mut impl FnMut(&mut Self)) {
-        visitor(self);
+        self.visit_if(&mut |expression| {
+            visitor(expression);
+            true
+        });
+    }
+
+    pub(super) fn visit_if(&mut self, visitor: &mut impl FnMut(&mut Self) -> bool) {
+        if !visitor(self) {
+            return;
+        }
         match self {
             Self::Field(_)
+            | Self::Variable(_, _)
             | Self::Constant(_)
             | Self::Remove
             | Self::MissingSearchMetadata
@@ -115,68 +133,74 @@ impl Expression {
             | Self::EmptyGroupRoot => (),
             Self::Array { values, .. } | Self::Slice(values) => {
                 for value in values {
-                    value.visit(visitor);
+                    value.visit_if(visitor);
                 }
             }
             Self::Object { fields, .. } => {
                 for (_, value) in fields {
-                    value.visit(visitor);
+                    value.visit_if(visitor);
                 }
             }
             Self::Compare(_, parts, _) => {
                 for part in parts.iter_mut() {
-                    part.visit(visitor);
+                    part.visit_if(visitor);
                 }
             }
-            Self::Inspect(_, operand) => operand.visit(visitor),
+            Self::Inspect(_, operand) => operand.visit_if(visitor),
             Self::Accumulator(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::Bitwise(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::Math(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
-            Self::UnaryMath(function) => function.operand.visit(visitor),
-            Self::Conversion(function) => function.operand.visit(visitor),
+            Self::Let(function) => {
+                for (_, value) in &mut function.bindings {
+                    value.visit_if(visitor);
+                }
+                function.body.visit_if(visitor);
+            }
+            Self::UnaryMath(function) => function.operand.visit_if(visitor),
+            Self::Conversion(function) => function.operand.visit_if(visitor),
             Self::FieldFunction(function) => {
-                function.field.visit(visitor);
-                function.input.visit(visitor);
+                function.field.visit_if(visitor);
+                function.input.visit_if(visitor);
                 if let Some(value) = &mut function.value {
-                    value.visit(visitor);
+                    value.visit_if(visitor);
                 }
             }
-            Self::Measure(function) => function.operand.visit(visitor),
+            Self::Measure(function) => function.operand.visit_if(visitor),
             Self::Sequence(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::Lookup(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::Set(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::Rounding(function) => {
                 for operand in &mut function.operands {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::BinaryMath(function) => {
                 for operand in function.operands.iter_mut() {
-                    operand.visit(visitor);
+                    operand.visit_if(visitor);
                 }
             }
             Self::Bounded(function) => {
@@ -184,47 +208,47 @@ impl Expression {
                     .dependency_n
                     .as_mut()
                     .unwrap_or(&mut function.n)
-                    .visit(visitor);
+                    .visit_if(visitor);
                 function
                     .dependency_input
                     .as_mut()
                     .unwrap_or(&mut function.input)
-                    .visit(visitor);
+                    .visit_if(visitor);
             }
             Self::Quantile(quantile) => quantile
                 .dependency_input
                 .as_mut()
                 .unwrap_or(&mut quantile.input)
-                .visit(visitor),
+                .visit_if(visitor),
             Self::ArrayFunction(function) => match function {
                 Function::At(parts) | Function::In(parts) => {
                     for part in parts.iter_mut() {
-                        part.visit(visitor);
+                        part.visit_if(visitor);
                     }
                 }
                 Function::First(part) | Function::Last(part) | Function::Size(part) => {
-                    part.visit(visitor)
+                    part.visit_if(visitor)
                 }
             },
             Self::Control(control) => match control {
                 Control::Boolean { operands, .. } | Control::IfNull(operands) => {
                     for operand in operands {
-                        operand.visit(visitor);
+                        operand.visit_if(visitor);
                     }
                 }
-                Control::Not(operand) => operand.visit(visitor),
+                Control::Not(operand) => operand.visit_if(visitor),
                 Control::Cond(parts) => {
                     for part in parts.iter_mut() {
-                        part.visit(visitor);
+                        part.visit_if(visitor);
                     }
                 }
                 Control::Switch { branches, default } => {
                     for (case, then) in branches {
-                        case.visit(visitor);
-                        then.visit(visitor);
+                        case.visit_if(visitor);
+                        then.visit_if(visitor);
                     }
                     if let Some(default) = default {
-                        default.visit(visitor);
+                        default.visit_if(visitor);
                     }
                 }
             },

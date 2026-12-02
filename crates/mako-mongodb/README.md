@@ -190,6 +190,13 @@ no logical session timeout. This negotiation does not claim full API support.
   null before evaluating a mutation value. These expressions retain deferred
   child evaluation and classic execution, with cursor cache and allocation
   accounting tested against the pinned reference.
+- Expression `$let` binds variables in lexical scopes. Initializers read the
+  outer scope, and only `in` sees the new bindings. Nested scopes can shadow
+  names and rebind `CURRENT` while retaining the original `ROOT`. Each
+  evaluation owns its bindings, including concurrent and interleaved cursors.
+  Classic execution evaluates every initializer. Newer grouping retains the
+  tested constant propagation, unused binding elimination and binding reuse
+  behavior, including differences between keys and accumulator inputs.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during

@@ -1,4 +1,5 @@
 //! Array concatenation, reversal and integer range construction.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     error::{Error, Result},
@@ -96,7 +97,7 @@ impl Function {
                 classic: true,
                 group_key: false,
             }
-            .concat(&Value::object(Vec::new()))?;
+            .concat(&Scope::new(&Value::object(Vec::new())))?;
             self.operands.push(Expression::Constant(value));
         } else {
             self.operands.extend(constants);
@@ -116,13 +117,13 @@ impl Function {
             })
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Option<Value>> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Option<Value>> {
         Ok(Some(match self.operator {
             Operator::Concat => self.concat(root)?,
             Operator::Range => return self.range(root),
             Operator::Reverse => {
                 let Some(value) = self.operands[0]
-                    .evaluate(root, None)?
+                    .eval(root, None)?
                     .filter(|value| !value.is_nullish())
                 else {
                     return Ok(Some(Value::null()));
@@ -142,7 +143,7 @@ impl Function {
         }))
     }
 
-    fn concat(&self, root: &Value) -> Result<Value> {
+    fn concat(&self, root: &Scope<'_>) -> Result<Value> {
         let mut result = Vec::new();
         let mut bytes = 0usize;
         let mut sizes = HashMap::new();
@@ -165,7 +166,7 @@ impl Function {
         if self.classic {
             for operand in &self.operands {
                 let Some(value) = operand
-                    .evaluate(root, None)?
+                    .eval(root, None)?
                     .filter(|value| !value.is_nullish())
                 else {
                     return Ok(Value::null());
@@ -182,7 +183,7 @@ impl Function {
                 .operands
                 .iter()
                 .rev()
-                .map(|operand| operand.evaluate(root, None))
+                .map(|operand| operand.eval(root, None))
                 .collect::<Result<Vec<_>>>()?;
             for value in values.iter().rev() {
                 let Some(value) = value
@@ -203,16 +204,16 @@ impl Function {
         Ok(Value::array(result))
     }
 
-    fn range(&self, root: &Value) -> Result<Option<Value>> {
+    fn range(&self, root: &Scope<'_>) -> Result<Option<Value>> {
         if !self.classic {
             return self.newer_range(root);
         }
-        let start_value = self.operands[0].evaluate(root, None)?;
-        let end_value = self.operands[1].evaluate(root, None)?;
+        let start_value = self.operands[0].eval(root, None)?;
+        let end_value = self.operands[1].eval(root, None)?;
         let start = integer(numeric(start_value.as_ref(), 34443)?, 34444)?;
         let end = integer(numeric(end_value.as_ref(), 34445)?, 34446)?;
         let step_value = match self.operands.get(2) {
-            Some(value) => value.evaluate(root, None)?,
+            Some(value) => value.eval(root, None)?,
             None => Some(Value::int32(1)),
         };
         let step = integer(numeric(step_value.as_ref(), 34447)?, 34448)?;
@@ -226,7 +227,7 @@ impl Function {
         .map(Some)
     }
 
-    fn newer_range(&self, root: &Value) -> Result<Option<Value>> {
+    fn newer_range(&self, root: &Scope<'_>) -> Result<Option<Value>> {
         let default = Expression::Constant(Value::int32(1));
         let operands = [
             &self.operands[0],
@@ -237,14 +238,14 @@ impl Function {
         let mut values: [Option<Option<Value>>; 3] = [None, None, None];
         for index in 0..3 {
             if uses[index] > 1 {
-                values[index] = Some(operands[index].evaluate(root, None)?);
+                values[index] = Some(operands[index].eval(root, None)?);
             }
         }
         // An argument referenced only once after constant propagation is
         // evaluated at its numeric check, rather than in an outer binding.
         for index in 0..3 {
             if values[index].is_none() {
-                values[index] = Some(operands[index].evaluate(root, None)?);
+                values[index] = Some(operands[index].eval(root, None)?);
             }
             let Some(value) = values[index].as_ref().unwrap().as_ref() else {
                 return Ok(None);
@@ -401,7 +402,7 @@ mod tests {
                 )
                 .unwrap();
                 function.classic = classic;
-                let value = function.evaluate(&root).unwrap().unwrap();
+                let value = function.evaluate(&Scope::new(&root)).unwrap().unwrap();
                 assert_eq!(
                     value.expression_memory(classic),
                     columns[if classic { 1 } else { 2 }]

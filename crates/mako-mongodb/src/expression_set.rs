@@ -1,4 +1,5 @@
 //! Set operations retain BSON representatives while comparing by BSON equality.
+use super::Scope;
 use super::{compare_values, Context, Expression};
 use crate::{
     error::{Error, Result},
@@ -136,7 +137,7 @@ impl Function {
                     parsed_classic: false,
                     cached: None,
                 }
-                .evaluate(&Value::object(Vec::new()))?;
+                .evaluate(&Scope::new(&Value::object(Vec::new())))?;
                 self.operands.push(Expression::Constant(value));
             } else {
                 self.operands.extend(constants);
@@ -145,7 +146,7 @@ impl Function {
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         if !self.classic {
             // A leading known-null branch removes all remaining bindings in
             // the newer optimizer. Later null operands retain those bindings.
@@ -156,7 +157,7 @@ impl Function {
                 .operands
                 .iter()
                 .rev()
-                .map(|operand| operand.evaluate(root, None))
+                .map(|operand| operand.eval(root, None))
                 .collect::<Result<Vec<_>>>()?;
             if values
                 .iter()
@@ -173,8 +174,8 @@ impl Function {
         }
         match self.operator {
             Operator::Difference => {
-                let left = self.operands[0].evaluate(root, None)?;
-                let right = self.operands[1].evaluate(root, None)?;
+                let left = self.operands[0].eval(root, None)?;
+                let right = self.operands[1].eval(root, None)?;
                 if left.as_ref().is_none_or(Value::is_nullish)
                     || right.as_ref().is_none_or(Value::is_nullish)
                 {
@@ -187,11 +188,11 @@ impl Function {
                 )
             }
             Operator::Subset => {
-                let left = self.operands[0].evaluate(root, None)?;
+                let left = self.operands[0].eval(root, None)?;
                 if let Some((_, right)) = &self.cached {
                     return boolean(right.includes(array(left.as_ref(), 17310)?)?);
                 }
-                let right = self.operands[1].evaluate(root, None)?;
+                let right = self.operands[1].eval(root, None)?;
                 let left = array(left.as_ref(), 17046)?;
                 let right = Values::from_slice(array(right.as_ref(), 17042)?)?;
                 boolean(right.includes(left)?)
@@ -200,7 +201,7 @@ impl Function {
                 let (index, first) = match &self.cached {
                     Some((index, values)) => (*index, values.clone()),
                     None => {
-                        let value = self.operands[0].evaluate(root, None)?;
+                        let value = self.operands[0].eval(root, None)?;
                         (
                             0,
                             Arc::new(Values::from_slice(array(value.as_ref(), 17044)?)?),
@@ -209,7 +210,7 @@ impl Function {
                 };
                 for (other, operand) in self.operands.iter().enumerate() {
                     if other != index {
-                        let value = operand.evaluate(root, None)?;
+                        let value = operand.eval(root, None)?;
                         let next = Values::from_slice(array(value.as_ref(), 17044)?)?;
                         if !first.equals(&next)? {
                             return boolean(false);
@@ -221,7 +222,7 @@ impl Function {
             Operator::Union | Operator::Intersection => {
                 let mut result = Values::default();
                 for (index, operand) in self.operands.iter().enumerate() {
-                    let value = operand.evaluate(root, None)?;
+                    let value = operand.eval(root, None)?;
                     if value.as_ref().is_none_or(Value::is_nullish) {
                         return Ok(Value::null());
                     }

@@ -1,4 +1,5 @@
 //! Exact document-local quantiles. Arrays contribute only numeric direct members.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     error::Result,
@@ -31,8 +32,8 @@ impl Quantile {
         })
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Option<Value>> {
-        let input = self.input.evaluate(root, None)?;
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Option<Value>> {
+        let input = self.input.eval(root, None)?;
         if let Some(number) = input.as_ref().and_then(Value::scalar).and_then(numeric) {
             let value = Value::from_bson(Bson::Double(number))?;
             return Ok(Some(if self.median {

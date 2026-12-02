@@ -1,4 +1,5 @@
 //! BSON byte sizes and unsigned timestamp components.
+use super::Scope;
 use super::{Context, Expression, MAX_RESULT_BYTES};
 use crate::{
     error::{Error, Result},
@@ -61,10 +62,10 @@ impl Function {
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         let Some(value) = self
             .operand
-            .evaluate(root, None)?
+            .eval(root, None)?
             .filter(|value| !value.is_nullish())
         else {
             return Ok(Value::null());

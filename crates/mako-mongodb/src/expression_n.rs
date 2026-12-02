@@ -1,4 +1,5 @@
 //! Bounded first/last/minimum/maximum values from one array expression.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     error::Result,
@@ -52,10 +53,10 @@ impl Function {
         })
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
-        let n = self.n.evaluate(root, None)?;
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
+        let n = self.n.eval(root, None)?;
         let capacity = n_accumulator::validate(n.as_ref(), true, false)?;
-        let input = self.input.evaluate(root, None)?;
+        let input = self.input.eval(root, None)?;
         let Some(Data::Array(values)) = input.as_ref().map(Value::data) else {
             return Err(n_accumulator::error(
                 5788200,

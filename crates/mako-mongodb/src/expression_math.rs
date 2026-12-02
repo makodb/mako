@@ -1,4 +1,5 @@
 //! Numeric addition and multiplication with ordered evaluation and constant folding.
+use super::Scope;
 use super::{Context, Expression};
 use crate::{
     arithmetic::{Arithmetic, Total},
@@ -63,20 +64,20 @@ impl Function {
                 operands: std::mem::take(&mut self.operands),
                 classic: true,
             }
-            .evaluate(&Value::object(Vec::new()))?;
+            .evaluate(&Scope::new(&Value::object(Vec::new())))?;
             self.operands.push(Expression::Constant(folded));
             self.operands.extend(trailing);
         }
         Ok(self)
     }
 
-    pub fn evaluate(&self, root: &Value) -> Result<Value> {
+    pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         if !self.classic {
             return self.evaluate_group(root);
         }
         let mut total = Total::new(self.operation);
         for operand in &self.operands {
-            let value = operand.evaluate(root, None)?;
+            let value = operand.eval(root, None)?;
             let Some(value) = value.filter(|value| !value.is_nullish()) else {
                 return Ok(Value::null());
             };
@@ -92,7 +93,7 @@ impl Function {
         Value::from_bson(total.value())
     }
 
-    fn evaluate_group(&self, root: &Value) -> Result<Value> {
+    fn evaluate_group(&self, root: &Scope<'_>) -> Result<Value> {
         if self.operands.len() >= 100 {
             return self.evaluate_balanced(&self.operands, root);
         }
@@ -103,7 +104,7 @@ impl Function {
         }
         let mut values = Vec::with_capacity(self.operands.len());
         for operand in self.operands.iter().rev() {
-            values.push(operand.evaluate(root, None)?);
+            values.push(operand.eval(root, None)?);
         }
         values.reverse();
         if values
@@ -148,9 +149,9 @@ impl Function {
         Ok(result)
     }
 
-    fn evaluate_balanced(&self, operands: &[Expression], root: &Value) -> Result<Value> {
+    fn evaluate_balanced(&self, operands: &[Expression], root: &Scope<'_>) -> Result<Value> {
         if let [operand] = operands {
-            let value = operand.evaluate(root, None)?;
+            let value = operand.eval(root, None)?;
             let valid = match value.as_ref().and_then(Value::scalar) {
                 Some(Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)) => {
                     true
