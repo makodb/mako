@@ -73,6 +73,13 @@ impl Expression {
             Self::Sequence(function) => nary(function.name(), &function.operands)?,
             Self::Strings(function) => nary(function.name(), &function.operands)?,
             Self::StringPositions(function) => nary(function.name(), &function.operands)?,
+            Self::Trim(function) => {
+                let mut fields = vec![("input", function.input.serialize_for_plan()?)];
+                if let Some(chars) = &function.chars {
+                    fields.push(("chars", chars.serialize_for_plan()?));
+                }
+                object([(function.name(), object(fields))])
+            }
             Self::Set(function) => nary(function.name(), &function.operands)?,
             Self::Lookup(function) => nary(function.name(), &function.operands)?,
             Self::UnaryMath(function) => unary(function.name(), &function.operand)?,

@@ -61,6 +61,8 @@ mod string_format;
 mod string_positions;
 #[path = "expression_strings.rs"]
 mod strings;
+#[path = "expression_trim.rs"]
+mod trim;
 #[path = "expression_zip.rs"]
 mod zip;
 use scope::Scope;
@@ -115,6 +117,7 @@ pub(crate) enum Expression {
     Sequence(sequence::Function),
     Strings(strings::Function),
     StringPositions(string_positions::Function),
+    Trim(Box<trim::Function>),
     Set(sets::Function),
     Lookup(lookup::Function),
     Conversion(conversion::Function),
@@ -196,6 +199,13 @@ impl Expression {
             }
             Self::Let(function) => function.parsed_classic_group(),
             Self::SortArray(function) => function.input.parsed_classic_group(),
+            Self::Trim(function) => {
+                function.input.parsed_classic_group()
+                    || function
+                        .chars
+                        .as_ref()
+                        .is_some_and(Self::parsed_classic_group)
+            }
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::Strings(function) => {
@@ -263,6 +273,7 @@ impl Expression {
             Self::Sequence(function) => Self::Sequence(function.optimize(classic)?),
             Self::Strings(function) => Self::Strings(function.optimize(classic)?),
             Self::StringPositions(function) => Self::StringPositions(function.optimize(classic)?),
+            Self::Trim(function) => Self::Trim(Box::new(function.optimize(classic)?)),
             Self::Set(function) => Self::Set(function.optimize(classic)?),
             Self::Lookup(function) => function.optimize(classic)?,
             Self::Conversion(function) => Self::Conversion(function.optimize(classic)?),
@@ -350,6 +361,7 @@ impl Expression {
             Self::Sequence(function) => function.is_constant(),
             Self::Strings(function) => function.is_constant(),
             Self::StringPositions(function) => function.is_constant(),
+            Self::Trim(function) => function.is_constant(),
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
@@ -415,6 +427,9 @@ impl Expression {
                         | "$indexOfBytes" | "$indexOfCP" => Ok(Self::StringPositions(
                             string_positions::Function::parse(operator, value, context)?,
                         )),
+                        "$trim" | "$ltrim" | "$rtrim" => Ok(Self::Trim(Box::new(
+                            trim::Function::parse(operator, value, context)?,
+                        ))),
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
                         )),
@@ -532,6 +547,7 @@ impl Expression {
             Self::Sequence(function) => function.evaluate(root)?,
             Self::Strings(function) => Some(function.evaluate(root)?),
             Self::StringPositions(function) => Some(function.evaluate(root)?),
+            Self::Trim(function) => Some(function.evaluate(root)?),
             Self::Set(function) => Some(function.evaluate(root)?),
             Self::Lookup(function) => Some(function.evaluate(root)?),
             Self::Conversion(function) => Some(function.evaluate(root)?),

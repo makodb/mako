@@ -3015,3 +3015,44 @@ Behavior was compared with MongoDB 8.0.38 and its
 [classic expression implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
 [native expression lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp)
 and [native string functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp).
+
+### String trimming
+
+- Added `$trim`, `$ltrim` and `$rtrim`, including parsing, constant folding,
+  canonical serialization, dependency traversal and native/classic execution.
+  Default whitespace follows the reference's explicit code-point set; custom
+  sets preserve embedded NULs and enforce a 4,096-byte limit. Empty input still
+  validates that limit. General Unicode whitespace classification is not used.
+- Classic execution short-circuits nullish input; native execution binds both
+  operands before validation unless optimization removes the second binding.
+  Known-null inputs, group keys and N-accumulator initialization preserve the
+  captured pruning and error differences. Classic results retain the 16 MiB
+  string limit; native intermediates can be larger.
+- The candidate passes 42,972 focused Python comparisons, 18,144 captured
+  reference comparisons and 96,581 string regressions: 157,697 comparisons in
+  total. It also passes 162 library tests, 22 native integration tests and 39
+  Node scenarios, with formatting and all-target Clippy. New fixtures contain
+  5,094 observations and 54 canonical forms, bringing canonical coverage to
+  246 expressions. Cases include Unicode boundaries, legacy BSON, parser and
+  optimizer errors, limits, variables, cursors and atomic update failures.
+- Versioned input archives and `expression-trim-verified-evidence.json` retain
+  the source, binary and validation records. The integration report's stale
+  Node group/expression count is corrected from 26 to 30; all 39 scenarios
+  were executed, including the four base and four index scenarios plus count.
+- The preceding array-sorting full run has now passed: 721,239 Python checks,
+  661 Rust tests and doctests, and 34 Node scenarios on source
+  `614f56ee3e2958bf04d79714b62fb4ae1c50e62a`. Its immutable runtime and verified
+  report remain separate from this increment. The next full run is prepared
+  for the clean trim commit and expects 875,617 Python checks, 668 Rust tests
+  and doctests, and 39 Node scenarios. No current-source full pass is claimed.
+- The inventory has 153 expressions: 92 partial and 61 pending. Complete
+  support and inventory-audited status remain false. Malformed UTF-8, full
+  error payloads, optimizer/resource interactions and the remaining command
+  and operational gaps stay open. Replacement and regular-expression families
+  are next; replacement at empty byte boundaries requires a raw-string audit.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[trim documentation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trim/),
+[trim utilities](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/str_trim_utils.h),
+[classic expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp)
+and [native expression lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp).

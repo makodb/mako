@@ -171,6 +171,12 @@ no logical session timeout. This negotiation does not claim full API support.
   semantics. Tests cover native argument pruning, accumulator initializers,
   canonical forms, legacy BSON, scopes, atomic updates and cursor variables.
   Malformed UTF-8 and the remaining cross-command/resource audit remain open.
+- `$trim`, `$ltrim` and `$rtrim` remove the reference's default whitespace or a
+  custom set of Unicode code points, including embedded NULs. They enforce the
+  4,096-byte character-set limit and retain classic/native differences in null
+  handling, operand evaluation, initialization and intermediate string limits.
+  Tests cover canonical forms, legacy BSON, scopes, cursors and atomic updates;
+  malformed UTF-8 and the remaining semantic/resource audit remain open.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,
