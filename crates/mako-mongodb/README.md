@@ -180,7 +180,7 @@ no logical session timeout. This negotiation does not claim full API support.
   rewrites, broader sort plans and other stages remain pending.
 - `$group` supports expression keys and `$sum`, `$count`, `$avg`, `$first`,
   `$last`, `$min`, `$max`, `$push`, `$addToSet`, `$mergeObjects`, `$stdDevPop`
-  and `$stdDevSamp` accumulators, plus `$firstN` and `$lastN`.
+  and `$stdDevSamp` accumulators, plus `$firstN`, `$lastN`, `$minN` and `$maxN`.
   Numeric grouping keys compare across BSON number types. Hash collisions use
   complete BSON value comparison, and shared keys retain their container graph.
   Sums retain integer low bits and separate decimal totals; averages preserve
@@ -190,6 +190,11 @@ no logical session timeout. This negotiation does not claim full API support.
   First/last N initialize their capacity from the expanded group key and retain
   bounded sequences without reserving the requested capacity. Their parser,
   numeric validation and error timing follow the selected execution path.
+  Min/max N ignore nullish inputs, compare whole BSON values, and return sorted
+  bounded selections. Classic execution retains ordered ties; the newer path
+  preserves the pinned reference's heap and output-sort permutations, including
+  equal numeric values with different BSON representations. Dynamic switches in
+  newer N initializers use their execution-specific error code.
   Groups spill bounded partial-state runs
   when disk use is allowed, preserving input order for first, last and push.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,

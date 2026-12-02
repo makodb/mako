@@ -342,6 +342,7 @@ fn error(code: i32, message: &str) -> Error {
         5911200 => "Location5911200",
         31109 => "Location31109",
         5787801 => "Location5787801",
+        5787900 => "Location5787900",
         5787901 => "Location5787901",
         5787902 => "Location5787902",
         5787903 => "Location5787903",
@@ -533,6 +534,68 @@ mod tests {
                 count += 1;
             }
             assert_eq!(count, 3);
+        }
+    }
+
+    #[test]
+    fn minmax_n_merge_bounded_values_across_many_spills() {
+        for classic in [false, true] {
+            let operand = Bson::Document(doc! {
+                "_id": {"n": "$n"},
+                "minimum": {"$minN": {"n": "$n", "input": "$v"}},
+                "maximum": {"$maxN": {"n": "$n", "input": "$v"}},
+            });
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.optimize().unwrap();
+            grouped.set_classic(classic);
+            grouped.memory_limit = 1024;
+            let capacities = [2, 5, 19];
+            for index in 0..600 {
+                let value = if index % 17 == 0 {
+                    Bson::Null
+                } else {
+                    Bson::Int32(index * 37 % 600)
+                };
+                grouped
+                    .push(
+                        Value::from_document(
+                            doc! {"n": capacities[index as usize % 3], "v": value},
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+            assert!(grouped.spill.is_some());
+            grouped.finish().unwrap();
+            let mut count = 0;
+            while let Some(value) = grouped.next().unwrap() {
+                let Bson::Document(value) = value.materialize(1024 * 1024).unwrap() else {
+                    panic!()
+                };
+                let n = value.get_document("_id").unwrap().get_i32("n").unwrap();
+                let mut input: Vec<_> = (0..600)
+                    .filter(|index| capacities[*index as usize % 3] == n && index % 17 != 0)
+                    .map(|index| index * 37 % 600)
+                    .collect();
+                input.sort_unstable();
+                let minimum: Vec<_> = input
+                    .iter()
+                    .take(n as usize)
+                    .copied()
+                    .map(Bson::Int32)
+                    .collect();
+                let maximum: Vec<_> = input
+                    .iter()
+                    .rev()
+                    .take(n as usize)
+                    .copied()
+                    .map(Bson::Int32)
+                    .collect();
+                assert_eq!(value.get_array("minimum").unwrap(), &minimum);
+                assert_eq!(value.get_array("maximum").unwrap(), &maximum);
+                count += 1;
+            }
+            assert_eq!(count, capacities.len());
         }
     }
 }

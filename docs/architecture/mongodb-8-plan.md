@@ -1928,3 +1928,40 @@ Mako operation has actually completed.
   remaining initializer/executor optimizations, indexed rewrites, exact memory
   accounting, concurrency, collation and distributed execution remain pending.
   The completion gate continues to reject a complete-support claim.
+
+
+### Minimum and maximum N accumulators
+
+- Added `$minN` and `$maxN` using bounded heaps, with no allocation proportional
+  to a requested capacity before input arrives. Null, undefined and missing
+  inputs are ignored. Arrays and objects remain whole values. Selection retains
+  the input BSON representation, including NaN payloads and equal numbers with
+  different tags. Classic minN preserves retained input order for ties; classic
+  maxN reverses it. The newer path follows the pinned Linux reference's heap and introsort permutations.
+- Shared N parsing now preserves the min/max-specific non-object error code.
+  Initializer limits, root access and numeric validation reuse the first/last N
+  implementation. Fixed dynamic no-default switch errors inside newer group
+  initializers, including nested switches. Classic and constant-folding errors
+  keep their existing behavior. Separate query and other expression execution
+  contexts still need the broader error-code audit.
+- The final candidate passes 19,376 new differential checks and 14,040 first/last
+  N regressions, for 33,416 Python checks. These include 2,280 tie-order cases,
+  256 raw BSON cases and 3,520 initializer/input error-order cases across all
+  four N operators. All 119 library tests, 21 native integration tests and
+  thirteen Node scenarios pass, with formatting and all-target Clippy. A native
+  test forces repeated spills with different per-group capacities and null
+  inputs. The preceding candidate separately passed 32,076 group regressions
+  before the scoped switch-code fix. Its source archive preserves that
+  distinction. `group-minmax-verified-evidence.json` and
+  `group-minmax-v3-source.zip` identify the final executable and 203 input hashes.
+- Registered the new tests and driver scenario in the main suite. It now has
+  51,452 group comparisons. The next full target is 257,755 Python checks,
+  624 Rust tests/doctests and thirteen Node scenarios. Its prepared private
+  snapshot run supersedes the unstarted first/last N full run and waits for
+  the existing full run on `ee6cac839` to finish.
+- Sixteen group accumulators now have partial implementations; seven remain
+  pending. Next are top, bottom and their N forms. Remaining work includes
+  expression/window forms, other accumulators, optimizer/index rewrites,
+  initializer and error-context audits, exact resource accounting, tie behavior
+  across other reference builds and spill layouts, concurrency, collation,
+  transactions and distributed execution. Complete support remains false.

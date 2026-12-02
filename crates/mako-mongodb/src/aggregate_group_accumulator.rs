@@ -11,6 +11,8 @@ use std::{cmp::Ordering, collections::HashMap};
 
 #[path = "aggregate_group_n.rs"]
 mod bounded;
+#[path = "aggregate_group_selection.rs"]
+mod selection;
 
 const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 
@@ -24,6 +26,8 @@ enum Kind {
     Last,
     FirstN,
     LastN,
+    MinimumN,
+    MaximumN,
     Minimum,
     Maximum,
     Push,
@@ -53,6 +57,7 @@ pub(super) enum State {
     },
     Selected(Option<Value>),
     Bounded(bounded::Values),
+    Selection(selection::Selection),
     Values {
         values: Vec<Value>,
         buckets: HashMap<u64, Vec<usize>>,
@@ -90,13 +95,15 @@ impl Spec {
             "$last" => Kind::Last,
             "$firstN" => Kind::FirstN,
             "$lastN" => Kind::LastN,
+            "$minN" => Kind::MinimumN,
+            "$maxN" => Kind::MaximumN,
             "$min" => Kind::Minimum,
             "$max" => Kind::Maximum,
             "$push" => Kind::Push,
             "$addToSet" => Kind::Set,
             "$mergeObjects" => Kind::MergeObjects,
-            "$accumulator" | "$bottom" | "$bottomN" | "$maxN" | "$minN" | "$median"
-            | "$percentile" | "$top" | "$topN" => {
+            "$accumulator" | "$bottom" | "$bottomN" | "$median" | "$percentile" | "$top"
+            | "$topN" => {
                 return Err(Error::unsupported(format!(
                     "group accumulator {operator} is not implemented"
                 )));
@@ -107,8 +114,15 @@ impl Spec {
             return Err(error(40237, "group accumulator is unary"));
         }
         let mut initializer = None;
-        let expression = if matches!(kind, Kind::FirstN | Kind::LastN) {
-            let (n, input) = bounded::parse(operand, context)?;
+        let expression = if matches!(
+            kind,
+            Kind::FirstN | Kind::LastN | Kind::MinimumN | Kind::MaximumN
+        ) {
+            let (n, input) = bounded::parse(
+                operand,
+                context,
+                matches!(kind, Kind::MinimumN | Kind::MaximumN),
+            )?;
             initializer = Some(n);
             input
         } else if operator == "$count" {
@@ -157,15 +171,15 @@ impl Spec {
 impl State {
     pub fn new(spec: &Spec, key: &Value, named_key: bool) -> Result<Self> {
         Ok(match spec.kind {
-            Kind::FirstN | Kind::LastN => Self::Bounded(bounded::Values::new(
-                bounded::initialize(
+            Kind::FirstN | Kind::LastN | Kind::MinimumN | Kind::MaximumN => {
+                let capacity = bounded::initialize(
                     spec.initializer.as_ref().unwrap(),
                     key,
                     spec.classic,
                     named_key,
                 )
                 .map_err(|failure| {
-                    if matches!(spec.kind, Kind::LastN) && failure.code == 7695201 {
+                    if !matches!(spec.kind, Kind::FirstN) && failure.code == 7695201 {
                         error(
                             7548600,
                             "N accumulator initializer did not produce its state",
@@ -173,9 +187,20 @@ impl State {
                     } else {
                         failure
                     }
-                })?,
-                matches!(spec.kind, Kind::LastN),
-            )),
+                })?;
+                if matches!(spec.kind, Kind::MinimumN | Kind::MaximumN) {
+                    Self::Selection(selection::Selection::new(
+                        capacity,
+                        matches!(spec.kind, Kind::MaximumN),
+                        spec.classic,
+                    ))
+                } else {
+                    Self::Bounded(bounded::Values::new(
+                        capacity,
+                        matches!(spec.kind, Kind::LastN),
+                    ))
+                }
+            }
             Kind::Sum => Self::Sum(Sum::new(if spec.classic {
                 spec.constant.as_ref()
             } else {
@@ -212,6 +237,7 @@ impl State {
         std::mem::size_of::<Self>().saturating_add(match self {
             Self::Selected(value) => value.as_ref().map_or(0, Value::memory),
             Self::Bounded(values) => values.memory(),
+            Self::Selection(values) => values.memory(),
             Self::Values { bytes, .. } | Self::Object { bytes, .. } => *bytes,
             _ => 0,
         })
@@ -220,6 +246,7 @@ impl State {
     pub fn add(&mut self, value: Option<Value>, spec: &Spec) -> Result<()> {
         match self {
             Self::Bounded(values) => values.add(value)?,
+            Self::Selection(values) => values.add(value)?,
             Self::Deviation { moments, .. } => {
                 if let Some(scalar) = value.as_ref().and_then(Value::scalar) {
                     moments.add(scalar)?;
@@ -340,6 +367,7 @@ impl State {
             } => Value::from_bson(sum.average(count, classic)),
             Self::Selected(value) => Ok(value.unwrap_or_else(Value::null)),
             Self::Bounded(values) => Ok(values.value()),
+            Self::Selection(values) => values.value(),
             Self::Values { values, .. } => Ok(Value::array(values)),
             Self::Object { fields, .. } => Ok(Value::object(fields)),
         }
@@ -355,6 +383,7 @@ impl State {
             ])),
             Self::Selected(value) => Ok(Value::array(value.iter().cloned().collect())),
             Self::Bounded(values) => Ok(values.partial()),
+            Self::Selection(values) => Ok(values.partial()),
             Self::Values { values, .. } => Ok(Value::array(values.clone())),
             Self::Object { fields, .. } => Ok(Value::object(fields.clone())),
         }
@@ -373,7 +402,7 @@ impl State {
                     .checked_add(parts[1].scalar().unwrap().as_i64().unwrap() as u64)
                     .ok_or_else(|| Error::new(15, "Overflow", "average input count overflow"))?;
             }
-            Self::Selected(_) | Self::Values { .. } | Self::Bounded(_) => {
+            Self::Selected(_) | Self::Values { .. } | Self::Bounded(_) | Self::Selection(_) => {
                 let Data::Array(parts) = partial.data() else {
                     unreachable!("private accumulator state")
                 };

@@ -33,6 +33,8 @@ from insert_growth_read_cases import insert_growth_reads
 from wire_depth_cases import wire_depth_cases, wire_depth_envelopes
 from identifier_depth_cases import identifier_depth_cases
 from secondary_depth_cases import secondary_depth_cases, secondary_depth_cursors
+from group_minmax_cases import (group_minmax_ties, group_minmax_parser, group_minmax_initializers, group_minmax_roots, group_minmax_values, group_minmax_evaluation, group_minmax_bson, group_minmax_memory, group_minmax_cursors, group_minmax_dynamic, group_minmax_keys)
+from group_minmax_edge_cases import group_minmax_raw_order, group_minmax_error_order
 from group_n_cases import (group_n_parser, group_n_initializers, group_n_roots,
                            group_n_values, group_n_evaluation, group_n_bson,
                            group_n_memory, group_n_cursors, group_n_dynamic, group_n_keys, group_n_expression_fields)
@@ -511,7 +513,20 @@ def main():
                               + group_n_evaluation(addresses, client) + group_n_bson(addresses, client)
                               + group_n_memory(addresses, client) + group_n_cursors(addresses, client)
                               + group_n_dynamic(addresses, client) + group_n_keys(addresses, client)
-                              + group_n_expression_fields(addresses, client))
+                              + group_n_expression_fields(addresses, client)
+                              + group_minmax_ties(addresses, client)
+                              + group_minmax_parser(addresses, client)
+                              + group_minmax_initializers(addresses, client)
+                              + group_minmax_roots(addresses, client)
+                              + group_minmax_values(addresses, client)
+                              + group_minmax_evaluation(addresses, client)
+                              + group_minmax_bson(addresses, client)
+                              + group_minmax_memory(addresses, client)
+                              + group_minmax_cursors(addresses, client)
+                              + group_minmax_dynamic(addresses, client)
+                              + group_minmax_keys(addresses, client)
+                              + group_minmax_raw_order(addresses, client)
+                              + group_minmax_error_order(addresses, client))
                     counts = (count_parser(addresses, client) + count_queries(addresses, client)
                               + count_depth(addresses, client) + count_uuid_and_driver(addresses, client)
                               + count_trials(addresses, client) + count_trial_errors(addresses, client)
@@ -593,7 +608,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -660,7 +675,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 3, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 4, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic accumulators, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

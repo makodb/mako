@@ -11,10 +11,17 @@ use std::{cmp::Ordering, collections::VecDeque};
 
 const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 
-pub(super) fn parse(operand: &Bson, context: &Context) -> Result<(Expression, Expression)> {
-    let fields = operand
-        .as_document()
-        .ok_or_else(|| error(5787801, "N accumulator requires an object"))?;
+pub(super) fn parse(
+    operand: &Bson,
+    context: &Context,
+    selection: bool,
+) -> Result<(Expression, Expression)> {
+    let fields = operand.as_document().ok_or_else(|| {
+        error(
+            if selection { 5787900 } else { 5787801 },
+            "N accumulator requires an object",
+        )
+    })?;
     let (mut initializer, mut input) = (None, None);
     for (name, value) in fields {
         match name.as_str() {

@@ -24,13 +24,13 @@ def traced(db, pipeline, collection='rows', batch=101, **options):
     return trace
 
 
-def group_n_parser(addresses, client):
+def group_n_parser(addresses, client, operators=OPERATORS):
     operands = [None, False, 1, 'x', [], [1], {}, {'input': '$v'}, {'n': 2},
                 {'other': 1}, {'input': '$v', 'n': 2, 'other': 1},
                 {'n': '$$UNKNOWN', 'input': '$v'}, {'n': 2, 'input': '$$UNKNOWN'},
                 {'n': 0, 'input': {'$size': 1}}, {'n': {'$size': 1}, 'input': '$v'},
                 {'n': 2, 'input': '$v'}, {'n': 2, 'input': []}]
-    cases = list(product(OPERATORS, operands, [False, True], ['rows', 'empty', 'missing'], [0, 101]))
+    cases = list(product(operators, operands, [False, True], ['rows', 'empty', 'missing'], [0, 101]))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -59,8 +59,8 @@ def initializer_values():
             Decimal128('1E-6176'), Decimal128('-1E-6176')]
 
 
-def group_n_initializers(addresses, client):
-    cases = list(product(OPERATORS, initializer_values(), [False, True], [False, True],
+def group_n_initializers(addresses, client, operators=OPERATORS):
+    cases = list(product(operators, initializer_values(), [False, True], [False, True],
                          ['rows', 'empty', 'missing'], [0, 101]))
     expected = None
     for address in reversed(addresses):
@@ -81,14 +81,14 @@ def group_n_initializers(addresses, client):
     return len(cases)
 
 
-def group_n_roots(addresses, client):
+def group_n_roots(addresses, client, operators=OPERATORS):
     keys = [None, '$k', '$obj', {'$literal': {'k': 2}}, {'k': '$k'},
             {'k': '$k', 'm': '$missing'}, {'n': '$k'}, {}, [2]]
     expressions = ['$k', '$n', '$_id', '$$ROOT', '$$CURRENT', '$$ROOT.k', '$missing', '$$REMOVE',
                    {'$ifNull': ['$k', 2]}, {'$ifNull': [2, '$$ROOT']}, {'$isNumber': '$$ROOT'},
                    {'$cond': [{'$eq': ['$missing', '$missing']}, 2, '$$ROOT']},
                    {'$cond': [{'$eq': ['$missing', '$missing']}, '$$ROOT', 2]}, {'$size': '$$ROOT'}]
-    cases = list(product(OPERATORS, keys, expressions, [False, True], [0, 101]))
+    cases = list(product(operators, keys, expressions, [False, True], [0, 101]))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -104,7 +104,7 @@ def group_n_roots(addresses, client):
     return len(cases)
 
 
-def group_n_values(addresses, client):
+def group_n_values(addresses, client, operators=OPERATORS):
     cases = numeric_inputs()
     cases += [[{'a': 1}, [2], None, {'b': [3]}, []], [None, None, None]]
     expected = None
@@ -117,7 +117,7 @@ def group_n_values(addresses, client):
                 db.rows.drop()
                 if values:
                     db.rows.insert_many([{'_id': i, 'v': value} for i, value in enumerate(values)] + [{'_id': len(values)}])
-                for op, n, classic in product(OPERATORS, [1, 2, 5, 100, Int64(2**63-1)], [False, True]):
+                for op, n, classic in product(operators, [1, 2, 5, 100, Int64(2**63-1)], [False, True]):
                     pipeline = [{'$sort': {'_id': 1}}] + ([{'$set': {'unused': 1}}] if classic else []) + [
                         {'$group': {'_id': None, 'n': {op: {'n': n, 'input': '$v'}}}}]
                     results.append(grouped(db, pipeline))
@@ -128,13 +128,13 @@ def group_n_values(addresses, client):
     return len(labels)
 
 
-def group_n_evaluation(addresses, client):
+def group_n_evaluation(addresses, client, operators=OPERATORS):
     expressions = ['$v', '$missing', '$$REMOVE', '$$ROOT', {'$size': '$v'},
                    {'$ifNull': ['$missing', 9]}, {'$literal': [1, 2]}]
     prefixes = [[], [{'$skip': 10}], [{'$match': {'_id': {'$lt': 0}}}],
                 [{'$group': {'_id': None, 'v': {'$mergeObjects': 1}}}],
                 [{'$group': {'_id': None, 'v': {'$mergeObjects': 1}}}, {'$sort': {'_id': 1}}]]
-    cases = list(product(OPERATORS, [0, 1, 2, '$missing'], expressions, prefixes, [False, True], [0, 101]))
+    cases = list(product(operators, [0, 1, 2, '$missing'], expressions, prefixes, [False, True], [0, 101]))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -150,7 +150,7 @@ def group_n_evaluation(addresses, client):
     return len(cases)
 
 
-def group_n_bson(addresses, client):
+def group_n_bson(addresses, client, operators=OPERATORS):
     from bson.raw_bson import RawBSONDocument
     from group_bson_cases import raw_grouped
     def raw(document, old, new):
@@ -158,7 +158,7 @@ def group_n_bson(addresses, client):
     sources = [raw({'_id': 0, 'v': None}, b'\x0av\0', b'\x06v\0'), {'_id': 1},
                raw({'_id': 2, 'v': 'x'}, b'\x02v\0', b'\x0ev\0'), {'_id': 3, 'v': None},
                raw({'_id': 4, 'v': {'a': 'x'}}, b'\x02a\0', b'\x0ea\0')]
-    cases = list(product(OPERATORS, [1, 3, 100], [False, True], ['$v', '$$ROOT']))
+    cases = list(product(operators, [1, 3, 100], [False, True], ['$v', '$$ROOT']))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -175,8 +175,8 @@ def group_n_bson(addresses, client):
     return len(cases)
 
 
-def group_n_memory(addresses, client):
-    cases = list(product(OPERATORS, [4, 140], [False, True], [False, True]))
+def group_n_memory(addresses, client, operators=OPERATORS):
+    cases = list(product(operators, [4, 140], [False, True], [False, True]))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -196,9 +196,9 @@ def group_n_memory(addresses, client):
     return len(cases)
 
 
-def group_n_cursors(addresses, client):
+def group_n_cursors(addresses, client, operators=OPERATORS):
     cases = list(product(['plain', 'trial', 'transformed-trial'], [0, 1],
-                         ['update', 'dropindex', 'delete', 'dropcollection'], OPERATORS))
+                         ['update', 'dropindex', 'delete', 'dropcollection'], operators))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -233,7 +233,7 @@ def group_n_cursors(addresses, client):
 
 
 
-def group_n_dynamic(addresses, client):
+def group_n_dynamic(addresses, client, operators=OPERATORS):
     from group_execution_cases import execution_expressions
     expressions = execution_expressions() + [
         {'$ifNull': ['$missing', 0]}, {'$cond': [{'$eq': ['$k', 2]}, 0, 1]},
@@ -246,7 +246,7 @@ def group_n_dynamic(addresses, client):
     for value in [None, True, False, 'x', [], {}, [2], {'k': 2}, 2, 0]:
         expressions += [{'$cond': [{'$eq': ['$missing', '$missing']}, {'$literal': value}, 2]},
                         {'$ifNull': ['$missing', {'$literal': value}]}]
-    cases = list(product(OPERATORS, expressions, [None, {'k': '$k', 'x': '$x', 'a': '$a'}], [False, True], [0, 101]))
+    cases = list(product(operators, expressions, [None, {'k': '$k', 'x': '$x', 'a': '$a'}], [False, True], [0, 101]))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
@@ -262,12 +262,12 @@ def group_n_dynamic(addresses, client):
     return len(cases)
 
 
-def group_n_keys(addresses, client):
+def group_n_keys(addresses, client, operators=OPERATORS):
     keys = [{'n': 1}, {'n': 1.0}, {'n': Decimal128('1')}, {'n': True}, {'n': 'x'},
             {'n': [1]}, {'n': {'x': 1}}, {'n': {'x': True}}, {'n': {'$literal': 2}},
             {'bad.name': 1}, {'$bad': 1}, {'a': 1, 'b': {'$bad': 1}},
             {'a': {'$bad': 1}, 'b': 1}, {'a': {'bad.name': 1}}]
-    cases = list(product(OPERATORS, keys, [False, True], ['rows', 'empty', 'missing'], [0, 101]))
+    cases = list(product(operators, keys, [False, True], ['rows', 'empty', 'missing'], [0, 101]))
     expected = None
     for address in reversed(addresses):
         with client(address) as connection:
