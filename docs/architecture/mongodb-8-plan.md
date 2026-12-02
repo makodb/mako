@@ -3083,9 +3083,10 @@ and [native expression lowering](https://github.com/mongodb/mongo/blob/r8.0.38/s
   on the final candidate, including the expanded 10,692-case nesting matrix.
   Versioned archives and `expression-replace-one-verified-evidence.json` retain
   the source, binary, failure and validation records.
-- The active trim full run owns its immutable runtime at source
+- The trim full run owns its immutable runtime at source
   `4d4dabe5760f2a46eeca8d8ce40fc307646218af`; its 668 Rust tests and doctests
-  passed before the Python/driver run. It remains separate from this increment.
+  passed before the Python/driver run. It subsequently stopped at a reference
+  server connection timeout, documented below. It remains separate from this increment.
   The registered suite now expects 915,953 Python comparisons, 669 Rust tests
   and doctests, and 40 Node scenarios. No current-source full pass is claimed.
 - The inventory has 153 expressions: 93 partial and 60 pending. Complete
@@ -3101,3 +3102,24 @@ Behavior was compared with MongoDB 8.0.38 and its
 [classic replacement expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
 [native lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp)
 and [native string functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp).
+
+### Reference connection timeout in the full trim run
+
+- The full trim run stopped before `group_ranked_n_dynamic` could issue its
+  initial database drop to MongoDB. The reference log records connection 552
+  accepted at 21:45:58.006 UTC and client metadata at 21:45:59.375, after the
+  harness's one-second server selection deadline. Cleanup sent SIGTERM and
+  MongoDB exited normally with status zero. This was not a comparison failure.
+  All 833 frozen runtime inputs still match their snapshot; the failed run,
+  exit status and logs remain preserved in `full-trim-v1-failure-followup.json`.
+- Test clients now allow 30 seconds for server selection, matching the socket
+  timeout used for large debug-build operations. Readiness probes explicitly
+  keep one-second selection and socket limits. Neither path retries writes.
+  A container probe delayed initial handshakes by 1.5 seconds: the explicit
+  one-second setting failed as expected and the default setting completed.
+- Ranked accumulator memory, cursor, dynamic-initializer and key tests passed
+  all 2,336 comparisons on each of the committed trim and replacement binaries.
+  The replay and connection checks are recorded in
+  `connection-timeout-replay-v1/results.json`. The next full run uses a new
+  private snapshot including `$replaceOne`; no full pass or complete support
+  is claimed from this focused replay.

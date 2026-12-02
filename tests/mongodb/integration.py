@@ -279,8 +279,10 @@ def process(arguments, **options):
 
 def client(address, **options):
     # Conformance includes large BSON and bulk writes on shared debug-build hosts.
+    # New-client handshakes also need headroom when those hosts are busy.
     return pymongo.MongoClient(f"mongodb://{address}", directConnection=True, retryWrites=False,
-                              serverSelectionTimeoutMS=1000, socketTimeoutMS=options.pop('socketTimeoutMS', 30_000), **options)
+                              serverSelectionTimeoutMS=options.pop('serverSelectionTimeoutMS', 30_000),
+                              socketTimeoutMS=options.pop('socketTimeoutMS', 30_000), **options)
 
 
 def wait_ready(address, child):
@@ -290,7 +292,7 @@ def wait_ready(address, child):
         if child.poll() is not None:
             raise RuntimeError(f"server exited with status {child.returncode}")
         try:
-            with client(address) as connection:
+            with client(address, serverSelectionTimeoutMS=1000, socketTimeoutMS=1000) as connection:
                 connection.admin.command("ping")
             return
         except OperationFailure:
