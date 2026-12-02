@@ -23,6 +23,7 @@ pub(super) struct Grouping {
     key: Expression,
     key_field: Option<String>,
     accumulators: Vec<Spec>,
+    classic_required: bool,
     buckets: HashMap<u64, Vec<usize>>,
     groups: Vec<Record>,
     bytes: usize,
@@ -67,6 +68,7 @@ impl Grouping {
             key: key.ok_or_else(|| error(15955, "$group requires an _id expression"))?,
             key_field,
             accumulators,
+            classic_required: false,
             buckets: HashMap::new(),
             groups: Vec::new(),
             bytes: 0,
@@ -82,14 +84,28 @@ impl Grouping {
 
     pub fn set_classic(&mut self, classic: bool) {
         for spec in &mut self.accumulators {
-            spec.classic = classic;
+            spec.classic = classic || self.classic_required;
         }
     }
 
+    pub fn requires_classic(&self) -> bool {
+        self.classic_required
+    }
+
+    pub fn require_classic(&mut self, classic: bool) {
+        self.classic_required |= classic;
+    }
+
     pub fn optimize(&mut self) -> Result<()> {
-        self.key = self.key.clone().optimize()?;
+        self.key = self
+            .key
+            .clone()
+            .optimize_for_group(&mut self.classic_required)?;
         for spec in &mut self.accumulators {
-            spec.expression = spec.expression.clone().optimize()?;
+            spec.expression = spec
+                .expression
+                .clone()
+                .optimize_for_group(&mut self.classic_required)?;
         }
         Ok(())
     }

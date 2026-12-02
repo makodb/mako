@@ -74,6 +74,7 @@ impl Query {
         let common = Query {
             root: Expression::And(common),
             literal_id: false,
+            classic_group: self.classic_group,
         };
         let bounds = common
             .identifier_bounds()?
@@ -82,6 +83,7 @@ impl Query {
         let query = Query {
             root: remove_common(union, &atoms)?,
             literal_id: false,
+            classic_group: self.classic_group,
         };
         let Some(mut branches) = query.identifier_branches_inner(split_simple)? else {
             return Ok(None);
@@ -100,6 +102,7 @@ impl Query {
         branches.residual = Query {
             root: Expression::And(residual),
             literal_id: false,
+            classic_group: self.classic_group,
         };
         let scan = IdentifierBranches {
             branches: vec![IdentifierBranch {
@@ -222,6 +225,7 @@ impl Query {
                             Expression::Or(group.into_iter().cloned().collect())
                         },
                         literal_id: false,
+                        classic_group: self.classic_group,
                     });
                     IdentifierBranch {
                         bounds,
@@ -233,6 +237,7 @@ impl Query {
             residual: Query {
                 root: Expression::And(residuals),
                 literal_id: false,
+                classic_group: self.classic_group,
             },
         }))
     }

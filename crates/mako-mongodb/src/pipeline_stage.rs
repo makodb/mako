@@ -28,6 +28,13 @@ impl Transform {
         matches!(self, Self::Project(projection) if projection.inclusion())
     }
 
+    pub fn parsed_classic_group(&self) -> bool {
+        match self {
+            Self::Project(projection) => projection.parsed_classic_group(),
+            Self::Replace(expression) => expression.parsed_classic_group(),
+        }
+    }
+
     pub fn optimize(&mut self) -> Result<()> {
         match self {
             Self::Project(projection) => projection.optimize(),

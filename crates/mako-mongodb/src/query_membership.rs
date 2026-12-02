@@ -136,6 +136,7 @@ mod tests {
             let normalized = Query {
                 root: original.root.clone().normalize_membership().unwrap(),
                 literal_id: false,
+                classic_group: original.classic_group,
             };
             let mut rows = vec![doc! {}];
             for value in &values {

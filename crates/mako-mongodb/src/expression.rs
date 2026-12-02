@@ -96,32 +96,76 @@ impl Expression {
     }
 
     pub fn optimize(self) -> Result<Self> {
+        self.optimize_tracking(&mut false)
+    }
+
+    /// Group execution retains compatibility decisions made while parsing and
+    /// optimizing, including expressions later removed from a dead branch.
+    pub fn optimize_for_group(self, classic: &mut bool) -> Result<Self> {
+        *classic |= self.parsed_classic_group();
+        self.optimize_tracking(classic)
+    }
+
+    pub fn parsed_classic_group(&self) -> bool {
+        use control::Control;
+        match self {
+            Self::ArrayFunction(_) | Self::Slice(_) => true,
+            Self::Inspect(inspection::Operator::Type, _) => true,
+            Self::Inspect(_, value) => value.parsed_classic_group(),
+            Self::Array(values) => values.iter().any(Self::parsed_classic_group),
+            Self::Object(fields) => fields.iter().any(|(_, value)| value.parsed_classic_group()),
+            Self::Compare(_, values) => values.iter().any(Self::parsed_classic_group),
+            Self::Control(value) => match value {
+                Control::Boolean { operands, .. } | Control::IfNull(operands) => {
+                    operands.iter().any(Self::parsed_classic_group)
+                }
+                Control::Not(value) => value.parsed_classic_group(),
+                Control::Cond(values) => values.iter().any(Self::parsed_classic_group),
+                Control::Switch { branches, default } => {
+                    branches.iter().any(|(case, then)| {
+                        case.parsed_classic_group() || then.parsed_classic_group()
+                    }) || default
+                        .as_ref()
+                        .is_some_and(|value| value.parsed_classic_group())
+                }
+            },
+            Self::Constant(_) | Self::Field(_) | Self::Remove | Self::ClusterTime => false,
+        }
+    }
+
+    fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
             Self::ArrayFunction(function) => Self::ArrayFunction(function.optimize()?),
             Self::Inspect(operator, operand) => {
-                Self::Inspect(operator, Box::new(operand.optimize()?))
+                Self::Inspect(operator, Box::new(operand.optimize_tracking(classic)?))
             }
             Self::Compare(operator, parts) => {
                 let [left, right] = *parts;
-                Self::Compare(operator, Box::new([left.optimize()?, right.optimize()?]))
+                Self::Compare(
+                    operator,
+                    Box::new([
+                        left.optimize_tracking(classic)?,
+                        right.optimize_tracking(classic)?,
+                    ]),
+                )
             }
-            Self::Control(value) => value.optimize()?,
+            Self::Control(value) => value.optimize(classic)?,
             Self::Array(values) => Self::Array(
                 values
                     .into_iter()
-                    .map(Self::optimize)
+                    .map(|value| value.optimize_tracking(classic))
                     .collect::<Result<_>>()?,
             ),
             Self::Slice(values) => Self::Slice(
                 values
                     .into_iter()
-                    .map(Self::optimize)
+                    .map(|value| value.optimize_tracking(classic))
                     .collect::<Result<_>>()?,
             ),
             Self::Object(values) => Self::Object(
                 values
                     .into_iter()
-                    .map(|(name, expression)| Ok((name, expression.optimize()?)))
+                    .map(|(name, expression)| Ok((name, expression.optimize_tracking(classic)?)))
                     .collect::<Result<_>>()?,
             ),
             value => value,

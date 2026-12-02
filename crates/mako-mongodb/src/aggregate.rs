@@ -266,16 +266,20 @@ impl Pipeline {
             ));
         }
         let mut stages = Vec::new();
+        let mut projection_classic = false;
         for value in values {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
             if let Some(transform) = Transform::parse(name, operand, context)? {
+                projection_classic |= transform.parsed_classic_group();
                 stages.push(Stage::Transform(Box::new(transform)));
                 continue;
             }
             let stage = match name.as_str() {
-                "$group" => Stage::Group(Box::new(grouping::Grouping::parse(
-                    operand, context, allow_disk,
-                )?)),
+                "$group" => {
+                    let mut group = grouping::Grouping::parse(operand, context, allow_disk)?;
+                    group.require_classic(projection_classic);
+                    Stage::Group(Box::new(group))
+                }
                 "$sort" => Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?)),
                 "$unwind" => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 "$match" => {
@@ -371,11 +375,15 @@ impl Pipeline {
         validate_expanded_length(&stages)?;
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
+        let mut elided_query_classic = false;
         for stage in &mut stages {
             match stage {
                 Stage::Transform(transform) => transform.optimize()?,
                 Stage::Group(group) => group.optimize()?,
-                Stage::Match(query) => query.optimize()?,
+                Stage::Match(query) => {
+                    query.optimize()?;
+                    elided_query_classic |= query.match_all() && query.parsed_classic_group();
+                }
                 _ => (),
             }
         }
@@ -384,6 +392,7 @@ impl Pipeline {
         for stage in &mut stages {
             if let Stage::Match(query) = stage {
                 query.optimize()?;
+                elided_query_classic |= query.match_all() && query.parsed_classic_group();
             }
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
@@ -396,22 +405,39 @@ impl Pipeline {
         // In 8.0 a prefix of query stages and inclusion projections can feed
         // the newer group executor. Replacement, exclusion and unwind stages
         // retain classic accumulator semantics for all following groups.
-        let mut classic = false;
+        // Match expression parsing affects the source query even when an
+        // optimizer removes the filter. Projection flags affect later groups.
+        let mut classic = elided_query_classic;
         let mut group_replay = false;
         let mut transformed = false;
+        let mut source_restriction = false;
+        let mut grouped = false;
         for stage in &mut stages {
+            // Adjacent groups can remain in the newer executor. A residual
+            // pipeline stage between them ends that executable prefix.
+            if grouped && !matches!(stage, Stage::Group(_)) {
+                classic = true;
+            }
             match stage {
+                Stage::Match(query) => classic |= transformed || query.parsed_classic_group(),
                 Stage::Group(group) => {
+                    classic |= group.requires_classic();
                     group.set_classic(classic);
                     group_replay |= !classic;
+                    transformed = true;
+                    grouped = true;
                 }
                 Stage::Transform(transform) => {
-                    classic |= !transform.inclusion_projection();
+                    classic |= !transform.inclusion_projection()
+                        || (source_restriction && !transform.source_projection(false));
                     transformed = true;
                 }
-                Stage::Sort(_) if transformed => classic = true,
+                Stage::Sort(_) => {
+                    classic |= transformed;
+                    source_restriction = true;
+                }
+                Stage::Skip(_) | Stage::Limit(_) => source_restriction = true,
                 Stage::Unwind(_) | Stage::Count { .. } => classic = true,
-                _ => (),
             }
         }
         let mut source_order = hint.order()?;

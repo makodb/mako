@@ -27,6 +27,14 @@ impl Projection {
         self.include
     }
 
+    pub fn parsed_classic_group(&self) -> bool {
+        fn visit(node: &Node) -> bool {
+            matches!(&node.action, Some(Action::Computed(value)) if value.parsed_classic_group())
+                || node.children.iter().any(|(_, child)| visit(child))
+        }
+        visit(&self.root)
+    }
+
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) -> bool {
         fn visit(node: &mut Node, path: &mut Vec<String>, dependencies: &mut Dependencies) {
             // A computed descendant preserves the array shape of each parent.

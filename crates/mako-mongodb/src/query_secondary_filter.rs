@@ -22,6 +22,7 @@ pub(super) fn assigned(root: &Expression, selected: &BTreeMap<Vec<usize>, usize>
         .expression(root)
         .0,
         literal_id: false,
+        classic_group: false,
     }
 }
 

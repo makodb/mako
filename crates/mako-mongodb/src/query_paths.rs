@@ -19,6 +19,7 @@ impl Query {
         Self {
             root: Expression::And(children),
             literal_id: false,
+            classic_group: self.classic_group || other.classic_group,
         }
     }
 
@@ -35,8 +36,16 @@ impl Query {
         let (before, after) = self.root.split(translate);
         let literal_id = self.literal_id && !(before.is_some() && (renames || after.is_some()));
         (
-            before.map(|root| Self { root, literal_id }),
-            after.map(|root| Self { root, literal_id }),
+            before.map(|root| Self {
+                root,
+                literal_id,
+                classic_group: self.classic_group,
+            }),
+            after.map(|root| Self {
+                root,
+                literal_id,
+                classic_group: self.classic_group,
+            }),
         )
     }
 }

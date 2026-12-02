@@ -1851,3 +1851,41 @@ Mako operation has actually completed.
   and/or expressions. These switches can persist after constant folding or dead
   branch removal. The current prefix-based classifier does not cover them;
   this remains a concrete optimizer gap for the next increment.
+
+
+### Expression-driven group execution
+
+- Group execution now preserves expression compatibility decisions made during
+  parsing and optimization. Array access, size, slice, membership and type
+  inspection can require classic grouping even when their expressions later
+  fold to constants or disappear from dead branches. Literal data containing
+  operator names does not affect that decision.
+- Boolean simplification requires more precise handling: removing identity
+  constants from a multi-operand and/or expression can require classic grouping,
+  while an original singleton expression stays eligible for the newer executor.
+  Query and projection expressions retain their own parse-time rules. Adjacent
+  groups can share the newer executor; surviving stages between them end that
+  prefix. These decisions preserve numeric ties, NaN payloads, average precision,
+  error codes and source-trial ownership across cursor batches.
+- The final candidate passes 7,136 new Python comparisons: 5,808 expression
+  cases, 1,232 stage-boundary cases and 96 cursor-mutation cases. It also passes
+  10,900 existing group checks, 22,411 source/aggregation/count checks and 36,033
+  conditional, comparison, query, type and array-expression checks. The total is
+  76,480 Python checks, plus 117 library tests, 21 native integration tests and
+  eleven Node scenarios. Formatting and all-target Clippy pass. The external
+  `group-execution-verified-evidence.json` and source archive preserve all 189
+  source/runtime hashes and the tested executable.
+- The earlier full run on `7b32dfdc4` completed successfully with 206,303 Python
+  checks, 616 Rust tests/doctests and nine Node scenarios. Its archived report
+  and verifier retain that original scope. Grouping, standard deviation and
+  execution-selection checks are now registered in the main suite. The next full
+  target is 224,339 Python checks, 622 Rust tests/doctests and eleven Node
+  scenarios. That run will use a private copy of its executable, tests, fixtures,
+  inventory and Node project so later implementation cannot alter its inputs.
+- The completion gate now includes a separate inventory of group accumulators.
+  Twelve have partial implementations and eleven remain pending. The next work
+  covers firstN, lastN, minN and maxN, including initializer timing, numeric
+  validation, bounded memory, spill merges and exact BSON tie behavior. Distinct
+  and indexed first/last rewrites, covered plans, broader optimizer/error-context
+  behavior, resource accounting, collation and distributed execution remain open.
+  Complete MongoDB 8.0 support remains false.

@@ -192,7 +192,10 @@ no logical session timeout. This negotiation does not claim full API support.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,
   expression errors and source mutations between cursor batches. Supported
   source prefixes preserve the reference's classic/newer accumulator differences
-  and rereading of rows after index-plan selection. Remaining accumulators,
+  and rereading of rows after index-plan selection. Array and type expressions
+  retain classic execution even after constant folding or dead-branch removal.
+  Boolean simplification inside group expressions and surviving stages between
+  groups also affect execution selection. Remaining accumulators,
   DISTINCT_SCAN/first/last index rewrites, covered count plans, full optimizer
   and memory accounting audits, collation and distributed grouping are pending.
 - `delete` uses the same predicates for one or all matching documents, with

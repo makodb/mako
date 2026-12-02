@@ -146,6 +146,7 @@ impl Query {
         Ok(Query {
             root: residual(&self.root, plan)?,
             literal_id: false,
+            classic_group: self.classic_group,
         })
     }
 

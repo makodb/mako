@@ -183,13 +183,14 @@ impl Control {
         }
     }
 
-    pub fn optimize(self) -> Result<Expression> {
+    pub fn optimize(self, classic: &mut bool) -> Result<Expression> {
         let value = match self {
             Self::Boolean {
                 conjunction,
                 operands,
             } => {
-                let operands = optimize_all(operands)?;
+                let operands = optimize_all(operands, classic)?;
+                let original_count = operands.len();
                 let mut retained = Vec::new();
                 for operand in operands {
                     if operand.is_constant() {
@@ -202,17 +203,20 @@ impl Control {
                         retained.push(operand);
                     }
                 }
+                // Removing an identity constant from a multi-operand boolean
+                // creates a coercion expression that requires classic grouping.
+                *classic |= original_count > 1 && retained.len() == 1;
                 Self::Boolean {
                     conjunction,
                     operands: retained,
                 }
             }
-            Self::Not(operand) => Self::Not(Box::new(operand.optimize()?)),
+            Self::Not(operand) => Self::Not(Box::new(operand.optimize_tracking(classic)?)),
             Self::Cond(parts) => {
                 let [condition, yes, no] = *parts;
-                let condition = condition.optimize()?;
-                let yes = yes.optimize()?;
-                let no = no.optimize()?;
+                let condition = condition.optimize_tracking(classic)?;
+                let yes = yes.optimize_tracking(classic)?;
+                let no = no.optimize_tracking(classic)?;
                 if condition.is_constant() {
                     return Ok(
                         if truthy(
@@ -229,7 +233,7 @@ impl Control {
                 Self::Cond(Box::new([condition, yes, no]))
             }
             Self::IfNull(operands) => {
-                let operands = optimize_all(operands)?;
+                let operands = optimize_all(operands, classic)?;
                 let mut retained = Vec::new();
                 let count = operands.len();
                 for (index, operand) in operands.into_iter().enumerate() {
@@ -254,18 +258,18 @@ impl Control {
                 // The default is optimized first. Constant false cases discard
                 // their result without optimizing it; a true case ends the scan.
                 let mut default = default
-                    .map(|value| value.optimize().map(Box::new))
+                    .map(|value| value.optimize_tracking(classic).map(Box::new))
                     .transpose()?;
                 let mut retained = Vec::new();
                 for (case, then) in branches {
-                    let case = case.optimize()?;
+                    let case = case.optimize_tracking(classic)?;
                     if case.is_constant() {
                         if truthy(case.evaluate(&Value::object(Vec::new()), None)?.as_ref())? {
-                            default = Some(Box::new(then.optimize()?));
+                            default = Some(Box::new(then.optimize_tracking(classic)?));
                             break;
                         }
                     } else {
-                        retained.push((case, then.optimize()?));
+                        retained.push((case, then.optimize_tracking(classic)?));
                     }
                 }
                 if retained.is_empty() {
@@ -286,8 +290,11 @@ impl Control {
     }
 }
 
-fn optimize_all(operands: Vec<Expression>) -> Result<Vec<Expression>> {
-    operands.into_iter().map(Expression::optimize).collect()
+fn optimize_all(operands: Vec<Expression>, classic: &mut bool) -> Result<Vec<Expression>> {
+    operands
+        .into_iter()
+        .map(|value| value.optimize_tracking(classic))
+        .collect()
 }
 
 pub(super) fn truthy(value: Option<&Value>) -> Result<bool> {

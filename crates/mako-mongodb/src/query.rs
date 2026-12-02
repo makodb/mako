@@ -39,6 +39,8 @@ pub(crate) struct Query {
     // Aggregation's legacy identifier shortcut also depends on the original
     // filter shape. Split or renamed matches use a serialized predicate.
     pub literal_id: bool,
+    // Keep parse-time expression compatibility after predicate folding.
+    classic_group: bool,
 }
 
 #[derive(Clone)]
@@ -268,7 +270,13 @@ impl Query {
         let literal_id = document.len() == 1 && document.get("_id").is_some_and(|value| {
             !matches!(value, Bson::Document(fields) if fields.keys().any(|key| key.starts_with('$')))
         });
-        Ok(Self { root, literal_id })
+        let mut query = Self {
+            root,
+            literal_id,
+            classic_group: false,
+        };
+        query.classic_group = query.parsed_classic_group();
+        Ok(query)
     }
 
     pub fn optimize(&mut self) -> Result<()> {
@@ -284,6 +292,19 @@ impl Query {
 
     pub fn uses_expression(&self) -> bool {
         self.root.has_computation()
+    }
+
+    pub fn parsed_classic_group(&self) -> bool {
+        fn visit(expression: &Expression) -> bool {
+            match expression {
+                Expression::Computed(value) => value.parsed_classic_group(),
+                Expression::And(children)
+                | Expression::Or(children)
+                | Expression::Nor(children) => children.iter().any(visit),
+                _ => false,
+            }
+        }
+        self.classic_group || visit(&self.root)
     }
 
     /// Normalize predicates for positional matching and upsert equality extraction.
