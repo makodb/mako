@@ -13,6 +13,7 @@ int mako_sql_check_function_replacement(const char *name);
 int mako_sql_check_function_overloads(const char *name);
 int mako_sql_check_step_errors(const char *name);
 int mako_sql_check_function_resolution(const char *name);
+int mako_sql_check_function_determinism(const char *name, const char *suite);
 
 static void check(int code, mako_sql_error *error) {
     if (code == SQLITE_OK) { assert(error == NULL); return; }
@@ -21,7 +22,7 @@ static void check(int code, mako_sql_error *error) {
     exit(1);
 }
 int main(int argc, char **argv) {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     FILE *file = fopen(argv[1], "rb");
     assert(file != NULL);
     assert(fseek(file, 0, SEEK_END) == 0);
@@ -48,6 +49,12 @@ int main(int argc, char **argv) {
     code = mako_sql_catalog_initialize(catalog, &error);
     check(code, error);
     mako_sql_runtime_close(runtime);
+    if (argc == 3) {
+        assert(mako_sql_check_function_determinism("c-application", argv[2]) == 0);
+        mako_sql_catalog_unregister(catalog);
+        puts("C application: function determinism passed");
+        return 0;
+    }
     assert(mako_sql_check_failed_open("c-application-missing-catalog") == 0);
     assert(mako_sql_check_function_ownership("c-application") == 0);
     assert(mako_sql_check_function_replacement("c-application") == 0);

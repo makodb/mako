@@ -106,3 +106,13 @@ dialect wrapper. With that delegate in place, all 520 observations and the six
 fresh-process cases pass on both engines. Five native CDC commit/error histories
 and strict SQL Clippy also pass on both engines. See the
 [function-resolution evidence](../../docs/testing/turso-sql/c-api-function-resolution.md).
+
+Patch 0070 adds deterministic callback flags and schema-cache validation. The
+five additional C modes cover constant evaluation, generated columns and indexes,
+schema reopen, cached registration changes, failed-load repair and foreign DDL
+lookup. All 936 shared observations and 11 fresh-process cases pass on both
+native engines, with four ownership tests, strict Clippy, C/C++ headers and the
+production dependency audit. The full standalone Turso corpus passes 24,150
+cases with 873 existing skips. DIRECTONLY, INNOCUOUS, trusted_schema, encoding
+preferences and aggregate/window callbacks still require implementation; the
+wider Mako SQL and application compatibility gates remain open.

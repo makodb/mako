@@ -335,6 +335,35 @@ fn c_embedding_owns_one_runtime_across_catalogs_and_connections() {
 
 #[test]
 fn standalone_c_application_uses_the_production_shared_library() {
+    run_c_application(None, 520, "close_v2 ownership passed");
+}
+
+#[test]
+fn c_deterministic_functions_preserve_constant_evaluation() {
+    run_c_application(Some("basic"), 19, "function determinism passed");
+}
+
+#[test]
+fn c_deterministic_functions_define_generated_columns_and_indexes() {
+    run_c_application(Some("ddl"), 192, "function determinism passed");
+}
+
+#[test]
+fn c_function_registrations_validate_reopened_schemas() {
+    run_c_application(Some("reopen"), 90, "function determinism passed");
+}
+
+#[test]
+fn c_function_registrations_preserve_cached_schema_until_foreign_ddl() {
+    run_c_application(Some("cached"), 102, "function determinism passed");
+}
+
+#[test]
+fn c_schema_lookup_refreshes_columns_and_defers_cached_table_errors() {
+    run_c_application(Some("lookup"), 13, "function determinism passed");
+}
+
+fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
     let driver = std::env::var_os("MAKO_SQL_CAPI_C_DRIVER")
         .expect("compile tests/c_smoke.c against the production library before this suite");
     let cluster = support::Cluster::new_sql();
@@ -343,14 +372,19 @@ fn standalone_c_application_uses_the_production_shared_library() {
     let path = directory.join("c-api-consumer.json");
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
     let _peer = cluster.release_backend();
-    let result = std::process::Command::new(driver)
-        .arg(path)
-        .output()
-        .unwrap();
-    let output = std::path::PathBuf::from(
+    let mut command = std::process::Command::new(driver);
+    command.arg(path);
+    if let Some(suite) = suite {
+        command.arg(suite);
+    }
+    let result = command.output().unwrap();
+    let mut output = std::path::PathBuf::from(
         std::env::var_os("MAKO_SQL_CAPI_C_OUTPUT")
             .expect("set a retained output path for the production C consumer"),
     );
+    if let Some(suite) = suite {
+        output = output.with_file_name(format!("capi-c-determinism-{suite}-output.log"));
+    }
     std::fs::write(&output, &result.stdout).unwrap();
     std::fs::write(output.with_extension("stderr.log"), &result.stderr).unwrap();
     assert!(
@@ -365,9 +399,13 @@ fn standalone_c_application_uses_the_production_shared_library() {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|value| value.get("pass").is_some())
         .collect();
-    assert_eq!(observations.len(), 520, "incomplete C consumer output");
+    assert_eq!(
+        observations.len(),
+        expected_count,
+        "incomplete C consumer output"
+    );
     assert!(observations.iter().all(|value| {
         value["pass"].as_bool() == Some(true) || value["pass"].as_i64() == Some(1)
     }));
-    assert!(stdout.contains("close_v2 ownership passed"));
+    assert!(stdout.contains(marker));
 }
