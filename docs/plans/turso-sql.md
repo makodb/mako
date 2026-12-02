@@ -108,17 +108,36 @@ failures and one materialized-view capability skip on each engine. The record is
 `sql-private-attachment-corpus-discovery-01.json`; this is a failing discovery
 run, not corpus qualification.
 
+The private attachment and compilation-health commits are integrated into
+`feature/turso-sql` through `29b8e3296`. The earlier combined run at `718a53fec`
+passes all 250 RocksDB adapter histories, eight replication histories and eight
+distributed histories. It stops during SQLite differential comparison when
+`view_trigger_error_policies_preserve_sqlite_statement_boundaries` receives
+`Transport: connection maintenance deadline` at step 685. Nineteen differential
+histories had passed; KV, strict Clippy and Masstree were not reached.
+
+The exact unchanged failing binary passes that history in 103.48 seconds after
+the corpus processes finish. The original failure remains open. Its evidence is
+in `sql-combined-attachments-failed-01.json`, with the replay recorded in
+`sql-combined-view-trigger-replay-01.json`. A possible cause is background
+maintenance exhausting its shared scheduling budget before a peer request and
+then treating that local deadline as connection loss. This needs a deterministic
+regression; actual lease loss and transport failures must still fence callers.
+
 The next checkpoints are:
 
-1. Fix catalog dispatch for private page controls and reduce the change-capture
-   failures to their missing main transaction. Three CDC cases fail with a
-   missing logical transaction; an attached page-count case rejects its native
-   private pager. The fifth case needs logical main page limits.
-2. Integrate the private attachment and compilation-health chain and finish full
-   SQL composition on both engines with current mainline and the qualified range
-   cache. The earlier combined persistent-attachment run remains in progress.
-3. Continue the full Mako SQL corpus and remaining application API, recovery,
-   sanitizer and performance/package gates. Full compatibility is incomplete.
+1. Reproduce the maintenance-budget failure deterministically and distinguish
+   deferred background work from actual lease or transport failure. Preserve
+   foreground validation, original identities and failure fences.
+2. Fix catalog dispatch for private page controls and main admission for change
+   capture. The reduced CDC probe succeeds through enable and ATTACH, then fails
+   on CREATE in the attached database. Its main CDC cursor lacks explicit main
+   write admission. Private page guards also reject real private pagers.
+3. Implement logical main page limits after establishing their storage and
+   connection contract. Do not accept a setter without enforcing its limit.
+4. Run full SQL composition on the integrated source, then continue the Mako
+   corpus and application API, recovery, sanitizer and performance/package gates.
+   Full SQLite compatibility remains incomplete.
 
 ## Architecture and ownership
 
