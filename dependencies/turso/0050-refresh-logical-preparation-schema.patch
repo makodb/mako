@@ -1,0 +1,115 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 9e47a18ea..276f68578 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1104,6 +1104,9 @@ impl Connection {
+         let LimboError::ParseError(msg) = err else {
+             return Ok(false);
+         };
++        if self.logical_session.is_some() {
++            return self.refresh_logical_schemas_for_lookup();
++        }
+         if !msg.contains("no such table") && !msg.contains("table not found") {
+             return Ok(false);
+         }
+@@ -1145,11 +1148,14 @@ impl Connection {
+             origin,
+         ) {
+             Ok(program) => Ok((program, pager, mode)),
+-            Err(err) if self.should_retry_cross_process_schema_lookup(&err)? => {
+-                // Cold path: re-parse the SQL from scratch after schema refresh rather
+-                // than cloning the original AST, which can overflow the stack
+-                // on deeply nested expression trees.
++            Err(err) => {
++                // Schema parsing uses the connection's symbols too. Release
++                // this borrow before any provider probe or schema refresh.
+                 drop(syms);
++                if !self.should_retry_cross_process_schema_lookup(&err)? {
++                    return Err(err);
++                }
++                // Re-parse SQL rather than cloning a deeply nested AST.
+                 let cmd = {
+                     crate::stack::trace_stack!("schema_retry_parse");
+                     let (cmd, _) = self.parse_sql(input)?;
+@@ -1177,7 +1183,6 @@ impl Connection {
+                 )
+                 .map(|program| (program, pager, mode))
+             }
+-            Err(err) => Err(err),
+         }
+     }
+ 
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index d304c7c14..7c6a7de6d 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -168,6 +168,48 @@ impl Connection {
+         }
+     }
+ 
++    /// Retry failed schema lookup without changing any data snapshot. The
++    /// provider selects each catalog's existing view or an independent probe.
++    pub(crate) fn refresh_logical_schemas_for_lookup(&self) -> Result<bool> {
++        let mut ids = vec![crate::MAIN_DB_ID];
++        ids.extend(
++            self.attached_databases
++                .read()
++                .index_to_data
++                .iter()
++                .filter_map(|(&id, entry)| entry.logical.is_some().then_some(id)),
++        );
++        ids.sort_unstable();
++        let mut changed = false;
++        for id in ids {
++            let catalog = self
++                .logical_catalog(id)
++                .expect("registered logical catalog");
++            let Some(snapshot) = catalog.prepare_schema()? else {
++                continue;
++            };
++            let version = if id == crate::MAIN_DB_ID {
++                self.schema.read().schema_version
++            } else {
++                self.cached_non_main_schema(id).schema_version
++            };
++            if version == snapshot.cookie as u32 {
++                continue;
++            }
++            let schema = self.parse_logical_schema(id, None, snapshot.cookie, &snapshot.records)?;
++            if id == crate::MAIN_DB_ID {
++                *self.schema.write() = schema;
++            } else {
++                self.database_schemas.write().insert(id, schema);
++            }
++            changed = true;
++        }
++        if changed {
++            self.bump_prepare_context_generation();
++        }
++        Ok(changed)
++    }
++
+     /// Called by statement reprepare, outside the yielding VM. A live parent
+     /// transaction keeps its owner and private effects. Only an otherwise idle
+     /// connection completes the read-only schema attempt started here.
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index ac5c713f4..f83bb2c87 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -87,6 +87,16 @@ pub trait Backend: Send + Sync {
+ /// transaction; they cannot commit independently. Every yielding operation
+ /// resumes the same attempt when called again.
+ pub trait Catalog: Send + Sync {
++    /// Refresh preparation metadata without capturing a new data view. If this
++    /// catalog already owns a view, read its exact schema and private effects.
++    /// Otherwise complete an independent certified schema probe, preserving
++    /// the parent's transaction, savepoints, format cache and idle membership.
++    /// Unknown probe completion must fence the connection with that probe's
++    /// original identity. None means this optional lookup retry is unavailable.
++    fn prepare_schema(&self) -> Result<Option<AttachmentSchema>> {
++        Ok(None)
++    }
++
+     /// Remove an unused attachment. A captured view or live storage cursor
+     /// must refuse removal. Old handles must remain invalid after detachment,
+     /// even if the frontend later reuses its own database ID.

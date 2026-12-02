@@ -467,14 +467,28 @@ logical models pass. The combined provider/frontend gate passes 32 histories on 
 and strict SQL Clippy. Its 693 frozen sources, patched tree, logs and binaries
 are recorded in `/build/logs/sql-attachment-frontend-qualified-01.json`.
 
-This checkpoint does not complete ATTACH compatibility. The pinned SQLite probe
-`/build/sql-attach-prepare-schema-01/reference.json` shows that preparing a table
-created after ATTACH refreshes its schema without keeping an attached data view.
-A peer update between prepare and step remains visible. Implement that missing
-lookup-refresh path through a provider-owned probe, preserving any selected
-catalog view and the parent's original transaction. Private memory attachments,
-the complete pinned attachment matrix, failure/recovery composition and full
-SQL regression remain required.
+Patch `0050-refresh-logical-preparation-schema.patch` adds the missing lookup
+refresh. A translation lookup failure retries once after the provider reads each
+catalog's exact captured schema or completes an independent certified probe.
+It preserves private effects, savepoints, idle connection membership and lazy
+capture. Unknown probe completion fences the connection under the probe's
+original identity without committing the parent's writes. The seven new
+histories cover newly created tables, columns and indexes, duplicate aliases,
+older savepoints, private DDL, detached handles and lost completion.
+
+The combined provider/frontend gate now passes 39 focused histories on each
+engine, all 168 logical models and strict SQL Clippy. Its 695 frozen sources,
+patched tree `2b5f7aecc9b61acc6b10ff45c2ed555b81d4e7fd`, logs and binaries are
+recorded in `/build/logs/sql-schema-lookup-qualified-01.json`. The reference at
+`/build/sql-attach-prepare-schema-01/reference.json` confirms that a peer update
+between prepare and step remains visible without changing the parent's write.
+
+ATTACH compatibility remains incomplete. The next gate replays all 32 pinned
+SQLite attachment histories; a fresh reference run passes their 484 steps in
+`/build/sql-attachment-matrix-reference-01/validated.json`. Private memory
+attachments, failure/recovery composition and full SQL regression remain required.
+Five SQLite private-attachment reference histories are recorded separately in
+`/build/sql-private-attachment-reference-01/reference.json`.
 
 Run these component gates inside the development container:
 

@@ -785,6 +785,10 @@ impl Session {
     }
 }
 impl logical::Catalog for Session {
+    fn prepare_schema(&self) -> Result<Option<logical::AttachmentSchema>> {
+        self.prepare_catalog_schema().map(Some)
+    }
+
     fn detach(&self) -> Result<()> {
         self.detach_catalog()
     }

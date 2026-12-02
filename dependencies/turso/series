@@ -48,3 +48,4 @@
 0047-separate-logical-catalog-access.patch
 0048-prepare-logical-attachments.patch
 0049-route-logical-attachments.patch
+0050-refresh-logical-preparation-schema.patch

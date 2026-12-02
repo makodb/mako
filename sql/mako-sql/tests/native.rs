@@ -16,6 +16,10 @@ mod attachment_probe;
 #[path = "support/attachments.rs"]
 mod attachments;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/schema_lookup.rs"]
+mod schema_lookup;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 
