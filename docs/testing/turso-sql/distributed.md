@@ -59,3 +59,44 @@ This checkpoint does not close phase 5. Prepared transaction crash points,
 migration restart, active cursor partitions, distributed cancellation and
 attached databases remain open. Full SQLite compatibility and sanitizer
 qualification also remain open.
+
+## Local request diagnostics
+
+A later combined qualification failed in
+`sql_multi_owner_lost_commit_resolves_once_and_keeps_connection_fenced` on
+Masstree. Resolving the lost reply twice returned Commit, and the original
+connection stayed fenced. A subsequent table scan on a fresh connection
+returned Busy with a local-participant transport deadline error. The original
+history and binary remain preserved in
+`sql-combined-capacity-masstree-failed-03.json` and
+`sql-distributed-deadline-preserved-01.json`. An unchanged replay passed, but
+did not establish a cause.
+
+`LocalTransport` previously gave timeout and sender disconnection the same
+error text. It now distinguishes them and reports the request action,
+transaction ID and sequence when present, plus elapsed and requested wait
+times. It retains the Transport error code and the existing timeout prefix.
+The diagnostic context contains no request keys or values. Request dispatch,
+the receive deadline and retry policy are unchanged.
+
+Four runtime unit tests exercise real channels, including a late reply after
+timeout, sender loss, received error preservation and transaction identity.
+Strict runtime library Clippy passes with both engine features enabled.
+The instrumented distributed executable passes the lost-commit history on
+Masstree in 17.94 seconds and RocksDB in 26.57 seconds. Each process keeps its
+database history; the runner samples thread state every ten seconds. The
+environment denied kernel stack reads, while thread names, wait channels and
+syscalls were available. These passing samples do not identify the cause of
+the original failure.
+
+`sql-local-call-runtime-qualified-01.json` records the diagnostics checks and
+their 1,030 source inputs. `sql-local-deadline-native-observed-02.json` retains
+the exact binary, both histories and process samples. Attempt 01 stopped
+before compilation because Cargo rejected selecting runtime features through
+the SQL workspace. Attempt 02 runs runtime unit tests through the component
+workspace and distributed SQL through the SQL workspace, each with its own
+locked dependencies. The rejected invocation is retained separately.
+
+The [artifact manifest](local-request-diagnostics-logs.sha256) binds these
+records and logs. This checkpoint adds diagnostics. The original timeout and
+the remaining distributed recovery gates stay open.

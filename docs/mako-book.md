@@ -315,9 +315,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 39 accounting units across 1,389 owned source files:
-**396,534 nonblank lines**
-and 420,510 physical lines including blanks. Excluded
+Counted 39 accounting units across 1,390 owned source files:
+**396,751 nonblank lines**
+and 420,737 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -327,7 +327,7 @@ and 420,510 physical lines including blanks. Excluded
 | `mako-kv` | 13,454 | 5,520 | 7,934 | 0 | 0 | 0 | 3 / 5 | 178 |
 | `mako-rocksdb` | 4,294 | 1,597 | 2,668 | 0 | 29 | 0 | 3 / 0 | 150 |
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
-| `mako-runtime` | 42,620 | 21,202 | 20,977 | 0 | 441 | 0 | 9 / 6 | 368 |
+| `mako-runtime` | 42,837 | 21,419 | 20,977 | 0 | 441 | 0 | 9 / 6 | 368 |
 | `mako-sharding` | 32,841 | 17,466 | 2,228 | 13,041 | 106 | 0 | 0 / 1 | 1,089 |
 | `mako-sql` | 14,639 | 2,501 | 12,138 | 0 | 0 | 0 | 3 / 3 | 33 |
 | `mako-sql-capi` | 8,154 | 1,011 | 7,143 | 0 | 0 | 0 | 3 / 0 | 29 |
@@ -361,7 +361,7 @@ and 420,510 physical lines including blanks. Excluded
 | `sto-rocksdb` | 9,252 | 5,123 | 4,013 | 116 | 0 | 0 | 2 / 2 | 177 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **396,534** | **184,282** | **130,395** | **49,910** | **31,831** | **116** | | |
+| **Total** | **396,751** | **184,499** | **130,395** | **49,910** | **31,831** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -480,7 +480,7 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 28,066 | 48,761 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,148 | 61,035 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,365 | 61,252 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,597 | 4,294 |
@@ -492,7 +492,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,094 | 77,128 |
-| **Total** | | 184,282 | 396,534 |
+| **Total** | | 184,499 | 396,751 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
