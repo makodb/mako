@@ -12,6 +12,10 @@ mod catalog_handles;
 #[path = "support/attachment_probe.rs"]
 mod attachment_probe;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/attachments.rs"]
+mod attachments;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

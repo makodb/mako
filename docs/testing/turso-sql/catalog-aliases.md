@@ -451,6 +451,30 @@ both engines, together with 57 staging models and strict KV Clippy. Six audit
 checks cover the read-only continuation and exact authorized-scope accessor;
 all previous 910 checks remain. SQL ATTACH is still in development.
 
+The first SQL attachment frontend checkpoint is patch
+`0049-route-logical-attachments.patch`. Configured `ATTACH` and `DETACH` now
+publish the provider's catalog handles into Turso. Data cursors, tree mutations,
+metadata, journal settings and integrity checks select that handle. Its local
+memory pager rejects native storage operations and is excluded from pager
+completion. Commit and savepoints remain owned by the main logical session.
+
+Logical schema snapshots retain each attachment's identity as well as its schema.
+An attachment created after a savepoint survives rollback; its schema changes
+are undone. Reusing a detached frontend database ID cannot restore the old
+attachment's schema. Schema rollback invalidates cursors only in catalogs with
+schema changes. Eleven SQL histories pass on each engine, and all 168 existing
+logical models pass. The combined 32-history provider/frontend regression and
+strict Clippy gate is pending.
+
+This checkpoint does not complete ATTACH compatibility. The pinned SQLite probe
+`/build/sql-attach-prepare-schema-01/reference.json` shows that preparing a table
+created after ATTACH refreshes its schema without keeping an attached data view.
+A peer update between prepare and step remains visible. Implement that missing
+lookup-refresh path through a provider-owned probe, preserving any selected
+catalog view and the parent's original transaction. Private memory attachments,
+the complete pinned attachment matrix, failure/recovery composition and full
+SQL regression remain required.
+
 Run these component gates inside the development container:
 
 ```sh
