@@ -103,6 +103,6 @@ checks bring the consumer to 520 observations. Patch 0068 separately repairs
 custom-dialect schema renames and CDC COMMIT lifecycle regressions. The first
 native run exposed a missing function-precedence delegate in Mako's SQLite
 dialect wrapper. With that delegate in place, all 520 observations and the six
-fresh-process cases pass on both engines. Native CDC histories are being
-qualified separately. See the
+fresh-process cases pass on both engines. Five native CDC commit/error histories
+and strict SQL Clippy also pass on both engines. See the
 [function-resolution evidence](../../docs/testing/turso-sql/c-api-function-resolution.md).

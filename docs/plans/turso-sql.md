@@ -35,8 +35,13 @@ A separate repair addresses earlier custom-dialect rename and CDC COMMIT
 regressions, including asynchronous completion. Frontend checks and the 64-case
 randomized C oracle pass. The native Turso corpus has 24,148 unchanged passes
 and two corrected arity-fixture passes, with 873 existing skips and the original
-failed run preserved. Five native CDC transaction histories are now in separate
-qualification. Full Mako corpus and application API closure remain open.
+failed run preserved. Five native CDC transaction histories and strict SQL
+Clippy now pass on both engines against 1,007 source inputs. They cover busy
+commit/retry, deferred constraints, sibling writers, read-only completion and
+uncertain commit identity. The next implementation step is SQLite function
+flags, starting with deterministic callbacks and stored-schema reload behavior.
+The current flag comparison retains 18 differences across 58 observations.
+Full Mako corpus and application API closure remain open.
 See the [function-resolution evidence](../testing/turso-sql/c-api-function-resolution.md).
 
 The C binding through patch 0066 passes six fresh-process cases on each engine.
