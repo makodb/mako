@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 37 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 39 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2227,3 +2227,37 @@ Mako operation has actually completed.
   expression/stage families and deployment, security, transaction, collation and
   resource audits remain open. Complete support and inventory-audited status
   remain false.
+
+
+### Addition and multiplication expressions
+
+- Added `$add` and `$multiply` with integer, double and Decimal128 promotion,
+  integer overflow to double, date addition and ordered null/type validation.
+  Numeric totals preserve the reference's decimal conversion and floating-point
+  accumulation boundaries. Date addition rounds the preceding subtotal once,
+  then converts each later operand. Only leading constants fold; nested and
+  later operands retain their boundaries.
+- Arithmetic expressions participate in both group executors. Group selection
+  now configures expression execution through a shared AST visitor, preserving
+  field dependency and rename traversal. Small expressions retain distinct type
+  errors and leading-null simplification. At 100 operands, the newer executor
+  uses a balanced tree with different null/type errors and floating-point
+  grouping. Native and driver comparisons cover both paths, N initializers,
+  empty collections, date extremes, NaN signs/payloads, updates, renames and let.
+- The final candidate passes 39,674 Python checks: 9,306 new live comparisons,
+  6,652 captured reference observations and 23,716 existing query, update,
+  expression and group regressions. All 124 library tests, 22 native integration
+  tests and twenty Node scenarios pass, with formatting and all-target Clippy.
+  `expression-math-verified-evidence.json` verifies the executable and 254 inputs
+  archived in `expression-math-v4-source.zip`. Earlier optimizer, error-order,
+  large-arity and NaN-selection failures remain archived with their candidates.
+- The registered full suite now targets 387,922 Python checks, 630 Rust
+  tests/doctests and twenty Node scenarios. The ongoing full run on `63535871a`
+  remains tied to its immutable runtime, earlier case totals and eventual
+  terminal report. This increment's focused results do not establish a full
+  passing run.
+- Thirty-nine expressions have partial implementations. Continue with
+  subtraction and division, then remaining arithmetic and expression families.
+  Other stages, window operations, JavaScript, deployment, security, sessions,
+  transactions, collation and full resource/error audits remain open. Complete
+  support and inventory-audited status remain false.

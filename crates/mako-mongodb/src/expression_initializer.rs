@@ -55,6 +55,7 @@ impl Expression {
         match self {
             Self::Constant(value) => value.scalar().is_none_or(|v| crate::compare::rank(v) != 10),
             Self::EmptyGroupRoot => true,
+            Self::Math(function) => function.known_missing_initializer(),
             Self::Inspect(inspection::Operator::IsNumber | inspection::Operator::IsArray, _) => {
                 true
             }

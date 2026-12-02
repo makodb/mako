@@ -18,7 +18,11 @@ pub(crate) use sum::Sum;
 mod stddev;
 pub(crate) use stddev::StdDev;
 
-#[derive(Clone, Copy)]
+#[path = "arithmetic_expression.rs"]
+mod expression;
+pub(crate) use expression::Total;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arithmetic {
     Add,
     Multiply,
@@ -124,6 +128,7 @@ fn is_nan(value: &Bson) -> bool {
     }
 }
 
+#[derive(Clone)]
 enum Decimal {
     Finite {
         negative: bool,

@@ -1478,8 +1478,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acosh/"
     },
     "$add": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/add/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/add/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, date, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_math.rs",
+        "crates/mako-mongodb/src/arithmetic_expression.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "tests/mongodb/expression_math_cases.py",
+        "tests/mongodb/expression_math_driver.mjs"
+      ]
     },
     "$allElementsTrue": {
       "status": "pending",
@@ -2098,8 +2110,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/month/"
     },
     "$multiply": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/multiply/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/multiply/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, date, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_math.rs",
+        "crates/mako-mongodb/src/arithmetic_expression.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "tests/mongodb/expression_math_cases.py",
+        "tests/mongodb/expression_math_driver.mjs"
+      ]
     },
     "$ne": {
       "status": "partial",

@@ -602,6 +602,13 @@ reduces the result to its size. Numeric bounds do not cause an upfront allocatio
 Unbound `$$SEARCH_META` resolves as missing in ordinary queries and find
 projections; aggregation and update pipelines retain their metadata validation.
 
+The `$add` and `$multiply` expressions preserve numeric type promotion, integer
+overflow to double, decimal rounding and null propagation. Addition accepts one
+date and rounds numeric contributions at the reference's conversion boundaries.
+Only leading constants fold; later operands retain their order. Group execution
+preserves the reference's separate type-error codes and its balanced evaluation
+at 100 operands, including null-leaf errors and floating-point rounding.
+
 The `$mergeObjects` expression merges object operands in order. A single array
 operand contributes its immediate members; multiple operands must each be an
 object or nullish value. Later fields replace earlier values while retaining

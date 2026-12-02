@@ -48,39 +48,59 @@ impl Expression {
         self.visit_fields(true, &mut |_| {});
     }
 
+    pub fn configure_group_execution(&mut self, classic: bool) {
+        self.visit(&mut |expression| {
+            if let Self::Math(function) = expression {
+                function.classic = classic;
+            }
+        });
+    }
+
     fn visit_fields(&mut self, empty_root: bool, visitor: &mut impl FnMut(&mut Vec<String>)) {
-        match self {
-            Self::Field(path) => {
+        self.visit(&mut |expression| {
+            if let Self::Field(path) = expression {
                 if empty_root && path.is_empty() {
-                    *self = Self::EmptyGroupRoot;
+                    *expression = Self::EmptyGroupRoot;
                 } else {
                     visitor(path);
                 }
             }
-            Self::Constant(_)
+        });
+    }
+
+    fn visit(&mut self, visitor: &mut impl FnMut(&mut Self)) {
+        visitor(self);
+        match self {
+            Self::Field(_)
+            | Self::Constant(_)
             | Self::Remove
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => (),
             Self::Array(values) | Self::Slice(values) => {
                 for value in values {
-                    value.visit_fields(empty_root, visitor);
+                    value.visit(visitor);
                 }
             }
             Self::Object(fields) => {
                 for (_, value) in fields {
-                    value.visit_fields(empty_root, visitor);
+                    value.visit(visitor);
                 }
             }
             Self::Compare(_, parts) => {
                 for part in parts.iter_mut() {
-                    part.visit_fields(empty_root, visitor);
+                    part.visit(visitor);
                 }
             }
-            Self::Inspect(_, operand) => operand.visit_fields(empty_root, visitor),
+            Self::Inspect(_, operand) => operand.visit(visitor),
             Self::Accumulator(function) => {
                 for operand in &mut function.operands {
-                    operand.visit_fields(empty_root, visitor);
+                    operand.visit(visitor);
+                }
+            }
+            Self::Math(function) => {
+                for operand in &mut function.operands {
+                    operand.visit(visitor);
                 }
             }
             Self::Bounded(function) => {
@@ -88,47 +108,47 @@ impl Expression {
                     .dependency_n
                     .as_mut()
                     .unwrap_or(&mut function.n)
-                    .visit_fields(empty_root, visitor);
+                    .visit(visitor);
                 function
                     .dependency_input
                     .as_mut()
                     .unwrap_or(&mut function.input)
-                    .visit_fields(empty_root, visitor);
+                    .visit(visitor);
             }
             Self::Quantile(quantile) => quantile
                 .dependency_input
                 .as_mut()
                 .unwrap_or(&mut quantile.input)
-                .visit_fields(empty_root, visitor),
+                .visit(visitor),
             Self::ArrayFunction(function) => match function {
                 Function::At(parts) | Function::In(parts) => {
                     for part in parts.iter_mut() {
-                        part.visit_fields(empty_root, visitor);
+                        part.visit(visitor);
                     }
                 }
                 Function::First(part) | Function::Last(part) | Function::Size(part) => {
-                    part.visit_fields(empty_root, visitor)
+                    part.visit(visitor)
                 }
             },
             Self::Control(control) => match control {
                 Control::Boolean { operands, .. } | Control::IfNull(operands) => {
                     for operand in operands {
-                        operand.visit_fields(empty_root, visitor);
+                        operand.visit(visitor);
                     }
                 }
-                Control::Not(operand) => operand.visit_fields(empty_root, visitor),
+                Control::Not(operand) => operand.visit(visitor),
                 Control::Cond(parts) => {
                     for part in parts.iter_mut() {
-                        part.visit_fields(empty_root, visitor);
+                        part.visit(visitor);
                     }
                 }
                 Control::Switch { branches, default } => {
                     for (case, then) in branches {
-                        case.visit_fields(empty_root, visitor);
-                        then.visit_fields(empty_root, visitor);
+                        case.visit(visitor);
+                        then.visit(visitor);
                     }
                     if let Some(default) = default {
-                        default.visit_fields(empty_root, visitor);
+                        default.visit(visitor);
                     }
                 }
             },
