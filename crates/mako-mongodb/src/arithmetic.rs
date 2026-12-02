@@ -22,6 +22,10 @@ pub(crate) use stddev::StdDev;
 mod expression;
 pub(crate) use expression::Total;
 
+#[path = "arithmetic_round.rs"]
+mod rounding;
+pub(crate) use rounding::{round_number, Rounding};
+
 #[path = "arithmetic_unary.rs"]
 mod unary;
 pub(crate) use unary::Unary;

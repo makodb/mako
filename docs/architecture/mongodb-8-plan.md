@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 44 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 47 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2315,6 +2315,35 @@ Mako operation has actually completed.
   yet produced a verified full passing report.
 - Forty-four expressions have partial implementations. Continue with remainder,
   rounding and truncation. Remaining expression/stage families, window operations,
+  JavaScript, deployment, security, sessions, transactions, collation and full
+  resource/error audits remain open. Complete support and inventory-audited
+  status remain false.
+
+
+### Remainder, rounding and truncation expressions
+
+- Added `$mod`, `$round` and `$trunc` with integer widths, exact decimal remainder,
+  ties-to-even rounding, truncation, signed zero and NaN handling. Precision
+  accepts -20 and 100, matching the pinned reference despite the documentation's
+  exclusive-bound wording. Rounding converts doubles to 34 decimal digits before
+  quantization and preserves reference integer overflow behavior.
+- Decimal quantization is shared with ceiling and floor. Round/trunc retain a
+  normalized decimal when finer precision would exceed 34 digits; ceiling/floor
+  retain their exponent-zero invalid result. Group-key constants, accumulation
+  and N initializers preserve their separate validation and evaluation order.
+- The candidate passes 105,824 Python checks: 38,556 new live comparisons,
+  23,016 captured reference cases and 44,252 regressions. All 124 library tests,
+  22 native integration tests and twenty-three Node scenarios pass, with
+  formatting and all-target Clippy. `expression-round-verified-evidence.json`
+  checks the candidate and 283 inputs in
+  `expression-round-v2-verified-source.zip`.
+- The registered full suite now targets 461,303 Python checks, 630 Rust
+  tests/doctests and twenty-three Node scenarios. The ongoing full run on
+  `63535871a` remains tied to its private runtime and earlier target; it has not
+  yet produced a verified full passing report.
+- Forty-seven expressions have partial implementations. Next are the four
+  bitwise expressions, including their constant folding and classic group
+  execution requirements. Other expression/stage families, window operations,
   JavaScript, deployment, security, sessions, transactions, collation and full
   resource/error audits remain open. Complete support and inventory-audited
   status remain false.

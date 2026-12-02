@@ -27,10 +27,11 @@ impl Function {
             .try_into()
             .map_err(|_| Error::new(16020, "Location16020", "arithmetic requires two arguments"))?;
         Ok(Self {
-            operation: if operator == "$subtract" {
-                Binary::Subtract
-            } else {
-                Binary::Divide
+            operation: match operator {
+                "$subtract" => Binary::Subtract,
+                "$divide" => Binary::Divide,
+                "$mod" => Binary::Modulo,
+                _ => unreachable!("binary arithmetic operators are dispatched explicitly"),
             },
             operands: Box::new(operands),
             classic: true,
@@ -54,7 +55,7 @@ impl Function {
         if !self.classic && self.known_missing_initializer() {
             return Ok(Value::null());
         }
-        let (left, right) = if self.classic {
+        let (left, right) = if self.classic && self.operation != Binary::Modulo {
             let right = self.operands[1].evaluate(root, None)?;
             (self.operands[0].evaluate(root, None)?, right)
         } else {
@@ -82,7 +83,13 @@ impl Function {
                 return Value::from_bson(self.operation.apply(left, right, self.classic)?);
             }
         }
-        let (code, name) = if self.classic {
+        let (code, name) = if self.operation == Binary::Modulo {
+            if self.classic {
+                (16611, "Location16611")
+            } else {
+                (7157718, "Location7157718")
+            }
+        } else if self.classic {
             (14, "TypeMismatch")
         } else if self.operation == Binary::Divide {
             (7157719, "Location7157719")

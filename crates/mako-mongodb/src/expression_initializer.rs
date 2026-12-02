@@ -57,6 +57,7 @@ impl Expression {
             Self::EmptyGroupRoot => true,
             Self::Math(function) => function.known_missing_initializer(),
             Self::BinaryMath(function) => function.known_missing_initializer(),
+            Self::Rounding(function) => function.known_missing_initializer(),
             Self::Inspect(inspection::Operator::IsNumber | inspection::Operator::IsArray, _) => {
                 true
             }

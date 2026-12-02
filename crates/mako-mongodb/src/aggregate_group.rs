@@ -106,6 +106,7 @@ impl Grouping {
     pub fn set_classic(&mut self, classic: bool) {
         let classic = classic || self.classic_required;
         self.key.configure_group_execution(classic);
+        self.key.configure_group_key();
         for spec in &mut self.accumulators {
             spec.classic = classic;
             spec.expression.configure_group_execution(classic);

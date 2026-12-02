@@ -53,7 +53,16 @@ impl Expression {
             Self::Math(function) => function.classic = classic,
             Self::BinaryMath(function) => function.classic = classic,
             Self::UnaryMath(function) => function.classic = classic,
+            Self::Rounding(function) => function.classic = classic,
             _ => (),
+        });
+    }
+
+    pub fn configure_group_key(&mut self) {
+        self.visit(&mut |expression| {
+            if let Self::Rounding(function) = expression {
+                function.group_key = true;
+            }
         });
     }
 
@@ -105,6 +114,11 @@ impl Expression {
                 }
             }
             Self::UnaryMath(function) => function.operand.visit(visitor),
+            Self::Rounding(function) => {
+                for operand in &mut function.operands {
+                    operand.visit(visitor);
+                }
+            }
             Self::BinaryMath(function) => {
                 for operand in function.operands.iter_mut() {
                     operand.visit(visitor);

@@ -1,8 +1,7 @@
 //! Unary arithmetic preserves BSON widths and decimal quantization behavior.
-use super::{power, Decimal};
+use super::{Decimal, Rounding};
 use crate::error::{Error, Result};
 use bson::{Bson, Decimal128};
-use num_bigint::BigUint;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unary {
@@ -44,63 +43,17 @@ impl Unary {
                 Decimal128::from_bytes(bits.to_le_bytes())
             } else {
                 Decimal::decode(value)
-                    .quantize_integer(self == Self::Ceil)
+                    .quantize(
+                        0,
+                        if self == Self::Ceil {
+                            Rounding::Ceil
+                        } else {
+                            Rounding::Floor
+                        },
+                    )
                     .encode()
             }),
             _ => unreachable!("unary arithmetic operands were validated"),
         })
-    }
-}
-
-impl Decimal {
-    fn quantize_integer(self, upward: bool) -> Self {
-        let invalid = Self::Nan {
-            negative: false,
-            payload: 0,
-        };
-        let Self::Finite {
-            negative,
-            mut coefficient,
-            exponent,
-        } = self
-        else {
-            return if matches!(self, Self::Infinity(_)) {
-                invalid
-            } else {
-                self
-            };
-        };
-        if coefficient == BigUint::from(0u8) {
-            return Self::Finite {
-                negative,
-                coefficient,
-                exponent: 0,
-            };
-        }
-        let digits = coefficient.to_str_radix(10).len() as i32;
-        if exponent >= 0 {
-            if digits + exponent > 34 {
-                return invalid;
-            }
-            coefficient *= power(exponent);
-        } else {
-            let remainder = if -exponent >= digits {
-                coefficient = BigUint::from(0u8);
-                true
-            } else {
-                let divisor = power(-exponent);
-                let remainder = &coefficient % &divisor != BigUint::from(0u8);
-                coefficient /= divisor;
-                remainder
-            };
-            if remainder && upward != negative {
-                coefficient += 1u8;
-            }
-        }
-        Self::Finite {
-            negative,
-            coefficient,
-            exponent: 0,
-        }
     }
 }

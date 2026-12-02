@@ -8,6 +8,7 @@ use num_bigint::BigUint;
 pub(crate) enum Binary {
     Subtract,
     Divide,
+    Modulo,
 }
 
 impl Binary {
@@ -34,12 +35,16 @@ impl Binary {
             let right = Decimal::from_bson(right);
             let value = match self {
                 Self::Subtract => left.subtract(right),
-                Self::Divide => {
+                Self::Divide | Self::Modulo => {
                     if matches!(&right, Decimal::Finite { coefficient, .. } if *coefficient == BigUint::from(0u8))
                     {
-                        return Err(zero_divisor(classic));
+                        return Err(self.zero_divisor(classic, true));
                     }
-                    left.divide(right)
+                    if self == Self::Divide {
+                        left.divide(right)
+                    } else {
+                        left.modulo(right)
+                    }
                 }
             };
             return Ok(Bson::Decimal128(value.encode()));
@@ -50,8 +55,8 @@ impl Binary {
         {
             let left = as_double(left).unwrap();
             let right = as_double(right).unwrap();
-            if self == Self::Divide && right == 0.0 {
-                return Err(zero_divisor(classic));
+            if self != Self::Subtract && right == 0.0 {
+                return Err(self.zero_divisor(classic, false));
             }
             return Ok(Bson::Double(self.floating(left, right)));
         }
@@ -60,7 +65,15 @@ impl Binary {
             Bson::Int64(value) => *value,
             _ => unreachable!("binary arithmetic operands were validated"),
         };
-        let Some(value) = integer(left).checked_sub(integer(right)) else {
+        if self == Self::Modulo && integer(right) == 0 {
+            return Err(self.zero_divisor(classic, false));
+        }
+        let value = if self == Self::Modulo {
+            Some(integer(left).checked_rem(integer(right)).unwrap_or(0))
+        } else {
+            integer(left).checked_sub(integer(right))
+        };
+        let Some(value) = value else {
             return Ok(Bson::Double(
                 self.floating(integer(left) as f64, integer(right) as f64),
             ));
@@ -81,12 +94,27 @@ impl Binary {
         let value = match self {
             Self::Subtract => left - right,
             Self::Divide => left / right,
+            Self::Modulo => left % right,
         };
         if value.is_nan() {
             f64::from_bits(0xfff8_0000_0000_0000)
         } else {
             value
         }
+    }
+
+    fn zero_divisor(self, classic: bool, decimal: bool) -> Error {
+        if self == Self::Divide {
+            return zero_divisor(classic);
+        }
+        let (code, name) = if !classic {
+            (4848403, "Location4848403")
+        } else if decimal {
+            (5733415, "Location5733415")
+        } else {
+            (16610, "Location16610")
+        };
+        Error::new(code, name, "can't $mod by zero")
     }
 }
 
@@ -103,6 +131,35 @@ fn zero_divisor(classic: bool) -> Error {
 }
 
 impl Decimal {
+    fn modulo(self, right: Self) -> Self {
+        use Decimal::*;
+        match (self, right) {
+            (value @ Nan { .. }, _) | (_, value @ Nan { .. }) => value,
+            (Infinity(_), _) => Nan {
+                negative: false,
+                payload: 0,
+            },
+            (value, Infinity(_)) => value,
+            (
+                Finite {
+                    negative,
+                    coefficient: left,
+                    exponent: left_exp,
+                },
+                Finite {
+                    coefficient: right,
+                    exponent: right_exp,
+                    ..
+                },
+            ) => {
+                let exponent = left_exp.min(right_exp);
+                let numerator = left * super::power(left_exp - exponent);
+                let divisor = right * super::power(right_exp - exponent);
+                Self::rounded(negative, numerator % divisor, exponent)
+            }
+        }
+    }
+
     fn subtract(self, mut right: Self) -> Self {
         // Negating a NaN would change the propagated operand's sign.
         match (&self, &right) {

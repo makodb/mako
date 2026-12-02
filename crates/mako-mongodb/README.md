@@ -622,6 +622,13 @@ Only leading constants fold; later operands retain their order. Group execution
 preserves the reference's separate type-error codes and its balanced evaluation
 at 100 operands, including null-leaf errors and floating-point rounding.
 
+The `$mod`, `$round` and `$trunc` expressions preserve numeric widths, decimal
+precision, signed zero and special values. Rounding uses ties to even; truncation
+uses the reference's decimal conversion of binary doubles, so truncating double
+4.56 to two places yields 4.55 while decimal 4.56 remains unchanged. Precision
+accepts the inclusive range from -20 through 100. Group keys, accumulators and
+N initializers retain their separate evaluation and error-order behavior.
+
 The `$mergeObjects` expression merges object operands in order. A single array
 operand contributes its immediate members; multiple operands must each be an
 object or nullish value. Later fields replace earlier values while retaining
