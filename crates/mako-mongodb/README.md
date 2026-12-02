@@ -164,6 +164,13 @@ no logical session timeout. This negotiation does not claim full API support.
   retains executor-specific null handling, operand order and constant folding.
   String allocation and buffer checks also apply when native group results
   enter classic pipeline stages, including fields those stages discard.
+- `$strLenBytes` and `$strLenCP` distinguish UTF-8 bytes from code points.
+  `$substrBytes`, its `$substr` alias, and `$substrCP` preserve the tested
+  numeric conversions and reject byte ranges that split a code point.
+  `$indexOfBytes` and `$indexOfCP` retain their different range and empty-match
+  semantics. Tests cover native argument pruning, accumulator initializers,
+  canonical forms, legacy BSON, scopes, atomic updates and cursor variables.
+  Malformed UTF-8 and the remaining cross-command/resource audit remain open.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,

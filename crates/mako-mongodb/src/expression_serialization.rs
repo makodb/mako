@@ -72,6 +72,7 @@ impl Expression {
             Self::Rounding(function) => nary(function.name(), &function.operands)?,
             Self::Sequence(function) => nary(function.name(), &function.operands)?,
             Self::Strings(function) => nary(function.name(), &function.operands)?,
+            Self::StringPositions(function) => nary(function.name(), &function.operands)?,
             Self::Set(function) => nary(function.name(), &function.operands)?,
             Self::Lookup(function) => nary(function.name(), &function.operands)?,
             Self::UnaryMath(function) => unary(function.name(), &function.operand)?,

@@ -2970,3 +2970,48 @@ Behavior was checked against MongoDB 8.0.38 and its
 [native string conversion](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp),
 [string allocation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/document_value/value_internal.h)
 and [native constant evaluation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/optimizer/rewrites/const_eval.cpp).
+
+### String lengths, substrings and search positions
+
+- Added `$strLenBytes`, `$strLenCP`, `$substrBytes`, `$substrCP`, `$indexOfBytes`
+  and `$indexOfCP`, plus the deprecated `$substr` alias. Parsing, optimization,
+  canonical serialization, dependency traversal, queries, updates, scopes and
+  native/classic grouping use the shared Rust expression evaluator. The alias
+  serializes as `$substrBytes`. Substrings and code-point length select classic
+  grouping during parsing, including in branches later removed by optimization.
+- Byte substrings validate UTF-8 boundaries, truncate Double offsets and round
+  Decimal128 offsets to the nearest even integer. Negative byte lengths retain
+  the rest of the string. Code-point substrings require integral Int32 bounds
+  and preserve length-before-start negative-value validation. String coercion
+  shares the previously verified BSON formatter.
+- Byte searches require the whole match to fit within the selected range.
+  Code-point searches bound candidate starting positions, so a match may extend
+  beyond the ending position. Empty-string and empty-match behavior preserves
+  the reference's distinctions. Native search binds arguments before validation
+  and checks bounds from right to left; classic execution short-circuits nullish
+  inputs. Literal null, missing values, nested null expressions and group-key
+  rewrites retain their tested pruning and N-initializer error differences.
+- The final candidate passes 82,202 focused Python comparisons, 27,041 captured
+  reference comparisons and 14,379 prior string regressions: 123,622 comparisons
+  in total. It also passes 161 library tests, 22 native integration tests and
+  38 Node scenarios, with formatting and all-target Clippy. Fixtures contain
+  14,812 BSON/Unicode observations and 39 additional canonical forms, bringing
+  canonical coverage to 192 expressions. The permanent cases include legacy
+  BSON, lexical/command variables, update rollback, query movement, cursors and
+  intermediate strings at the 16 MiB boundary.
+- Versioned source archives, failed-candidate differences and
+  `expression-string-positions-verified-evidence.json` preserve the evidence.
+  An incorrectly selected development test launcher was stopped and corrected;
+  final evidence uses the verified candidate and completed runs only.
+- The registered full suite expects 832,645 Python comparisons, 667 Rust tests
+  and doctests, and 38 Node scenarios. The older array-sorting full run remains
+  active in its private runtime; this increment does not claim a new full-suite
+  pass. The inventory now has 89 partial and 64 pending expressions. Complete
+  compatibility and inventory-audited status remain false. Malformed UTF-8,
+  complete error payloads, remaining optimizer/resource interactions and the
+  broader command/operational gaps remain open. Trim expressions are next.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[classic expression implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[native expression lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp)
+and [native string functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp).

@@ -1,13 +1,10 @@
 //! Concatenation, splitting and ASCII case conversion for BSON expressions.
-use super::{Context, Expression, Scope};
+use super::{string_format as formatting, Context, Expression, Scope};
 use crate::{
     error::{Error, Result},
     expression_value::Value,
 };
 use bson::Bson;
-
-#[path = "expression_string_format.rs"]
-mod formatting;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Operator {
@@ -268,13 +265,14 @@ impl Function {
     }
 }
 
-fn known_null(operand: &Expression) -> bool {
+pub(super) fn known_null(operand: &Expression) -> bool {
     match operand {
         Expression::Constant(value) => value.is_nullish(),
         Expression::Math(function) => function.known_missing_initializer(),
         Expression::BinaryMath(function) => function.known_missing_initializer(),
         Expression::Rounding(function) => function.known_missing_initializer(),
         Expression::Strings(function) => function.known_missing_initializer(),
+        Expression::StringPositions(function) => function.known_null_result(),
         _ => false,
     }
 }

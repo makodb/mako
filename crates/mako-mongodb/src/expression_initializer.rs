@@ -154,6 +154,7 @@ impl Expression {
             Self::Rounding(function) => function.known_missing_initializer(),
             Self::Sequence(function) => function.known_missing_initializer(),
             Self::Strings(function) => function.known_missing_initializer(),
+            Self::StringPositions(function) => function.known_missing_initializer(),
             Self::Set(function) => function.known_missing_initializer(),
             Self::Conversion(function) => function.known_missing_initializer(),
             Self::Inspect(inspection::Operator::IsNumber | inspection::Operator::IsArray, _) => {

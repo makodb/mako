@@ -83,6 +83,7 @@ impl Expression {
             Self::Measure(function) => function.classic = classic,
             Self::Sequence(function) => function.classic = classic,
             Self::Strings(function) => function.classic = classic,
+            Self::StringPositions(function) => function.classic = classic,
             Self::SortArray(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
@@ -112,6 +113,9 @@ impl Expression {
                 function.group_key = true;
             }
             if let Self::Strings(function) = expression {
+                function.group_key = true;
+            }
+            if let Self::StringPositions(function) = expression {
                 function.group_key = true;
             }
             if let Self::Let(function) = expression {
@@ -222,6 +226,11 @@ impl Expression {
                 }
             }
             Self::Strings(function) => {
+                for operand in &mut function.operands {
+                    operand.visit_if(visitor);
+                }
+            }
+            Self::StringPositions(function) => {
                 for operand in &mut function.operands {
                     operand.visit_if(visitor);
                 }
