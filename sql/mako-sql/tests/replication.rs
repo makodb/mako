@@ -394,15 +394,30 @@ impl Replicas {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).unwrap();
+        // These histories kill and restart the same endpoints. While a peer
+        // is down, an outgoing connection can claim an ephemeral local port.
+        // Keep fixture listeners outside the kernel's actual ephemeral range.
+        let ephemeral: Vec<u16> = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+            .expect("read Linux ephemeral port range")
+            .split_whitespace()
+            .map(|value| value.parse().expect("ephemeral port number"))
+            .collect();
+        assert!(ephemeral.len() == 2 && ephemeral[0] <= ephemeral[1]);
         let sockets: Vec<_> = (41000..64000)
+            .filter(|port| !(ephemeral[0]..=ephemeral[1]).contains(port))
             .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
             .take(6)
             .collect();
-        assert_eq!(sockets.len(), 6);
+        assert_eq!(sockets.len(), 6, "six free non-ephemeral replica ports");
         let ports: Vec<_> = sockets
             .iter()
             .map(|s| s.local_addr().unwrap().port())
             .collect();
+        std::fs::write(
+            root.join("ports.json"),
+            serde_json::to_vec(&json!({"ephemeral":ephemeral,"listeners":ports})).unwrap(),
+        )
+        .unwrap();
         drop(sockets);
         let mut fixture = Self {
             apps: vec![None, None, None],
