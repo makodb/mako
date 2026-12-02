@@ -203,41 +203,7 @@ impl Decimal {
         else {
             return self;
         };
-        let divisor = BigUint::from(count);
-        if &coefficient % &divisor == BigUint::from(0u8) {
-            return Self::rounded(negative, coefficient / divisor, exponent);
-        }
-        let digits = coefficient.to_str_radix(10).len() as i32;
-        let denominator_digits = divisor.to_str_radix(10).len() as i32;
-        let mut scale = (34 + denominator_digits - digits).max(0);
-        // Compute one extra digit only when the estimate was one too small.
-        let mut numerator = coefficient * super::power(scale);
-        if &numerator / &divisor < super::power(33) {
-            numerator *= 10u8;
-            scale += 1;
-        }
-        let quotient = &numerator / &divisor;
-        if quotient >= super::power(34) {
-            numerator /= 10u8;
-            scale -= 1;
-        }
-        // Round at the final Decimal128 exponent, including subnormal values.
-        let discarded = (-6176 - (exponent - scale)).max(0);
-        let denominator = divisor * super::power(discarded);
-        let remainder = &numerator % &denominator;
-        let mut quotient = &numerator / &denominator;
-        let twice = &remainder << 1usize;
-        if twice > denominator || (twice == denominator && quotient.bit(0)) {
-            quotient += 1u8;
-        }
-        let mut result_exponent = exponent - scale + discarded;
-        if remainder == BigUint::from(0u8) {
-            while result_exponent < exponent && &quotient % 10u8 == BigUint::from(0u8) {
-                quotient /= 10u8;
-                result_exponent += 1;
-            }
-        }
-        Self::rounded(negative, quotient, result_exponent)
+        Self::quotient(negative, coefficient, BigUint::from(count), exponent)
     }
 }
 

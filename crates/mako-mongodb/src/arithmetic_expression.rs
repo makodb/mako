@@ -148,7 +148,7 @@ fn binary(left: f64, right: f64, operation: Arithmetic) -> f64 {
     }
 }
 
-fn date_integer(value: &Bson) -> Result<i64> {
+pub(super) fn date_integer(value: &Bson) -> Result<i64> {
     match value {
         Bson::Int32(value) => Ok(i64::from(*value)),
         Bson::Int64(value) => Ok(*value),

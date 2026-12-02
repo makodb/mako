@@ -49,10 +49,10 @@ impl Expression {
     }
 
     pub fn configure_group_execution(&mut self, classic: bool) {
-        self.visit(&mut |expression| {
-            if let Self::Math(function) = expression {
-                function.classic = classic;
-            }
+        self.visit(&mut |expression| match expression {
+            Self::Math(function) => function.classic = classic,
+            Self::BinaryMath(function) => function.classic = classic,
+            _ => (),
         });
     }
 
@@ -100,6 +100,11 @@ impl Expression {
             }
             Self::Math(function) => {
                 for operand in &mut function.operands {
+                    operand.visit(visitor);
+                }
+            }
+            Self::BinaryMath(function) => {
+                for operand in function.operands.iter_mut() {
                     operand.visit(visitor);
                 }
             }

@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 39 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 41 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2261,3 +2261,32 @@ Mako operation has actually completed.
   Other stages, window operations, JavaScript, deployment, security, sessions,
   transactions, collation and full resource/error audits remain open. Complete
   support and inventory-audited status remain false.
+
+
+### Subtraction and division expressions
+
+- Added `$subtract` and `$divide` with fixed arity, numeric promotion, Decimal128
+  subtraction and division, null handling and date subtraction. Decimal division
+  shares its finite quotient calculation with averages, preserving preferred
+  exponents, subnormal rounding, signed zero and special values. Date differences
+  preserve classic wrapping and the newer group's overflow errors.
+- Both operators participate in group keys, accumulators and N initializers.
+  Constant folding, child evaluation order, type errors, zero-divisor errors and
+  leading-null simplification retain the pinned executor distinctions. Tests
+  exercise projections, query predicates, update pipelines, command variables,
+  field renames, date bounds, decimal precision and NaN signs/payloads.
+- The candidate passes 111,918 Python checks: 23,932 new live comparisons,
+  16,824 captured reference cases and 71,162 existing arithmetic, average,
+  expression, update and group regressions. All 124 library tests, 22 native
+  integration tests and twenty-one Node scenarios pass, with formatting and
+  all-target Clippy. `expression-binary-verified-evidence.json` checks the binary
+  and 262 inputs archived in `expression-binary-v1-verified-source.zip`.
+- The registered full suite now targets 411,854 Python checks, 630 Rust
+  tests/doctests and twenty-one Node scenarios. The ongoing full run on
+  `63535871a` remains isolated with its earlier target and runtime. Its eventual
+  terminal report must be audited before claiming a full pass.
+- Forty-one expressions have partial implementations. The next reference matrix
+  covers absolute value, ceiling and floor. Other arithmetic/expression families,
+  stages, window operations, JavaScript, deployment, security, sessions,
+  transactions, collation and complete resource/error audits remain open.
+  Complete support and inventory-audited status remain false.

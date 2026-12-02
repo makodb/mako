@@ -1711,8 +1711,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/degreestoradians/"
     },
     "$divide": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/divide/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/divide/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, date, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_binary_math.rs",
+        "crates/mako-mongodb/src/arithmetic_binary.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "tests/mongodb/expression_binary_cases.py",
+        "tests/mongodb/expression_binary_driver.mjs"
+      ]
     },
     "$eq": {
       "status": "partial",
@@ -2360,8 +2373,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/substrcp/"
     },
     "$subtract": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/subtract/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/subtract/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, date, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_binary_math.rs",
+        "crates/mako-mongodb/src/arithmetic_binary.rs",
+        "crates/mako-mongodb/src/arithmetic_sum.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "tests/mongodb/expression_binary_cases.py",
+        "tests/mongodb/expression_binary_driver.mjs"
+      ]
     },
     "$switch": {
       "status": "partial",

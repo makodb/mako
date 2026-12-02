@@ -22,6 +22,10 @@ pub(crate) use stddev::StdDev;
 mod expression;
 pub(crate) use expression::Total;
 
+#[path = "arithmetic_binary.rs"]
+mod binary;
+pub(crate) use binary::Binary;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arithmetic {
     Add,

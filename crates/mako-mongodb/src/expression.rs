@@ -8,6 +8,8 @@ use bson::Bson;
 mod accumulators;
 #[path = "expression_array.rs"]
 mod arrays;
+#[path = "expression_binary_math.rs"]
+mod binary_math;
 #[path = "expression_n.rs"]
 mod bounded;
 #[path = "expression_compare.rs"]
@@ -52,6 +54,7 @@ pub(crate) enum Expression {
     Quantile(Box<quantiles::Quantile>),
     Accumulator(accumulators::Function),
     Math(math::Function),
+    BinaryMath(binary_math::Function),
     Bounded(Box<bounded::Function>),
 }
 
@@ -112,6 +115,7 @@ impl Expression {
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::BinaryMath(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::Array(values) => values.iter().any(Self::parsed_classic_group),
             Self::Object(fields) => fields.iter().any(|(_, value)| value.parsed_classic_group()),
             Self::Compare(_, values) => values.iter().any(Self::parsed_classic_group),
@@ -142,6 +146,7 @@ impl Expression {
         let expression = match self {
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
+            Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::ArrayFunction(function) => Self::ArrayFunction(function.optimize()?),
             Self::Inspect(operator, operand) => {
                 Self::Inspect(operator, Box::new(operand.optimize_tracking(classic)?))
@@ -201,6 +206,7 @@ impl Expression {
             Self::ArrayFunction(function) => function.is_constant(),
             Self::Accumulator(function) => function.is_constant(),
             Self::Math(function) => function.is_constant(),
+            Self::BinaryMath(function) => function.is_constant(),
             // Quantile and N expressions defer their input evaluation, including
             // constant branches and errors, until a document is visited.
             Self::Quantile(_) | Self::Bounded(_) => false,
@@ -241,6 +247,9 @@ impl Expression {
                         | "$mergeObjects" => Ok(Self::Accumulator(accumulators::Function::parse(
                             operator, value, context,
                         )?)),
+                        "$subtract" | "$divide" => Ok(Self::BinaryMath(
+                            binary_math::Function::parse(operator, value, context)?,
+                        )),
                         "$add" | "$multiply" => {
                             Ok(Self::Math(math::Function::parse(operator, value, context)?))
                         }
@@ -314,6 +323,7 @@ impl Expression {
             Self::Bounded(function) => Some(function.evaluate(root)?),
             Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Math(function) => Some(function.evaluate(root)?),
+            Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,
             Self::Inspect(operator, operand) => {

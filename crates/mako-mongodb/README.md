@@ -138,6 +138,13 @@ no logical session timeout. This negotiation does not claim full API support.
   Membership uses BSON equality, including nested values and literal regexes.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
+- `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
+  Subtraction accepts a date followed by a number or date. Date differences,
+  zero divisors, operand error order and leading-null simplification retain the
+  tested distinctions between classic and newer group execution. Decimal
+  division shares its quotient rounding with `$avg`, including subnormals and
+  preferred exponents. Both operators work in projections, queries, update
+  pipelines, group keys and accumulators, command variables and field rewrites.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
