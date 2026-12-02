@@ -63,6 +63,20 @@ pub(super) enum Budget {
     Bson { owned: bool, cache: Mutex<Cache> },
 }
 
+impl Clone for Budget {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Fixed(size) => Self::Fixed(*size),
+            Self::Array => Self::Array,
+            Self::Object(layout) => Self::Object(layout.clone()),
+            Self::Bson { owned, cache } => Self::Bson {
+                owned: *owned,
+                cache: Mutex::new(cache.lock().unwrap().clone()),
+            },
+        }
+    }
+}
+
 impl Budget {
     // Cursor trials retain the field-cache state as well as the value. A BSON
     // round trip alone would change observable source-batch accounting.
@@ -188,40 +202,83 @@ impl Budget {
         }
     }
 
-    pub fn size(&self, value: &Value, memo: &mut HashMap<usize, usize>) -> usize {
-        if let Some(size) = memo.get(&value.identity()) {
-            return *size;
+    pub fn size(
+        &self,
+        value: &Value,
+        memo: &mut HashMap<usize, usize>,
+        snapshot_root: bool,
+    ) -> usize {
+        let root = value.identity();
+        let mut pending = vec![(value, false)];
+        while let Some((value, visited)) = pending.pop() {
+            if memo.contains_key(&value.identity()) {
+                continue;
+            }
+            // Source cursors measure their current root layout. Nested Values
+            // and expression allocations retain DocumentStorage's first size
+            // snapshot even if later field reads grow its materialized cache.
+            let snapshot = (snapshot_root || value.identity() != root)
+                && matches!(value.data(), Data::Object { .. });
+            if snapshot {
+                if let Some(size) = value.0.classic_snapshot.get() {
+                    memo.insert(value.identity(), *size);
+                    continue;
+                }
+            }
+            let (base, inline, children) = value.0.budget.components(value);
+            if !visited && !children.is_empty() {
+                pending.push((value, true));
+                pending.extend(children.into_iter().map(|child| (child, false)));
+                continue;
+            }
+            let size = children.iter().fold(base, |size, child| {
+                size.saturating_add(memo[&child.identity()].saturating_sub(inline))
+            });
+            let size = if snapshot {
+                *value.0.classic_snapshot.get_or_init(|| size)
+            } else {
+                size
+            };
+            memo.insert(value.identity(), size);
         }
-        let extra = |child: &Value, memo: &mut HashMap<usize, usize>| {
-            child.0.budget.size(child, memo).saturating_sub(16)
-        };
-        let size = match self {
-            Self::Fixed(size) => *size,
+        memo[&value.identity()]
+    }
+
+    fn components<'a>(&self, value: &'a Value) -> (usize, usize, Vec<&'a Value>) {
+        match self {
+            Self::Fixed(size) => (*size, 0, Vec::new()),
             Self::Array => {
                 let Data::Array(values) = value.data() else {
                     unreachable!()
                 };
-                values.iter().fold(56usize, |size, child| {
-                    size.saturating_add(child.0.budget.size(child, memo))
-                })
+                (56, 0, values.iter().collect())
             }
-            Self::Object(layout) if layout.capacity == 0 => 24,
-            Self::Object(layout) => value.fields().unwrap().iter().fold(
+            Self::Object(layout) if layout.capacity == 0 => (24, 0, Vec::new()),
+            Self::Object(layout) => (
                 133usize.saturating_add(layout.capacity),
-                |size, (_, child)| size.saturating_add(extra(child, memo)),
+                16,
+                value
+                    .fields()
+                    .unwrap()
+                    .iter()
+                    .map(|(_, child)| child)
+                    .collect(),
             ),
             Self::Bson { cache, .. } => {
                 let cache = cache.lock().unwrap();
                 let fields = value.fields().unwrap();
-                cache.fields.iter().fold(
+                (
                     128usize
                         .saturating_add(value.bytes())
                         .saturating_add(cache.layout.capacity),
-                    |size, position| size.saturating_add(extra(&fields[*position].1, memo)),
+                    16,
+                    cache
+                        .fields
+                        .iter()
+                        .map(|position| &fields[*position].1)
+                        .collect(),
                 )
             }
-        };
-        memo.insert(value.identity(), size);
-        size
+        }
     }
 }

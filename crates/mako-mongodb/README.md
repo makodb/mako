@@ -156,6 +156,13 @@ no logical session timeout. This negotiation does not claim full API support.
   output-size and nesting checks. `$tsSecond` and `$tsIncrement` return unsigned
   timestamp components as BSON Int64 values. Nullish inputs produce null.
   Expression literals validate restricted binary subtypes recursively.
+- `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
+  elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
+  They retain the tested classic and newer group execution rules for nulls,
+  missing values, operand errors, constant folding and integer conversion.
+  Range construction checks its 100 MiB estimate before allocating elements.
+  Concatenation and array/object construction enforce the reference's logical
+  allocation limit, including stored BSON and computed container costs.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
@@ -305,8 +312,8 @@ no logical session timeout. This negotiation does not claim full API support.
   initializes it. All statements in an update command share the same expression
   constants, including when an earlier statement generates newer timestamps.
   Shared intermediate values can exceed the final BSON size limit.
-  Array expressions retain a logical memory budget. Exact reference allocation
-  accounting for object caches and opaque values remains an audit item.
+  Array and object expressions retain a logical memory budget. Exact reference
+  allocation accounting for opaque values remains an audit item.
 - Idempotent basic `create`, `listCollections` with names/types and catalog
   metadata, `drop`, `dropDatabase`, and `renameCollection` within or across
   databases. Listings use the query matcher over catalog metadata and preserve

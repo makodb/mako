@@ -34,6 +34,8 @@ mod paths;
 mod quantiles;
 #[path = "expression_round.rs"]
 mod rounding;
+#[path = "expression_sequence.rs"]
+mod sequence;
 #[path = "expression_unary_math.rs"]
 mod unary_math;
 pub(crate) use comparison::compare_values;
@@ -49,8 +51,14 @@ pub(crate) use context::Context;
 pub(crate) enum Expression {
     Constant(Value),
     Field(Vec<String>),
-    Array(Vec<Expression>),
-    Object(Vec<(String, Expression)>),
+    Array {
+        values: Vec<Expression>,
+        classic: bool,
+    },
+    Object {
+        fields: Vec<(String, Expression)>,
+        classic: bool,
+    },
     Remove,
     // An unbound search variable remains dynamic in ordinary queries.
     MissingSearchMetadata,
@@ -66,6 +74,7 @@ pub(crate) enum Expression {
     Math(math::Function),
     Bitwise(bitwise::Function),
     Measure(measure::Function),
+    Sequence(sequence::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
     Rounding(rounding::Function),
@@ -132,12 +141,15 @@ impl Expression {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
             Self::Inspect(_, value) => value.parsed_classic_group(),
+            Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::BinaryMath(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::UnaryMath(function) => function.operand.parsed_classic_group(),
             Self::Rounding(function) => function.operands.iter().any(Self::parsed_classic_group),
-            Self::Array(values) => values.iter().any(Self::parsed_classic_group),
-            Self::Object(fields) => fields.iter().any(|(_, value)| value.parsed_classic_group()),
+            Self::Array { values, .. } => values.iter().any(Self::parsed_classic_group),
+            Self::Object { fields, .. } => {
+                fields.iter().any(|(_, value)| value.parsed_classic_group())
+            }
             Self::Compare(_, values) => values.iter().any(Self::parsed_classic_group),
             Self::Control(value) => match value {
                 Control::Boolean { operands, .. } | Control::IfNull(operands) => {
@@ -168,6 +180,7 @@ impl Expression {
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
             Self::Measure(function) => Self::Measure(function.optimize(classic)?),
+            Self::Sequence(function) => Self::Sequence(function.optimize(classic)?),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -186,24 +199,32 @@ impl Expression {
                 )
             }
             Self::Control(value) => value.optimize(classic)?,
-            Self::Array(values) => Self::Array(
-                values
+            Self::Array {
+                values,
+                classic: execution,
+            } => Self::Array {
+                values: values
                     .into_iter()
                     .map(|value| value.optimize_tracking(classic))
                     .collect::<Result<_>>()?,
-            ),
+                classic: execution,
+            },
             Self::Slice(values) => Self::Slice(
                 values
                     .into_iter()
                     .map(|value| value.optimize_tracking(classic))
                     .collect::<Result<_>>()?,
             ),
-            Self::Object(values) => Self::Object(
-                values
+            Self::Object {
+                fields,
+                classic: execution,
+            } => Self::Object {
+                fields: fields
                     .into_iter()
                     .map(|(name, expression)| Ok((name, expression.optimize_tracking(classic)?)))
                     .collect::<Result<_>>()?,
-            ),
+                classic: execution,
+            },
             value => value,
         };
         if !matches!(expression, Self::Constant(_) | Self::Remove) && expression.is_constant() {
@@ -222,8 +243,10 @@ impl Expression {
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
-            Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
-            Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
+            Self::Array { values, .. } | Self::Slice(values) => {
+                values.iter().all(Self::is_constant)
+            }
+            Self::Object { fields, .. } => fields.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
             Self::Compare(_, parts) => parts.iter().all(Self::is_constant),
             Self::Inspect(_, operand) => operand.is_constant(),
@@ -232,6 +255,7 @@ impl Expression {
             Self::Math(function) => function.is_constant(),
             Self::Bitwise(function) => function.is_constant(),
             Self::Measure(function) => function.operand.is_constant(),
+            Self::Sequence(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -248,12 +272,13 @@ impl Expression {
     pub fn parse(value: &Bson, context: &Context) -> Result<Self> {
         match value {
             Bson::String(value) if value.starts_with('$') => context.parse_reference(value),
-            Bson::Array(values) => Ok(Self::Array(
-                values
+            Bson::Array(values) => Ok(Self::Array {
+                values: values
                     .iter()
                     .map(|value| Self::parse(value, context))
                     .collect::<Result<_>>()?,
-            )),
+                classic: true,
+            }),
             Bson::Document(document) => {
                 if let Some((operator, value)) = document
                     .iter()
@@ -277,6 +302,9 @@ impl Expression {
                         )?)),
                         "$bitAnd" | "$bitOr" | "$bitXor" | "$bitNot" => Ok(Self::Bitwise(
                             bitwise::Function::parse(operator, value, context)?,
+                        )),
+                        "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
+                            sequence::Function::parse(operator, value, context)?,
                         )),
                         "$binarySize" | "$bsonSize" | "$tsSecond" | "$tsIncrement" => Ok(
                             Self::Measure(measure::Function::parse(operator, value, context)?),
@@ -341,15 +369,16 @@ impl Expression {
                         )),
                     }
                 } else {
-                    Ok(Self::Object(
-                        document
+                    Ok(Self::Object {
+                        fields: document
                             .iter()
                             .map(|(name, value)| {
                                 validate_field_name(name)?;
                                 Ok((name.clone(), Self::parse(value, context)?))
                             })
                             .collect::<Result<_>>()?,
-                    ))
+                        classic: true,
+                    })
                 }
             }
             _ => literals::parse(value),
@@ -363,6 +392,7 @@ impl Expression {
             Self::Math(function) => Some(function.evaluate(root)?),
             Self::Bitwise(function) => Some(function.evaluate(root)?),
             Self::Measure(function) => Some(function.evaluate(root)?),
+            Self::Sequence(function) => function.evaluate(root)?,
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),
@@ -394,15 +424,30 @@ impl Expression {
                     extract(root, path)
                 }
             }
-            Self::Array(expressions) => {
+            Self::Array {
+                values: expressions,
+                classic,
+            } => {
                 let mut values = Vec::new();
                 let mut bytes = 5usize;
                 let mut memory = 0usize;
+                let mut ready = if *classic {
+                    Vec::new()
+                } else {
+                    expressions
+                        .iter()
+                        .rev()
+                        .map(|expression| expression.evaluate(root, limit))
+                        .collect::<Result<Vec<_>>>()?
+                };
                 for expression in expressions {
-                    let value = expression
-                        .evaluate(root, limit)?
-                        .unwrap_or_else(Value::null);
-                    memory = memory.saturating_add(value.memory());
+                    let value = if *classic {
+                        expression.evaluate(root, limit)?
+                    } else {
+                        ready.pop().unwrap()
+                    }
+                    .unwrap_or_else(Value::null);
+                    memory = memory.saturating_add(value.expression_memory(*classic));
                     if memory > i32::MAX as usize {
                         return Err(Error::new(
                             146,
@@ -418,13 +463,45 @@ impl Expression {
                 }
                 Some(Value::array(values))
             }
-            Self::Object(expressions) => {
+            Self::Object {
+                fields: expressions,
+                classic,
+            } => {
                 let mut fields = Vec::new();
                 let mut layout = crate::expression_value::Layout::default();
                 let mut bytes = 5usize;
+                let mut memory = 0usize;
+                let mut ready = if *classic {
+                    Vec::new()
+                } else {
+                    expressions
+                        .iter()
+                        .rev()
+                        .map(|(_, expression)| expression.evaluate(root, limit))
+                        .collect::<Result<Vec<_>>>()?
+                };
                 for (name, expression) in expressions {
                     layout.insert(name);
-                    if let Some(value) = expression.evaluate(root, limit)? {
+                    let value = if *classic {
+                        expression.evaluate(root, limit)?
+                    } else {
+                        ready.pop().unwrap()
+                    };
+                    memory = memory.saturating_add(name.len()).saturating_add(
+                        value
+                            .as_ref()
+                            .map_or(if *classic { 16 } else { 9 }, |value| {
+                                value.expression_memory(*classic)
+                            }),
+                    );
+                    if memory > i32::MAX as usize {
+                        return Err(Error::new(
+                            146,
+                            "ExceededMemoryLimit",
+                            "object expression exceeds its memory limit",
+                        ));
+                    }
+                    if let Some(value) = value {
                         bytes = bytes
                             .saturating_add(name.len() + 2)
                             .saturating_add(value.bytes());

@@ -10,7 +10,33 @@ from aggregate_transform_cases import run_cases
 def aggregate_sort_cases(addresses, client):
     return (sort_parser(addresses, client) + sort_values(addresses, client)
             + sort_composition(addresses, client) + sort_lifecycle(addresses, client)
-            + sort_resources(addresses, client))
+            + sort_resources(addresses, client) + sort_array_identifiers(addresses, client))
+
+
+def sort_array_identifiers(addresses, client):
+    pairs = [([0, 2, 4], [2, 0, -2]), ([], [-1]), ([None], [1]),
+             ([[4, -2]], [[1, 0]]), ([{'a': 2}, {'a': 0}], [{'a': 1}, {'a': -1}]),
+             ([0, 'x'], [-1, 'z'])]
+    cases = []
+    for pair, source, direction, pattern, batch, top in product(
+            pairs, ['group', 'classic_group', 'project', 'replace'], [1, -1],
+            ['identifier', 'compound', 'metadata_first', 'metadata_last', 'nested'], [0, 1, 101], [False, True]):
+        rows = [{'_id': i, 'v': value} for i, value in enumerate(pair)]
+        key = {'k': '$v'} if pattern == 'nested' else '$v'
+        if source.endswith('group'):
+            prefix = ([{'$set': {'unused': 1}}] if source == 'classic_group' else [])
+            prefix += [{'$group': {'_id': key, 'r': {'$first': '$_id'}}}]
+        elif source == 'project':
+            prefix = [{'$project': {'_id': key, 'r': '$_id'}}]
+        else:
+            prefix = [{'$replaceWith': {'_id': key, 'r': '$_id'}}]
+        spec = {'_id.k' if pattern == 'nested' else '_id': direction}
+        if pattern == 'compound': spec['r'] = 1
+        if pattern == 'metadata_first': spec = {'m': {'$meta': 'randVal'}, **spec}
+        if pattern == 'metadata_last': spec['m'] = {'$meta': 'randVal'}
+        pipeline = prefix + [{'$sort': spec}] + ([{'$limit': 1}] if top else [])
+        cases.append((rows, pipeline, batch))
+    return run_cases(addresses, client, 'aggregate_sort_array_identifiers', cases, more=1)
 
 
 def sort_parser(addresses, client):

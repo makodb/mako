@@ -95,6 +95,12 @@ impl Sort {
     }
 
     pub(crate) fn key(&self, document: &Document) -> Result<Vec<Bson>> {
+        // The reference's identifier-only index key generator preserves the
+        // whole value. Pipeline transformations can produce array identifiers
+        // even though stored documents cannot contain them.
+        if self.sorts_identifier() {
+            return Ok(vec![document.get("_id").unwrap_or(&NULL).clone()]);
+        }
         self.key_with_positions(document, true, false)
     }
 

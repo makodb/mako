@@ -40,6 +40,16 @@ from group_quantile_cases import (group_quantile_parser, group_quantile_values, 
 from aggregate_let_cases import (aggregate_let_parser, aggregate_let_precedence,
                                  aggregate_let_pipeline, aggregate_let_cursors)
 from connection_lifetime_cases import connection_idle_cases
+from expression_sequence_cases import (expression_sequence_parser, expression_sequence_values,
+    expression_sequence_order, expression_sequence_spans, expression_sequence_optimization)
+from expression_sequence_order_cases import (expression_sequence_range_order,
+    expression_sequence_folding, expression_sequence_array_order)
+from expression_sequence_context_cases import (expression_sequence_group_composition,
+    expression_sequence_updates, expression_sequence_composition, expression_sequence_variables)
+from expression_sequence_resource_cases import (expression_sequence_concat_limits,
+    expression_sequence_range_limits, expression_sequence_object_limits,
+    expression_sequence_shared_intermediates)
+from expression_sequence_cache_cases import expression_sequence_cached_limits
 from expression_measure_cases import (expression_measure_parser, expression_measure_values,
     expression_measure_groups, expression_measure_optimization, expression_measure_group_composition,
     expression_measure_updates, expression_measure_composition, expression_measure_variables,
@@ -624,6 +634,23 @@ def main():
                     query_expressions = query_expression_cases(addresses, client)
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
+                    sequence_expressions = (expression_sequence_parser(addresses, client)
+                                            + expression_sequence_values(addresses, client)
+                                            + expression_sequence_order(addresses, client)
+                                            + expression_sequence_spans(addresses, client)
+                                            + expression_sequence_optimization(addresses, client)
+                                            + expression_sequence_range_order(addresses, client)
+                                            + expression_sequence_folding(addresses, client)
+                                            + expression_sequence_array_order(addresses, client)
+                                            + expression_sequence_group_composition(addresses, client)
+                                            + expression_sequence_updates(addresses, client)
+                                            + expression_sequence_composition(addresses, client)
+                                            + expression_sequence_variables(addresses, client)
+                                            + expression_sequence_concat_limits(addresses, client)
+                                            + expression_sequence_range_limits(addresses, client)
+                                            + expression_sequence_object_limits(addresses, client)
+                                            + expression_sequence_shared_intermediates(addresses, client)
+                                            + expression_sequence_cached_limits(addresses, client))
                     measure_expressions = (expression_measure_parser(addresses, client)
                                            + expression_measure_values(addresses, client)
                                            + expression_measure_groups(addresses, client)
@@ -808,7 +835,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -850,6 +877,7 @@ def main():
                               "python_merge_expression_cases": merge_expressions,
                               "python_math_expression_cases": math_expressions,
                               "python_binary_expression_cases": binary_expressions,
+                              "python_sequence_expression_cases": sequence_expressions,
                               "python_measure_expression_cases": measure_expressions,
                               "python_literal_binary_cases": literal_binary,
                               "python_intermediate_cleanup_cases": intermediate_cleanup,
@@ -889,7 +917,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 16, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 17, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, aggregation command variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

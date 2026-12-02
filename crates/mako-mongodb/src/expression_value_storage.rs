@@ -100,6 +100,16 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
         }
     };
     record.insert("budget", value.0.budget.snapshot());
+    record.insert("source_bson", value.0.source_bson);
+    record.insert(
+        "classic_snapshot",
+        value
+            .0
+            .classic_snapshot
+            .get()
+            .map(|size| Bson::Int64(*size as i64))
+            .unwrap_or(Bson::Null),
+    );
     let encoded = crate::codec::encode(&record).map_err(invalid)?;
     bytes.extend_from_slice(&encoded);
     let index = nodes.len() as i64;
@@ -155,6 +165,11 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
         };
         Arc::get_mut(&mut value.0).unwrap().budget =
             Budget::restore(record.get_document("budget").map_err(invalid)?)?;
+        Arc::get_mut(&mut value.0).unwrap().source_bson =
+            record.get_bool("source_bson").map_err(invalid)?;
+        if let Some(Bson::Int64(size)) = record.get("classic_snapshot") {
+            Arc::get_mut(&mut value.0).unwrap().classic_snapshot = OnceLock::from(*size as usize);
+        }
         nodes.push(value);
     }
     nodes.pop().ok_or_else(|| invalid("empty value graph"))

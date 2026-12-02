@@ -2,10 +2,15 @@
 //! limit without allocating another copy of every referenced payload.
 use crate::error::{Error, Result};
 use bson::{Bson, Document};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 #[path = "expression_memory.rs"]
 mod memory;
+#[path = "expression_value_memory.rs"]
+mod sizing;
 use memory::Budget;
 pub(crate) use memory::Layout;
 
@@ -21,6 +26,8 @@ struct Inner {
     memory: usize,
     depth: usize,
     budget: Budget,
+    source_bson: bool,
+    classic_snapshot: OnceLock<usize>,
 }
 
 impl Inner {
@@ -63,11 +70,12 @@ impl Value {
     pub fn from_bson(value: Bson) -> Result<Self> {
         match value {
             Bson::Document(document) => Self::document(document, true),
-            Bson::Array(values) => Ok(Self::array(
+            Bson::Array(values) => Ok(Self::array_with_source(
                 values
                     .into_iter()
                     .map(Self::from_bson)
                     .collect::<Result<_>>()?,
+                true,
             )),
             value => {
                 let bytes = crate::expression::value_size(&value)?;
@@ -85,6 +93,8 @@ impl Value {
                     memory,
                     depth,
                     budget: Budget::Fixed(budget),
+                    source_bson: false,
+                    classic_snapshot: OnceLock::new(),
                 })))
             }
         }
@@ -134,16 +144,23 @@ impl Value {
                 .saturating_add(value.memory());
             index.insert(name.clone(), position);
         }
+        let source_bson = matches!(budget, Budget::Bson { .. });
         Self(Arc::new(Inner {
             data: Data::Object { fields, index },
             bytes,
             memory,
             depth,
             budget,
+            source_bson,
+            classic_snapshot: OnceLock::new(),
         }))
     }
 
     pub fn array(values: Vec<Self>) -> Self {
+        Self::array_with_source(values, false)
+    }
+
+    fn array_with_source(values: Vec<Self>, source_bson: bool) -> Self {
         let mut bytes = 5usize;
         let mut depth = 1;
         // The pinned 64-bit reference counts 56 bytes for an array value and
@@ -163,6 +180,8 @@ impl Value {
             memory,
             depth,
             budget: Budget::Array,
+            source_bson,
+            classic_snapshot: OnceLock::new(),
         }))
     }
 
@@ -173,6 +192,20 @@ impl Value {
             memory: 16,
             depth: 0,
             budget: Budget::Fixed(16),
+            source_bson: false,
+            classic_snapshot: OnceLock::new(),
+        }))
+    }
+
+    pub fn int32(value: i32) -> Self {
+        Self(Arc::new(Inner {
+            data: Data::Scalar(Bson::Int32(value)),
+            bytes: 4,
+            memory: 16,
+            depth: 0,
+            budget: Budget::Fixed(16),
+            source_bson: false,
+            classic_snapshot: OnceLock::new(),
         }))
     }
 
@@ -188,7 +221,7 @@ impl Value {
     pub fn cursor_bytes(&self) -> usize {
         self.0
             .budget
-            .size(self, &mut std::collections::HashMap::new())
+            .size(self, &mut std::collections::HashMap::new(), false)
             .saturating_sub(16)
     }
 
@@ -200,6 +233,8 @@ impl Value {
                 memory: self.memory(),
                 depth: self.depth(),
                 budget,
+                source_bson: self.0.source_bson,
+                classic_snapshot: self.0.classic_snapshot.clone(),
             })),
             None => self.clone(),
         }
@@ -326,13 +361,16 @@ impl Value {
 }
 
 fn scalar_memory(value: &Bson, bytes: usize) -> usize {
-    let string = |length| if length <= 13 { 16 } else { 40 + length };
+    let string = |length| if length <= 12 { 16 } else { 40 + length };
     match value {
         Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => {
             string(value.len())
         }
         Bson::RegularExpression(value) => string(value.pattern.len() + value.options.len() + 1),
-        Bson::Binary(value) => 40 + value.bytes.len(),
+        Bson::Binary(value) => {
+            40 + value.bytes.len()
+                + 4 * usize::from(value.subtype == bson::spec::BinarySubtype::BinaryOld)
+        }
         Bson::Decimal128(_) => 48,
         Bson::JavaScriptCodeWithScope(_) | Bson::DbPointer(_) => 80 + bytes,
         _ => 16,
@@ -372,6 +410,10 @@ mod tests {
                     ]);
                 }
                 assert_eq!(value.serialization_depth(), 40_000);
+                assert_eq!(value.expression_memory(true), usize::MAX);
+                let converted = value.native_copy();
+                assert_eq!(converted.expression_memory(false), usize::MAX);
+                drop(converted);
                 let weak_root = Arc::downgrade(&value.0);
                 let retained = value.clone();
                 drop(value);

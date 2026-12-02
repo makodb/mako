@@ -55,6 +55,14 @@ impl Expression {
             Self::UnaryMath(function) => function.classic = classic,
             Self::Rounding(function) => function.classic = classic,
             Self::Measure(function) => function.classic = classic,
+            Self::Sequence(function) => function.classic = classic,
+            Self::Array {
+                classic: execution, ..
+            }
+            | Self::Object {
+                classic: execution, ..
+            } => *execution = classic,
+            Self::Constant(value) if !classic => *value = value.native_copy(),
             _ => (),
         });
     }
@@ -62,6 +70,9 @@ impl Expression {
     pub fn configure_group_key(&mut self) {
         self.visit(&mut |expression| {
             if let Self::Rounding(function) = expression {
+                function.group_key = true;
+            }
+            if let Self::Sequence(function) = expression {
                 function.group_key = true;
             }
         });
@@ -88,12 +99,12 @@ impl Expression {
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => (),
-            Self::Array(values) | Self::Slice(values) => {
+            Self::Array { values, .. } | Self::Slice(values) => {
                 for value in values {
                     value.visit(visitor);
                 }
             }
-            Self::Object(fields) => {
+            Self::Object { fields, .. } => {
                 for (_, value) in fields {
                     value.visit(visitor);
                 }
@@ -121,6 +132,11 @@ impl Expression {
             }
             Self::UnaryMath(function) => function.operand.visit(visitor),
             Self::Measure(function) => function.operand.visit(visitor),
+            Self::Sequence(function) => {
+                for operand in &mut function.operands {
+                    operand.visit(visitor);
+                }
+            }
             Self::Rounding(function) => {
                 for operand in &mut function.operands {
                     operand.visit(visitor);

@@ -1707,8 +1707,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/concat/"
     },
     "$concatArrays": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/concatarrays/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/concatarrays/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_sequence.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_expression_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/array_reverse_memory.tsv",
+        "tests/mongodb/expression_sequence_cases.py",
+        "tests/mongodb/expression_sequence_order_cases.py",
+        "tests/mongodb/expression_sequence_context_cases.py",
+        "tests/mongodb/expression_sequence_resource_cases.py",
+        "tests/mongodb/expression_sequence_cache_cases.py",
+        "tests/mongodb/expression_sequence_driver.mjs"
+      ]
     },
     "$cond": {
       "status": "partial",
@@ -2334,8 +2351,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rand/"
     },
     "$range": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/range/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/range/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_sequence.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_expression_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/array_reverse_memory.tsv",
+        "tests/mongodb/expression_sequence_cases.py",
+        "tests/mongodb/expression_sequence_order_cases.py",
+        "tests/mongodb/expression_sequence_context_cases.py",
+        "tests/mongodb/expression_sequence_resource_cases.py",
+        "tests/mongodb/expression_sequence_cache_cases.py",
+        "tests/mongodb/expression_sequence_driver.mjs"
+      ]
     },
     "$reduce": {
       "status": "pending",
@@ -2362,8 +2396,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceone/"
     },
     "$reverseArray": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/reversearray/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/reversearray/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_sequence.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_value_memory.rs",
+        "crates/mako-mongodb/tests/fixtures/array_expression_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/array_reverse_memory.tsv",
+        "tests/mongodb/expression_sequence_cases.py",
+        "tests/mongodb/expression_sequence_order_cases.py",
+        "tests/mongodb/expression_sequence_context_cases.py",
+        "tests/mongodb/expression_sequence_resource_cases.py",
+        "tests/mongodb/expression_sequence_cache_cases.py",
+        "tests/mongodb/expression_sequence_driver.mjs"
+      ]
     },
     "$round": {
       "status": "partial",

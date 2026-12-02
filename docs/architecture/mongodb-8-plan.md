@@ -2402,3 +2402,50 @@ Mako operation has actually completed.
   dynamic variable binding, stages, sessions, transactions, security, distributed
   execution and full semantic/resource audits remain open. Complete support and
   inventory-audited status remain false.
+
+### Array concatenation, reversal and integer ranges
+
+- `$concatArrays`, `$reverseArray` and `$range` work in the implemented read,
+  update, group and command-variable contexts. Concatenation folds consecutive
+  constants and flattens nested concatenations without reordering operands.
+  Range output uses BSON Int32 values and an exclusive endpoint. Tests preserve
+  classic and newer group differences in nulls, missing values, errors and
+  optimizer removal of unused argument bindings.
+- Range construction checks the reference's 100 MiB allocation estimate before
+  creating elements. Concatenation and array/object construction enforce the
+  default 2,147,483,647-byte logical allocation limit. Boundary tests cover the
+  exact limit and adjacent bytes without serializing oversized results.
+  Stored BSON and native containers retain their distinct newer-executor costs.
+  Newer array/object construction evaluates children right to left, and reversal
+  constructs a native array even for empty and single-element inputs.
+- Classic object allocation freezes at its first measurement, matching
+  `DocumentStorage::snapshottedApproximateSize`. Source-cursor roots can still
+  measure their current layout. Shared-value copying and temporary storage retain
+  these snapshots and BSON provenance. Allocation measurement and native copying
+  use iterative traversal for deeply nested shared intermediates. Captured
+  reference fixtures cover scalar/container costs and reversed-array costs.
+- A composed Node query exposed array-valued group identifiers sorting in the
+  wrong order. The identifier-only sort now preserves the entire array, matching
+  MongoDB's identifier index key generator. Compound and nested sort paths keep
+  their array-element selection. The regression adds 1,440 comparisons across
+  grouping, projections, replacement documents, metadata, limits and batches.
+- Verification before the identifier-sort fix passed 162,946 Python comparisons,
+  including 35,785 new expression cases. The final candidate changes only that
+  sort special case and its regression fixture among the frozen source inputs;
+  it passes 6,255 focused sort comparisons, 128 Rust library tests, 22 native
+  integration tests and all 26 Node scenarios. Formatting and all-target Clippy
+  pass. Evidence records the two candidate binaries separately; the earlier
+  failing Node results remain retained. The registered full suite now expects
+  561,740 Python cases, 634 Rust tests/doctests and 26 Node scenarios. A passing
+  full run is still required.
+- The earlier full run on `63535871a` ended with 420 internal-error differences
+  in `secondary_type_boundaries` during a shared-disk exhaustion incident.
+  Its 701 frozen inputs remain unchanged. All 5,440 cases in that test pass on
+  the same binary with temporary storage in RAM. The failed run remains failed;
+  `reductions-full-failed-audit.json` preserves its logs and the focused replay.
+  New verification runs use an 8 GiB temporary filesystem and four Rust test
+  threads to avoid competing for the nearly full host disk.
+- Fifty-eight expressions have partial support. The next expression block is
+  array set operations. Remaining expression and variable dependencies, stages,
+  sessions, transactions, security, distributed execution and semantic/resource
+  audits remain open. Complete support and inventory-audited status remain false.

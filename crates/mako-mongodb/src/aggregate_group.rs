@@ -71,7 +71,7 @@ impl Grouping {
                     }
                 }
                 let mut expression = Expression::parse(value, context)?;
-                if let Expression::Object(fields) = &mut expression {
+                if let Expression::Object { fields, .. } = &mut expression {
                     named_key = !fields.is_empty();
                     if fields.len() == 1 {
                         let (name, child) = fields.pop().unwrap();
