@@ -194,6 +194,15 @@ no logical session timeout. This negotiation does not claim full API support.
   forms, BSON types, variables, cursor batches, atomic updates and size limits.
   Arbitrary string bytes survive these paths. Malformed field/variable names,
   full error payloads and the remaining semantic/resource audit stay open.
+- `$replaceAll` replaces nonoverlapping byte sequences. An empty search inserts
+  at every byte boundary, which can produce malformed UTF-8; BSON responses and
+  pipeline updates retain those bytes. The expression uses classic execution,
+  evaluates its children before type checks, checks types before null handling,
+  and defers its own evaluation during optimization. It checks the 125 MiB builder
+  limit before the classic 16 MiB string limit. Tests cover canonical forms,
+  raw and legacy BSON, scopes, nested expressions, cursors and atomic updates.
+  Remaining expression dependencies, malformed names, complete error payloads
+  and the wider optimizer/resource audit remain open.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,

@@ -1,4 +1,4 @@
-//! First-match string replacement with ordered argument validation.
+//! String replacement with ordered argument validation and byte matching.
 use super::{Context, Expression, Scope};
 use crate::{
     error::{Error, Result},
@@ -8,13 +8,14 @@ use bson::Bson;
 
 #[derive(Clone)]
 pub(crate) struct Function {
+    all: bool,
     pub operands: Vec<Expression>,
     pub classic: bool,
     pub group_key: bool,
 }
 
 impl Function {
-    pub fn parse(value: &Bson, context: &Context) -> Result<Self> {
+    pub fn parse(name: &str, value: &Bson, context: &Context) -> Result<Self> {
         let fields = value.as_document().ok_or_else(|| error(51751))?;
         let mut input = None;
         let mut find = None;
@@ -28,6 +29,7 @@ impl Function {
             }
         }
         Ok(Self {
+            all: name == "$replaceAll",
             operands: vec![
                 input.ok_or_else(|| error(51749))?,
                 find.ok_or_else(|| error(51748))?,
@@ -36,6 +38,18 @@ impl Function {
             classic: true,
             group_key: false,
         })
+    }
+
+    pub fn name(&self) -> &'static str {
+        if self.all {
+            "$replaceAll"
+        } else {
+            "$replaceOne"
+        }
+    }
+
+    pub fn requires_classic(&self) -> bool {
+        self.all
     }
 
     pub fn optimize(mut self, classic: &mut bool) -> Result<Self> {
@@ -51,7 +65,7 @@ impl Function {
 
     pub fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         let simplifies_bindings = self.group_key || self.simplifies_native_bindings();
-        if !self.classic && simplifies_bindings {
+        if !self.classic && !self.all && simplifies_bindings {
             // A known type failure makes later bindings unused. Group-key
             // rewriting and nested null simplification remove those bindings;
             // preceding dynamic operands still evaluate before the failure.
@@ -77,7 +91,7 @@ impl Function {
                 Some(value) => match value.scalar().and_then(Bson::as_string_bytes) {
                     Some(text) => Some(text),
                     _ => {
-                        return Err(error(if self.classic {
+                        return Err(error(if self.classic || self.all {
                             51746 - index as i32
                         } else {
                             7158302
@@ -90,6 +104,9 @@ impl Function {
         let [Some(input), Some(find), Some(replacement)] = strings.as_slice() else {
             return Ok(Value::null());
         };
+        if self.all {
+            return replace_all(input, find, replacement);
+        }
         let Some(start) = super::string_format::find_bytes(input, find) else {
             if self.classic && input.len() >= crate::MAX_BSON_BYTES {
                 return Err(error(16493));
@@ -123,6 +140,9 @@ impl Function {
     }
 
     pub fn known_null_result(&self) -> bool {
+        if self.all {
+            return false;
+        }
         // Native lowering can prove the null result after every type check
         // becomes constant. Classic child-only optimization still retains the
         // replacement expression and its deferred evaluation.
@@ -138,6 +158,50 @@ impl Function {
         }
         null
     }
+}
+
+fn replace_all(input: &[u8], find: &[u8], replacement: &[u8]) -> Result<Value> {
+    let matches = if find.is_empty() {
+        input.len().saturating_add(1)
+    } else {
+        let mut remaining = input;
+        let mut count = 0;
+        while let Some(start) = super::string_format::find_bytes(remaining, find) {
+            count += 1;
+            remaining = &remaining[start + find.len()..];
+        }
+        count
+    };
+    let length = input
+        .len()
+        .saturating_sub(matches.saturating_mul(find.len()))
+        .saturating_add(matches.saturating_mul(replacement.len()));
+    // The builder limit applies before construction of the classic string
+    // value. Count the result first so a failing expression needs no large buffer.
+    if length > 125 * 1024 * 1024 {
+        return Err(error(13548));
+    }
+    if length >= crate::MAX_BSON_BYTES {
+        return Err(error(16493));
+    }
+    let mut text = Vec::with_capacity(length);
+    if find.is_empty() {
+        // Empty matches occur at byte boundaries, including inside UTF-8.
+        for byte in input {
+            text.extend_from_slice(replacement);
+            text.push(*byte);
+        }
+        text.extend_from_slice(replacement);
+    } else {
+        let mut remaining = input;
+        while let Some(start) = super::string_format::find_bytes(remaining, find) {
+            text.extend_from_slice(&remaining[..start]);
+            text.extend_from_slice(replacement);
+            remaining = &remaining[start + find.len()..];
+        }
+        text.extend_from_slice(remaining);
+    }
+    Value::from_bson(Bson::from_string_bytes(text))
 }
 
 fn error(code: i32) -> Error {
@@ -177,10 +241,16 @@ mod tests {
 
     #[test]
     fn replacement_matches_captured_bson_and_bindings() {
-        for line in include_str!("../tests/fixtures/replace_one.tsv")
-            .lines()
-            .filter(|line| !line.starts_with('#'))
-        {
+        check_captured(include_str!("../tests/fixtures/replace_one.tsv"));
+    }
+
+    #[test]
+    fn all_replacement_matches_captured_bson_and_bindings() {
+        check_captured(include_str!("../tests/fixtures/replace_all.tsv"));
+    }
+
+    fn check_captured(fixtures: &str) {
+        for line in fixtures.lines().filter(|line| !line.starts_with('#')) {
             let columns: Vec<_> = line.split('\t').collect();
             let root = Value::from_document(decode(columns[0])).unwrap();
             let expression =

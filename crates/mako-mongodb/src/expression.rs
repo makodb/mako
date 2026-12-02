@@ -201,7 +201,10 @@ impl Expression {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
             Self::Let(function) => function.parsed_classic_group(),
-            Self::Replace(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::Replace(function) => {
+                function.requires_classic()
+                    || function.operands.iter().any(Self::parsed_classic_group)
+            }
             Self::SortArray(function) => function.input.parsed_classic_group(),
             Self::Trim(function) => {
                 function.input.parsed_classic_group()
@@ -436,9 +439,9 @@ impl Expression {
                         "$trim" | "$ltrim" | "$rtrim" => Ok(Self::Trim(Box::new(
                             trim::Function::parse(operator, value, context)?,
                         ))),
-                        "$replaceOne" => Ok(Self::Replace(Box::new(replace::Function::parse(
-                            value, context,
-                        )?))),
+                        "$replaceOne" | "$replaceAll" => Ok(Self::Replace(Box::new(
+                            replace::Function::parse(operator, value, context)?,
+                        ))),
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
                         )),

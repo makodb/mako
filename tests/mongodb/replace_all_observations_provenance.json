@@ -1,0 +1,11 @@
+{
+  "reference": "MongoDB Community Server 8.0.38",
+  "expression_bson_fixtures": 4671,
+  "canonical_forms": 46,
+  "byte_observations": 1156,
+  "sources": {
+    "probe_replace_v2.json": "d1e853b01c72f885d8047b08addb1a79ff2c6be84e6ce4f1af60726429b71764",
+    "probe_raw_replace_v1.json": "ee5ada24582a234ba5ca05fa356b65f937214267385f268a0887b51f39fc2721",
+    "replace_all_canonical_v1.tsv": "2f124d4b35d0102a30c2dfe17fba57b4dba35397bfc745066e84d42c320c366c"
+  }
+}

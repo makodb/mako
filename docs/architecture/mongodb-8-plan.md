@@ -3172,3 +3172,43 @@ Reference behavior was captured from MongoDB 8.0.38 and checked against its
 [classic expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
 [string helpers](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/util/str.h)
 and [trim helpers](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/str_trim_utils.cpp).
+
+### All-match string replacement
+
+- Added `$replaceAll` with nonoverlapping byte matching and insertion at every
+  byte boundary for an empty search. Generated malformed UTF-8 remains a BSON
+  String through expressions, cursor responses and pipeline updates. All three
+  operands evaluate before type validation; invalid non-null types fail before
+  null handling. The parser selects classic execution even if optimization later
+  removes an unreachable replacement expression. Optimization visits children
+  without folding the replacement itself.
+- Output sizing checks the 125 MiB builder limit before the classic 16 MiB
+  string limit. The implementation counts the result before allocating its
+  buffer. Reference comparisons cover both boundaries, empty searches, shrinking
+  and expanding results, raw string operands, Unicode, embedded NULs, overlapping
+  candidates, scopes, nested expressions, N initializers and update rollback.
+- The candidate passed 43,844 focused Python comparisons, 13,854 captured
+  comparisons and all 40,336 existing `$replaceOne` regressions: 98,034 in total.
+  It also passed 171 library tests, 22 native integration tests, 41 Node scenarios,
+  formatting and all-target Clippy. The new fixtures retain 4,671 BSON/binding
+  observations, 1,156 generated-byte observations and 46 canonical forms, bringing
+  canonical coverage to 338 expressions. The build after adding fixtures produced
+  the same runtime binary as the initial candidate. Versioned source archives,
+  capture provenance and `expression-replace-all-verified-evidence.json` preserve
+  the validation record.
+- The inventory now has 94 partial expressions and 59 pending expressions.
+  Remaining dependencies, malformed field/variable names, full error payloads
+  and the broader semantic/resource audit remain open. Complete support and
+  inventory-audited status remain false. The next expression increment covers
+  `$regexFind`, `$regexFindAll` and `$regexMatch`; an initial reference probe has
+  captured 23,013 parser, value, matching, binding and optimization observations.
+- The full run at `ed6619cf12cd55e294e97c4a05fdf8419a759535` still owns its
+  separate frozen runtime. Its results cannot establish a full pass for the
+  subsequent BSON and replacement changes. The registered suite now expects
+  968,699 Python checks, including 24 separate reference-crash safety checks,
+  677 Rust tests and doctests, and 41 Node scenarios.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[replacement implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp).
+The [MongoDB 8.0 operator documentation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceall/)
+also specifies case-sensitive matching without Unicode normalization.

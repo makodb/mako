@@ -74,7 +74,7 @@ impl Expression {
             Self::Strings(function) => nary(function.name(), &function.operands)?,
             Self::StringPositions(function) => nary(function.name(), &function.operands)?,
             Self::Replace(function) => object([(
-                "$replaceOne",
+                function.name(),
                 object([
                     ("input", function.operands[0].serialize_for_plan()?),
                     ("find", function.operands[1].serialize_for_plan()?),
