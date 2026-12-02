@@ -859,6 +859,10 @@ impl logical::Catalog for Session {
 }
 
 impl logical::Session for Session {
+    fn check_connection(&self) -> Result<()> {
+        self.lock_state()?.healthy()
+    }
+
     fn prepare_attachment(&self, name: &str) -> Result<Box<dyn logical::Attachment>> {
         self.prepare_catalog_attachment(name)
     }

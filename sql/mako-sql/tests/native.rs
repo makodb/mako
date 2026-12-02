@@ -24,6 +24,10 @@ mod schema_lookup;
 #[path = "support/attachment_matrix.rs"]
 mod attachment_matrix;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/connection_health.rs"]
+mod connection_health;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

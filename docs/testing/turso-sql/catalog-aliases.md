@@ -508,12 +508,30 @@ original 300-second limit. Records are
 `/build/logs/sql-attachment-mainline-kv-qualified-01.json` and
 `/build/logs/sql-attachment-mainline-upper-qualified-01.json`.
 
-ATTACH compatibility remains incomplete. Next add a nonmutating connection
-health check before private memory attachment support. An uncertain persistent
-commit must block private statements and retained cursors under the original
-identity without opening a persistent view. Five private-attachment reference
-histories are in `/build/sql-private-attachment-reference-01/reference.json`.
-Full SQL regression, corpus, API and failure/recovery composition remain required.
+Patch `0052-check-logical-connection-before-sql.patch` adds a provider health
+check before preparation and each statement step. Mako checks the existing
+failure fence and connection leases under its state lock. It neither opens a
+transaction nor captures a catalog, changes marks or submits completion.
+The existing cleanup path remains responsible for reset and drop.
+
+Five new histories cover constant/private preparation, previously prepared
+statements, a retained TEMP cursor before and after external resolution, and
+lazy catalog capture with savepoints under both journal policies. The baseline
+allowed `SELECT 1` preparation after an uncertain commit. The combined gate
+passes 90 focused native histories per engine, 168 models and strict SQL Clippy
+against 942 frozen inputs. Prepared tree
+`957b4b36f1d0402d1066abb1cd9431e337c30874` and the original failure are recorded in
+`/build/logs/sql-connection-health-qualified-01.json`.
+
+ATTACH compatibility remains incomplete. The next implementation adds exact
+`:memory:` and empty-name private attachments. Twenty-one SQLite reference
+histories cover 269 steps in
+`/build/sql-private-attachment-reference-02/reference.json`. Four more histories
+in `/build/sql-attachment-journal-boundaries-reference-02/reference.json` cover
+57 steps and show that each unqualified journal transition completes separately;
+a later busy catalog keeps earlier successful transitions. These are reference
+results, not Mako qualification. Full SQL regression, corpus, API and recovery
+composition remain required.
 
 Run these component gates inside the development container:
 

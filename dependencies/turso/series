@@ -50,3 +50,4 @@
 0049-route-logical-attachments.patch
 0050-refresh-logical-preparation-schema.patch
 0051-preserve-unread-main-with-attachments.patch
+0052-check-logical-connection-before-sql.patch

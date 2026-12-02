@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch31 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch32 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -32,13 +32,21 @@ and 144 KV histories per engine, 36 RocksDB facade process cases and 57 staging
 models. Evidence is in `sql-mainline29-proofs-qualified-01.json` and
 `sql-mainline29-native-qualified-01.json`.
 
-The main-catalog SQL gate has 685 frozen inputs. RocksDB passes all 179 adapter,
-8 replication, 8 distributed, 36 SQLite differential and 144 KV histories, plus
-strict SQL Clippy. Its record is `sql-main-alias-rocksdb-qualified-03.json`.
-The Masstree gate is running. The immutable alias range cache passes 92 RocksDB
-component tests and brings the large SQL history within its original deadline.
-Process suites run serially because their listener ranges overlap. Earlier
-missing-manager and port-collision failures remain recorded.
+The main-catalog SQL gate passes on both engines against 685 frozen inputs.
+Each engine passes 179 adapter, 8 replication, 8 distributed, 36 SQLite
+differential and 144 KV histories, plus strict SQL Clippy. The aggregate record
+is `sql-main-alias-qualified-04.json`. The immutable alias range cache passes
+92 RocksDB component tests and brings the large SQL history within its original
+deadline. The main alias routing and cache checkpoint `95770a01f` is integrated
+into this branch; composition with the attachment chain remains required.
+
+The original Masstree replication run failed during initialization before its
+injected failure. The unchanged binary passes that case on replay, and all
+remaining full suites pass. The failure and diagnostic are retained in
+`sql-main-alias-masstree-qualified-04.json`; no production fix is claimed for
+that initialization event. Process suites run serially because their listener
+ranges overlap. Earlier missing-manager and port-collision failures remain
+recorded too.
 
 Persistent ATTACH execution is implemented in the isolated `feature/turso-attach`
 checkout. Configured catalogs share one Mako transaction owner. Data, metadata,
@@ -67,16 +75,24 @@ strict KV Clippy against 660 frozen inputs. The records are
 `sql-attachment-mainline-upper-qualified-01.json` and
 `sql-attachment-mainline-kv-qualified-01.json`.
 
+Patch 0052 checks connection health before preparation and every statement step.
+An uncertain persistent outcome blocks constant SQL, private statements and
+retained TEMP cursors under the original transaction identity, even after
+external resolution. The check opens no data view and preserves savepoints.
+Its 942 frozen inputs pass 90 focused native histories per engine, 168 models
+and strict SQL Clippy. The original failing constant-preparation case is kept
+with `sql-connection-health-qualified-01.json`.
+
 The next checkpoints are:
 
-1. Complete the Masstree main-catalog SQL gate and integrate its qualified range
-   cache with the attachment chain. Rerun affected composition. The original
-   Masstree replication initialization failure remains recorded; its exact
-   binary passes the diagnostic replay and the resumed replication suite passes.
-2. Add a nonmutating connection health check that preserves an uncertain commit's
-   identity and blocks private SQL/cursor use without capturing persistent data.
-   Then implement private memory attachments and qualify schema, cursor,
-   savepoint, journal and recovery behavior against the SQLite references.
+1. Integrate the attachment chain with the qualified main alias routing and
+   range cache, then rerun full SQL composition on both engines.
+2. Implement private memory and empty-name attachments against 21 SQLite
+   reference histories, covering 269 steps. Preserve lazy main capture,
+   per-attachment journal policy, schema and savepoint rollback, readonly
+   inheritance and failure fences. Four additional journal references show that
+   unqualified class transitions finish each catalog separately and keep earlier
+   successful transitions when a later catalog is busy; this also needs work.
 3. Finish the remaining full-corpus, application API, recovery, sanitizer and
    performance/package gates. Full SQLite compatibility remains incomplete.
 
