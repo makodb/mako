@@ -66,11 +66,15 @@ Native Mako execution for this checkpoint remains queued. See the
 
 Scalar callbacks have per-registration owners. Registering the same name on
 another connection preserves the first callback. Replacement and removal are
-refused while a statement is active. Destructors run when the registration's
-last owner is released, including after a deferred close. Twenty-five shared C
+refused while a statement is active. Replacement and removal release the old
+C user data immediately, even when an idle prepared program retains its context.
+An executing callback retains its data until it returns. Twenty-five shared C
 observations cover these lifetimes and registration beyond 32 functions. They
 and the preceding 50 C observations match pinned SQLite. See the
 [callback evidence](../../docs/testing/turso-sql/c-api-function-ownership.md).
+Thirty-three further observations cover idle replacement, reentrant refusal and
+explicit step after `SQLITE_DONE`, bringing the shared consumer to 108. See the
+[replacement evidence](../../docs/testing/turso-sql/c-api-function-replacement.md).
 Native Mako execution remains required. Scalar overloads, function flags and
 aggregate/window callbacks remain incomplete.
 

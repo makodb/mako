@@ -9,6 +9,7 @@ int mako_sql_check_statement_lifecycle(sqlite3 *db);
 int mako_sql_check_busy_cleanup(sqlite3 *owner, sqlite3 *blocked);
 int mako_sql_check_failed_open(const char *name);
 int mako_sql_check_function_ownership(const char *name);
+int mako_sql_check_function_replacement(const char *name);
 
 static void check(int code, mako_sql_error *error) {
     if (code == SQLITE_OK) { assert(error == NULL); return; }
@@ -46,6 +47,7 @@ int main(int argc, char **argv) {
     mako_sql_runtime_close(runtime);
     assert(mako_sql_check_failed_open("c-application-missing-catalog") == 0);
     assert(mako_sql_check_function_ownership("c-application") == 0);
+    assert(mako_sql_check_function_replacement("c-application") == 0);
     sqlite3 *db = NULL;
     assert(sqlite3_open("c-application", &db) == SQLITE_OK);
     assert(mako_sql_check_scalar_abi(db) == 0);

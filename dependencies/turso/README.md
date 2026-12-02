@@ -212,6 +212,13 @@ where their open calls have the storage provider they require. The candidate
 tree is `a9ae7d6061920e665d606c4def76e624db16d1c7`. The same C checks are included
 in the pending native Mako consumer. See the
 [C cleanup evidence](../../docs/testing/turso-sql/c-api-cleanup.md).
+Patch 0064 separates C callback user-data ownership from idle compiled programs,
+rejects replacement inside an executing callback, and resets a completed
+statement on the caller's next step. All 108 shared C observations and 64
+randomized scenarios match pinned SQLite. The frontend tree is
+`5a2770e1417158c5019f99277ba5c6361196d81c`. Native Mako qualification remains
+required; see the
+[replacement evidence](../../docs/testing/turso-sql/c-api-function-replacement.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

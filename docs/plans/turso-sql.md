@@ -22,6 +22,22 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+Patch 0064 releases retired C callback data during replacement, refuses
+replacement inside the first callback and restarts a statement on an explicit
+step after `SQLITE_DONE`. All 108 shared C observations and 64 randomized
+scenarios match pinned SQLite. Default C 11, provider one, Mako ownership four
+and strict binding Clippy pass. The strengthened native uncertain-commit case
+must verify that restarting a completed statement cannot replay a write on a
+failed connection. Native Mako qualification remains pending. See the
+[replacement evidence](../testing/turso-sql/c-api-function-replacement.md).
+
+The combined source run passes all 300 single-node native SQL histories on each
+engine. RocksDB's remaining composition gates pass. Masstree's distributed run
+stopped on a local participant deadline during a read after resolving a lost
+commit reply. The original fixture and binary are preserved; ATTACH and native
+C gates stopped before execution. Investigate this failure before resuming the
+serial native queue. Do not treat a diagnostic replay as a production fix.
+
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
 Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch43 found no newer commits.

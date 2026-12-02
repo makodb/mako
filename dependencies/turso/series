@@ -62,3 +62,4 @@
 0061-c-api-statement-cleanup.patch
 0062-c-api-failed-open-handles.patch
 0063-c-api-scalar-callback-ownership.patch
+0064-c-api-function-replacement.patch
