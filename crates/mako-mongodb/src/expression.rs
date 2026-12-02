@@ -231,11 +231,10 @@ impl Expression {
                         "$firstN" | "$lastN" | "$minN" | "$maxN" => Ok(Self::Bounded(Box::new(
                             bounded::Function::parse(operator, value, context)?,
                         ))),
-                        "$sum" | "$avg" | "$min" | "$max" | "$stdDevPop" | "$stdDevSamp" => {
-                            Ok(Self::Accumulator(accumulators::Function::parse(
-                                operator, value, context,
-                            )?))
-                        }
+                        "$sum" | "$avg" | "$min" | "$max" | "$stdDevPop" | "$stdDevSamp"
+                        | "$mergeObjects" => Ok(Self::Accumulator(accumulators::Function::parse(
+                            operator, value, context,
+                        )?)),
                         "$median" | "$percentile" => Ok(Self::Quantile(Box::new(
                             quantiles::Quantile::parse(value, context, operator == "$median")?,
                         ))),

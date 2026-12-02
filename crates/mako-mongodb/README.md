@@ -602,6 +602,14 @@ reduces the result to its size. Numeric bounds do not cause an upfront allocatio
 Unbound `$$SEARCH_META` resolves as missing in ordinary queries and find
 projections; aggregation and update pipelines retain their metadata validation.
 
+The `$mergeObjects` expression merges object operands in order. A single array
+operand contributes its immediate members; multiple operands must each be an
+object or nullish value. Later fields replace earlier values while retaining
+field order. Missing, null and undefined operands are ignored. Nested objects
+are replaced as values. Fully constant expressions fold during optimization;
+other expressions retain operand boundaries and evaluate when a document is read.
+Group accumulators share the field-merging implementation.
+
 Document-local `$sum`, `$avg`, `$min`, `$max`, `$stdDevPop` and `$stdDevSamp`
 expressions share numeric state with grouping. A single array operand contributes
 its direct members; multiple operands remain separate values. Sum, minimum and

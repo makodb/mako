@@ -40,6 +40,9 @@ from group_quantile_cases import (group_quantile_parser, group_quantile_values, 
 from aggregate_let_cases import (aggregate_let_parser, aggregate_let_precedence,
                                  aggregate_let_pipeline, aggregate_let_cursors)
 from connection_lifetime_cases import connection_idle_cases
+from expression_merge_cases import (expression_merge_parser, expression_merge_values,
+    expression_merge_evaluation, expression_merge_updates, expression_merge_composition,
+    expression_merge_bson, expression_merge_variables, expression_merge_memory)
 from expression_n_cases import (expression_n_parser, expression_n_bounds, expression_n_values,
     expression_n_evaluation, expression_n_updates, expression_n_renames, expression_n_variables,
     expression_n_bson, expression_n_memory)
@@ -580,6 +583,14 @@ def main():
                     query_expressions = query_expression_cases(addresses, client)
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
+                    merge_expressions = (expression_merge_parser(addresses, client)
+                                         + expression_merge_values(addresses, client)
+                                         + expression_merge_evaluation(addresses, client)
+                                         + expression_merge_updates(addresses, client)
+                                         + expression_merge_composition(addresses, client)
+                                         + expression_merge_bson(addresses, client)
+                                         + expression_merge_variables(addresses, client)
+                                         + expression_merge_memory(addresses, client))
                     n_expressions = (expression_n_parser(addresses, client)
                                      + expression_n_bounds(addresses, client)
                                      + expression_n_values(addresses, client)
@@ -684,7 +695,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -723,6 +734,7 @@ def main():
                               "python_quantile_expression_cases": quantile_expressions,
                               "python_accumulator_expression_cases": accumulator_expressions,
                               "python_n_expression_cases": n_expressions,
+                              "python_merge_expression_cases": merge_expressions,
                               "python_expression_context_cases": expression_contexts,
                               "python_aggregate_cases": aggregations,
                               "python_aggregate_transform_cases": aggregate_transforms,
@@ -756,7 +768,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 9, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 10, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, aggregation command variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

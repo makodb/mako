@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 36 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 37 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2196,3 +2196,34 @@ Mako operation has actually completed.
   families. Window stages, JavaScript, sessions, transactions, security,
   distribution, collation and full resource/error audits remain open. Complete
   support and inventory-audited status remain false.
+
+
+### Object-merge expressions
+
+- Added `$mergeObjects` expression support. A single array operand supplies its
+  immediate members; multiple operands are handled independently. Nullish
+  operands are ignored. Later fields replace earlier values while retaining each
+  field's first position, including nested objects, undefined and BSON symbols.
+  The expression preserves operand boundaries and evaluation order; fully
+  constant nodes fold even on empty collections and in dead branches.
+- Extracted the existing group field-merging state into `object_merge.rs` so
+  expression and group forms share replacement and partial-state behavior.
+  Group executors retain their distinct type-error codes and memory accounting.
+  Pipeline intermediates can exceed the output BSON limit and 100 MiB before
+  later expressions reduce or overwrite them; final serialization still checks
+  the BSON limit.
+- The final candidate passes 30,350 Python checks: 13,108 new expression cases,
+  984 captured reference observations and 16,258 existing group, expression and
+  context regressions. All 124 library tests, 22 native integration tests and
+  nineteen Node scenarios pass, with formatting and all-target Clippy.
+  `expression-merge-verified-evidence.json` verifies the executable and 249 inputs
+  archived in `expression-merge-v1-source.zip`.
+- The registered full-suite target is now 378,616 Python checks, 630 Rust
+  tests/doctests and nineteen Node scenarios. The ongoing full run still uses
+  source `63535871a` and its own earlier target. Its passing Rust result and
+  continuing Python progress do not yet establish a full passing report.
+- Thirty-seven expressions have partial implementations. Continue with numeric
+  arithmetic expressions, starting with addition and multiplication. The other
+  expression/stage families and deployment, security, transaction, collation and
+  resource audits remain open. Complete support and inventory-audited status
+  remain false.

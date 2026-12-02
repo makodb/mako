@@ -2031,8 +2031,18 @@
       ]
     },
     "$mergeObjects": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/mergeobjects/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/mergeobjects/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_accumulator.rs",
+        "crates/mako-mongodb/src/object_merge.rs",
+        "tests/mongodb/expression_merge_cases.py",
+        "tests/mongodb/expression_merge_driver.mjs"
+      ]
     },
     "$meta": {
       "status": "pending",
@@ -3529,7 +3539,8 @@
         "tests/mongodb/group_bson_cases.py",
         "tests/mongodb/group_execution_cases.py",
         "crates/mako-mongodb/src/expression.rs",
-        "crates/mako-mongodb/src/expression_control.rs"
+        "crates/mako-mongodb/src/expression_control.rs",
+        "crates/mako-mongodb/src/object_merge.rs"
       ]
     },
     "$min": {

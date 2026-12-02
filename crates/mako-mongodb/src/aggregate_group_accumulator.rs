@@ -81,11 +81,7 @@ pub(super) enum State {
         buckets: HashMap<u64, Vec<usize>>,
         bytes: usize,
     },
-    Object {
-        fields: Vec<(String, Value)>,
-        index: HashMap<String, usize>,
-        bytes: usize,
-    },
+    Object(crate::object_merge::ObjectMerge),
 }
 
 impl Spec {
@@ -297,11 +293,7 @@ impl State {
                 buckets: HashMap::new(),
                 bytes: 0,
             },
-            Kind::MergeObjects => Self::Object {
-                fields: Vec::new(),
-                index: HashMap::new(),
-                bytes: 0,
-            },
+            Kind::MergeObjects => Self::Object(crate::object_merge::ObjectMerge::default()),
             _ => Self::Selected(None),
         })
     }
@@ -321,7 +313,8 @@ impl State {
             Self::Selection(values) => values.memory(),
             Self::Ranked(values) => values.memory(),
             Self::Quantiles(values) => values.memory(),
-            Self::Values { bytes, .. } | Self::Object { bytes, .. } => *bytes,
+            Self::Values { bytes, .. } => *bytes,
+            Self::Object(object) => object.memory(),
             _ => 0,
         })
     }
@@ -433,35 +426,7 @@ impl State {
                     ));
                 }
             }
-            Self::Object {
-                fields,
-                index,
-                bytes,
-            } => {
-                let Some(value) = value.filter(|value| !value.is_nullish()) else {
-                    return Ok(());
-                };
-                let Data::Object { fields: input, .. } = value.data() else {
-                    return Err(error(
-                        if spec.classic { 40400 } else { 5911200 },
-                        "$mergeObjects requires object inputs",
-                    ));
-                };
-                for (name, value) in input {
-                    if let Some(position) = index.get(name) {
-                        *bytes = bytes
-                            .saturating_sub(fields[*position].1.memory())
-                            .saturating_add(value.memory());
-                        fields[*position].1 = value.clone();
-                    } else {
-                        index.insert(name.clone(), fields.len());
-                        *bytes = bytes
-                            .saturating_add(name.len())
-                            .saturating_add(value.memory());
-                        fields.push((name.clone(), value.clone()));
-                    }
-                }
-            }
+            Self::Object(object) => object.add(value.as_ref(), spec.classic)?,
         }
         Ok(())
     }
@@ -485,7 +450,7 @@ impl State {
             Self::Ranked(values) => values.value(),
             Self::Quantiles(values) => values.value(),
             Self::Values { values, .. } => Ok(Value::array(values)),
-            Self::Object { fields, .. } => Ok(Value::object(fields)),
+            Self::Object(object) => Ok(object.value()),
         }
     }
 
@@ -504,7 +469,7 @@ impl State {
             Self::Ranked(values) => Ok(values.partial()),
             Self::Quantiles(values) => values.partial(),
             Self::Values { values, .. } => Ok(Value::array(values.clone())),
-            Self::Object { fields, .. } => Ok(Value::object(fields.clone())),
+            Self::Object(object) => Ok(object.partial()),
         }
     }
 
@@ -532,7 +497,7 @@ impl State {
                     self.add(Some(part.clone()), spec)?;
                 }
             }
-            Self::Object { .. } => self.add(Some(partial.clone()), spec)?,
+            Self::Object(_) => self.add(Some(partial.clone()), spec)?,
         }
         Ok(())
     }

@@ -16,6 +16,7 @@ pub(super) enum Operator {
     Maximum,
     PopulationDeviation,
     SampleDeviation,
+    MergeObjects,
 }
 
 #[derive(Clone)]
@@ -33,6 +34,7 @@ impl Function {
             "$max" => Operator::Maximum,
             "$stdDevPop" => Operator::PopulationDeviation,
             "$stdDevSamp" => Operator::SampleDeviation,
+            "$mergeObjects" => Operator::MergeObjects,
             _ => unreachable!("registered accumulator expression"),
         };
         let operands = match operand {
@@ -102,8 +104,10 @@ impl Function {
         let mut count = 0u64;
         let mut deviation = StdDev::new(true);
         let mut selected: Option<Value> = None;
+        let mut object = crate::object_merge::ObjectMerge::default();
         let mut add = |value: Option<&Value>| -> Result<()> {
             match self.operator {
+                Operator::MergeObjects => object.add(value, true)?,
                 Operator::Sum | Operator::Average => {
                     if value
                         .and_then(Value::scalar)
@@ -156,6 +160,7 @@ impl Function {
             }
         }
         match self.operator {
+            Operator::MergeObjects => Ok(object.value()),
             Operator::Sum => Value::from_bson(sum.value()),
             Operator::Average => Value::from_bson(sum.average(count, true)),
             Operator::PopulationDeviation | Operator::SampleDeviation => {
