@@ -27,6 +27,18 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::Sum => "$sum",
+            Operator::Average => "$avg",
+            Operator::Minimum => "$min",
+            Operator::Maximum => "$max",
+            Operator::PopulationDeviation => "$stdDevPop",
+            Operator::SampleDeviation => "$stdDevSamp",
+            Operator::MergeObjects => "$mergeObjects",
+        }
+    }
+
     pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
         let operator = match operator {
             "$sum" => Operator::Sum,

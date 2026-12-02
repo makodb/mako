@@ -32,6 +32,16 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::Difference => "$setDifference",
+            Operator::Equals => "$setEquals",
+            Operator::Intersection => "$setIntersection",
+            Operator::Subset => "$setIsSubset",
+            Operator::Union => "$setUnion",
+        }
+    }
+
     pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
         let operator = match operator {
             "$setDifference" => Operator::Difference,

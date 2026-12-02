@@ -1,225 +1,333 @@
-//! Nesting consumed when a planner serializes optimized expression trees.
-//! Constants keep shared storage; measuring never expands their logical BSON.
+//! Canonical planner expressions retain shared constants until BSON validation.
 use super::{arrays::Function, control::Control, Expression};
-use crate::error::{Error, Result};
+use crate::{error::Result, expression_value::Value};
+use bson::Bson;
 use std::collections::HashMap;
 
 impl Expression {
-    pub fn validate_serialization_depth(&self, enclosing: usize) -> Result<()> {
-        check(
-            self.serialized_depth(&mut HashMap::new())
-                .saturating_add(enclosing),
-        )
+    pub fn validate_serialization(&self) -> Result<()> {
+        self.serialize_for_plan()?.validate_planned_expression()
     }
 
     pub fn validate_native_constants(&mut self) -> Result<()> {
         let mut result = Ok(());
-        let mut depths = HashMap::new();
+        let mut checked = HashMap::new();
         self.visit_if(&mut |expression| {
             if result.is_err() {
                 return false;
             }
             if let Self::Constant(value) = expression {
-                let depth = *depths
+                result = checked
                     .entry(value.identity())
-                    .or_insert_with(|| value.serialization_depth());
-                // Native lowering converts each constant through a BSON field.
-                result = check(depth.saturating_add(1));
+                    .or_insert_with(|| value.validate_planned_field())
+                    .clone();
             }
             true
         });
         result
     }
 
-    fn serialized_depth(&self, constants: &mut HashMap<usize, usize>) -> usize {
-        let mut child = |expression: &Self| expression.serialized_depth(constants);
-        match self {
+    pub fn serialize_for_plan(&self) -> Result<Value> {
+        Ok(match self {
             Self::Constant(value) => {
                 if value.is_missing() {
-                    0 // Missing constants serialize as a variable reference.
+                    string("$$REMOVE")?
                 } else {
-                    constants
-                        .entry(value.identity())
-                        .or_insert_with(|| value.serialization_depth())
-                        .saturating_add(1)
+                    object([("$const", value.clone())])
                 }
             }
-            Self::Field(_)
-            | Self::BoundVariable(_)
-            | Self::Variable(_, _)
-            | Self::Remove
-            | Self::MissingSearchMetadata
-            | Self::UnavailableBuiltin(_)
-            | Self::EmptyGroupRoot => 0,
-            Self::Array { values, .. } => values
-                .iter()
-                .map(child)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1),
-            Self::Object { fields, .. } => {
-                if fields.is_empty() {
-                    2
-                } else {
-                    fields
-                        .iter()
-                        .map(|(_, value)| child(value))
-                        .max()
-                        .unwrap()
-                        .saturating_add(1)
-                }
+            Self::Field(path)
+            | Self::Variable(_, path)
+            | Self::BoundVariable(_, path)
+            | Self::MissingSearchMetadata(path)
+            | Self::UnavailableBuiltin(path) => string(path.serialized())?,
+            Self::Remove => string("$$REMOVE")?,
+            Self::EmptyGroupRoot => string("$$ROOT")?,
+            Self::Array { values, .. } => array(values)?,
+            // Empty object operands parse as constants even when their parent
+            // defers child optimization.
+            Self::Object { fields, .. } if fields.is_empty() => {
+                object([("$const", Value::object(Vec::new()))])
             }
-            Self::Slice(values) => nary(values, constants),
-            Self::Compare(_, values, _) => nary(values.as_slice(), constants),
-            Self::Inspect(_, value) => child(value).saturating_add(2),
-            Self::ArrayFunction(function) => match function {
-                Function::At(values) | Function::In(values) => nary(values.as_slice(), constants),
-                Function::First(value) | Function::Last(value) | Function::Size(value) => {
-                    child(value).saturating_add(2)
-                }
-            },
-            Self::Accumulator(function) => nary(&function.operands, constants),
-            Self::Math(function) => nary(&function.operands, constants),
-            Self::Bitwise(function) => nary(&function.operands, constants),
-            Self::BinaryMath(function) => nary(function.operands.as_slice(), constants),
-            Self::Rounding(function) => nary(&function.operands, constants),
-            Self::Sequence(function) => nary(&function.operands, constants),
-            Self::Set(function) => nary(&function.operands, constants),
-            Self::Lookup(function) => nary(&function.operands, constants),
-            Self::UnaryMath(function) => child(&function.operand).saturating_add(2),
-            Self::Conversion(function) => child(&function.operand).saturating_add(2),
-            Self::Measure(function) => child(&function.operand).saturating_add(2),
-            Self::SortArray(function) => child(&function.input).saturating_add(2),
-            Self::FieldFunction(function) => {
-                let depth = child(&function.field).max(child(&function.input));
-                depth
-                    .max(
-                        function
-                            .value
-                            .as_ref()
-                            .map(|value| child(value))
-                            .unwrap_or(0),
-                    )
-                    .saturating_add(2)
-            }
-            Self::Bounded(function) => child(
-                function
-                    .dependency_input
-                    .as_ref()
-                    .unwrap_or(&function.input),
-            )
-            .max(child(function.dependency_n.as_ref().unwrap_or(&function.n)))
-            .saturating_add(2),
-            Self::Quantile(function) => child(
-                function
-                    .dependency_input
-                    .as_ref()
-                    .unwrap_or(&function.input),
-            )
-            .saturating_add(2),
-            Self::Let(function) => {
-                let bindings = function
-                    .bindings
+            Self::Object { fields, .. } => Value::object(
+                fields
                     .iter()
-                    .map(|(_, value)| child(value))
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(3);
-                bindings.max(child(&function.body).saturating_add(2))
-            }
-            Self::Iteration(function) => {
-                let depth = child(&function.input).max(child(&function.body));
-                let depth = depth.max(
-                    function
-                        .initial
-                        .as_ref()
-                        .map(|value| child(value))
-                        .unwrap_or(0),
-                );
-                depth
-                    .max(
-                        function
-                            .limit
-                            .as_ref()
-                            .map(|value| child(value))
-                            .unwrap_or(0),
-                    )
-                    .saturating_add(2)
-            }
-            Self::Zip(function) => function
-                .inputs
-                .iter()
-                .chain(&function.defaults)
-                .map(child)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(3),
-            Self::Control(control) => match control {
-                Control::Boolean { operands, .. } | Control::IfNull(operands) => {
-                    nary(operands, constants)
+                    .map(|(name, expression)| Ok((name.clone(), expression.serialize_for_plan()?)))
+                    .collect::<Result<_>>()?,
+            ),
+            Self::Slice(values) => nary("$slice", values)?,
+            Self::Compare(operator, values, _) => nary(operator.name(), values.as_slice())?,
+            Self::Inspect(operator, value) => unary(operator.name(), value)?,
+            Self::ArrayFunction(function) => match function {
+                Function::At(values) => nary("$arrayElemAt", values.as_slice())?,
+                Function::In(values) => nary("$in", values.as_slice())?,
+                Function::First(value) => unary("$first", value)?,
+                Function::Last(value) => unary("$last", value)?,
+                Function::Size(value) => unary("$size", value)?,
+            },
+            Self::Accumulator(function) => nary(function.name(), &function.operands)?,
+            Self::Math(function) => nary(function.name(), &function.operands)?,
+            Self::Bitwise(function) => nary(function.name(), &function.operands)?,
+            Self::BinaryMath(function) => nary(function.name(), function.operands.as_slice())?,
+            Self::Rounding(function) => nary(function.name(), &function.operands)?,
+            Self::Sequence(function) => nary(function.name(), &function.operands)?,
+            Self::Set(function) => nary(function.name(), &function.operands)?,
+            Self::Lookup(function) => nary(function.name(), &function.operands)?,
+            Self::UnaryMath(function) => unary(function.name(), &function.operand)?,
+            Self::Conversion(function) => unary(function.name(), &function.operand)?,
+            Self::Measure(function) => unary(function.name(), &function.operand)?,
+            Self::SortArray(function) => object([(
+                "$sortArray",
+                object([
+                    ("input", function.input.serialize_for_plan()?),
+                    ("sortBy", function.sort_by.clone()),
+                ]),
+            )]),
+            Self::FieldFunction(function) => {
+                let mut fields = vec![
+                    ("field", function.field.serialize_for_plan()?),
+                    ("input", function.input.serialize_for_plan()?),
+                ];
+                if let Some(value) = &function.value {
+                    fields.push(("value", value.serialize_for_plan()?));
                 }
-                Control::Not(value) => child(value).saturating_add(2),
-                Control::Cond(values) => nary(values.as_slice(), constants),
-                Control::Switch { branches, default } => {
-                    let depth = branches
-                        .iter()
-                        .map(|(case, then)| child(case).max(child(then)))
-                        .max()
-                        .unwrap_or(0)
-                        .saturating_add(4);
-                    depth.max(
-                        default
+                object([(
+                    if function.value.is_some() {
+                        "$setField"
+                    } else {
+                        "$getField"
+                    },
+                    object(fields),
+                )])
+            }
+            Self::Bounded(function) => object([(
+                function.name(),
+                object([
+                    (
+                        "n",
+                        function
+                            .dependency_n
                             .as_ref()
-                            .map(|value| child(value).saturating_add(2))
-                            .unwrap_or(0),
-                    )
+                            .unwrap_or(&function.n)
+                            .serialize_for_plan()?,
+                    ),
+                    (
+                        "input",
+                        function
+                            .dependency_input
+                            .as_ref()
+                            .unwrap_or(&function.input)
+                            .serialize_for_plan()?,
+                    ),
+                ]),
+            )]),
+            Self::Quantile(function) => {
+                let mut fields = vec![(
+                    "input",
+                    function
+                        .dependency_input
+                        .as_ref()
+                        .unwrap_or(&function.input)
+                        .serialize_for_plan()?,
+                )];
+                if !function.median {
+                    fields.push((
+                        "p",
+                        Value::array(
+                            function
+                                .probabilities
+                                .iter()
+                                .map(|p| Value::from_bson(Bson::Double(*p)))
+                                .collect::<Result<_>>()?,
+                        ),
+                    ));
+                }
+                fields.push(("method", string("approximate")?));
+                object([(
+                    if function.median {
+                        "$median"
+                    } else {
+                        "$percentile"
+                    },
+                    object(fields),
+                )])
+            }
+            Self::Let(function) => object([(
+                "$let",
+                object([
+                    (
+                        "vars",
+                        Value::object(
+                            function
+                                .bindings
+                                .iter()
+                                .map(|(id, value)| {
+                                    Ok((
+                                        function.binding_names[id].clone(),
+                                        value.serialize_for_plan()?,
+                                    ))
+                                })
+                                .collect::<Result<_>>()?,
+                        ),
+                    ),
+                    ("in", function.body.serialize_for_plan()?),
+                ]),
+            )]),
+            Self::Iteration(function) => {
+                let mut fields = vec![("input", function.input.serialize_for_plan()?)];
+                if let Some(initial) = &function.initial {
+                    fields.push(("initialValue", initial.serialize_for_plan()?));
+                    fields.push(("in", function.body.serialize_for_plan()?));
+                } else {
+                    fields.push(("as", string(&function.variable_name)?));
+                    fields.push((
+                        if function.name() == "$map" {
+                            "in"
+                        } else {
+                            "cond"
+                        },
+                        function.body.serialize_for_plan()?,
+                    ));
+                }
+                if let Some(limit) = &function.limit {
+                    fields.push(("limit", limit.serialize_for_plan()?));
+                }
+                object([(function.name(), object(fields))])
+            }
+            Self::Zip(function) => object([(
+                "$zip",
+                object([
+                    ("inputs", array(&function.inputs)?),
+                    ("defaults", array(&function.defaults)?),
+                    (
+                        "useLongestLength",
+                        Value::from_bson(Bson::Boolean(function.longest))?,
+                    ),
+                ]),
+            )]),
+            Self::Control(control) => match control {
+                Control::Boolean {
+                    conjunction,
+                    operands,
+                    coerce,
+                } => nary(
+                    if *coerce || *conjunction {
+                        "$and"
+                    } else {
+                        "$or"
+                    },
+                    operands,
+                )?,
+                Control::IfNull(operands) => nary("$ifNull", operands)?,
+                Control::Not(value) => unary("$not", value)?,
+                Control::Cond(values) => nary("$cond", values.as_slice())?,
+                Control::Switch { branches, default } => {
+                    let branches = branches
+                        .iter()
+                        .map(|(case, then)| {
+                            Ok(object([
+                                ("case", case.serialize_for_plan()?),
+                                ("then", then.serialize_for_plan()?),
+                            ]))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let mut fields = vec![("branches", Value::array(branches))];
+                    if let Some(value) = default {
+                        fields.push(("default", value.serialize_for_plan()?));
+                    }
+                    object([("$switch", object(fields))])
                 }
             },
-        }
+        })
     }
 }
 
-fn nary(values: &[Expression], constants: &mut HashMap<usize, usize>) -> usize {
-    values
-        .iter()
-        .map(|value| value.serialized_depth(constants))
-        .max()
-        .unwrap_or(0)
-        .saturating_add(2)
+fn object(fields: impl IntoIterator<Item = (impl Into<String>, Value)>) -> Value {
+    Value::object(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.into(), value))
+            .collect(),
+    )
 }
-
-fn check(depth: usize) -> Result<()> {
-    if depth > 200 {
-        Err(Error::new(
-            15,
-            "Overflow",
-            "planned expression exceeds the BSON nesting limit",
-        ))
-    } else {
-        Ok(())
-    }
+fn string(value: impl Into<String>) -> Result<Value> {
+    Value::from_bson(Bson::String(value.into()))
+}
+fn array(values: &[Expression]) -> Result<Value> {
+    Ok(Value::array(
+        values
+            .iter()
+            .map(Expression::serialize_for_plan)
+            .collect::<Result<_>>()?,
+    ))
+}
+fn nary(name: &str, values: &[Expression]) -> Result<Value> {
+    Ok(object([(name, array(values)?)]))
+}
+fn unary(name: &str, value: &Expression) -> Result<Value> {
+    nary(name, std::slice::from_ref(value))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expression_value::Value;
-
     #[test]
     fn shared_constants_are_checked_without_expanding_their_bson() {
         let mut value = Value::int32(0);
-        for _ in 0..199 {
+        for _ in 0..64 {
             value = Value::object(vec![("a".into(), value.clone()), ("b".into(), value)]);
         }
         assert_eq!(value.bytes(), usize::MAX);
-        let mut expression = Expression::Constant(value.clone());
-        expression.validate_serialization_depth(0).unwrap();
-        expression.validate_native_constants().unwrap();
+        let mut expression = Expression::Constant(value);
+        assert_eq!(expression.validate_serialization().unwrap_err().code, 13548);
         assert_eq!(
-            expression.validate_serialization_depth(1).unwrap_err().code,
-            15
+            expression.validate_native_constants().unwrap_err().code,
+            13548
         );
-        let mut expression = Expression::Constant(Value::object(vec![("a".into(), value)]));
-        assert_eq!(expression.validate_native_constants().unwrap_err().code, 15);
+    }
+
+    #[test]
+    fn canonical_expressions_match_reference_bson() {
+        let mut differences = Vec::new();
+        for (index, line) in include_str!("../tests/fixtures/planner_canonical_expression.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .enumerate()
+        {
+            let (input, expected) = line.split_once('\t').unwrap();
+            let input = decode(input);
+            let context = super::super::Context::default()
+                .bind_let(input.get_document("vars").unwrap())
+                .unwrap();
+            let expression = Expression::parse(input.get("r").unwrap(), &context)
+                .unwrap()
+                .optimize()
+                .unwrap();
+            let value = expression
+                .serialize_for_plan()
+                .unwrap()
+                .materialize(crate::MAX_BSON_BYTES)
+                .unwrap();
+            let actual = bson::doc! {"r": value};
+            let expected = decode(expected);
+            if crate::codec::encode(&actual).unwrap() != crate::codec::encode(&expected).unwrap() {
+                differences.push(format!(
+                    "row {index}: {input:?}, actual {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            differences.is_empty(),
+            "{} canonical differences: {differences:#?}",
+            differences.len()
+        );
+    }
+    fn decode(text: &str) -> bson::Document {
+        let bytes = text
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect::<Vec<_>>();
+        crate::codec::decode(&bytes).unwrap()
     }
 }

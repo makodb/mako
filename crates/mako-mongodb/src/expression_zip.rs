@@ -10,7 +10,7 @@ use bson::Bson;
 pub(crate) struct Function {
     pub inputs: Vec<Expression>,
     pub defaults: Vec<Expression>,
-    longest: bool,
+    pub(super) longest: bool,
 }
 
 impl Function {

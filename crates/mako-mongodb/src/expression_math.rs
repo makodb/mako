@@ -16,6 +16,14 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        if matches!(self.operation, Arithmetic::Add) {
+            "$add"
+        } else {
+            "$multiply"
+        }
+    }
+
     pub fn parse(operator: &str, value: &Bson, context: &Context) -> Result<Self> {
         let operation = if operator == "$add" {
             Arithmetic::Add

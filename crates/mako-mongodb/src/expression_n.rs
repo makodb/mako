@@ -27,6 +27,15 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::First => "$firstN",
+            Operator::Last => "$lastN",
+            Operator::Minimum => "$minN",
+            Operator::Maximum => "$maxN",
+        }
+    }
+
     pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
         let operator = match operator {
             "$firstN" => Operator::First,

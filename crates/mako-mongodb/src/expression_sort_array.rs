@@ -17,6 +17,7 @@ enum Pattern {
 #[derive(Clone)]
 pub(crate) struct Function {
     pub input: Expression,
+    pub sort_by: Value,
     pattern: Pattern,
     pub classic: bool,
 }
@@ -38,6 +39,7 @@ impl Function {
         Ok(Self {
             input: input.ok_or_else(|| error(2942502, "$sortArray requires input"))?,
             pattern: pattern.ok_or_else(|| error(2942503, "$sortArray requires sortBy"))?,
+            sort_by: Value::from_bson(fields.get("sortBy").unwrap().clone())?,
             classic: true,
         })
     }
@@ -237,6 +239,7 @@ mod tests {
         for classic in [true, false] {
             let expression = Expression::SortArray(Box::new(Function {
                 input: Expression::Constant(input.clone()),
+                sort_by: Value::int32(1),
                 pattern: Pattern::Value(true),
                 classic,
             }));

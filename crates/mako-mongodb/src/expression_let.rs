@@ -16,6 +16,7 @@ mod native;
 #[derive(Clone)]
 pub(crate) struct Function {
     pub bindings: Vec<(usize, Expression)>,
+    pub binding_names: HashMap<usize, String>,
     pub body: Box<Expression>,
     pub classic: bool,
     pub group_key: bool,
@@ -55,13 +56,17 @@ impl Function {
             .collect::<Result<Vec<_>>>()?;
         let mut inner = context.clone();
         let mut bindings = Vec::with_capacity(children.len());
+        let mut binding_names = HashMap::new();
         for ((name, _), value) in variables.into_iter().zip(children) {
-            bindings.push((inner.define_local(&name)?, value));
+            let id = inner.define_local(&name)?;
+            binding_names.insert(id, name);
+            bindings.push((id, value));
         }
         let body = Box::new(Expression::parse(body, &inner)?);
         let uses = body.native_references(&HashMap::new(), false);
         Ok(Self {
             bindings,
+            binding_names,
             body,
             classic: true,
             group_key: false,

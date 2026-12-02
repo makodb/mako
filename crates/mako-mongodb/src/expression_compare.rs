@@ -43,6 +43,18 @@ pub(super) fn parse(operator: &str, operand: &Bson, context: &Context) -> Result
 }
 
 impl Operator {
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Self::Eq => "$eq",
+            Self::Ne => "$ne",
+            Self::Gt => "$gt",
+            Self::Gte => "$gte",
+            Self::Lt => "$lt",
+            Self::Lte => "$lte",
+            Self::Cmp => "$cmp",
+        }
+    }
+
     pub fn evaluate(
         &self,
         left: Option<&Value>,

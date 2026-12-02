@@ -1171,7 +1171,7 @@ impl Context {
         } else {
             query
                 .validate_expression_serialization()
-                .and_then(|_| projection.validate_serialization_depth(false))
+                .and_then(|_| projection.validate_serialization(false))
                 .err()
         };
         if !secondary {

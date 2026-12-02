@@ -11,6 +11,7 @@ pub(crate) enum Control {
     Boolean {
         conjunction: bool,
         operands: Vec<Expression>,
+        coerce: bool,
     },
     Not(Box<Expression>),
     Cond(Box<[Expression; 3]>),
@@ -58,6 +59,7 @@ impl Control {
             "$and" | "$or" => Self::Boolean {
                 conjunction: operator == "$and",
                 operands,
+                coerce: false,
             },
             "$not" => {
                 if operands.len() != 1 {
@@ -142,6 +144,7 @@ impl Control {
             Self::Boolean {
                 conjunction,
                 operands,
+                ..
             } => {
                 for operand in operands {
                     if truthy(operand.eval(root, None)?.as_ref())? != *conjunction {
@@ -189,6 +192,7 @@ impl Control {
             Self::Boolean {
                 conjunction,
                 operands,
+                coerce,
             } => {
                 let operands = optimize_all(operands, classic)?;
                 let original_count = operands.len();
@@ -209,6 +213,7 @@ impl Control {
                 *classic |= original_count > 1 && retained.len() == 1;
                 Self::Boolean {
                     conjunction,
+                    coerce: coerce || original_count > 1 && retained.len() == 1,
                     operands: retained,
                 }
             }

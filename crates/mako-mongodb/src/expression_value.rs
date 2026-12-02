@@ -16,6 +16,8 @@ pub(crate) use memory::Layout;
 
 #[path = "expression_value_query.rs"]
 mod query;
+#[path = "expression_value_serialization.rs"]
+mod serialization;
 
 #[path = "expression_value_storage.rs"]
 pub(crate) mod storage;
@@ -333,7 +335,7 @@ impl Value {
         fn children(value: &Value) -> Vec<&Value> {
             match value.data() {
                 Data::Missing | Data::Scalar(_) => Vec::new(),
-                Data::Array(values) => values.iter().filter(|value| !value.is_missing()).collect(),
+                Data::Array(values) => values.iter().collect(),
                 Data::Object { fields, .. } => {
                     if let Some(cached) = value.0.budget.serialized_fields(value) {
                         cached.into_iter().map(|index| &fields[index].1).collect()

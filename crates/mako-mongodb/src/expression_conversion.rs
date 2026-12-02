@@ -16,6 +16,14 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        if self.to_array {
+            "$objectToArray"
+        } else {
+            "$arrayToObject"
+        }
+    }
+
     pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
         let operands = match operand {
             Bson::Array(values) => values.as_slice(),

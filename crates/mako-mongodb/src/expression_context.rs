@@ -141,32 +141,36 @@ impl Context {
         } else {
             expression_path(path)?
         };
+        let reference = super::Reference {
+            name: name.to_owned(),
+            parts,
+        };
         if let Some(id) = self.locals.get(name) {
-            return Ok(Expression::Variable(*id, parts));
+            return Ok(Expression::Variable(*id, reference));
         }
         if let Some(value) = self.variables.get(name) {
-            return Ok(bound(value.as_ref(), &parts));
+            return Ok(bound(value.as_ref(), reference));
         }
         match name {
-            "ROOT" | "CURRENT" => Ok(Expression::Field(parts)),
-            "REMOVE" => Ok(Expression::Remove),
-            "NOW" if self.binding => Ok(Expression::UnavailableBuiltin("NOW")),
-            "CLUSTER_TIME" if self.binding => Ok(Expression::UnavailableBuiltin("CLUSTER_TIME")),
-            "USER_ROLES" if self.binding => Ok(Expression::UnavailableBuiltin("USER_ROLES")),
-            "JS_SCOPE" if self.binding => Ok(Expression::UnavailableBuiltin("JS_SCOPE")),
+            "ROOT" | "CURRENT" => Ok(Expression::Field(reference)),
+            "REMOVE" => Ok(bound(None, reference)),
+            "NOW" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            "CLUSTER_TIME" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            "USER_ROLES" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            "JS_SCOPE" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
             "SEARCH_META" if self.binding => Ok(Expression::Remove),
-            "SEARCH_META" if self.query => Ok(Expression::MissingSearchMetadata),
+            "SEARCH_META" if self.query => Ok(Expression::MissingSearchMetadata(reference)),
             "NOW" => Ok(bound(
                 Some(&Value::from_bson(Bson::DateTime(self.now))?),
-                &parts,
+                reference,
             )),
-            "USER_ROLES" => Ok(bound(Some(&Value::array(Vec::new())), &parts)),
+            "USER_ROLES" => Ok(bound(Some(&Value::array(Vec::new())), reference)),
             "CLUSTER_TIME" => match self.cluster_time {
                 Some(time) => Ok(bound(
                     Some(&Value::from_bson(Bson::Timestamp(time))?),
-                    &parts,
+                    reference,
                 )),
-                None => Ok(Expression::UnavailableBuiltin("CLUSTER_TIME")),
+                None => Ok(Expression::UnavailableBuiltin(reference)),
             },
             "SEARCH_META" => Err(Error::new(
                 6347902,
@@ -182,8 +186,8 @@ impl Context {
     }
 }
 
-fn bound(value: Option<&Value>, path: &[String]) -> Expression {
-    Expression::BoundVariable(variable_path(value, path))
+fn bound(value: Option<&Value>, reference: super::Reference) -> Expression {
+    Expression::BoundVariable(variable_path(value, &reference), reference)
 }
 
 pub(super) fn local_variable_path(value: Option<&Value>, path: &[String]) -> Option<Value> {

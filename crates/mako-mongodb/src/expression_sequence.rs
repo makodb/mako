@@ -24,6 +24,14 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::Concat => "$concatArrays",
+            Operator::Reverse => "$reverseArray",
+            Operator::Range => "$range",
+        }
+    }
+
     pub fn parse(operator: &str, value: &Bson, context: &Context) -> Result<Self> {
         let operator = match operator {
             "$concatArrays" => Operator::Concat,

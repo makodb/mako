@@ -39,6 +39,14 @@ pub(super) fn parse(operator: &str, operand: &Bson, context: &Context) -> Result
 }
 
 impl Operator {
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Self::Type => "$type",
+            Self::IsNumber => "$isNumber",
+            Self::IsArray => "$isArray",
+        }
+    }
+
     pub fn evaluate(&self, value: Option<&Value>) -> Result<Value> {
         Value::from_bson(match self {
             Self::Type => Bson::String(type_name(value).into()),

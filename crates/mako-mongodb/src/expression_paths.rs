@@ -123,7 +123,7 @@ impl Expression {
                 if empty_root && path.is_empty() {
                     *expression = Self::EmptyGroupRoot;
                 } else {
-                    visitor(path);
+                    visitor(&mut path.parts);
                 }
             }
         });
@@ -142,11 +142,11 @@ impl Expression {
         }
         match self {
             Self::Field(_)
-            | Self::BoundVariable(_)
+            | Self::BoundVariable(_, _)
             | Self::Variable(_, _)
             | Self::Constant(_)
             | Self::Remove
-            | Self::MissingSearchMetadata
+            | Self::MissingSearchMetadata(_)
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => (),
             Self::Array { values, .. } | Self::Slice(values) => {

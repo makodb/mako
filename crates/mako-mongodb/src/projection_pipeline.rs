@@ -87,7 +87,7 @@ impl Projection {
             match &child.action {
                 Some(Action::Include) => return Some(path.to_vec()),
                 Some(Action::Computed(Expression::Field(source))) if source.len() == 1 => {
-                    let mut result = source.clone();
+                    let mut result = source.to_vec();
                     result.extend_from_slice(&path[index + 1..]);
                     return Some(result);
                 }

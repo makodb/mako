@@ -40,6 +40,9 @@ mod math;
 mod measure;
 #[path = "expression_paths.rs"]
 mod paths;
+#[path = "expression_reference.rs"]
+mod reference;
+use reference::Reference;
 #[path = "expression_quantile.rs"]
 mod quantiles;
 #[path = "expression_round.rs"]
@@ -73,9 +76,9 @@ pub(crate) enum Expression {
     Constant(Value),
     // Bound command variables remain references until optimization visits them.
     // Operators that defer child optimization must not serialize their values.
-    BoundVariable(Option<Value>),
-    Field(Vec<String>),
-    Variable(usize, Vec<String>),
+    BoundVariable(Option<Value>, Reference),
+    Field(Reference),
+    Variable(usize, Reference),
     Let(Box<local::Function>),
     Iteration(Box<iteration::Function>),
     Zip(Box<zip::Function>),
@@ -90,8 +93,8 @@ pub(crate) enum Expression {
     },
     Remove,
     // An unbound search variable remains dynamic in ordinary queries.
-    MissingSearchMetadata,
-    UnavailableBuiltin(&'static str),
+    MissingSearchMetadata(Reference),
+    UnavailableBuiltin(Reference),
     EmptyGroupRoot,
     Slice(Vec<Expression>),
     Control(control::Control),
@@ -115,6 +118,13 @@ pub(crate) enum Expression {
 }
 
 impl Expression {
+    pub fn field(parts: Vec<String>) -> Self {
+        Self::Field(Reference {
+            name: "CURRENT".into(),
+            parts,
+        })
+    }
+
     pub fn identifier_bounds(&self) -> Result<Option<crate::index_bounds::Bounds>> {
         use comparison::Operator;
         let Self::Compare(operator, parts, _) = self else {
@@ -213,11 +223,11 @@ impl Expression {
                 }
             },
             Self::Constant(_)
-            | Self::BoundVariable(_)
+            | Self::BoundVariable(_, _)
             | Self::Field(_)
             | Self::Variable(_, _)
             | Self::Remove
-            | Self::MissingSearchMetadata
+            | Self::MissingSearchMetadata(_)
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
         }
@@ -225,7 +235,7 @@ impl Expression {
 
     fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
-            Self::BoundVariable(value) => value.map(Self::Constant).unwrap_or(Self::Remove),
+            Self::BoundVariable(value, _) => value.map(Self::Constant).unwrap_or(Self::Remove),
             Self::Let(function) => function.optimize(classic)?,
             Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),
             Self::Zip(function) => Self::Zip(Box::new(function.optimize(classic)?)),
@@ -298,13 +308,13 @@ impl Expression {
         match self {
             Self::Constant(_) | Self::Remove => true,
             Self::Field(_)
-            | Self::BoundVariable(_)
+            | Self::BoundVariable(_, _)
             | Self::Variable(_, _)
             | Self::Let(_)
             | Self::Iteration(_)
             | Self::Zip(_)
             | Self::SortArray(_)
-            | Self::MissingSearchMetadata
+            | Self::MissingSearchMetadata(_)
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
             Self::Array { values, .. } | Self::Slice(values) => {
@@ -512,14 +522,14 @@ impl Expression {
             }
             Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),
-            Self::BoundVariable(value) => value.clone(),
-            Self::Remove | Self::MissingSearchMetadata => None,
+            Self::BoundVariable(value, _) => value.clone(),
+            Self::Remove | Self::MissingSearchMetadata(_) => None,
             Self::EmptyGroupRoot => Some(Value::object(Vec::new())),
             Self::UnavailableBuiltin(name) => {
                 return Err(Error::new(
                     51144,
                     "Location51144",
-                    format!("Builtin variable {name} is not available"),
+                    format!("Builtin variable {} is not available", name.name),
                 ))
             }
             Self::Field(path) => {

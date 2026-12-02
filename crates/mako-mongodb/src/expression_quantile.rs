@@ -13,8 +13,8 @@ use bson::Bson;
 pub(crate) struct Quantile {
     pub input: Expression,
     pub dependency_input: Option<Expression>,
-    probabilities: Vec<f64>,
-    median: bool,
+    pub(super) probabilities: Vec<f64>,
+    pub(super) median: bool,
 }
 
 impl Quantile {

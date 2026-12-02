@@ -22,6 +22,15 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::And => "$bitAnd",
+            Operator::Or => "$bitOr",
+            Operator::Xor => "$bitXor",
+            Operator::Not => "$bitNot",
+        }
+    }
+
     pub fn parse(operator: &str, value: &Bson, context: &Context) -> Result<Self> {
         let operator = match operator {
             "$bitAnd" => Operator::And,

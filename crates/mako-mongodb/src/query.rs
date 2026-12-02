@@ -295,7 +295,7 @@ impl Query {
         let mut result = Ok(());
         self.visit_computations(&mut |expression| {
             if result.is_ok() {
-                result = expression.validate_serialization_depth(0);
+                result = expression.validate_serialization();
             }
         });
         result

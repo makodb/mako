@@ -23,6 +23,15 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::BinarySize => "$binarySize",
+            Operator::BsonSize => "$bsonSize",
+            Operator::TimestampSecond => "$tsSecond",
+            Operator::TimestampIncrement => "$tsIncrement",
+        }
+    }
+
     pub fn parse(operator: &str, value: &Bson, context: &Context) -> Result<Self> {
         let values = match value {
             Bson::Array(values) => values.as_slice(),

@@ -226,7 +226,7 @@ impl Sorting {
             .fields
             .iter()
             .map(|(path, _)| {
-                Expression::Field(path.clone())
+                Expression::field(path.clone())
                     .evaluate(row, None)
                     .map(|value| value.unwrap_or_else(Value::null))
             })

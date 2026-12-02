@@ -59,7 +59,7 @@ impl SourcePlan {
         if let Stage::Transform(transform) = &stages[end] {
             if let super::Transform::Project(projection) = transform.as_ref() {
                 if projection.inclusion() {
-                    projection.validate_serialization_depth(true)?;
+                    projection.validate_serialization(true)?;
                 }
             }
         }

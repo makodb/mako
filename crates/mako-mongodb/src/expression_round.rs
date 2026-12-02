@@ -18,6 +18,14 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        if self.truncate {
+            "$trunc"
+        } else {
+            "$round"
+        }
+    }
+
     pub fn parse(operator: &str, value: &Bson, context: &Context) -> Result<Self> {
         let values = match value {
             Bson::Array(values) => values.as_slice(),

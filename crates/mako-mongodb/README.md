@@ -580,14 +580,19 @@ so a later aggregation stage can shrink an oversized intermediate value. Find
 projections evaluate expressions before serializing the complete result, preserving
 expression-error precedence. Aggregation preserves the distinction between source
 projections and transforms left for later pipeline execution.
-Planner nesting checks measure the serialized optimized expression tree without
-expanding shared constants. Source aggregation filters and inclusion projections
-are checked even for missing collections. Ordinary find plans check existing
-collections, while literal identifier lookups and known-empty filters bypass
-expression cloning. Native groups check constant conversion before accumulator
-initialization. Command variables remain references until their optimizer visits
-them, preserving deferred operators. Planner byte limits, remaining planning paths
-and the full error-order audit are still open.
+Planner checks measure canonical BSON size and nesting without expanding shared
+constants. They enforce the 16 MiB plus 16 KiB object limit and 125 MiB buffer
+limit on the captured planning paths. Buffer overflow is checked during traversal;
+object size is checked after serialization. Canonical expressions retain variable
+names, BSON numeric widths, argument order and projection wrappers. Source
+aggregation filters and inclusion projections are checked even for missing
+collections. Ordinary find plans clone each computed expression separately, while
+aggregation serializes the whole leading inclusion projection. Literal identifier
+lookups and known-empty filters bypass expression cloning. Native groups check
+constant conversion before accumulator initialization. Command variables remain
+references until their optimizer visits them, preserving deferred operators.
+Remaining query/write planning paths, configurable limits and the full validation
+and error-order audit are still open.
 Unhinted identifier candidate trials share a collection-local plan cache across
 find and aggregation. Entries start inactive and become active after a subsequent
 trial meets their work threshold. Cached execution gets ten times the recorded

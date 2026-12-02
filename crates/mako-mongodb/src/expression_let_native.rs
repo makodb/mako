@@ -131,6 +131,7 @@ impl Expression {
                 Self::Control(control::Control::Boolean {
                     conjunction,
                     operands,
+                    ..
                 }) if group_key => {
                     // Group-key projection receives another native rewrite
                     // pass after boolean folding. Accumulator inputs retain

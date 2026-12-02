@@ -24,6 +24,7 @@ enum Operator {
 pub(crate) struct Function {
     operator: Operator,
     variable: usize,
+    pub variable_name: String,
     accumulator: Option<usize>,
     pub input: Box<Expression>,
     pub body: Box<Expression>,
@@ -32,6 +33,14 @@ pub(crate) struct Function {
 }
 
 impl Function {
+    pub(super) fn name(&self) -> &'static str {
+        match self.operator {
+            Operator::Map => "$map",
+            Operator::Filter => "$filter",
+            Operator::Reduce => "$reduce",
+        }
+    }
+
     pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
         if operator == "$reduce" {
             return Self::parse_reduce(operand, context);
@@ -88,6 +97,7 @@ impl Function {
         Ok(Self {
             operator: if map { Operator::Map } else { Operator::Filter },
             variable,
+            variable_name: name.to_owned(),
             accumulator: None,
             input,
             body,
@@ -118,6 +128,7 @@ impl Function {
         Ok(Self {
             operator: Operator::Reduce,
             variable,
+            variable_name: "this".into(),
             accumulator: Some(accumulator),
             input,
             body,

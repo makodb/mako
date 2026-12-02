@@ -2878,3 +2878,49 @@ Mako operation has actually completed.
   increment has not yet been performed. The inventory remains 153 expressions:
   77 partial and 76 pending. Complete support and inventory-audited status remain
   false; byte limits are the next concrete planner gap.
+
+
+### Planner BSON byte limits and serialization order
+
+- Canonical expression serialization now validates the 16 MiB plus 16 KiB BSON
+  object limit and 125 MiB buffer limit on the planning paths introduced above.
+  It keeps shared constants shared, including values whose logical BSON size
+  exceeds `usize`. Buffer failures occur during traversal; object-size failures
+  occur after traversal. Competing depth and size errors preserve observed order.
+- References retain their variable names and paths. Serialization preserves
+  sort-direction BSON types, local binding names, optional arguments, canonical
+  argument order, Boolean coercion and empty-object constants. Inclusion
+  projections preserve included-field and computed-field ordering, explicit
+  `_id` exclusion, nested paths and optimized object-expression wrappers.
+- Query-expression cloning uses the reference's streaming serialization entry
+  point, which starts its root object or array at a different nesting level from
+  native constant conversion. Find clones computed expressions independently;
+  aggregate pushdown serializes the complete leading inclusion projection.
+- Added 2,042 live differential comparisons: 80 size boundaries, 450 competing
+  depth/size errors, 936 exact byte boundaries across expression families and
+  BSON widths, and 576 projection size/order cases. All pass together with the
+  existing 12,783 planner comparisons and 20,137 expression regressions.
+  The final binary also passes 158 library tests, 22 native integrations and
+  36 Node scenarios. Formatting and all-target Clippy pass.
+- Native tests compare 122 captured canonical expressions and 31 projections.
+  Explain spells Boolean coercion as `$coerceToBool`; cloning spells it `$and`.
+  The expression fixtures record that normalization. Projection fixtures wrap
+  their expected document to prevent PyMongo from moving a top-level `_id`.
+- Development failures remain recorded separately: the initial reference-type
+  compile error, 20 find nesting differences, three canonical fixture differences,
+  the projection fixture encoding issue, an exact-probe launcher syntax error,
+  and a host/container path mismatch in the verification guard. Corrected final
+  runners verify frozen source and binary hashes before executing each suite.
+- The registered full suite now expects 736,064 Python comparisons, 664 Rust
+  tests and doctests, and 36 Node scenarios. The preceding array-sorting full
+  run still owns its immutable runtime. No full-suite pass is claimed for this
+  commit. The inventory remains 153 expressions, 77 partial and 76 pending;
+  complete support and inventory-audited status remain false. Remaining planner
+  paths and configurable limits stay open. The next implementation increment
+  covers concatenation, splitting and case conversion/comparison expressions.
+
+Reference behavior was checked against the pinned server and its
+[expression serialization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[value serialization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/document_value/value.cpp),
+[query-expression cloning](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression_expr.cpp)
+and [projection serialization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/projection_node.cpp).
