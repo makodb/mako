@@ -18,6 +18,7 @@ int mako_sql_check_function_determinism(const char *name, const char *suite);
 int mako_sql_check_function_access(const char *name, const char *suite);
 int mako_sql_check_projection(const char *name, const char *suite);
 int mako_sql_check_aggregate(const char *name, const char *suite);
+int mako_sql_check_window(const char *name, const char *suite);
 int mako_sql_check_aggregate_ownership(const char *name);
 int mako_sql_check_aggregate_replacement(const char *name);
 int mako_sql_check_aggregate_registration(const char *name);
@@ -59,7 +60,10 @@ int main(int argc, char **argv) {
     check(code, error);
     mako_sql_runtime_close(runtime);
     if (argc == 3) {
-        if (!strncmp(argv[2], "aggregate-", 10)) {
+        if (!strncmp(argv[2], "window-", 7)) {
+            assert(mako_sql_check_window("c-application", argv[2] + 7) == 0);
+            puts("C application: window callbacks passed");
+        } else if (!strncmp(argv[2], "aggregate-", 10)) {
             const char *suite = argv[2] + 10;
             if (!strcmp(suite, "ownership"))
                 assert(mako_sql_check_aggregate_ownership("c-application") == 0);

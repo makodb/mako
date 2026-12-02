@@ -103,6 +103,21 @@ case "${1:-core}" in
             sql/mako-sql-capi/tests/c_function_access.c \
             sql/mako-sql-capi/tests/c_projection.c \
             sql/mako-sql-capi/tests/c_aggregate.c \
+            sql/mako-sql-capi/tests/c_window.c \
+            sql/mako-sql-capi/tests/c_window_access.c \
+            sql/mako-sql-capi/tests/c_window_allocation.c \
+            sql/mako-sql-capi/tests/c_window_ownership.c \
+            sql/mako-sql-capi/tests/c_window_queries.c \
+            sql/mako-sql-capi/tests/c_window_registration.c \
+            sql/mako-sql-capi/tests/c_window_value_allocation.c \
+            sql/mako-sql-capi/tests/c_window_values.c \
+            sql/mako-sql-capi/tests/c_window_writes.c \
+            sql/mako-sql-capi/tests/c_window_commit_visibility.c \
+            sql/mako-sql-capi/tests/c_window_nested_codes.c \
+            sql/mako-sql-capi/tests/c_window_nested_errors.c \
+            sql/mako-sql-capi/tests/c_window_nested_writes.c \
+            sql/mako-sql-capi/tests/c_window_ordinary_writes.c \
+            sql/mako-sql-capi/tests/c_window_retained_writer.c \
             sql/mako-sql-capi/tests/c_aggregate_allocation.c \
             sql/mako-sql-capi/tests/c_aggregate_ownership.c \
             sql/mako-sql-capi/tests/c_aggregate_replacement.c \
