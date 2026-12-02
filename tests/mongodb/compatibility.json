@@ -2782,11 +2782,13 @@
     "OP_MSG": "partial",
     "OP_QUERY initial handshake": "partial",
     "compression": "pending",
-    "TLS": "pending"
+    "TLS": "pending",
+    "connection_lifetime": "partial"
   },
   "notes": [
     "Statuses record implementation scope, not a full compatibility claim.",
-    "Reference index contains some Enterprise and Atlas commands; classify each explicitly during the scope audit."
+    "Reference index contains some Enterprise and Atlas commands; classify each explicitly during the scope audit.",
+    "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs."
   ],
   "deployment": {
     "local_durable_storage": "partial",

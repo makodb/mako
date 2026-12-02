@@ -603,7 +603,9 @@ preserves canonical NaN payloads in quantile and standard-deviation expressions.
 
 Each accepted connection owns its STO worker. Connection threads reserve
 8 MiB stacks for nested BSON decoding and response construction; the listener
-limits active connections to 32 by default. Idle sockets have a timeout. Server shutdown closes live sockets
+limits active connections to 32 by default. Clean idle sockets remain usable
+before and between messages. A 60-second I/O timeout bounds a stalled partial
+frame or blocked response write. Server shutdown closes live sockets
 before joining workers. Cursors belong to the shared server registry so a driver
 can use a different pooled connection for `getMore`. Every cursor retains its
 Stable API parameters. Continuations must match both the value and presence of

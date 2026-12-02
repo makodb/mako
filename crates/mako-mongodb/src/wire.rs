@@ -35,14 +35,25 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// Clean EOF before a frame is distinct from a truncated frame.
+/// Clean EOF before a frame is distinct from a truncated frame. An idle
+/// connection can wait for its next message across socket timeouts; once the
+/// first byte arrives, a timeout leaves an incomplete frame and is fatal.
 pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
     let mut prefix = [0u8; 4];
     loop {
         match reader.read(&mut prefix[..1]) {
             Ok(0) => return Ok(None),
             Ok(_) => break,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue
+            }
             Err(error) => return Err(error),
         }
     }

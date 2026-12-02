@@ -2131,3 +2131,30 @@ Mako operation has actually completed.
   JavaScript, remaining operators and stages, sessions, transactions, security,
   distribution, collation and full resource/error audits remain open. Complete
   support and inventory-audited status remain false.
+
+
+### Idle connection lifetime
+
+- Clean connections now survive socket timeout intervals before their first
+  message and between complete messages. Once a frame begins, its existing
+  I/O timeout still closes a stalled partial frame. Renamed the native server
+  configuration field to `io_timeout` to reflect that distinction. Shutdown
+  still closes live sockets and joins their workers.
+- A native test crosses several short timeout intervals on fresh and established
+  sockets, checks partial-frame expiry, and verifies shutdown with idle workers.
+  A reference comparison crosses 65 seconds with an unused connection, an
+  established connection and an open cursor on both servers. All three remain
+  usable. The previously failing sorted-cursor fixture now passes.
+- The final candidate passes 302 Python comparisons: thirteen protocol cases,
+  three idle-lifetime scenarios and all 286 cursor resource cases. All 22 native
+  integration tests and seventeen Node scenarios pass, with formatting and
+  all-target Clippy. `idle-connection-verified-evidence.json` verifies the
+  executable and 227 inputs archived in `idle-connection-v1-source.zip`.
+- Registered the idle cases in the main suite. The next frozen full run targets
+  332,056 Python checks, 630 Rust tests/doctests and seventeen Node scenarios.
+  The prior full run remains failed. A new full-run success requires a terminal
+  passing result and verified report; its intended counts alone are insufficient.
+- Connection admission, partial-frame deadlines, response-write limits, other
+  connection controls and the broader protocol audit remain incomplete. Continue
+  the expression work while the full run uses its private immutable runtime.
+  Complete support and inventory-audited status remain false.

@@ -15,7 +15,8 @@ const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct Config {
     pub max_connections: usize,
-    pub idle_timeout: Duration,
+    /// Bounds blocked I/O within a frame, without expiring an idle connection.
+    pub io_timeout: Duration,
     pub engine: Option<Arc<document::Engine>>,
 }
 
@@ -23,7 +24,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             max_connections: 32,
-            idle_timeout: Duration::from_secs(60),
+            io_timeout: Duration::from_secs(60),
             engine: None,
         }
     }
@@ -32,7 +33,7 @@ impl Default for Config {
 /// Bounded connection ownership. Stopping the listener also closes live sockets
 /// before joining workers, so partial input cannot hold shutdown indefinitely.
 pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -> io::Result<()> {
-    if config.max_connections == 0 || config.idle_timeout.is_zero() {
+    if config.max_connections == 0 || config.io_timeout.is_zero() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid server limits",
@@ -67,8 +68,8 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
                         continue;
                     }
                     stream.set_nodelay(true)?;
-                    stream.set_read_timeout(Some(config.idle_timeout))?;
-                    stream.set_write_timeout(Some(config.idle_timeout))?;
+                    stream.set_read_timeout(Some(config.io_timeout))?;
+                    stream.set_write_timeout(Some(config.io_timeout))?;
                     let control = stream.try_clone()?;
                     let connection_id = next_connection.fetch_add(1, Ordering::Relaxed);
                     let responses = Arc::clone(&response_id);

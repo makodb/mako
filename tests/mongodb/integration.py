@@ -39,6 +39,7 @@ from group_quantile_cases import (group_quantile_parser, group_quantile_values, 
                                   group_quantile_evaluation, group_quantile_bson, group_quantile_cursors)
 from aggregate_let_cases import (aggregate_let_parser, aggregate_let_precedence,
                                  aggregate_let_pipeline, aggregate_let_cursors)
+from connection_lifetime_cases import connection_idle_cases
 from expression_accumulator_cases import (expression_accumulator_parser, expression_accumulator_values,
     expression_accumulator_optimization, expression_accumulator_evaluation, expression_accumulator_updates,
     expression_accumulator_composition, expression_accumulator_variables, group_deviation_payloads)
@@ -474,6 +475,7 @@ def main():
                     wait_ready(addresses[1], reference)
                     cold_clock = pipeline_cold_clock_cases(addresses, client)
                     cases = protocol_cases(addresses)
+                    idle_connections = connection_idle_cases(addresses, client)
                     document_checks = document_cases(addresses)
                     boundary_checks = boundary_cases(addresses)
                     numeric_identifiers = numeric_identifier_cases(addresses)
@@ -702,6 +704,7 @@ def main():
                               "python_query_expression_cases": query_expressions,
                               "python_type_expression_cases": type_expressions,
                               "python_array_expression_cases": array_expressions,
+                              "python_connection_idle_cases": idle_connections,
                               "python_quantile_expression_cases": quantile_expressions,
                               "python_accumulator_expression_cases": accumulator_expressions,
                               "python_aggregate_cases": aggregations,
