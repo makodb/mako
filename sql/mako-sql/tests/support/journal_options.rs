@@ -52,6 +52,7 @@ fn request_matrix(initial: &str) {
     ];
     for active in 0..4 {
         for (request_index, (request, target)) in requests.into_iter().enumerate() {
+            eprintln!("journal matrix: initial={initial} active={active} request_index={request_index} request={request:?}");
             // Fresh logical databases share one long-lived Mako runtime.
             let namespace = ((active * requests.len() + request_index) as u128).to_be_bytes();
             let (_db, a) = setup_in(cluster.clone(), namespace, initial);

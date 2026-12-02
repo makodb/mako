@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch37 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch39 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -160,12 +160,28 @@ The original failing executable and history remain in
 `sql-capacity-failed-01.json`. The model now compares eight trigger, RETURNING
 and conflict combinations directly with SQLite.
 
-The next checkpoint is complete SQL composition of renewal, private page/CDC
-and allocation changes: 300 native, eight replication, eight distributed,
-36 differential and 148 KV histories per engine, followed by strict Clippy.
-Then repeat the 160-case attachment corpus and continue the broader Mako corpus,
-application API, recovery, sanitizer and performance/package gates.
-Full SQLite compatibility remains incomplete.
+The combined composition gate at `f8c302867` passed 93 RocksDB SQL histories,
+then stopped on Busy during journal-mode preparation. The exact executable
+passed that case on replay; no cause or fix is established for the original
+failure. Later diagnostic matrices exposed a generic coordinator-abort message
+and an UnknownCommit after a local completion deadline. Original identities,
+failed histories and executable archives are preserved. The attachment corpus
+queue stopped before execution.
+
+Confirmed-abort errors now retain their original failure in the message without
+changing result codes or recovery behavior. A lost-prepare-reply regression
+fails before the change and passes on RocksDB and Masstree; six existing
+uncertain-outcome histories and strict runtime Clippy for both feature sets
+also pass. Evidence is in `sql-abort-cause-qualified-01.json` against 955 inputs.
+See [the failure and diagnostic record](../testing/turso-sql/abort-diagnostics.md).
+This change improves diagnosis; it does not fix the intermittent matrix failures.
+
+Next, rerun the journal matrices with the permanent diagnostics and investigate
+any recurrence. Finish composition of renewal, private page/CDC and allocation:
+300 native, eight replication, eight distributed, 36 differential and 148 KV
+histories per engine, followed by strict Clippy. Then repeat the 160-case
+attachment corpus and continue the broader Mako corpus, C API, recovery,
+sanitizer and performance/package gates. Full SQLite compatibility is incomplete.
 
 The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover

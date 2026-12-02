@@ -23,6 +23,8 @@ use sto_core::protocol::{
 
 #[path = "writer_promotion_tests.rs"]
 mod promotion;
+#[path = "commit_failure_tests.rs"]
+mod commit_failures;
 
 #[path = "scoped_reader_tests.rs"]
 mod readers;

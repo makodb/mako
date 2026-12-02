@@ -369,7 +369,12 @@ fn durable_sql_ownership_cannot_be_removed_on_reopen() {
     assert!(error.to_string().contains("identity"), "{error}");
 }
 fn query(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
-    let mut stmt = conn.prepare(sql).unwrap();
+    let mut stmt = conn.prepare(sql).unwrap_or_else(|error| {
+        panic!(
+            "prepare {sql:?}: {error:?}; storage: {:?}",
+            conn.last_storage_error()
+        )
+    });
     statement_rows(&mut stmt)
 }
 fn statement_rows(stmt: &mut turso_core::Statement) -> Vec<Vec<Value>> {

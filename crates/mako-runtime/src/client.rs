@@ -1044,14 +1044,23 @@ impl Transaction<'_, '_> {
             Ok(completion) if completion.outcome == Outcome::Abort && completion.acknowledged => {
                 Err(completion
                     .failure
-                    .filter(|error| {
-                        matches!(
+                    .map(|error| {
+                        if matches!(
                             error.code,
                             ErrorCode::Conflict
                                 | ErrorCode::RouteChanged
                                 | ErrorCode::Busy
                                 | ErrorCode::Capacity
-                        )
+                        ) {
+                            error
+                        } else {
+                            // Abort is confirmed at every participant. Keep it
+                            // retryable, but retain the failure that caused it.
+                            Error::new(
+                                ErrorCode::Conflict,
+                                format!("transaction aborted by coordinator: {error}"),
+                            )
+                        }
                     })
                     .unwrap_or_else(|| {
                         Error::new(ErrorCode::Conflict, "transaction aborted by coordinator")
