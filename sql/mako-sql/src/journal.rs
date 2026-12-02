@@ -146,20 +146,19 @@ impl Session {
                 "journal transition retained an unaccounted transaction".into(),
             ));
         }
-        let candidate = match &state.journal.membership {
-            Some(member) => StagedSession::begin_connection(
-                member.lease.as_ref(),
-                SqlScope::new(self.database.table, self.database.catalog.scope_prefix())
-                    .map_err(kv_error)?,
-                transaction_limits(),
-            ),
-            None => self.database.begin_storage(),
-        }
-        .map_err(|error| {
+        let mut writer = self.database.begin_alias_storage().map_err(|error| {
             state.error(&error);
             kv_error(error)
         })?;
-        let mut writer = Writer::new(candidate, self.database.table);
+        if let Some(member) = &state.journal.membership {
+            if let Err(error) = writer.bind_connection(member.lease.clone()) {
+                return Err(self.cancel_candidate(
+                    &mut state,
+                    writer,
+                    E::Backend(Failure::Kv(error)),
+                ));
+            }
+        }
         let actual = match self.database.catalog.journal_policy(&mut writer) {
             Ok(policy) => policy,
             Err(error) => return Err(self.cancel_candidate(&mut state, writer, error)),
@@ -167,7 +166,7 @@ impl Session {
         if actual == target {
             // A rolled-back transition can leave the cache different from the
             // header. Correcting it owns a read transaction until normal Halt.
-            self.adopt_candidate(&mut state, writer.session, Access::Read, true, false)?;
+            self.adopt_candidate(&mut state, writer, Access::Read, true, false)?;
             if let Some(mode) = rollback {
                 state.rollback_mode = mode;
             }
@@ -190,18 +189,15 @@ impl Session {
         let mut format = state.format;
         let result = (|| -> mako_sql_storage::Result<(), Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
-            writer
-                .session
-                .admit_write_mode(WriteMode::Reserved)
-                .map_err(kv)?;
-            if writer.session.exclude_readers().map_err(kv)? != ReaderExclusion::Granted {
+            writer.admit_write(WriteMode::Reserved).map_err(kv)?;
+            if writer.exclude_readers().map_err(kv)? != ReaderExclusion::Granted {
                 return Err(kv(Error::new(
                     ErrorKind::TryAgain,
                     "SQL readers still active",
                 )));
             }
             if actual == JournalPolicy::Wal
-                && writer.session.exclude_connections().map_err(kv)? != ReaderExclusion::Granted
+                && writer.exclude_connections().map_err(kv)? != ReaderExclusion::Granted
             {
                 return Err(kv(Error::new(
                     ErrorKind::TryAgain,

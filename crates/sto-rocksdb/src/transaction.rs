@@ -497,6 +497,7 @@ impl Worker {
             failed: false,
             owned_read_view: None,
             range_dependency: None,
+            catalog_range_dependencies: BTreeMap::new(),
             catalogs: Vec::new(),
             #[cfg(test)]
             range_dependency_scans: 0,
@@ -528,6 +529,9 @@ pub struct Transaction<'worker> {
     failed: bool,
     owned_read_view: Option<Arc<crate::OwnedReadView>>,
     range_dependency: Option<RangeDependency>,
+    // Each alias owns a different immutable snapshot, even for the same scope.
+    // Keep at most one timestamp range per bounded catalog binding.
+    catalog_range_dependencies: BTreeMap<usize, RangeDependency>,
     catalogs: Vec<CatalogAlias>,
     #[cfg(test)]
     range_dependency_scans: usize,

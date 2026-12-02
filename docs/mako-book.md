@@ -316,8 +316,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 38 accounting units across 1,349 owned source files:
-**384,179 nonblank lines**
-and 407,841 physical lines including blanks. Excluded
+**384,484 nonblank lines**
+and 408,151 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -329,7 +329,7 @@ and 407,841 physical lines including blanks. Excluded
 | `mako-rocksdb-store` | 1,279 | 692 | 587 | 0 | 0 | 0 | 0 / 1 | 29 |
 | `mako-runtime` | 42,474 | 21,149 | 20,884 | 0 | 441 | 0 | 9 / 5 | 368 |
 | `mako-sharding` | 32,841 | 17,466 | 2,228 | 13,041 | 106 | 0 | 0 / 1 | 1,089 |
-| `mako-sql` | 11,814 | 1,728 | 10,086 | 0 | 0 | 0 | 3 / 2 | 21 |
+| `mako-sql` | 11,907 | 1,821 | 10,086 | 0 | 0 | 0 | 3 / 2 | 29 |
 | `mako-sql-cli` | 1,065 | 460 | 605 | 0 | 0 | 0 | 4 / 0 | 3 |
 | `mako-sql-corpus` | 1,784 | 1,075 | 709 | 0 | 0 | 0 | 4 / 0 | 8 |
 | `mako-sql-storage` | 2,810 | 1,392 | 1,418 | 0 | 0 | 0 | 0 / 2 | 59 |
@@ -357,10 +357,10 @@ and 407,841 physical lines including blanks. Excluded
 | `sto-core` | 48,632 | 27,937 | 18,606 | 1,184 | 905 | 0 | 0 / 10 | 1,086 |
 | `sto-masstree` | 9,148 | 4,519 | 4,312 | 0 | 317 | 0 | 2 / 1 | 175 |
 | `sto-masstree-api` | 4,278 | 1,844 | 2,423 | 0 | 11 | 0 | 3 / 1 | 96 |
-| `sto-rocksdb` | 9,040 | 5,097 | 3,827 | 116 | 0 | 0 | 2 / 2 | 177 |
+| `sto-rocksdb` | 9,252 | 5,123 | 4,013 | 116 | 0 | 0 | 2 / 2 | 177 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **384,179** | **181,961** | **120,536** | **49,910** | **31,656** | **116** | | |
+| **Total** | **384,484** | **182,080** | **120,722** | **49,910** | **31,656** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -479,10 +479,10 @@ The same protocol handles one participant and many participants.
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 27,937 | 48,632 |
 | Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,053 | 60,747 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,097 | 9,040 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,597 | 4,294 |
-| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,580 | 15,689 |
+| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 3,673 | 15,782 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,360 | 33,735 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
@@ -490,7 +490,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,077 | 76,936 |
-| **Total** | | 181,961 | 384,179 |
+| **Total** | | 182,080 | 384,484 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns

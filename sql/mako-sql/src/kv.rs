@@ -1,6 +1,6 @@
 //! Borrowed SQL-format access to one owned shared-KV transaction or reader.
 use mako_kv::staged::{RetainedSession, Savepoint, StagedSession};
-use mako_kv::{Bound, Error, ErrorKind};
+use mako_kv::{AliasCapture, Bound, CatalogAlias, Error, ErrorKind, SqlScope};
 use mako_sql_storage::{Id, Read, Rows, Write};
 
 #[derive(Debug)]
@@ -21,21 +21,79 @@ impl std::error::Error for Failure {}
 pub(crate) struct Writer {
     pub session: StagedSession,
     pub table: u64,
+    alias: Option<CatalogAlias>,
     next_object: u64,
     modified: bool,
 }
 pub(crate) struct Reader {
     pub session: RetainedSession,
-    pub table: u64,
+    pub alias: CatalogAlias,
 }
 impl Writer {
     pub fn new(session: StagedSession, table: u64) -> Self {
         Self {
             session,
             table,
+            alias: None,
             next_object: 0,
             modified: false,
         }
+    }
+    pub fn capture(mut session: StagedSession, scope: SqlScope) -> mako_kv::Result<Self> {
+        let id = session.id();
+        let captured = session
+            .capture_catalog_alias(scope)
+            .and_then(|capture| match capture {
+                AliasCapture::Ready(alias) => Ok(alias),
+                AliasCapture::Blocked | AliasCapture::Capacity => Err(Error::new(
+                    ErrorKind::TryAgain,
+                    "SQL catalog alias is unavailable",
+                )
+                .with_transaction(id)),
+            });
+        match captured {
+            Ok(alias) => Ok(Self::with_alias(session, alias)),
+            Err(operation) => match session.rollback() {
+                Ok(()) => Err(operation),
+                Err(cleanup) => Err(Error::new(
+                    cleanup.kind(),
+                    format!("SQL alias capture failed: {operation}; cleanup failed: {cleanup}"),
+                )
+                .with_transaction(id)),
+            },
+        }
+    }
+    pub fn with_alias(session: StagedSession, alias: CatalogAlias) -> Self {
+        let mut writer = Self::new(session, alias.scope().table());
+        writer.alias = Some(alias);
+        writer
+    }
+    pub fn alias(&self) -> &CatalogAlias {
+        self.alias
+            .as_ref()
+            .expect("SQL execution owns a catalog alias")
+    }
+    pub fn admit_write(&mut self, mode: mako_kv::WriteMode) -> mako_kv::Result<()> {
+        self.session.admit_alias_write(&self.alias().clone(), mode)
+    }
+    pub fn exclude_readers(&mut self) -> mako_kv::Result<mako_kv::ReaderExclusion> {
+        self.session.exclude_alias_readers(&self.alias().clone())
+    }
+    pub fn exclude_connections(&mut self) -> mako_kv::Result<mako_kv::ReaderExclusion> {
+        self.session
+            .exclude_alias_connections(&self.alias().clone())
+    }
+    pub fn export_connection(
+        &mut self,
+    ) -> mako_kv::Result<std::sync::Arc<dyn mako_kv::ConnectionLease>> {
+        self.session.export_alias_connection(&self.alias().clone())
+    }
+    pub fn bind_connection(
+        &mut self,
+        source: std::sync::Arc<dyn mako_kv::ConnectionLease>,
+    ) -> mako_kv::Result<()> {
+        self.session
+            .bind_alias_connection(&self.alias().clone(), source)
     }
     pub fn is_modified(&self) -> bool {
         self.modified
@@ -44,7 +102,11 @@ impl Writer {
 impl Read for Writer {
     type Error = Failure;
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
-        self.session.get(self.table, key).map_err(Failure::Kv)
+        match &self.alias {
+            Some(alias) => self.session.get_alias(alias, key),
+            None => self.session.get(self.table, key),
+        }
+        .map_err(Failure::Kv)
     }
     fn scan_prefix_after(
         &mut self,
@@ -52,26 +114,28 @@ impl Read for Writer {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<Rows, Failure> {
-        let rows = self
-            .session
-            .scan(
-                self.table,
-                after.map_or_else(
-                    || Bound::Included(prefix.to_vec()),
-                    |key| Bound::Excluded(key.to_vec()),
-                ),
-                upper(prefix),
-                false,
-                limit,
-            )
-            .map_err(Failure::Kv)?;
+        let lower = after.map_or_else(
+            || Bound::Included(prefix.to_vec()),
+            |key| Bound::Excluded(key.to_vec()),
+        );
+        let rows = match &self.alias {
+            Some(alias) => self
+                .session
+                .scan_alias(alias, lower, upper(prefix), false, limit),
+            None => self
+                .session
+                .scan(self.table, lower, upper(prefix), false, limit),
+        }
+        .map_err(Failure::Kv)?;
         Ok(rows.into_iter().map(|row| (row.key, row.value)).collect())
     }
 }
 impl Read for Reader {
     type Error = Failure;
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
-        self.session.get(self.table, key).map_err(Failure::Kv)
+        self.session
+            .get_alias(&self.alias, key)
+            .map_err(Failure::Kv)
     }
     fn scan_prefix_after(
         &mut self,
@@ -81,8 +145,8 @@ impl Read for Reader {
     ) -> Result<Rows, Failure> {
         let rows = self
             .session
-            .scan(
-                self.table,
+            .scan_alias(
+                &self.alias,
                 after.map_or_else(
                     || Bound::Included(prefix.to_vec()),
                     |key| Bound::Excluded(key.to_vec()),
@@ -98,14 +162,20 @@ impl Read for Reader {
 impl Write for Writer {
     type Mark = Savepoint;
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Failure> {
-        self.session
-            .put(self.table, key, value)
-            .map_err(Failure::Kv)?;
+        match &self.alias {
+            Some(alias) => self.session.put_alias(alias, key, value),
+            None => self.session.put(self.table, key, value),
+        }
+        .map_err(Failure::Kv)?;
         self.modified = true;
         Ok(())
     }
     fn delete(&mut self, key: &[u8]) -> Result<(), Failure> {
-        self.session.delete(self.table, key).map_err(Failure::Kv)?;
+        match &self.alias {
+            Some(alias) => self.session.delete_alias(alias, key),
+            None => self.session.delete(self.table, key),
+        }
+        .map_err(Failure::Kv)?;
         self.modified = true;
         Ok(())
     }
