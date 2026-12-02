@@ -64,6 +64,16 @@ tests, the provider test, four Mako ownership tests and strict Clippy pass.
 Native Mako execution for this checkpoint remains queued. See the
 [failed-open evidence](../../docs/testing/turso-sql/c-api-failed-open.md).
 
+Scalar callbacks have per-registration owners. Registering the same name on
+another connection preserves the first callback. Replacement and removal are
+refused while a statement is active. Destructors run when the registration's
+last owner is released, including after a deferred close. Twenty-five shared C
+observations cover these lifetimes and registration beyond 32 functions. They
+and the preceding 50 C observations match pinned SQLite. See the
+[callback evidence](../../docs/testing/turso-sql/c-api-function-ownership.md).
+Native Mako execution remains required. Scalar overloads, function flags and
+aggregate/window callbacks remain incomplete.
+
 Compatibility is incomplete. This first implementation accepts exact registered
 persistent names. URI/private opens, C-side
 attachment configuration and the complete SQLite C API inventory remain open.

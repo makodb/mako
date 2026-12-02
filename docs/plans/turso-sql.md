@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch42 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch43 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -234,6 +234,24 @@ Mako engines after those candidates finish, using the same C consumer. See the
 [failed-open evidence](../testing/turso-sql/c-api-failed-open.md).
 Private/URI opens, C attachment configuration and the complete C API
 inventory remain required. See the [binding draft](../../sql/mako-sql-capi/README.md).
+
+Patch 0063 fixes scalar callback isolation and ownership. A 25-case C comparison
+found 15 failures in the preceding frontend: a second connection could replace
+the first connection's callback, destructors ran prematurely or never ran,
+active statements could change callbacks mid-execution, removal did nothing,
+and a process-wide pool limited registrations to 32. The binding now uses
+Turso's existing per-registration context owner and refuses active replacement
+or removal. All 25 cases and the preceding 50 C observations match pinned SQLite.
+Default C 11, provider one, Mako ownership four and strict Clippy pass. The
+initial Mako check stopped during manifest loading because the new worktree
+lacked the committed Lion submodule; initializing that exact pin allowed the
+unchanged source to pass. See the
+[callback ownership evidence](../testing/turso-sql/c-api-function-ownership.md).
+Consolidate the waiting native C drafts onto this latest candidate, preserving
+their frozen snapshots before stopping them. Run its six native cases, including
+the production C consumer and all 75 observations, on both engines after the
+combined and attachment gates. Scalar overloads, function flags and
+aggregate/window callbacks still need compatibility closure.
 
 The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover
