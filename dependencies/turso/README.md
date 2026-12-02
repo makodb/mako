@@ -226,6 +226,12 @@ pinned SQLite. Core 1,874, native extension 44, statement lifecycle 49 and
 logical-storage 175 cases pass, alongside the binding checks. The frontend tree is
 `43fe99bfa1763fd418c35ed9ed9f45be06fea026`. See the
 [overload evidence](../../docs/testing/turso-sql/c-api-function-overloads.md).
+Patch 0066 restarts terminal C statements on a new explicit step and applies the
+short-query connection interrupt check to both storage profiles. All 178 shared
+C observations and 64 randomized scenarios match pinned SQLite. Binding checks,
+core 1,874, native extension 44, lifecycle 49 and logical-storage 175 cases pass.
+The frontend tree is `6684695918b7cdf1d43be05b5b37d0074cb4d5bb`. See the
+[step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

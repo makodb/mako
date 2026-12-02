@@ -64,3 +64,4 @@
 0063-c-api-scalar-callback-ownership.patch
 0064-c-api-function-replacement.patch
 0065-c-api-function-overloads.patch
+0066-c-api-terminal-step-restart.patch

@@ -1,0 +1,39 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 8473f2280..8a0969ba7 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1221,11 +1221,15 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+         return SQLITE_MISUSE;
+     }
+     let stmt = &mut *stmt;
+-    if matches!(stmt.last_result, Some((SQLITE_DONE, _))) {
+-        // A caller's next step after DONE starts a new execution, retaining
+-        // bindings. Cleanup itself never evaluates rows or retries a write.
++    if stmt.stmt.execution_state().is_terminal() {
++        // An explicit step after a terminal result starts a new execution.
++        // A running BUSY statement keeps its position. Discard the preceding
++        // result here, but still return any new failure from reset itself.
++        stmt.last_result = None;
+         let rc = reset_statement(stmt);
+         if rc != SQLITE_OK {
++            let db = stmt.db.inner.lock().unwrap();
++            stmt.last_result = Some((db.err_code, db.p_err.clone()));
+             return rc;
+         }
+     }
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 1e8cfd5de..0f943513b 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -2918,9 +2918,9 @@ impl Program {
+         waker: Option<&Waker>,
+     ) -> ProgramStep {
+         // Short statements can finish before the periodic check runs again.
+-        // Observe connection interrupts when the caller resumes a logical
++        // Observe connection interrupts when the caller resumes a
+         // statement. interrupt() still protects a Halt that has begun commit.
+-        if connection.logical_session.is_some() && connection.is_interrupted() {
++        if connection.is_interrupted() {
+             state.interrupt();
+         }
+         // An interrupt requested between two steps stays pending until the

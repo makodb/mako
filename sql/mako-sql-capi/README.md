@@ -81,6 +81,11 @@ Forty-six further observations cover overloads, targeted removal and adding a
 new argument count during active execution. The shared consumer now has 154
 observations. See the
 [overload evidence](../../docs/testing/turso-sql/c-api-function-overloads.md).
+An explicit step now restarts terminal errors as well as completed statements,
+while a running busy statement retains its position. Cleanup still does not
+retry SQL. Twenty-four further observations cover restart, short-query
+interruption and busy-write controls, bringing the shared consumer to 178. See
+the [step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
 Native Mako execution remains required. Builtin overrides, text-encoding
 preferences, function flags and aggregate/window callbacks remain incomplete.
 

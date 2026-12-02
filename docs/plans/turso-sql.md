@@ -22,6 +22,16 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+Patch 0066 restarts terminal C statements on a new explicit step while preserving
+running busy statements and new cleanup failures. The native frontend also
+observes short-query interrupts at step boundaries. All 178 shared C comparisons,
+binding checks and 1,874 core tests pass, with nine existing ignores. All 44
+native extension, 49 lifecycle, 175 logical-storage and 64 randomized C oracle
+cases also pass. The native uncertain-commit
+fixture now repeats the failed COMMIT itself before and after resolution; this
+still requires native execution. See the
+[step-error evidence](../testing/turso-sql/c-api-step-errors.md).
+
 Patch 0065 adds independent external function registrations by argument count.
 Exact registrations take precedence over variadic callbacks; removing an exact
 registration blocks variadic fallback for that count, as SQLite does. All 154
@@ -51,7 +61,7 @@ serial native queue. Do not treat a diagnostic replay as a production fix.
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch44 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch45 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
