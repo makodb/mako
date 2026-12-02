@@ -223,8 +223,16 @@ busy-write C observations match pinned SQLite, with the ten scalar controls
 still passing. The native C consumer includes these shared regressions. See the
 [cleanup evidence](../testing/turso-sql/c-api-cleanup.md).
 Runtime and catalog C handles and two-engine native checks are implemented
-but await execution after the combined and attachment suites. Private/URI opens,
-failed-open SQLite handles, C attachment configuration and the complete C API
+but await execution after the combined and attachment suites. Patch 0062 adds
+failed-open handles without creating a SQL engine connection. They retain the
+opening diagnostic and original Mako outcome authority through unregistering,
+subsequent opens and independently copied errors. Three shared C scenarios
+match pinned SQLite; the 47 existing C observations, 11 default unit cases,
+one provider case, four Mako ownership cases and strict Clippy pass. This
+checkpoint is isolated from the frozen native candidates. Qualify it on both
+Mako engines after those candidates finish, using the same C consumer. See the
+[failed-open evidence](../testing/turso-sql/c-api-failed-open.md).
+Private/URI opens, C attachment configuration and the complete C API
 inventory remain required. See the [binding draft](../../sql/mako-sql-capi/README.md).
 
 The initial capacity reference is retained in

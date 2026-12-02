@@ -190,13 +190,13 @@ pub unsafe extern "C" fn mako_sql_storage_error(
     let Some(context) = db.external_context::<Context>() else {
         return sqlite::SQLITE_NOTFOUND;
     };
-    let Some(error) = context.connection.last_storage_error() else {
+    let Some(error) = context.storage_error() else {
         return sqlite::SQLITE_NOTFOUND;
     };
     unsafe {
         *out = Box::into_raw(Box::new(SqlError::storage(
             error,
-            Some(context.database.clone()),
+            context.database().cloned(),
         )));
     }
     sqlite::SQLITE_OK

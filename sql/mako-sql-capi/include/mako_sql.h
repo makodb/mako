@@ -41,7 +41,8 @@ void mako_sql_runtime_close(mako_sql_runtime *);
  * Registration does no catalog I/O. Initialize explicitly before first use.
  * sqlite3_open[_v2] reuses this runtime and opens only registered names.
  * Existing SQL handles remain valid after unregister/runtime_close.
- * URI/private opens and failed-open SQLite handles are not yet supported. */
+ * Failed opens return closable diagnostic handles. URI/private opens remain
+ * unsupported. */
 int mako_sql_catalog_register(const mako_sql_runtime *, const char *name,
                               uint64_t table, const uint8_t namespace_id[16],
                               mako_sql_catalog **out, mako_sql_error **error);
@@ -51,7 +52,8 @@ void mako_sql_catalog_unregister(mako_sql_catalog *);
 /* These functions return independently owned diagnostics. NOTFOUND means there
  * is no diagnostic. last_open_error transfers and clears the calling thread's
  * slot; retrieve it before that thread's next sqlite3_open call. storage_error
- * copies the diagnostic without altering the SQL handle. */
+ * copies the diagnostic without altering the SQL handle, including failed-open
+ * handles. Each copied diagnostic retains its original outcome authority. */
 int mako_sql_last_open_error(mako_sql_error **out);
 int mako_sql_storage_error(const sqlite3 *, mako_sql_error **out);
 void mako_sql_error_free(mako_sql_error *);

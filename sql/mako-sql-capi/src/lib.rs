@@ -5,8 +5,9 @@
 //! retain the catalog after unregistering. Persistent opens never create a
 //! runtime, use the RocksDB facade, or fall back to a local SQLite file.
 //!
-//! This initial binding accepts exact registered names. URI/private opens and
-//! SQLite's failed-open handle behavior remain pending compatibility work.
+//! This initial binding accepts exact registered names. URI/private opens
+//! remain pending compatibility work. Failed opens return closable
+//! diagnostic handles that retain any original Mako outcome authority.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod ffi;
@@ -20,19 +21,35 @@ use mako_kv::{Error, Outcome, TransactionId};
 use mako_sql::{Connection, Database};
 use std::sync::Arc;
 
-struct Context {
-    connection: Connection,
-    database: Database,
+enum Context {
+    Connected {
+        connection: Connection,
+        database: Database,
+    },
+    Failed(OpenFailure),
+}
+
+impl Context {
+    fn storage_error(&self) -> Option<Error> {
+        match self {
+            Self::Connected { connection, .. } => connection.last_storage_error(),
+            Self::Failed(failure) => failure.storage.clone(),
+        }
+    }
+
+    fn database(&self) -> Option<&Database> {
+        match self {
+            Self::Connected { database, .. } => Some(database),
+            Self::Failed(failure) => failure.database.as_ref(),
+        }
+    }
 }
 
 /// Read the storage error independently of SQLite's primary result code.
 /// In particular, UnknownCommit must never be treated as permission to repeat
 /// the SQL operation. Its original transaction identity must be resolved.
 pub fn storage_error(handle: &sqlite::sqlite3) -> Option<Error> {
-    handle
-        .external_context::<Context>()?
-        .connection
-        .last_storage_error()
+    handle.external_context::<Context>()?.storage_error()
 }
 
 /// Resolve an original transaction through the same Mako backend. Resolution
@@ -41,7 +58,10 @@ pub fn resolve(handle: &sqlite::sqlite3, id: TransactionId) -> mako_kv::Result<O
     let context = handle
         .external_context::<Context>()
         .ok_or_else(|| Error::invalid("SQLite handle has no Mako catalog"))?;
-    context.database.resolve(id)
+    context
+        .database()
+        .ok_or_else(|| Error::invalid("SQLite handle has no Mako catalog"))?
+        .resolve(id)
 }
 
 fn handle(database: Database, connection: Connection, name: &std::ffi::CStr) -> sqlite::sqlite3 {
@@ -52,7 +72,7 @@ fn handle(database: Database, connection: Connection, name: &std::ffi::CStr) -> 
         frontend,
         name.to_owned(),
     )
-    .with_external_context(Arc::new(Context {
+    .with_external_context(Arc::new(Context::Connected {
         connection,
         database,
     }))

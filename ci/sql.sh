@@ -92,6 +92,7 @@ case "${1:-core}" in
             sql/mako-sql-capi/tests/c_smoke.c sql/mako-sql-capi/tests/c_scalar.c \
             sql/mako-sql-capi/tests/c_lifecycle.c \
             sql/mako-sql-capi/tests/c_busy_cleanup.c \
+            sql/mako-sql-capi/tests/c_failed_open.c \
             -I sql/mako-sql-capi/include \
             -I "$sql_build_dir/sqlite-oracle" -L "$run_dir/capi-library" \
             -Wl,-rpath,"$run_dir/capi-library" -lmako_sql_capi -o "$MAKO_SQL_CAPI_C_DRIVER"

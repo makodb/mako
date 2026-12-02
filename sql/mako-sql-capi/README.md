@@ -42,10 +42,14 @@ also require fresh processes and exclusive listener ranges. Use
 `masstree-engine` for the alternate storage engine.
 
 Read the ordinary SQLite error first. `mako_sql_storage_error` copies any Mako
-storage diagnostic. If open failed without a SQLite handle,
-`mako_sql_last_open_error` transfers the calling thread's diagnostic slot to an
-owned error. Retrieve it before that thread's next open. Free each returned
-error with `mako_sql_error_free`, including errors returned while resolving.
+storage diagnostic. A failed catalog open returns a closable SQLite handle
+with its opening error and any original Mako outcome authority. It has no SQL
+engine connection. Preparing or executing SQL returns SQLITE_MISUSE and preserves
+the opening diagnostic. Close every returned handle, including failed opens.
+`mako_sql_last_open_error` also transfers the calling thread's diagnostic slot to
+an owned error. Retrieve that slot before the thread's next open; the failed
+handle retains its own diagnostic independently. Free each returned error with
+`mako_sql_error_free`, including errors returned while resolving.
 
 `MAKO_SQL_UNKNOWN_COMMIT` retains the original transaction identity and backend.
 Resolve that owned error with `mako_sql_error_resolve`; never repeat its SQL.
@@ -54,8 +58,14 @@ Resolution does not reactivate the failed SQL connection. A
 resolved as uncertainty. Closing SQL handles does not invalidate a copied error's
 authority. The Rust API offers the same storage diagnostics and resolution.
 
+Three shared failed-open C scenarios match pinned SQLite, including both close
+functions and diagnostic retention after attempted execution. Default C unit
+tests, the provider test, four Mako ownership tests and strict Clippy pass.
+Native Mako execution for this checkpoint remains queued. See the
+[failed-open evidence](../../docs/testing/turso-sql/c-api-failed-open.md).
+
 Compatibility is incomplete. This first implementation accepts exact registered
-persistent names. URI/private opens, SQLite's failed-open handle contract, C-side
+persistent names. URI/private opens, C-side
 attachment configuration and the complete SQLite C API inventory remain open.
 Native execution, production dependency checks and packaging qualification must
 pass before this draft is integrated. The repository's SQL plan retains the full

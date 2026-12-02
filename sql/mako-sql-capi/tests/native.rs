@@ -154,7 +154,12 @@ fn c_readonly_and_catalog_lifetime_are_preserved() {
         unsafe { sqlite::sqlite3_open(c"capi-permissions".as_ptr(), &mut missing) },
         sqlite::SQLITE_CANTOPEN
     );
-    assert!(missing.is_null());
+    assert!(!missing.is_null());
+    assert_eq!(
+        unsafe { sqlite::sqlite3_errcode(missing) },
+        sqlite::SQLITE_CANTOPEN
+    );
+    assert_eq!(unsafe { sqlite::sqlite3_close(missing) }, sqlite::SQLITE_OK);
     assert_eq!(scalar(readonly, c"SELECT v FROM t"), 17);
     assert_eq!(
         unsafe { sqlite::sqlite3_close(readonly) },

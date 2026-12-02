@@ -1,6 +1,7 @@
-use crate::{handle, sqlite};
+use crate::{handle, sqlite, Context};
 use mako_kv::{Error, ErrorKind, Outcome};
 use mako_sql::Database;
+use sqlite::external_storage::OpenError;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -96,18 +97,19 @@ pub fn last_open_failure() -> Option<OpenFailure> {
 pub fn take_open_failure() -> Option<OpenFailure> {
     OPEN_FAILURE.with(|slot| slot.borrow_mut().take())
 }
-fn reject(code: i32, message: &str) -> Result<sqlite::sqlite3, i32> {
-    OPEN_FAILURE.with(|slot| {
-        *slot.borrow_mut() = Some(OpenFailure {
-            code,
-            message: message.into(),
-            storage: None,
-            database: None,
-        })
-    });
-    Err(code)
+fn failure(error: OpenFailure) -> OpenError {
+    OPEN_FAILURE.with(|slot| *slot.borrow_mut() = Some(error.clone()));
+    OpenError::new(error.code, error.message.clone()).with_context(Arc::new(Context::Failed(error)))
 }
-fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, i32> {
+fn reject(code: i32, message: &str) -> Result<sqlite::sqlite3, OpenError> {
+    Err(failure(OpenFailure {
+        code,
+        message: message.into(),
+        storage: None,
+        database: None,
+    }))
+}
+fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, OpenError> {
     OPEN_FAILURE.with(|slot| *slot.borrow_mut() = None);
     let access = flags & (sqlite::SQLITE_OPEN_READONLY | sqlite::SQLITE_OPEN_READWRITE);
     if ![sqlite::SQLITE_OPEN_READONLY, sqlite::SQLITE_OPEN_READWRITE].contains(&access)
@@ -143,15 +145,12 @@ fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, 
         Ok(connection) => Ok(handle((*database).clone(), connection, name)),
         Err(error) => {
             let code = error.sql.sqlite_result_code();
-            OPEN_FAILURE.with(|slot| {
-                *slot.borrow_mut() = Some(OpenFailure {
-                    code,
-                    message: error.to_string(),
-                    storage: error.storage,
-                    database: Some((*database).clone()),
-                })
-            });
-            Err(code)
+            Err(failure(OpenFailure {
+                code,
+                message: error.to_string(),
+                storage: error.storage,
+                database: Some((*database).clone()),
+            }))
         }
     }
 }
@@ -219,7 +218,20 @@ mod tests {
         let mut handle = std::ptr::null_mut();
         let code = unsafe { sqlite::sqlite3_open(c"uncertain-catalog".as_ptr(), &mut handle) };
         assert_eq!(code, sqlite::SQLITE_IOERR);
-        assert!(handle.is_null());
+        assert!(!handle.is_null());
+        assert_eq!(
+            unsafe { sqlite::sqlite3_errcode(handle) },
+            sqlite::SQLITE_IOERR
+        );
+        assert!(unsafe { CStr::from_ptr(sqlite::sqlite3_errmsg(handle)) }
+            .to_string_lossy()
+            .contains("lost metadata read completion"));
+        assert_eq!(
+            crate::storage_error(unsafe { &*handle })
+                .unwrap()
+                .transaction_id(),
+            Some(ID)
+        );
         let failure = last_open_failure().unwrap();
         assert_eq!(failure.storage.as_ref().unwrap().transaction_id(), Some(ID));
         let mut owned = std::ptr::null_mut();
@@ -239,10 +251,16 @@ mod tests {
         assert!(weak.upgrade().is_some());
         assert_eq!(failure.resolve().unwrap(), Outcome::Commit);
         assert_eq!(resolutions.load(Ordering::SeqCst), 1);
+        let mut other = std::ptr::null_mut();
         assert_eq!(
-            unsafe { sqlite::sqlite3_open(c"unregistered-after-uncertain".as_ptr(), &mut handle) },
+            unsafe { sqlite::sqlite3_open(c"unregistered-after-uncertain".as_ptr(), &mut other) },
             sqlite::SQLITE_CANTOPEN
         );
+        assert_eq!(
+            unsafe { sqlite::sqlite3_close_v2(other) },
+            sqlite::SQLITE_OK
+        );
+        drop(take_open_failure());
         // The caller's copy outlives both registration and thread-local slot.
         assert_eq!(failure.storage.as_ref().unwrap().transaction_id(), Some(ID));
         drop(failure);
@@ -260,6 +278,63 @@ mod tests {
         assert_eq!(resolutions.load(Ordering::SeqCst), 2);
         unsafe {
             crate::ffi::mako_sql_error_free(owned);
+        }
+        // The failed C handle remains the sole owner after both copied errors
+        // and the thread-local slot are gone. Resolution never reopens it.
+        assert!(weak.upgrade().is_some());
+        assert_eq!(
+            crate::resolve(unsafe { &*handle }, ID).unwrap(),
+            Outcome::Commit
+        );
+        assert_eq!(resolutions.load(Ordering::SeqCst), 3);
+        let mut statement = std::ptr::dangling_mut();
+        assert_eq!(
+            unsafe {
+                sqlite::sqlite3_prepare_v2(
+                    handle,
+                    c"SELECT 1".as_ptr(),
+                    -1,
+                    &mut statement,
+                    std::ptr::null_mut(),
+                )
+            },
+            sqlite::SQLITE_MISUSE
+        );
+        assert!(statement.is_null());
+        assert_eq!(
+            unsafe { sqlite::sqlite3_errcode(handle) },
+            sqlite::SQLITE_IOERR
+        );
+        assert_eq!(
+            crate::storage_error(unsafe { &*handle })
+                .unwrap()
+                .transaction_id(),
+            Some(ID)
+        );
+        let mut handle_error = std::ptr::null_mut();
+        assert_eq!(
+            unsafe { crate::ffi::mako_sql_storage_error(handle, &mut handle_error) },
+            sqlite::SQLITE_OK
+        );
+        assert_eq!(unsafe { crate::ffi::mako_sql_error_kind(handle_error) }, 9);
+        assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
+        assert!(weak.upgrade().is_some());
+        // An independently copied C error can also outlive the failed handle.
+        assert_eq!(
+            unsafe {
+                crate::ffi::mako_sql_error_resolve(
+                    handle_error,
+                    &mut outcome,
+                    &mut resolution_error,
+                )
+            },
+            sqlite::SQLITE_OK
+        );
+        assert_eq!(outcome, 1);
+        assert!(resolution_error.is_null());
+        assert_eq!(resolutions.load(Ordering::SeqCst), 4);
+        unsafe {
+            crate::ffi::mako_sql_error_free(handle_error);
         }
         assert!(weak.upgrade().is_none());
     }
@@ -296,13 +371,15 @@ mod tests {
                 },
                 sqlite::SQLITE_MISUSE
             );
-            assert!(handle.is_null());
+            assert!(!handle.is_null());
+            assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
             assert!(last_open_failure().unwrap().storage.is_none());
         }
         assert_eq!(
             unsafe { sqlite::sqlite3_open(c"missing-catalog".as_ptr(), &mut handle) },
             sqlite::SQLITE_CANTOPEN
         );
+        assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
         assert_eq!(backend.resolutions.load(Ordering::SeqCst), 0);
     }
     #[test]

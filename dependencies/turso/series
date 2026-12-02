@@ -60,3 +60,4 @@
 0059-c-api-storage-failure-result-codes.patch
 0060-c-api-scalar-argument-widths.patch
 0061-c-api-statement-cleanup.patch
+0062-c-api-failed-open-handles.patch
