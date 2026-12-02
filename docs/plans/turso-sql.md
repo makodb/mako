@@ -27,9 +27,11 @@ are qualified on both storage engines and merged into `feature/turso-sql`.
 Mainline `ad12db5ee` is merged in `736ef5ce0`. The merged core passes 630 tests,
 19 RocksDB facade models and strict Clippy. All 171 upper stages pass in
 258.507 seconds under the unchanged 300-second limit; dynamic Raft proofs and
-33 rejection controls also pass. Native composition on both engines is running.
+33 rejection controls also pass. Native composition passes 242 runtime and 144 KV histories per engine,
+36 RocksDB facade process cases, 57 staging models and strict Clippy.
 The records are `sql-temp-schema-mainline-29.json` and
-`sql-mainline29-proofs-qualified-01.json`.
+`sql-mainline29-proofs-qualified-01.json` and
+`sql-mainline29-native-qualified-01.json`.
 
 The next checkpoints are:
 
@@ -48,12 +50,22 @@ The next checkpoints are:
 3. Finish the remaining full-corpus, application API, recovery, sanitizer and
    performance/package gates. Full SQLite compatibility remains incomplete.
 
-Turso's separate catalog interface and a read-only retained continuation are
-qualified in the ATTACH checkout. The next change adds configured catalog names
-and per-catalog connection state under the shared transaction owner. Attachment
-schema probes must finish independently without changing the parent SQL attempt
-or capturing attached data early. The registry draft passes strict SQL Clippy;
-focused native tests are running. ATTACH execution remains unimplemented.
+The attachment provider is qualified at `97f5607c7` in the ATTACH checkout.
+Its 691 frozen sources pass 21 native histories per engine, 168 Turso logical
+models and strict SQL Clippy. Configured catalogs share one transaction owner;
+schema probes complete separately and published handles capture data lazily.
+The record is `sql-attachment-probe-qualified-01.json`.
+
+Turso ATTACH execution is now being implemented. The draft selects the catalog
+for data, metadata, journal and integrity operations, excludes its execution
+placeholder from native pager completion, and restores per-catalog schemas on
+rollback. Focused SQL tests are running; this frontend change is not qualified.
+
+Process integration suites run serially because the existing SQL and RocksDB
+fixtures allocate from the same listener-port range. Missing manager build and
+port-collision failures remain in the checkpoint logs. The unchanged SQL
+restart/migration case and all eight distributed histories pass in the serial
+continuation. The RocksDB differential/KV checks and Masstree SQL gate remain.
 
 ## Architecture and ownership
 
