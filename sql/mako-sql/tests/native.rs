@@ -31,6 +31,9 @@ mod connection_health;
 #[cfg(feature = "test-hooks")]
 #[path = "support/private_attachments.rs"]
 mod private_attachments;
+#[cfg(feature = "test-hooks")]
+#[path = "support/private_pager.rs"]
+mod private_pager;
 
 #[path = "support/without_rowid.rs"]
 mod without_rowid;

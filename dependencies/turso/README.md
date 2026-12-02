@@ -161,6 +161,12 @@ on each Mako engine, 170 logical models and strict SQL Clippy. Patch 0054 checks
 settings; 18 focused native histories per engine and all 170 models pass. Full
 composition remains in progress. See the
 [catalog qualification](../../docs/testing/turso-sql/catalog-aliases.md).
+Patch 0055 dispatches page controls and integrity checks to the selected private
+attachment, reports its public non-WAL checkpoint state, and explicitly admits
+main writes for change-capture records. It also records implicit cleanup before
+a logical begin can yield. Its checkpoint passes 127 focused native histories
+per Mako engine, 172 logical models, 50 pinned SQLite steps and strict SQL Clippy.
+Logical main page limits and full compatibility remain open.
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and
