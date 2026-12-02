@@ -68,6 +68,7 @@ impl Expression {
             Self::Sequence(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
+            Self::Conversion(function) => function.classic = classic,
             Self::Compare(_, _, execution) => *execution = classic,
             Self::Array {
                 classic: execution, ..
@@ -144,6 +145,7 @@ impl Expression {
                 }
             }
             Self::UnaryMath(function) => function.operand.visit(visitor),
+            Self::Conversion(function) => function.operand.visit(visitor),
             Self::Measure(function) => function.operand.visit(visitor),
             Self::Sequence(function) => {
                 for operand in &mut function.operands {

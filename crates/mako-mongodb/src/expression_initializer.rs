@@ -60,6 +60,7 @@ impl Expression {
             Self::Rounding(function) => function.known_missing_initializer(),
             Self::Sequence(function) => function.known_missing_initializer(),
             Self::Set(function) => function.known_missing_initializer(),
+            Self::Conversion(function) => function.known_missing_initializer(),
             Self::Inspect(inspection::Operator::IsNumber | inspection::Operator::IsArray, _) => {
                 true
             }
@@ -70,6 +71,8 @@ impl Expression {
     }
 
     fn known_present_nonnumeric(&self) -> bool {
-        self.known_nonnumeric() && !matches!(self, Self::Constant(value) if value.is_nullish())
+        self.known_nonnumeric()
+            && !matches!(self, Self::Constant(value) if value.is_nullish())
+            && !matches!(self, Self::Conversion(_))
     }
 }

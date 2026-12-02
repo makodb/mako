@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 55 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 68 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2520,3 +2520,40 @@ Mako operation has actually completed.
   dependencies, stages, sessions, transactions, security, distributed execution,
   collation and full semantic/resource audits remain open. Complete support and
   inventory-audited status remain false.
+
+### Object and array conversions
+
+- Added `$objectToArray` and `$arrayToObject` with ordered fields, both pair
+  formats, null handling and precise malformed-pair validation. Repeated output
+  keys keep their first position and take the last assigned value. Empty, dotted,
+  dollar-prefixed and Unicode keys work; embedded null bytes fail validation.
+- Classic and newer execution retain their distinct validation order and error
+  codes. MongoDB 8.0.38's newer executor rejects object pairs in `v`/`k` order,
+  while classic execution accepts them. Constant folding uses classic behavior.
+  Null-producing conversions also preserve the tested group-initializer and
+  conditional validation distinctions.
+- Newly constructed containers retain their children's BSON allocation
+  representation. Twenty-eight captured fixtures check classic/newer costs,
+  owned copies and storage round trips. Differential tests exercise the exact
+  2,147,483,647-byte logical limit and adjacent bytes, shared intermediates and
+  serialization depth. The conversion builtins themselves do not impose that
+  limit; surrounding constructors still enforce it.
+- MongoDB documents duplicate source field names as unsupported by its query
+  language. Raw duplicate-field characterization remains recorded separately,
+  with differing classic/newer results. The ingestion and diagnostics audit
+  stays open; these inputs are not normalized into passing conversion cases.
+  See [MongoDB's duplicate-field limits](https://www.mongodb.com/docs/v8.0/reference/limits/).
+- The final candidate passes 23,498 new Python comparisons and 39,224 existing
+  array, query, conditional and group comparisons, totaling 62,722 checks on one
+  binary. All 132 library tests, 22 native integration tests and 29 Node scenarios
+  pass, with formatting and all-target Clippy. Earlier compiler, allocation,
+  initializer and update-fixture failures remain in the candidate evidence.
+  The update fixture now assigns identifiers in insertion order so its unsorted
+  write checks exercise the same successful/error prefix on both scan strategies.
+- The registered full suite now expects 653,223 Python cases, 638 Rust tests and
+  doctests, and 29 Node scenarios. The earlier full run on `15f19a5e5` remains
+  active on its private snapshot. This increment does not claim a full-suite pass.
+  Sixty-eight expressions have partial support. Next are explicit field access
+  and mutation expressions. Remaining expressions, stages, sessions, transactions,
+  security, distributed execution, collation and full semantic/resource audits
+  remain open. Complete support and inventory-audited status remain false.

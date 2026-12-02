@@ -18,6 +18,8 @@ mod bounded;
 mod comparison;
 #[path = "expression_control.rs"]
 mod control;
+#[path = "expression_conversion.rs"]
+mod conversion;
 #[path = "expression_initializer.rs"]
 mod initializer;
 #[path = "expression_type.rs"]
@@ -81,6 +83,7 @@ pub(crate) enum Expression {
     Sequence(sequence::Function),
     Set(sets::Function),
     Lookup(lookup::Function),
+    Conversion(conversion::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
     Rounding(rounding::Function),
@@ -148,6 +151,7 @@ impl Expression {
             }
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::Conversion(function) => function.operand.parsed_classic_group(),
             Self::Lookup(function) => {
                 function.requires_classic()
                     || function.operands.iter().any(Self::parsed_classic_group)
@@ -197,6 +201,7 @@ impl Expression {
             Self::Sequence(function) => Self::Sequence(function.optimize(classic)?),
             Self::Set(function) => Self::Set(function.optimize(classic)?),
             Self::Lookup(function) => function.optimize(classic)?,
+            Self::Conversion(function) => Self::Conversion(function.optimize(classic)?),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -275,6 +280,7 @@ impl Expression {
             Self::Sequence(function) => function.is_constant(),
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
+            Self::Conversion(function) => function.operand.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -324,6 +330,9 @@ impl Expression {
                         )),
                         "$concatArrays" | "$reverseArray" | "$range" => Ok(Self::Sequence(
                             sequence::Function::parse(operator, value, context)?,
+                        )),
+                        "$objectToArray" | "$arrayToObject" => Ok(Self::Conversion(
+                            conversion::Function::parse(operator, value, context)?,
                         )),
                         "$allElementsTrue" | "$anyElementTrue" | "$indexOfArray" => Ok(
                             Self::Lookup(lookup::Function::parse(operator, value, context)?),
@@ -421,6 +430,7 @@ impl Expression {
             Self::Sequence(function) => function.evaluate(root)?,
             Self::Set(function) => Some(function.evaluate(root)?),
             Self::Lookup(function) => Some(function.evaluate(root)?),
+            Self::Conversion(function) => Some(function.evaluate(root)?),
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),

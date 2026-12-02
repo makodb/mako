@@ -1568,8 +1568,22 @@
       ]
     },
     "$arrayToObject": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arraytoobject/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arraytoobject/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit",
+        "duplicate-field ingestion and diagnostics audit; duplicate field names are unsupported by MongoDB MQL and are not normalized into passing conversion cases"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_conversion.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "crates/mako-mongodb/tests/fixtures/object_conversion_memory.tsv",
+        "tests/mongodb/expression_conversion_cases.py",
+        "tests/mongodb/expression_conversion_context_cases.py",
+        "tests/mongodb/expression_conversion_resource_cases.py",
+        "tests/mongodb/expression_conversion_driver.mjs"
+      ]
     },
     "$asin": {
       "status": "pending",
@@ -2342,8 +2356,22 @@
       ]
     },
     "$objectToArray": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/objecttoarray/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/objecttoarray/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete parser, BSON, optimizer and resource audit",
+        "duplicate-field ingestion and diagnostics audit; duplicate field names are unsupported by MongoDB MQL and are not normalized into passing conversion cases"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_conversion.rs",
+        "crates/mako-mongodb/src/expression_initializer.rs",
+        "crates/mako-mongodb/tests/fixtures/object_conversion_memory.tsv",
+        "tests/mongodb/expression_conversion_cases.py",
+        "tests/mongodb/expression_conversion_context_cases.py",
+        "tests/mongodb/expression_conversion_resource_cases.py",
+        "tests/mongodb/expression_conversion_driver.mjs"
+      ]
     },
     "$or": {
       "status": "partial",
@@ -3208,7 +3236,8 @@
     "sessions and transaction behavior",
     "authentication and authorization",
     "topology and operational behavior",
-    "group and window accumulator inventory, version scope, parser and semantic audit"
+    "group and window accumulator inventory, version scope, parser and semantic audit",
+    "Duplicate-field BSON ingestion and diagnostics remain unaudited. MongoDB MQL does not support duplicate field names (https://www.mongodb.com/docs/v8.0/reference/limits/). Pinned raw-input probes are retained separately; differing classic/newer results on unsupported duplicate-source documents are not silently normalized or counted as passing API coverage."
   ],
   "protocol": {
     "OP_MSG": "partial",
@@ -3643,6 +3672,17 @@
       "evidence": [
         "tests/mongodb/expression_intermediate_cleanup_cases.py",
         "crates/mako-mongodb/src/expression_value.rs"
+      ]
+    },
+    {
+      "reference_version": "8.0.38",
+      "case": "A runtime arrayToObject input contains an object pair whose v field precedes its k field.",
+      "reference_behavior": "Newer group execution rejects the pair with 5153212. Classic execution accepts it. Constant inputs can still succeed in groups because classic constant folding runs first.",
+      "mako_behavior": "Preserve the pinned runtime field-order error and classic constant-folding distinction.",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_conversion.rs",
+        "tests/mongodb/expression_conversion_cases.py",
+        "tests/mongodb/expression_conversion_driver.mjs"
       ]
     }
   ],

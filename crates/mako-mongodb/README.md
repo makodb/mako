@@ -176,6 +176,13 @@ no logical session timeout. This negotiation does not claim full API support.
   Index lookup checks its input and bounds before evaluating the search value;
   nullish input returns null. Tests preserve the distinct classic/newer errors
   for array truth tests and the parser's group-execution compatibility decisions.
+- `$objectToArray` converts object fields into ordered `k`/`v` pairs.
+  `$arrayToObject` accepts two-element arrays or `k`/`v` objects. Repeated output
+  keys keep their first position and take their last value. Nullish inputs
+  return null. The pinned reference's newer executor rejects reversed `v`/`k`
+  field order, while classic execution accepts it. Conversion tests cover
+  writes, variables, cursor batches, BSON representation and allocation limits.
+  Duplicate fields in source BSON remain an ingestion and diagnostics audit item.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
