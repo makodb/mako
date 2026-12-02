@@ -22,8 +22,12 @@ mod control;
 mod initializer;
 #[path = "expression_type.rs"]
 mod inspection;
+#[path = "expression_literal.rs"]
+mod literals;
 #[path = "expression_math.rs"]
 mod math;
+#[path = "expression_measure.rs"]
+mod measure;
 #[path = "expression_paths.rs"]
 mod paths;
 #[path = "expression_quantile.rs"]
@@ -61,6 +65,7 @@ pub(crate) enum Expression {
     Accumulator(accumulators::Function),
     Math(math::Function),
     Bitwise(bitwise::Function),
+    Measure(measure::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
     Rounding(rounding::Function),
@@ -123,6 +128,9 @@ impl Expression {
             | Self::Bounded(_)
             | Self::Bitwise(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
+            Self::Measure(function) => {
+                function.requires_classic() || function.operand.parsed_classic_group()
+            }
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::BinaryMath(function) => function.operands.iter().any(Self::parsed_classic_group),
@@ -159,6 +167,7 @@ impl Expression {
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
+            Self::Measure(function) => Self::Measure(function.optimize(classic)?),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -222,6 +231,7 @@ impl Expression {
             Self::Accumulator(function) => function.is_constant(),
             Self::Math(function) => function.is_constant(),
             Self::Bitwise(function) => function.is_constant(),
+            Self::Measure(function) => function.operand.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -268,6 +278,9 @@ impl Expression {
                         "$bitAnd" | "$bitOr" | "$bitXor" | "$bitNot" => Ok(Self::Bitwise(
                             bitwise::Function::parse(operator, value, context)?,
                         )),
+                        "$binarySize" | "$bsonSize" | "$tsSecond" | "$tsIncrement" => Ok(
+                            Self::Measure(measure::Function::parse(operator, value, context)?),
+                        ),
                         "$round" | "$trunc" => Ok(Self::Rounding(rounding::Function::parse(
                             operator, value, context,
                         )?)),
@@ -295,9 +308,7 @@ impl Expression {
                         "$and" | "$or" | "$not" | "$cond" | "$ifNull" | "$switch" => Ok(
                             Self::Control(control::Control::parse(operator, value, context)?),
                         ),
-                        "$literal" | "$const" => {
-                            Ok(Self::Constant(Value::from_bson(value.clone())?))
-                        }
+                        "$literal" | "$const" => literals::parse(value),
                         "$slice" => {
                             let values = value.as_array().ok_or_else(|| {
                                 Error::new(
@@ -341,7 +352,7 @@ impl Expression {
                     ))
                 }
             }
-            _ => Ok(Self::Constant(Value::from_bson(value.clone())?)),
+            _ => literals::parse(value),
         }
     }
 
@@ -351,6 +362,7 @@ impl Expression {
             Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Math(function) => Some(function.evaluate(root)?),
             Self::Bitwise(function) => Some(function.evaluate(root)?),
+            Self::Measure(function) => Some(function.evaluate(root)?),
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),

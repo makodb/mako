@@ -54,6 +54,7 @@ impl Expression {
             Self::BinaryMath(function) => function.classic = classic,
             Self::UnaryMath(function) => function.classic = classic,
             Self::Rounding(function) => function.classic = classic,
+            Self::Measure(function) => function.classic = classic,
             _ => (),
         });
     }
@@ -119,6 +120,7 @@ impl Expression {
                 }
             }
             Self::UnaryMath(function) => function.operand.visit(visitor),
+            Self::Measure(function) => function.operand.visit(visitor),
             Self::Rounding(function) => {
                 for operand in &mut function.operands {
                     operand.visit(visitor);

@@ -23,6 +23,32 @@ struct Inner {
     budget: Budget,
 }
 
+impl Inner {
+    fn detach_children(&mut self, pending: &mut Vec<Value>) {
+        match std::mem::replace(&mut self.data, Data::Scalar(Bson::Null)) {
+            Data::Array(values) => pending.extend(values),
+            Data::Object { fields, .. } => {
+                pending.extend(fields.into_iter().map(|(_, value)| value));
+            }
+            Data::Scalar(_) => (),
+        }
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Pipeline intermediates may be much deeper than stored BSON. Free
+        // uniquely owned descendants iteratively, including shared DAG edges.
+        let mut pending = Vec::new();
+        self.detach_children(&mut pending);
+        while let Some(value) = pending.pop() {
+            if let Some(mut inner) = Arc::into_inner(value.0) {
+                inner.detach_children(&mut pending);
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Data {
     Scalar(Bson),
@@ -197,6 +223,44 @@ impl Value {
             }
         }
     }
+    /// The classic serializer copies uncached BSON fields without descending
+    /// into them. Computed containers and cached fields consume nesting levels.
+    pub fn serialization_depth(&self) -> usize {
+        fn children(value: &Value) -> Vec<&Value> {
+            match value.data() {
+                Data::Scalar(_) => Vec::new(),
+                Data::Array(values) => values.iter().collect(),
+                Data::Object { fields, .. } => {
+                    if let Some(cached) = value.0.budget.serialized_fields() {
+                        cached.into_iter().map(|index| &fields[index].1).collect()
+                    } else {
+                        fields.iter().map(|(_, value)| value).collect()
+                    }
+                }
+            }
+        }
+        let mut memo = std::collections::HashMap::new();
+        let mut pending = vec![(self, false)];
+        while let Some((value, visited)) = pending.pop() {
+            if memo.contains_key(&value.identity()) {
+                continue;
+            }
+            let children = children(value);
+            if !visited && !children.is_empty() {
+                pending.push((value, true));
+                pending.extend(children.into_iter().map(|child| (child, false)));
+                continue;
+            }
+            let depth = children
+                .iter()
+                .map(|child| memo[&child.identity()] + 1)
+                .max()
+                .unwrap_or(usize::from(matches!(value.data(), Data::Object { .. })));
+            memo.insert(value.identity(), depth);
+        }
+        memo[&self.identity()]
+    }
+
     pub fn depth(&self) -> usize {
         self.0.depth
     }
@@ -292,6 +356,36 @@ fn bson_depth(value: &Bson) -> usize {
 mod tests {
     use super::*;
     use bson::{doc, spec::BinarySubtype, Binary, JavaScriptCodeWithScope, Regex};
+
+    #[test]
+    fn deep_shared_intermediates_measure_and_drop_without_recursion_or_leaks() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let leaf = Value::from_bson(Bson::String("retained".into())).unwrap();
+                let weak_leaf = Arc::downgrade(&leaf.0);
+                let mut value = leaf.clone();
+                for _ in 0..20_000 {
+                    value = Value::object(vec![
+                        ("a".into(), value.clone()),
+                        ("b".into(), Value::array(vec![value])),
+                    ]);
+                }
+                assert_eq!(value.serialization_depth(), 40_000);
+                let weak_root = Arc::downgrade(&value.0);
+                let retained = value.clone();
+                drop(value);
+                assert!(weak_root.upgrade().is_some());
+                drop(retained);
+                assert!(weak_root.upgrade().is_none());
+                assert_eq!(Arc::strong_count(&leaf.0), 1);
+                drop(leaf);
+                assert!(weak_leaf.upgrade().is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn source_expression_ownership_preserves_the_cache_at_evaluation_time() {

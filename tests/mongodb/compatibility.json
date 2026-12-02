@@ -1583,8 +1583,21 @@
       ]
     },
     "$binarySize": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/binarysize/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/binarysize/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_measure.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "tests/mongodb/expression_measure_cases.py",
+        "tests/mongodb/expression_measure_resource_cases.py",
+        "tests/mongodb/expression_measure_document_cases.py",
+        "tests/mongodb/expression_measure_driver.mjs"
+      ]
     },
     "$bitAnd": {
       "status": "partial",
@@ -1643,8 +1656,21 @@
       ]
     },
     "$bsonSize": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonsize/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonsize/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_measure.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "tests/mongodb/expression_measure_cases.py",
+        "tests/mongodb/expression_measure_resource_cases.py",
+        "tests/mongodb/expression_measure_document_cases.py",
+        "tests/mongodb/expression_measure_driver.mjs"
+      ]
     },
     "$ceil": {
       "status": "partial",
@@ -1709,7 +1735,9 @@
       "evidence": [
         "tests/mongodb/projection_cases.py",
         "tests/mongodb/pipeline_update_cases.py",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "crates/mako-mongodb/src/expression_literal.rs",
+        "tests/mongodb/expression_literal_binary_cases.py"
       ]
     },
     "$convert": {
@@ -2025,7 +2053,9 @@
       "evidence": [
         "tests/mongodb/projection_cases.py",
         "tests/mongodb/pipeline_update_cases.py",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "crates/mako-mongodb/src/expression_literal.rs",
+        "tests/mongodb/expression_literal_binary_cases.py"
       ]
     },
     "$ln": {
@@ -2579,12 +2609,38 @@
       ]
     },
     "$tsIncrement": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tsincrement/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tsincrement/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_measure.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "tests/mongodb/expression_measure_cases.py",
+        "tests/mongodb/expression_measure_resource_cases.py",
+        "tests/mongodb/expression_measure_document_cases.py",
+        "tests/mongodb/expression_measure_driver.mjs"
+      ]
     },
     "$tsSecond": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tssecond/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tssecond/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_measure.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/src/expression_memory.rs",
+        "tests/mongodb/expression_measure_cases.py",
+        "tests/mongodb/expression_measure_resource_cases.py",
+        "tests/mongodb/expression_measure_document_cases.py",
+        "tests/mongodb/expression_measure_driver.mjs"
+      ]
     },
     "$type": {
       "status": "partial",
@@ -3416,6 +3472,16 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_n.rs",
         "tests/mongodb/expression_n_cases.py"
+      ]
+    },
+    {
+      "reference_version": "8.0.38",
+      "case": "Start with 170 nested arrays in v, apply 198 stages of {$set:{v:{a:\"$v\"}}}, then evaluate {$bsonSize:\"$v\"}. Nested assignments preserve arrays and repeatedly embed the previous value.",
+      "reference_behavior": "The server segfaults while destroying RCVector<Value> intermediates, with repeated destructor frames in its fatal log.",
+      "mako_behavior": "Return the document-type error 31393 and keep serving. Shared intermediate values are freed iteratively; wrapping the deep array in a size operand returns nesting Overflow 15.",
+      "evidence": [
+        "tests/mongodb/expression_intermediate_cleanup_cases.py",
+        "crates/mako-mongodb/src/expression_value.rs"
       ]
     }
   ],

@@ -134,6 +134,15 @@ impl Budget {
         })
     }
 
+    pub(super) fn serialized_fields(&self) -> Option<Vec<usize>> {
+        match self {
+            Self::Bson { cache, .. } => {
+                Some(cache.lock().unwrap().fields.iter().copied().collect())
+            }
+            _ => None,
+        }
+    }
+
     pub fn bson(owned: bool) -> Self {
         Self::Bson {
             owned,

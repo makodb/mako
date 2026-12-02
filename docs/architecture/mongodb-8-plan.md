@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 51 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 55 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2371,4 +2371,34 @@ Mako operation has actually completed.
   `$bsonSize`, `$tsSecond` and `$tsIncrement`. Remaining expression/stage families,
   window operations, JavaScript, deployment, security, sessions, transactions,
   collation and full resource/error audits remain open. Complete support and
+  inventory-audited status remain false.
+
+
+### BSON sizes, timestamp components and deep-value cleanup
+
+- Added `$binarySize`, `$bsonSize`, `$tsSecond` and `$tsIncrement`, including
+  unsigned timestamp components, UTF-8 and legacy binary lengths, null handling,
+  constant folding, field rewrites and group-specific type errors. BSON size
+  checks preserve the reference's byte limits and its distinction between cached
+  fields and untouched BSON when counting serialization depth.
+- Expression literals now reject BSONColumn binary values and malformed legacy
+  UUID/MD5 lengths, including inside arrays, objects and code-with-scope values.
+  Computed values use iterative depth measurement and cleanup. An isolated test
+  reproduced a MongoDB 8.0.38 destructor crash on repeated nested-array assignment.
+  Mako now returns the type error and remains usable; the inventory records this
+  reference defect and the suite includes 24 Mako survival checks.
+- The candidate passes 101,889 Python checks: 19,982 new live comparisons,
+  7,752 captured reference cases, 74,131 regressions and 24 survival checks.
+  All 125 library tests, 22 native integration tests and twenty-five Node scenarios
+  pass, with formatting and all-target Clippy. Earlier failed candidates and test
+  fixtures remain archived. The cleanup fixture initially omitted the final
+  empty cursor batch; the corrected fixture passes on the unchanged candidate.
+- `expression-measure-verified-evidence.json` verifies the candidate and 303
+  inputs in `expression-measure-v4-verified-source.zip`. The registered full suite
+  now targets 524,515 Python checks, 631 Rust tests/doctests and twenty-five Node
+  scenarios. The full run on `63535871a` still uses its original private runtime;
+  this increment does not claim a new full-suite pass.
+- Fifty-five expressions have partial support. Remaining expression families,
+  dynamic variable binding, stages, sessions, transactions, security, distributed
+  execution and full semantic/resource audits remain open. Complete support and
   inventory-audited status remain false.

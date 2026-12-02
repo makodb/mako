@@ -151,6 +151,11 @@ no logical session timeout. This negotiation does not claim full API support.
   division shares its quotient rounding with `$avg`, including subnormals and
   preferred exponents. Both operators work in projections, queries, update
   pipelines, group keys and accumulators, command variables and field rewrites.
+- `$binarySize` measures UTF-8 strings and binary values, including the legacy
+  binary subtype's inner length. `$bsonSize` measures objects with the reference's
+  output-size and nesting checks. `$tsSecond` and `$tsIncrement` return unsigned
+  timestamp components as BSON Int64 values. Nullish inputs produce null.
+  Expression literals validate restricted binary subtypes recursively.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
