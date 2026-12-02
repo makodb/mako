@@ -1,0 +1,343 @@
+//! Each case runs in a fresh process with two real durable Mako participants.
+#[cfg(feature = "test-hooks")]
+use mako_kv::ErrorKind;
+use mako_kv::{Backend, Outcome, TransactionId};
+use mako_sql::Database;
+#[cfg(feature = "test-hooks")]
+use mako_sql_capi::storage_error;
+use mako_sql_capi::{register, sqlite};
+use std::ffi::{CStr, CString};
+use std::sync::Arc;
+
+#[allow(dead_code)]
+#[path = "../../../crates/mako-kv/tests/support/mod.rs"]
+mod support;
+impl Backend for support::Cluster {
+    fn ready(&self) -> bool {
+        self.backend.ready()
+    }
+    fn begin(&self) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin()
+    }
+    fn begin_sql(&self, table: u64) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql(table)
+    }
+    fn begin_sql_scoped(
+        &self,
+        scope: mako_kv::SqlScope,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql_scoped(scope)
+    }
+    fn read_sql_metadata(
+        &self,
+        scope: mako_kv::SqlScope,
+        key: &[u8],
+    ) -> mako_kv::Result<mako_kv::MetadataRead> {
+        self.backend.read_sql_metadata(scope, key)
+    }
+    fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
+        self.backend.resolve(id)
+    }
+}
+#[test]
+fn child_node() {
+    support::child_node();
+}
+
+fn open(name: &CStr, flags: i32) -> *mut sqlite::sqlite3 {
+    let mut db = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { sqlite::sqlite3_open_v2(name.as_ptr(), &mut db, flags, std::ptr::null()) },
+        sqlite::SQLITE_OK
+    );
+    assert!(!db.is_null());
+    db
+}
+fn exec(db: *mut sqlite::sqlite3, sql: &str) -> i32 {
+    let sql = CString::new(sql).unwrap();
+    unsafe {
+        sqlite::sqlite3_exec(
+            db,
+            sql.as_ptr(),
+            None,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    }
+}
+fn execute(db: *mut sqlite::sqlite3, sql: &str) {
+    let code = exec(db, sql);
+    assert_eq!(code, sqlite::SQLITE_OK, "{sql}: {:?}", unsafe {
+        CStr::from_ptr(sqlite::sqlite3_errmsg(db))
+    });
+}
+fn prepare(db: *mut sqlite::sqlite3, sql: &CStr) -> *mut sqlite::sqlite3_stmt {
+    let mut statement = std::ptr::null_mut();
+    assert_eq!(
+        unsafe {
+            sqlite::sqlite3_prepare_v2(db, sql.as_ptr(), -1, &mut statement, std::ptr::null_mut())
+        },
+        sqlite::SQLITE_OK
+    );
+    assert!(!statement.is_null());
+    statement
+}
+fn scalar(db: *mut sqlite::sqlite3, sql: &CStr) -> i64 {
+    let statement = prepare(db, sql);
+    unsafe {
+        assert_eq!(sqlite::sqlite3_step(statement), sqlite::SQLITE_ROW);
+        let value = sqlite::sqlite3_column_int64(statement, 0);
+        assert_eq!(sqlite::sqlite3_step(statement), sqlite::SQLITE_DONE);
+        assert_eq!(sqlite::sqlite3_finalize(statement), sqlite::SQLITE_OK);
+        value
+    }
+}
+
+#[test]
+fn c_statements_keep_mako_alive_after_close_v2_and_unregister() {
+    let cluster = Arc::new(support::Cluster::new_sql());
+    let weak = Arc::downgrade(&cluster);
+    let database = Database::new(cluster, 1, [21; 16]);
+    database.initialize().unwrap();
+    let registration = register(c"capi-lifetime", database).unwrap();
+    let db = open(
+        c"capi-lifetime",
+        sqlite::SQLITE_OPEN_READWRITE | sqlite::SQLITE_OPEN_CREATE,
+    );
+    execute(db, "CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT); CREATE INDEX by_v ON t(v); INSERT INTO t VALUES(1,'a'),(2,'b'); ALTER TABLE t ADD COLUMN n INTEGER DEFAULT 7; BEGIN; UPDATE t SET n=99; ROLLBACK;");
+    assert_eq!(scalar(db, c"SELECT sum(n) FROM t"), 14);
+    let statement = prepare(
+        db,
+        c"SELECT id FROM t INDEXED BY by_v WHERE v >= ?1 ORDER BY v",
+    );
+    unsafe {
+        assert_eq!(
+            sqlite::sqlite3_bind_text(statement, 1, c"a".as_ptr(), -1, None),
+            sqlite::SQLITE_OK
+        );
+        assert_eq!(sqlite::sqlite3_step(statement), sqlite::SQLITE_ROW);
+        assert_eq!(sqlite::sqlite3_column_int64(statement, 0), 1);
+        assert_eq!(sqlite::sqlite3_close(db), sqlite::SQLITE_BUSY);
+        assert_eq!(sqlite::sqlite3_close_v2(db), sqlite::SQLITE_OK);
+        drop(registration);
+        assert!(weak.upgrade().is_some());
+        assert_eq!(sqlite::sqlite3_step(statement), sqlite::SQLITE_ROW);
+        assert_eq!(sqlite::sqlite3_column_int64(statement, 0), 2);
+        assert_eq!(sqlite::sqlite3_step(statement), sqlite::SQLITE_DONE);
+        assert_eq!(sqlite::sqlite3_finalize(statement), sqlite::SQLITE_OK);
+    }
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn c_readonly_and_catalog_lifetime_are_preserved() {
+    let database = Database::new(Arc::new(support::Cluster::new_sql()), 1, [22; 16]);
+    database.initialize().unwrap();
+    let registration = register(c"capi-permissions", database).unwrap();
+    let writable = open(c"capi-permissions", sqlite::SQLITE_OPEN_READWRITE);
+    execute(writable, "CREATE TABLE t(v); INSERT INTO t VALUES(17)");
+    assert_eq!(
+        unsafe { sqlite::sqlite3_close(writable) },
+        sqlite::SQLITE_OK
+    );
+    let readonly = open(c"capi-permissions", sqlite::SQLITE_OPEN_READONLY);
+    assert_eq!(
+        unsafe { sqlite::sqlite3_db_readonly(readonly, c"main".as_ptr()) },
+        1
+    );
+    execute(readonly, "PRAGMA query_only=OFF");
+    assert_eq!(exec(readonly, "UPDATE t SET v=18"), sqlite::SQLITE_READONLY);
+    assert_eq!(scalar(readonly, c"SELECT v FROM t"), 17);
+    drop(registration);
+    let mut missing = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { sqlite::sqlite3_open(c"capi-permissions".as_ptr(), &mut missing) },
+        sqlite::SQLITE_CANTOPEN
+    );
+    assert!(!missing.is_null());
+    assert_eq!(
+        unsafe { sqlite::sqlite3_errcode(missing) },
+        sqlite::SQLITE_CANTOPEN
+    );
+    assert_eq!(unsafe { sqlite::sqlite3_close(missing) }, sqlite::SQLITE_OK);
+    assert_eq!(scalar(readonly, c"SELECT v FROM t"), 17);
+    assert_eq!(
+        unsafe { sqlite::sqlite3_close(readonly) },
+        sqlite::SQLITE_OK
+    );
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn c_unknown_commit_preserves_identity_and_blocks_replay_after_resolution() {
+    let database = Database::new(Arc::new(support::Cluster::new_sql()), 1, [23; 16]);
+    database.initialize().unwrap();
+    let _registration = register(c"capi-unknown", database).unwrap();
+    let db = open(c"capi-unknown", sqlite::SQLITE_OPEN_READWRITE);
+    execute(
+        db,
+        "CREATE TABLE t(v); INSERT INTO t VALUES(0); BEGIN; UPDATE t SET v=v+1",
+    );
+    let constant = prepare(db, c"SELECT 1");
+    mako_kv::runtime::drop_next_commit_reply();
+    assert_eq!(exec(db, "COMMIT"), sqlite::SQLITE_IOERR);
+    let error = storage_error(unsafe { &*db }).unwrap();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    let id = error.transaction_id().unwrap();
+    assert_eq!(
+        unsafe { sqlite::sqlite3_step(constant) },
+        sqlite::SQLITE_IOERR
+    );
+    let mut diagnostic = std::ptr::null_mut();
+    let mut resolution_failure = std::ptr::null_mut();
+    let mut outcome = 0;
+    unsafe {
+        assert_eq!(
+            mako_sql_capi::ffi::mako_sql_storage_error(db, &mut diagnostic),
+            sqlite::SQLITE_OK
+        );
+        assert_eq!(mako_sql_capi::ffi::mako_sql_error_kind(diagnostic), 9);
+        assert_eq!(
+            mako_sql_capi::ffi::mako_sql_error_resolve(
+                diagnostic,
+                &mut outcome,
+                &mut resolution_failure
+            ),
+            sqlite::SQLITE_OK
+        );
+    }
+    assert_eq!(outcome, 1);
+    assert!(resolution_failure.is_null());
+    assert_eq!(exec(db, "SELECT 1"), sqlite::SQLITE_IOERR);
+    assert_eq!(
+        storage_error(unsafe { &*db }).unwrap().transaction_id(),
+        Some(id)
+    );
+    unsafe {
+        assert_eq!(sqlite::sqlite3_finalize(constant), sqlite::SQLITE_IOERR);
+        assert_eq!(sqlite::sqlite3_close(db), sqlite::SQLITE_OK);
+    }
+    unsafe {
+        outcome = 0;
+        assert_eq!(
+            mako_sql_capi::ffi::mako_sql_error_resolve(
+                diagnostic,
+                &mut outcome,
+                &mut resolution_failure
+            ),
+            sqlite::SQLITE_OK
+        );
+        assert_eq!(outcome, 1);
+        assert!(resolution_failure.is_null());
+        mako_sql_capi::ffi::mako_sql_error_free(diagnostic);
+    }
+    let reopened = open(c"capi-unknown", sqlite::SQLITE_OPEN_READWRITE);
+    assert_eq!(scalar(reopened, c"SELECT v FROM t"), 1);
+    assert_eq!(
+        unsafe { sqlite::sqlite3_close(reopened) },
+        sqlite::SQLITE_OK
+    );
+}
+
+#[test]
+fn c_embedding_owns_one_runtime_across_catalogs_and_connections() {
+    use mako_sql_capi::runtime::*;
+    let cluster = support::Cluster::new_sql();
+    let config = CString::new(serde_json::to_vec(&cluster.reopen_config()).unwrap()).unwrap();
+    let _peer = cluster.release_backend();
+    let mut runtime = std::ptr::null_mut();
+    let mut error = std::ptr::null_mut();
+    let mut catalog = std::ptr::null_mut();
+    unsafe {
+        assert_eq!(
+            mako_sql_runtime_open(config.as_ptr(), &mut runtime, &mut error),
+            sqlite::SQLITE_OK
+        );
+        assert!(error.is_null());
+        assert_eq!(
+            mako_sql_runtime_wait_ready(runtime, 30000, &mut error),
+            sqlite::SQLITE_OK
+        );
+        let namespace = [24; 16];
+        assert_eq!(
+            mako_sql_catalog_register(
+                runtime,
+                c"capi-raw-table".as_ptr(),
+                2,
+                namespace.as_ptr(),
+                &mut catalog,
+                &mut error
+            ),
+            sqlite::SQLITE_MISUSE
+        );
+        assert!(catalog.is_null());
+        assert!(!error.is_null());
+        mako_sql_capi::ffi::mako_sql_error_free(error);
+        assert_eq!(
+            mako_sql_catalog_register(
+                runtime,
+                c"capi-embedded".as_ptr(),
+                1,
+                namespace.as_ptr(),
+                &mut catalog,
+                &mut error
+            ),
+            sqlite::SQLITE_OK
+        );
+        assert!(error.is_null());
+        assert_eq!(
+            mako_sql_catalog_initialize(catalog, &mut error),
+            sqlite::SQLITE_OK
+        );
+        assert!(error.is_null());
+        mako_sql_runtime_close(runtime);
+        let first = open(c"capi-embedded", sqlite::SQLITE_OPEN_READWRITE);
+        execute(first, "CREATE TABLE t(v); INSERT INTO t VALUES(31)");
+        let second = open(c"capi-embedded", sqlite::SQLITE_OPEN_READWRITE);
+        mako_sql_catalog_unregister(catalog);
+        assert_eq!(scalar(second, c"SELECT v FROM t"), 31);
+        assert_eq!(sqlite::sqlite3_close(first), sqlite::SQLITE_OK);
+        execute(second, "UPDATE t SET v=32");
+        assert_eq!(scalar(second, c"SELECT v FROM t"), 32);
+        assert_eq!(sqlite::sqlite3_close(second), sqlite::SQLITE_OK);
+    }
+}
+
+#[test]
+fn standalone_c_application_uses_the_production_shared_library() {
+    let driver = std::env::var_os("MAKO_SQL_CAPI_C_DRIVER")
+        .expect("compile tests/c_smoke.c against the production library before this suite");
+    let cluster = support::Cluster::new_sql();
+    let config = cluster.reopen_config();
+    let directory = config.persistence.as_ref().unwrap().directory.clone();
+    let path = directory.join("c-api-consumer.json");
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let _peer = cluster.release_backend();
+    let result = std::process::Command::new(driver)
+        .arg(path)
+        .output()
+        .unwrap();
+    let output = std::path::PathBuf::from(
+        std::env::var_os("MAKO_SQL_CAPI_C_OUTPUT")
+            .expect("set a retained output path for the production C consumer"),
+    );
+    std::fs::write(&output, &result.stdout).unwrap();
+    std::fs::write(output.with_extension("stderr.log"), &result.stderr).unwrap();
+    assert!(
+        result.status.success(),
+        "C consumer failed: {}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let observations: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|value| value.get("pass").is_some())
+        .collect();
+    assert_eq!(observations.len(), 75, "incomplete C consumer output");
+    assert!(observations.iter().all(|value| {
+        value["pass"].as_bool() == Some(true) || value["pass"].as_i64() == Some(1)
+    }));
+    assert!(stdout.contains("close_v2 ownership passed"));
+}

@@ -1,0 +1,329 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 8c19e4033..285c40403 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -9,7 +9,6 @@ use tracing::trace;
+ use turso_core::{CheckpointMode, LimboError, Value};
+ #[cfg(any(not(feature = "external-storage"), test))]
+ use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+-use turso_ext::ScalarFunction;
+ use turso_ext::Value as ExtValue;
+ #[cfg(any(not(feature = "external-storage"), test))]
+ use turso_sqlite::SqliteDialect;
+@@ -405,34 +404,40 @@ pub struct SqliteContext {
+ // SAFETY: SqliteContext is only used single-threaded within a function call.
+ unsafe impl Send for SqliteContext {}
+ 
+-struct FuncSlot {
+-    x_func: unsafe extern "C" fn(*mut ffi::c_void, ffi::c_int, *mut *mut ffi::c_void),
+-    p_app: usize,   // *mut c_void stored as usize for Send
+-    destroy: usize, // Option<unsafe extern "C" fn(*mut c_void)> stored as usize for Send
+-    name: String,
+-    db: usize, // *mut sqlite3 stored as usize for Send
++/// The C caller's data belongs to one registration. Core retains the callback
++/// owner through prepared programs and releases it exactly once.
++struct FunctionOwner {
++    p_app: usize,
++    destroy: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+ }
+ 
+-// SAFETY: p_app lifetime is the caller's responsibility (same as SQLite C API).
+-unsafe impl Send for FuncSlot {}
+-
+-const MAX_CUSTOM_FUNCS: usize = 32;
+-
+-static FUNC_SLOTS: OnceLock<Mutex<[Option<FuncSlot>; MAX_CUSTOM_FUNCS]>> = OnceLock::new();
++impl Drop for FunctionOwner {
++    fn drop(&mut self) {
++        if let Some(destroy) = self.destroy {
++            unsafe { destroy(self.p_app as *mut ffi::c_void) };
++        }
++    }
++}
+ 
+-fn func_slots() -> &'static Mutex<[Option<FuncSlot>; MAX_CUSTOM_FUNCS]> {
+-    FUNC_SLOTS.get_or_init(|| Mutex::new(std::array::from_fn(|_| None)))
++struct ScalarCallback {
++    owner: FunctionOwner,
++    x_func: unsafe extern "C" fn(*mut ffi::c_void, ffi::c_int, *mut *mut ffi::c_void),
++    // Statements retain the enclosing C handle while a callback can execute.
++    db: usize,
+ }
+ 
+-unsafe fn dispatch_func_bridge(slot_id: usize, argc: i32, argv: *const ExtValue) -> ExtValue {
+-    let (x_func, p_app, db) = {
+-        let slots = func_slots().lock().unwrap();
+-        match slots[slot_id].as_ref() {
+-            Some(s) => (s.x_func, s.p_app, s.db),
+-            None => return ExtValue::null(),
+-        }
+-    };
++unsafe extern "C" fn destroy_scalar_callback(context: usize) {
++    drop(Box::from_raw(context as *mut ScalarCallback));
++}
+ 
++unsafe extern "C" fn dispatch_scalar_callback(
++    context: usize,
++    argc: i32,
++    argv: *const ExtValue,
++    _context_destructor: Option<turso_ext::ContextDestructor>,
++    _value_destructor: Option<turso_ext::ValueDestructor>,
++) -> ExtValue {
++    let callback = &*(context as *const ScalarCallback);
+     // The C callback reads these via sqlite3_value_* functions.
+     let mut args: Vec<sqlite3_value> = (0..argc as usize)
+         .map(|i| sqlite3_value::new(Value::from_ffi_ref(&*argv.add(i)).unwrap_or(Value::Null)))
+@@ -444,11 +449,11 @@ unsafe fn dispatch_func_bridge(slot_id: usize, argc: i32, argv: *const ExtValue)
+ 
+     let mut ctx = SqliteContext {
+         result: ExtValue::null(),
+-        p_app: p_app as *mut ffi::c_void,
+-        db: db as *mut sqlite3,
++        p_app: callback.owner.p_app as *mut ffi::c_void,
++        db: callback.db as *mut sqlite3,
+     };
+ 
+-    x_func(
++    (callback.x_func)(
+         &mut ctx as *mut SqliteContext as *mut ffi::c_void,
+         argc,
+         arg_ptrs.as_mut_ptr(),
+@@ -457,90 +462,6 @@ unsafe fn dispatch_func_bridge(slot_id: usize, argc: i32, argv: *const ExtValue)
+     ctx.result
+ }
+ 
+-// 32 pre-generated bridge functions — one per slot.
+-// Each bridges turso_core's ScalarFunction ABI to the C sqlite3_create_function_v2 callback.
+-macro_rules! func_bridge {
+-    ($id:literal, $name:ident) => {
+-        unsafe extern "C" fn $name(
+-            _context: usize,
+-            argc: i32,
+-            argv: *const ExtValue,
+-            _context_destructor: Option<turso_ext::ContextDestructor>,
+-            _value_destructor: Option<turso_ext::ValueDestructor>,
+-        ) -> ExtValue {
+-            dispatch_func_bridge($id, argc, argv)
+-        }
+-    };
+-}
+-
+-func_bridge!(0, func_bridge_0);
+-func_bridge!(1, func_bridge_1);
+-func_bridge!(2, func_bridge_2);
+-func_bridge!(3, func_bridge_3);
+-func_bridge!(4, func_bridge_4);
+-func_bridge!(5, func_bridge_5);
+-func_bridge!(6, func_bridge_6);
+-func_bridge!(7, func_bridge_7);
+-func_bridge!(8, func_bridge_8);
+-func_bridge!(9, func_bridge_9);
+-func_bridge!(10, func_bridge_10);
+-func_bridge!(11, func_bridge_11);
+-func_bridge!(12, func_bridge_12);
+-func_bridge!(13, func_bridge_13);
+-func_bridge!(14, func_bridge_14);
+-func_bridge!(15, func_bridge_15);
+-func_bridge!(16, func_bridge_16);
+-func_bridge!(17, func_bridge_17);
+-func_bridge!(18, func_bridge_18);
+-func_bridge!(19, func_bridge_19);
+-func_bridge!(20, func_bridge_20);
+-func_bridge!(21, func_bridge_21);
+-func_bridge!(22, func_bridge_22);
+-func_bridge!(23, func_bridge_23);
+-func_bridge!(24, func_bridge_24);
+-func_bridge!(25, func_bridge_25);
+-func_bridge!(26, func_bridge_26);
+-func_bridge!(27, func_bridge_27);
+-func_bridge!(28, func_bridge_28);
+-func_bridge!(29, func_bridge_29);
+-func_bridge!(30, func_bridge_30);
+-func_bridge!(31, func_bridge_31);
+-
+-static FUNC_BRIDGES: [ScalarFunction; MAX_CUSTOM_FUNCS] = [
+-    func_bridge_0,
+-    func_bridge_1,
+-    func_bridge_2,
+-    func_bridge_3,
+-    func_bridge_4,
+-    func_bridge_5,
+-    func_bridge_6,
+-    func_bridge_7,
+-    func_bridge_8,
+-    func_bridge_9,
+-    func_bridge_10,
+-    func_bridge_11,
+-    func_bridge_12,
+-    func_bridge_13,
+-    func_bridge_14,
+-    func_bridge_15,
+-    func_bridge_16,
+-    func_bridge_17,
+-    func_bridge_18,
+-    func_bridge_19,
+-    func_bridge_20,
+-    func_bridge_21,
+-    func_bridge_22,
+-    func_bridge_23,
+-    func_bridge_24,
+-    func_bridge_25,
+-    func_bridge_26,
+-    func_bridge_27,
+-    func_bridge_28,
+-    func_bridge_29,
+-    func_bridge_30,
+-    func_bridge_31,
+-];
+-
+ // ===== End custom function infrastructure =====
+ 
+ static INIT_DONE: std::sync::Once = std::sync::Once::new();
+@@ -3221,98 +3142,82 @@ unsafe extern "C" fn collation_bridge_destroy(context: usize) {
+ pub unsafe extern "C" fn sqlite3_create_function_v2(
+     db: *mut sqlite3,
+     name: *const ffi::c_char,
+-    _n_args: ffi::c_int,
++    n_args: ffi::c_int,
+     _enc: ffi::c_int,
+     context: *mut ffi::c_void,
+     func: Option<unsafe extern "C" fn()>,
+-    _step: Option<unsafe extern "C" fn()>,
+-    _final_: Option<unsafe extern "C" fn()>,
+-    _destroy: Option<unsafe extern "C" fn()>,
++    step: Option<unsafe extern "C" fn()>,
++    final_: Option<unsafe extern "C" fn()>,
++    destroy: Option<unsafe extern "C" fn()>,
+ ) -> ffi::c_int {
+-    if db.is_null() || name.is_null() {
++    let owner = FunctionOwner {
++        p_app: context as usize,
++        destroy: destroy.map(|f| std::mem::transmute(f)),
++    };
++    if db.is_null() || name.is_null() || n_args < -1 {
+         return SQLITE_MISUSE;
+     }
+     let conn = match (*db).inner.lock().unwrap().connection() {
+         Some(conn) => conn,
+         None => return SQLITE_MISUSE,
+     };
+-    // Only scalar functions (xFunc) are supported for now; skip aggregate registration.
+-    let x_func_raw = match func {
+-        Some(f) => f,
+-        None => return SQLITE_OK,
+-    };
+-    // Cast the opaque fn() pointer to the real scalar callback signature.
+-    let x_func: unsafe extern "C" fn(*mut ffi::c_void, ffi::c_int, *mut *mut ffi::c_void) =
+-        std::mem::transmute(x_func_raw);
+-
+     let func_name = match CStr::from_ptr(name).to_str() {
+-        Ok(s) => s.to_owned(),
++        Ok(name) => name,
+         Err(_) => return SQLITE_MISUSE,
+     };
+-
+-    // Cast the destroy callback.
+-    let destroy_fn: Option<unsafe extern "C" fn(*mut ffi::c_void)> =
+-        _destroy.map(|f| std::mem::transmute(f));
+-
+-    // Allocate a bridge slot.  Reuse an existing slot with the same name
+-    // (invoking the old destroy callback) before falling back to a free slot.
+-    let mut slots = func_slots().lock().unwrap();
+-    let slot_id = if let Some(id) = slots
++    // Aggregate callbacks need their own execution context; they must not be
++    // silently accepted as a scalar registration or mistaken for deletion.
++    if step.is_some() || final_.is_some() {
++        return SQLITE_ERROR;
++    }
++    let replacing = conn
++        .get_syms_functions()
+         .iter()
+-        .position(|s| s.as_ref().is_some_and(|s| s.name == func_name))
+-    {
+-        // Reuse existing slot — invoke old destroy callback on old user data.
+-        if let Some(old) = slots[id].take() {
+-            if old.destroy != 0 {
+-                let old_destroy: unsafe extern "C" fn(*mut ffi::c_void) =
+-                    std::mem::transmute(old.destroy);
+-                old_destroy(old.p_app as *mut ffi::c_void);
++        .any(|(name, _, _, _)| name.eq_ignore_ascii_case(func_name));
++    if replacing {
++        let mut inner = (*db).inner.lock().unwrap();
++        let mut statement = inner.stmt_list;
++        while !statement.is_null() {
++            if (*statement).stmt.is_busy() {
++                return set_db_err_code(&mut inner, SQLITE_BUSY);
+             }
++            statement = (*statement).next;
+         }
+-        id
+-    } else {
+-        match slots.iter().position(|s| s.is_none()) {
+-            Some(id) => id,
+-            None => return SQLITE_ERROR, // all 32 slots used
+-        }
++    }
++    let api = conn._build_turso_ext();
++    let Some(func) = func else {
++        let rc = (api.unregister_function)(api.ctx, name);
++        conn._free_extension_ctx(api);
++        return if matches!(
++            rc,
++            turso_ext::ResultCode::OK | turso_ext::ResultCode::NotFound
++        ) {
++            SQLITE_OK
++        } else {
++            SQLITE_ERROR
++        };
+     };
+-    slots[slot_id] = Some(FuncSlot {
+-        x_func,
+-        p_app: context as usize,
+-        destroy: destroy_fn.map_or(0, |f| f as usize),
+-        name: func_name.clone(),
++    let callback = Box::into_raw(Box::new(ScalarCallback {
++        owner,
++        x_func: std::mem::transmute(func),
+         db: db as usize,
+-    });
+-    drop(slots);
+-
+-    let bridge = FUNC_BRIDGES[slot_id];
+-
+-    let func_name_c = match CString::new(func_name.as_str()) {
+-        Ok(s) => s,
+-        Err(_) => {
+-            func_slots().lock().unwrap()[slot_id] = None;
+-            return SQLITE_ERROR;
+-        }
+-    };
+-
+-    let api = conn._build_turso_ext();
++    }));
+     let rc = (api.register_scalar_function)(
+         api.ctx,
+-        func_name_c.as_ptr(),
+-        _n_args,
++        name,
++        n_args,
+         false,
+-        0,
+-        bridge,
+-        None,
++        callback as usize,
++        dispatch_scalar_callback,
++        Some(destroy_scalar_callback),
+         None,
+     );
+     conn._free_extension_ctx(api);
+-
+     if rc != turso_ext::ResultCode::OK {
+-        func_slots().lock().unwrap()[slot_id] = None;
++        // A refused core registration has not taken ownership of the context.
++        destroy_scalar_callback(callback as usize);
+         return SQLITE_ERROR;
+     }
+-
+     SQLITE_OK
+ }
+ 

@@ -22,6 +22,14 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The C binding through patch 0063 passes its six fresh-process cases on both
+engines. The standalone application links the production shared library and
+matches all 75 pinned SQLite observations on each engine. Four Mako ownership
+tests, strict Clippy, C/C++ header checks and the production dependency check
+also pass. `sql-capi-combined-native-qualified-02.json` binds those results to
+986 inputs at `d6bf589b4`. This checkpoint is integrated here; later callback
+replacement, overload and terminal-step fixes remain separate candidates.
+
 The attachment corpus passes on both engines at `652878bd7`: 159 cases pass,
 with one existing materialized-view capability skip. Both runner tests, strict
 Clippy and the production dependency check also pass. The qualification freezes
@@ -220,6 +228,49 @@ checks. The separate attachment selection then passes on both engines. Keep the
 Masstree distributed deadline open despite its passing replay. Continue native
 C API qualification, the broader Mako corpus, recovery, sanitizer and
 performance/package gates. Full SQLite compatibility is incomplete.
+
+The experimental C binding adds `mako-sql-capi` to the existing SQL component.
+Patch 0057 gives the C entry points an external open provider; patch 0058 reports
+an unavailable backend as SQLITE_IOERR. Exact registered catalog names reuse a
+caller-owned Mako runtime. Statements retain the original connection through
+close_v2, and copied diagnostics retain outcome authority after SQL handles
+close. Four engine-free ownership and registry cases pass. The prepare regression
+reproduces a second C error conversion losing SQLITE_IOERR; patch 0059 corrects
+that path while preserving the original outcome identity and failure fence. A separate C caller also reproduces argument-width bugs in sqlite3_bind_int and
+sqlite3_malloc64. Patch 0060 corrects both signatures and the allocation ceiling;
+all ten observations now match pinned SQLite. Patch 0061 then preserves statement
+errors through cleanup, avoids evaluating unread rows, and prevents cleanup
+from retrying busy writes after a lock is released. All 28 lifecycle and nine
+busy-write C observations match pinned SQLite, with the ten scalar controls
+still passing. The native C consumer includes these shared regressions. See the
+[cleanup evidence](../testing/turso-sql/c-api-cleanup.md).
+Runtime and catalog C handles pass their two-engine native checks. Patch 0062 adds
+failed-open handles without creating a SQL engine connection. They retain the
+opening diagnostic and original Mako outcome authority through unregistering,
+subsequent opens and independently copied errors. Three shared C scenarios
+match pinned SQLite; the 47 existing C observations, 11 default unit cases,
+one provider case, four Mako ownership cases and strict Clippy pass. This
+checkpoint is included in the qualified 75-observation native consumer. See the
+[failed-open evidence](../testing/turso-sql/c-api-failed-open.md).
+Private/URI opens, C attachment configuration and the complete C API
+inventory remain required. See the [binding draft](../../sql/mako-sql-capi/README.md).
+
+Patch 0063 fixes scalar callback isolation and ownership. A 25-case C comparison
+found 15 failures in the preceding frontend: a second connection could replace
+the first connection's callback, destructors ran prematurely or never ran,
+active statements could change callbacks mid-execution, removal did nothing,
+and a process-wide pool limited registrations to 32. The binding now uses
+Turso's existing per-registration context owner and refuses active replacement
+or removal. All 25 cases and the preceding 50 C observations match pinned SQLite.
+Default C 11, provider one, Mako ownership four and strict Clippy pass. The
+initial Mako check stopped during manifest loading because the new worktree
+lacked the committed Lion submodule; initializing that exact pin allowed the
+unchanged source to pass. See the
+[callback ownership evidence](../testing/turso-sql/c-api-function-ownership.md).
+The consolidated native candidate passes all six cases on each engine, including
+the production C consumer and all 75 observations. Later callback replacement,
+arity overload and terminal-step fixes are queued separately. Builtin overrides,
+function flags and aggregate/window callbacks still need compatibility closure.
 
 The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover

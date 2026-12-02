@@ -25,15 +25,15 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,597 | 4,294 |
-| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 4,614 | 18,901 |
+| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 5,625 | 20,653 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,360 | 33,735 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,061 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,094 | 77,082 |
-| **Total** | | 183,262 | 388,166 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,094 | 77,121 |
+| **Total** | | 184,273 | 389,957 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -64,12 +64,12 @@ runtime connection ownership. It belongs to the node runtime and is consumed
 by both API interfaces. Keep SQL independent of the RocksDB facade. Historical
 HLC reads are relaxed raw-KV reads; SQL requires certified fixed views.
 
-`mako-sql`, `mako-sql-cli` and `mako-sql-storage` form the SQL component. Turso
+`mako-sql`, `mako-sql-cli`, `mako-sql-capi` and `mako-sql-storage` form the SQL component. Turso
 parses and executes SQL through logical cursors. Mako owns transactional table,
 index and catalog objects, commit decisions, replication and recovery. Do not
 route persistent SQL through a SQLite VFS or a separate frontend commit log.
 The pinned Turso checkout and patch series have their own source identity;
-the logical LOC table counts the three Mako Rust packages.
+the logical LOC table counts the four Mako Rust packages.
 
 `mako-sql-corpus` is test tooling. It adapts the pinned upstream SQL runner to
 the public Mako SQL API. Keep corpus and fixture dependencies out of production
@@ -208,7 +208,7 @@ local/integration suite; performance measurement stays weekly/manual.
 - RocksDB transaction support: `sto-rocksdb`.
 - Masstree transaction adapter: `sto-masstree`, `sto-masstree-api`, `native-masstree-rows`.
 - RocksDB-compatible Rust API: `mako-rocksdb`.
-- Turso SQL frontend and storage: `mako-sql`, `mako-sql-cli`, `mako-sql-storage`.
+- Turso SQL frontend and storage: `mako-sql`, `mako-sql-cli`, `mako-sql-capi`, `mako-sql-storage`.
 - Sharding and migration: `mako-sharding`, `shard-host-core`.
 - Raft and durable log: `raft-core`, `raft-host`, `raft-store`.
 - SRPC: `srpc`, `srpc-native`.

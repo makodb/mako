@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "526a7128a748404da277efe227df634da6cce960c10414ecb6e3c02f8c705c5a",
+  "source_sha256": "e9c813c55f08db39aa9310b3a9f247de76f6bfaf4e0257d5ccc7abfa94684ccd",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -53,6 +53,7 @@
       "in": [
         "mako-rocksdb",
         "mako-sql",
+        "mako-sql-capi",
         "mako-sql-cli",
         "mako-sql-corpus"
       ]
@@ -120,6 +121,7 @@
         "mako-kv",
         "mako-rocksdb",
         "mako-sql",
+        "mako-sql-capi",
         "mako-sql-cli",
         "mako-workloads"
       ]
@@ -159,9 +161,29 @@
         "mako-sql-storage"
       ],
       "in": [
+        "mako-sql-capi",
         "mako-sql-cli",
         "mako-sql-corpus"
       ]
+    },
+    "mako-sql-capi": {
+      "path": "sql/mako-sql-capi",
+      "kind": "cargo",
+      "source": 1011,
+      "tests": 741,
+      "proofs": 0,
+      "auxiliary": 0,
+      "generated": 0,
+      "files": 12,
+      "lines": 1802,
+      "nloc": 1752,
+      "pub_hits": 29,
+      "out": [
+        "mako-kv",
+        "mako-runtime",
+        "mako-sql"
+      ],
+      "in": []
     },
     "mako-sql-cli": {
       "path": "sql/mako-sql-cli",
@@ -481,11 +503,11 @@
       "source": 0,
       "tests": 1483,
       "proofs": 0,
-      "auxiliary": 24601,
+      "auxiliary": 24640,
       "generated": 0,
       "files": 265,
-      "lines": 28612,
-      "nloc": 26084,
+      "lines": 28651,
+      "nloc": 26123,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -1080,6 +1102,46 @@
       "target": "all",
       "optional": false,
       "owned": true
+    },
+    {
+      "from": "mako-sql-capi",
+      "to": "mako-kv",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": true
+    },
+    {
+      "from": "mako-sql-capi",
+      "to": "mako-runtime",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": true,
+      "owned": true
+    },
+    {
+      "from": "mako-sql-capi",
+      "to": "mako-sql",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": true
+    },
+    {
+      "from": "mako-sql-capi",
+      "to": "serde_json",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": true,
+      "owned": false
+    },
+    {
+      "from": "mako-sql-capi",
+      "to": "turso_sqlite3",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": false
     },
     {
       "from": "mako-sql-cli",
@@ -3061,7 +3123,7 @@
     {"path": "ci/masstree_tx.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 21, "nloc": 21, "pub_hits": 0},
     {"path": "ci/native_rust.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 66, "nloc": 65, "pub_hits": 0},
     {"path": "ci/replication.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 40, "nloc": 38, "pub_hits": 0},
-    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 154, "nloc": 150, "pub_hits": 0},
+    {"path": "ci/sql.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 193, "nloc": 189, "pub_hits": 0},
     {"path": "ci/test_client_server.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_comprehensive_throttling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "ci/test_cpu_throttling_scaling.sh", "component": "repository-tooling", "category": "tests", "lines": 4, "nloc": 4, "pub_hits": 0},
@@ -3758,6 +3820,18 @@
     {"path": "sql/mako-sql/tests/support/view_triggers.rs", "component": "mako-sql", "category": "tests", "lines": 162, "nloc": 158, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/without_rowid.rs", "component": "mako-sql", "category": "tests", "lines": 894, "nloc": 870, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/worker_reuse.rs", "component": "mako-sql", "category": "tests", "lines": 43, "nloc": 42, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/include/mako_sql.h", "component": "mako-sql-capi", "category": "source", "lines": 74, "nloc": 67, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/src/ffi.rs", "component": "mako-sql-capi", "category": "source", "lines": 262, "nloc": 257, "pub_hits": 9},
+    {"path": "sql/mako-sql-capi/src/lib.rs", "component": "mako-sql-capi", "category": "source", "lines": 79, "nloc": 71, "pub_hits": 6},
+    {"path": "sql/mako-sql-capi/src/registry.rs", "component": "mako-sql-capi", "category": "source", "lines": 446, "nloc": 439, "pub_hits": 7},
+    {"path": "sql/mako-sql-capi/src/runtime.rs", "component": "mako-sql-capi", "category": "source", "lines": 179, "nloc": 177, "pub_hits": 7},
+    {"path": "sql/mako-sql-capi/tests/c_busy_cleanup.c", "component": "mako-sql-capi", "category": "tests", "lines": 51, "nloc": 50, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/c_failed_open.c", "component": "mako-sql-capi", "category": "tests", "lines": 47, "nloc": 46, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/c_function_ownership.c", "component": "mako-sql-capi", "category": "tests", "lines": 113, "nloc": 108, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/c_lifecycle.c", "component": "mako-sql-capi", "category": "tests", "lines": 83, "nloc": 79, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/c_scalar.c", "component": "mako-sql-capi", "category": "tests", "lines": 48, "nloc": 47, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/c_smoke.c", "component": "mako-sql-capi", "category": "tests", "lines": 77, "nloc": 75, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/native.rs", "component": "mako-sql-capi", "category": "tests", "lines": 343, "nloc": 336, "pub_hits": 0},
     {"path": "sql/mako-sql-cli/src/args.rs", "component": "mako-sql-cli", "category": "source", "lines": 111, "nloc": 110, "pub_hits": 3},
     {"path": "sql/mako-sql-cli/src/main.rs", "component": "mako-sql-cli", "category": "source", "lines": 355, "nloc": 350, "pub_hits": 0},
     {"path": "sql/mako-sql-cli/tests/process.rs", "component": "mako-sql-cli", "category": "tests", "lines": 621, "nloc": 605, "pub_hits": 0},

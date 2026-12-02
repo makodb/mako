@@ -66,6 +66,45 @@ case "${1:-core}" in
             exit 1
         fi
         ;;
+    capi)
+        capi_production=native
+        if [[ "$MAKO_KV_HISTORY_ENGINE" == masstree ]]; then
+            capi_production=masstree-engine
+        fi
+        run capi-errors cargo test --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --lib
+        run capi-production cargo build --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --features "$capi_production" --lib
+        run capi-production-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --features "$capi_production" -e normal -f '{p} [{f}]'
+        if grep -q 'test-hooks' "$run_dir/capi-production-dependencies.log"; then
+            echo 'SQL C API production graph includes failure injection' >&2
+            exit 1
+        fi
+        # Keep the production shared library separate from later test-hook builds.
+        mkdir "$run_dir/capi-library"
+        cp "$CARGO_TARGET_DIR/debug/libmako_sql_capi.so" "$run_dir/capi-library/"
+        run capi-library-identity sha256sum "$run_dir/capi-library/libmako_sql_capi.so"
+        run capi-oracle python3 scripts/sql/build_sqlite_oracle.py \
+            --output "$sql_build_dir/sqlite-oracle"
+        export MAKO_SQL_CAPI_C_DRIVER="$run_dir/capi-c-consumer"
+        export MAKO_SQL_CAPI_C_OUTPUT="$run_dir/capi-c-consumer-output.log"
+        run capi-c-consumer-build cc -std=c11 -Wall -Wextra -Werror \
+            sql/mako-sql-capi/tests/c_smoke.c sql/mako-sql-capi/tests/c_scalar.c \
+            sql/mako-sql-capi/tests/c_lifecycle.c \
+            sql/mako-sql-capi/tests/c_busy_cleanup.c \
+            sql/mako-sql-capi/tests/c_failed_open.c \
+            sql/mako-sql-capi/tests/c_function_ownership.c \
+            -I sql/mako-sql-capi/include \
+            -I "$sql_build_dir/sqlite-oracle" -L "$run_dir/capi-library" \
+            -Wl,-rpath,"$run_dir/capi-library" -lmako_sql_capi -o "$MAKO_SQL_CAPI_C_DRIVER"
+        run capi-cxx-header c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only \
+            -x c++ sql/mako-sql-capi/include/mako_sql.h -I "$sql_build_dir/sqlite-oracle"
+        run capi-native python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+            --package mako-sql-capi --features "$test_features" --test native
+        run capi-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --features "$test_features" --all-targets --no-deps -- -D warnings
+        ;;
     adapter)
         run oracle python3 scripts/sql/build_sqlite_oracle.py \
             --output "$sql_build_dir/sqlite-oracle" --check-transaction-state --build-differential --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants --check-journal-query --check-journal-transitions --check-journal-options --check-constraint-codes --check-readonly --check-attachment-histories
@@ -149,6 +188,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|adapter|storage|core|model|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|storage|core|model|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

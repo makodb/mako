@@ -1,0 +1,83 @@
+# Mako SQLite C binding
+
+This experimental package exports Turso's `sqlite3_*` entry points with Mako
+catalog opens. Register an initialized `mako_sql::Database` from Rust, or use the
+runtime and catalog functions in `include/mako_sql.h` from C. Each SQL handle
+retains its Mako connection and backend; prepared statements retain that owner
+through `sqlite3_close_v2`.
+
+Persistent SQL uses `mako-sql` and the shared transactional KV interface. The
+binding opens no local SQLite database or WAL and creates no runtime during
+`sqlite3_open`. The native C runtime constructor starts one explicitly configured
+Mako runtime. Call `mako_sql_runtime_wait_ready` after its peers have started.
+Catalog registration performs no storage I/O. Call `mako_sql_catalog_initialize`
+explicitly when metadata creation is intended.
+
+A registration binds one exact, case-sensitive name to an SQL-owned physical
+table and namespace. Unregistering prevents future opens; existing SQL handles
+retain the binding. Closing the caller's runtime handle releases only that
+reference. SQL connections and owned error records can keep the runtime alive.
+
+Build inside the Mako container after `scripts/sql/prepare_turso.py` has prepared
+the pinned frontend. Use the normal native storage link environment:
+
+```sh
+cargo build --locked --manifest-path sql/Cargo.toml -p mako-sql-capi --features native
+cargo test --locked --manifest-path sql/Cargo.toml -p mako-sql-capi --lib
+cargo clippy --locked --manifest-path sql/Cargo.toml -p mako-sql-capi \
+  --features test-hooks --all-targets --no-deps -- -D warnings
+```
+
+The package builds shared and static C libraries, plus its Rust library. Include
+`mako_sql.h` with the official SQLite header for the pinned version in
+`dependencies/sqlite-oracle/pin.toml`. The oracle build extracts that header;
+Turso's bundled header lacks declarations for some exported entry points.
+`tests/c_smoke.c` is a standalone C consumer. Its shared C checks cover signed
+integer and allocation widths, statement error retention, unread callbacks,
+RETURNING completion, cleanup after a busy writer releases its lock, failed-open
+diagnostics and scalar callback ownership. All 75 observations match pinned
+SQLite through the production Mako shared library on both engines. The consumer
+requires a running
+configured peer and a node configuration file for its embedded runtime. Native Rust cases
+also require fresh processes and exclusive listener ranges. Use
+`masstree-engine` for the alternate storage engine.
+
+Read the ordinary SQLite error first. `mako_sql_storage_error` copies any Mako
+storage diagnostic. A failed catalog open returns a closable SQLite handle
+with its opening error and any original Mako outcome authority. It has no SQL
+engine connection. Preparing or executing SQL returns SQLITE_MISUSE and preserves
+the opening diagnostic. Close every returned handle, including failed opens.
+`mako_sql_last_open_error` also transfers the calling thread's diagnostic slot to
+an owned error. Retrieve that slot before the thread's next open; the failed
+handle retains its own diagnostic independently. Free each returned error with
+`mako_sql_error_free`, including errors returned while resolving.
+
+`MAKO_SQL_UNKNOWN_COMMIT` retains the original transaction identity and backend.
+Resolve that owned error with `mako_sql_error_resolve`; never repeat its SQL.
+Resolution does not reactivate the failed SQL connection. A
+`MAKO_SQL_COMMITTED_FAILURE` already confirms Commit and must not be replayed or
+resolved as uncertainty. Closing SQL handles does not invalidate a copied error's
+authority. The Rust API offers the same storage diagnostics and resolution.
+
+Three shared failed-open C scenarios match pinned SQLite, including both close
+functions and diagnostic retention after attempted execution. Default C unit
+tests, the provider test, four Mako ownership tests and strict Clippy pass.
+These checks also pass on both native Mako engines. See the
+[failed-open evidence](../../docs/testing/turso-sql/c-api-failed-open.md).
+
+Scalar callbacks have per-registration owners. Registering the same name on
+another connection preserves the first callback. Replacement and removal are
+refused while a statement is active. Destructors run when the registration's
+last owner is released, including after a deferred close. Twenty-five shared C
+observations cover these lifetimes and registration beyond 32 functions. They
+and the preceding 50 C observations match pinned SQLite. See the
+[callback evidence](../../docs/testing/turso-sql/c-api-function-ownership.md).
+Native Mako execution passes on both engines. Scalar overloads, function flags and
+aggregate/window callbacks remain incomplete.
+
+Compatibility is incomplete. This first implementation accepts exact registered
+persistent names. URI/private opens, C-side
+attachment configuration and the complete SQLite C API inventory remain open.
+The six native process cases, strict Clippy, production dependency checks and
+C/C++ header checks pass on both engines. Packaging and the wider SQL/application
+compatibility gates remain open. The repository's SQL plan retains the full target.

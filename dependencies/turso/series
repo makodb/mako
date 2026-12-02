@@ -55,3 +55,10 @@
 0054-check-logical-health-before-compilation.patch
 0055-private-pager-controls-and-cdc-admission.patch
 0056-logical-allocation-controls.patch
+0057-c-api-external-connection-provider.patch
+0058-backend-unavailable-sqlite-ioerr.patch
+0059-c-api-storage-failure-result-codes.patch
+0060-c-api-scalar-argument-widths.patch
+0061-c-api-statement-cleanup.patch
+0062-c-api-failed-open-handles.patch
+0063-c-api-scalar-callback-ownership.patch
