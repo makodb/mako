@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 24 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 26 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2055,3 +2055,37 @@ Mako operation has actually completed.
   transactions, security and distributed execution remain open. The expression
   forms use exact selection and have a separate reference probe ready for the
   next increment. Complete support and inventory-audited status remain false.
+
+
+### Document-local quantile expressions
+
+- Added `$median` and `$percentile` expression forms in projections, predicates,
+  update pipelines and composed aggregations. Arrays contribute direct numeric
+  members; nested arrays, NaNs and nonnumeric members are ignored. Scalar numeric
+  inputs retain the reference's double conversion, including signed and payload
+  NaNs. Requested percentile order and duplicates are preserved.
+- Implemented bounded-depth selection with a heap fallback. More than twenty
+  requested percentiles use the shared deterministic sort. Differential cases
+  cover signed-zero ties, adversarial orders, selection boundaries, arrays of
+  500,000 values and 100,000 requested percentiles.
+- Preserved deferred input evaluation, constant-validation precedence and the
+  pinned reference's direct-field rename behavior. That observable reference
+  defect is explicitly recorded in the compatibility inventory; nested inputs
+  are tested separately. Shared quantile parsing and selection helpers preserve
+  the existing group accumulator behavior.
+- The final candidate passes 21,041 Python comparisons: 7,009 expression cases,
+  ten large-array cases, 702 raw BSON/reference cases and 13,320 group regressions.
+  All 124 library tests, 21 native integration tests and sixteen Node scenarios
+  pass, along with formatting and all-target Clippy. Verification matches all
+  264 input hashes and the executable in `expression-quantile-verified-evidence.json`
+  and `expression-quantile-v4-source.zip`. Earlier failures and candidate evidence
+  remain separately archived.
+- Registered 7,019 new comparisons and the Node expression scenario. The next
+  full target is 293,559 Python checks, 629 Rust tests/doctests and sixteen Node
+  scenarios. These are intended counts; the earlier ranked full run remains
+  separate and must finish and be audited before the next full run starts.
+- Twenty-six expressions now have partial implementations. Next are the
+  remaining array accumulator expression forms, followed by other expression
+  families and stages. Window forms, JavaScript accumulators, resource and error
+  audits, collation, sessions, transactions, security and distributed execution
+  remain open. Complete support and inventory-audited status remain false.

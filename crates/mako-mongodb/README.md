@@ -138,6 +138,13 @@ no logical session timeout. This negotiation does not claim full API support.
   Membership uses BSON equality, including nested values and literal regexes.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
+- `$median` and `$percentile` expressions select exact quantiles from numeric
+  array members, preserve requested percentile order, and also accept numeric
+  scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
+  double conversion. Evaluation remains deferred through constant inputs and
+  unused branches. Shared selection utilities preserve the pinned reference's
+  equal-value permutations. Direct-field quantile predicates retain its tested
+  operand behavior when filters move across renames.
 - `$expr` uses the implemented expressions in find, update and delete filters.
   Filters and projections share clock bindings. Parse errors precede constant
   folding, and find folds the filter before the projection. Catalog filters
@@ -213,7 +220,7 @@ no logical session timeout. This negotiation does not claim full API support.
   Median and percentile grouping use bounded t-digest summaries with numeric
   conversion, separate infinity counts and centroid merges across spills. They
   ignore nonnumeric inputs and NaNs, preserve the requested percentile order and
-  return doubles or nulls. Their expression and window forms remain pending.
+  return doubles or nulls. Their window forms remain pending.
   Groups spill bounded partial-state runs
   when disk use is allowed, preserving input order for first, last and push.
   Tests cover memory limits, spill cleanup, NaN payloads, composed stages,

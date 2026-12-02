@@ -1955,8 +1955,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/maxn-array-element/"
     },
     "$median": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/median/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/median/",
+      "gaps": [
+        "remaining nested-expression, parser and error-context audit",
+        "full allocation, oversized intermediate, cancellation, concurrent cursor and failure audit",
+        "cross-build selection permutations, configurable selection thresholds and full optimizer rewrite audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_quantile.rs",
+        "crates/mako-mongodb/src/quantile.rs",
+        "crates/mako-mongodb/src/selection_order.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_quantile_cases.py",
+        "tests/mongodb/expression_quantile_driver.mjs"
+      ]
     },
     "$mergeObjects": {
       "status": "pending",
@@ -2046,8 +2059,21 @@
       ]
     },
     "$percentile": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/percentile/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/percentile/",
+      "gaps": [
+        "remaining nested-expression, parser and error-context audit",
+        "full allocation, oversized intermediate, cancellation, concurrent cursor and failure audit",
+        "cross-build selection permutations, configurable selection thresholds and full optimizer rewrite audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_quantile.rs",
+        "crates/mako-mongodb/src/quantile.rs",
+        "crates/mako-mongodb/src/selection_order.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_quantile_cases.py",
+        "tests/mongodb/expression_quantile_driver.mjs"
+      ]
     },
     "$pow": {
       "status": "pending",
@@ -3078,6 +3104,17 @@
         "tests/mongodb/identifier_depth_cases.py",
         "crates/mako-mongodb/src/storage.rs"
       ]
+    },
+    {
+      "reference_version": "8.0.38",
+      "case": "A quantile predicate with a direct field operand moves across a set/project field rename.",
+      "reference_behavior": "Dependency traversal follows the renamed path, while evaluation retains the original direct operand and can read the pre-rename field. Nested expression inputs follow their rewritten child paths.",
+      "mako_behavior": "Preserve the observed direct-operand behavior for the pinned reference; test direct and nested inputs across single and repeated renames.",
+      "evidence": [
+        "tests/mongodb/expression_quantile_cases.py",
+        "crates/mako-mongodb/src/expression_quantile.rs",
+        "crates/mako-mongodb/src/expression_paths.rs"
+      ]
     }
   ],
   "group_accumulators": {
@@ -3322,14 +3359,16 @@
       "gaps": [
         "remaining parser and numeric edge cases, extreme centroid weights and cross-build approximation behavior",
         "full transient and spill memory accounting, cancellation, concurrency and failure audit",
-        "expression and window forms, bucket stages, sessions, transactions and distributed grouping"
+        "window forms, bucket stages, sessions, transactions and distributed grouping"
       ],
       "evidence": [
         "crates/mako-mongodb/src/aggregate_group.rs",
         "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
         "crates/mako-mongodb/src/aggregate_group_quantile.rs",
         "tests/mongodb/group_quantile_cases.py",
-        "tests/mongodb/group_quantile_driver.mjs"
+        "tests/mongodb/group_quantile_driver.mjs",
+        "crates/mako-mongodb/src/quantile.rs",
+        "crates/mako-mongodb/src/selection_order.rs"
       ]
     },
     "$mergeObjects": {
@@ -3403,14 +3442,16 @@
       "gaps": [
         "remaining parser and numeric edge cases, extreme centroid weights and cross-build approximation behavior",
         "full transient and spill memory accounting, cancellation, concurrency and failure audit",
-        "expression and window forms, bucket stages, sessions, transactions and distributed grouping"
+        "window forms, bucket stages, sessions, transactions and distributed grouping"
       ],
       "evidence": [
         "crates/mako-mongodb/src/aggregate_group.rs",
         "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
         "crates/mako-mongodb/src/aggregate_group_quantile.rs",
         "tests/mongodb/group_quantile_cases.py",
-        "tests/mongodb/group_quantile_driver.mjs"
+        "tests/mongodb/group_quantile_driver.mjs",
+        "crates/mako-mongodb/src/quantile.rs",
+        "crates/mako-mongodb/src/selection_order.rs"
       ]
     },
     "$push": {

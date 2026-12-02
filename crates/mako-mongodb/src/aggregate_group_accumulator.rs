@@ -157,7 +157,8 @@ impl Spec {
             initializer = Some(n);
             input
         } else if matches!(kind, Kind::Median | Kind::Percentile) {
-            let (input, ps) = quantile::parse(operand, context, matches!(kind, Kind::Median))?;
+            let (input, ps) =
+                crate::quantile::parse(operand, context, matches!(kind, Kind::Median), false)?;
             probabilities = Some(ps);
             input
         } else if operator == "$count" {

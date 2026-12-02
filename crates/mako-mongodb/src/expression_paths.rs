@@ -77,6 +77,11 @@ impl Expression {
                 }
             }
             Self::Inspect(_, operand) => operand.visit_fields(empty_root, visitor),
+            Self::Quantile(quantile) => quantile
+                .dependency_input
+                .as_mut()
+                .unwrap_or(&mut quantile.input)
+                .visit_fields(empty_root, visitor),
             Self::ArrayFunction(function) => match function {
                 Function::At(parts) | Function::In(parts) => {
                     for part in parts.iter_mut() {

@@ -39,6 +39,10 @@ from group_quantile_cases import (group_quantile_parser, group_quantile_values, 
                                   group_quantile_evaluation, group_quantile_bson, group_quantile_cursors)
 from aggregate_let_cases import (aggregate_let_parser, aggregate_let_precedence,
                                  aggregate_let_pipeline, aggregate_let_cursors)
+from expression_quantile_cases import (expression_quantile_parser, expression_quantile_values,
+    expression_quantile_selection, expression_quantile_updates, expression_quantile_evaluation,
+    expression_quantile_variables, expression_quantile_scalar_bson, expression_quantile_large_arrays,
+    expression_quantile_composition, expression_quantile_renames)
 from group_ranked_cases import (group_ranked_n_initializers, group_ranked_n_roots, group_ranked_n_values, group_ranked_n_evaluation, group_ranked_n_bson, group_ranked_n_memory, group_ranked_n_cursors, group_ranked_n_dynamic, group_ranked_n_keys, group_ranked_parser, group_ranked_order, group_ranked_errors)
 from group_ranked_sort_cases import (group_ranked_scalar_cursors, group_ranked_raw_order, group_ranked_array_keys, group_ranked_key_paths)
 from group_n_execution_cases import (group_n_runtime_order)
@@ -566,6 +570,16 @@ def main():
                     query_expressions = query_expression_cases(addresses, client)
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
+                    quantile_expressions = (expression_quantile_parser(addresses, client)
+                                            + expression_quantile_values(addresses, client)
+                                            + expression_quantile_selection(addresses, client)
+                                            + expression_quantile_updates(addresses, client)
+                                            + expression_quantile_evaluation(addresses, client)
+                                            + expression_quantile_variables(addresses, client)
+                                            + expression_quantile_scalar_bson(addresses, client)
+                                            + expression_quantile_large_arrays(addresses, client)
+                                            + expression_quantile_composition(addresses, client)
+                                            + expression_quantile_renames(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
@@ -642,7 +656,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -677,6 +691,7 @@ def main():
                               "python_query_expression_cases": query_expressions,
                               "python_type_expression_cases": type_expressions,
                               "python_array_expression_cases": array_expressions,
+                              "python_quantile_expression_cases": quantile_expressions,
                               "python_aggregate_cases": aggregations,
                               "python_aggregate_transform_cases": aggregate_transforms,
                               "python_aggregate_source_cases": aggregate_sources,
@@ -709,7 +724,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 6, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 7, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, aggregation command variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

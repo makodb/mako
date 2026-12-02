@@ -1,103 +1,14 @@
 //! Approximate group quantiles with bounded numeric summaries and spill merges.
-use super::{super::error, selection::compatibility_sort};
+use super::selection::compatibility_sort;
 use crate::{
     error::{Error, Result},
-    expression::{Context, Expression},
     expression_value::{Data, Value},
+    quantile::numeric,
 };
 use bson::Bson;
 
 const COMPRESSION: usize = 2000;
 const BUFFER: usize = 3 * COMPRESSION;
-
-pub(super) fn parse(
-    operand: &Bson,
-    context: &Context,
-    median: bool,
-) -> Result<(Expression, Vec<f64>)> {
-    let fields = operand.as_document().ok_or_else(|| {
-        error(
-            if median { 7436100 } else { 7429703 },
-            "quantile specification must be an object",
-        )
-    })?;
-    let (mut input, mut probabilities, mut method) = (None, None, false);
-    for (name, value) in fields {
-        match name.as_str() {
-            "input" => input = Some(value),
-            "p" if !median => probabilities = Some(value),
-            "method" => match value {
-                Bson::Null | Bson::Undefined => (),
-                Bson::String(value) if value == "approximate" => method = true,
-                Bson::String(_) => return Err(Error::bad_value("unknown percentile method")),
-                _ => return Err(Error::new(14, "TypeMismatch", "method must be a string")),
-            },
-            _ => {
-                return Err(Error::new(
-                    40415,
-                    "IDLUnknownField",
-                    "unknown quantile field",
-                ))
-            }
-        }
-    }
-    let missing = || {
-        Error::new(
-            40414,
-            "IDLFailedToParse",
-            "required quantile field is missing",
-        )
-    };
-    let input = input.ok_or_else(missing)?;
-    if !method || (!median && probabilities.is_none()) {
-        return Err(missing());
-    }
-    let input = Expression::parse(input, context)?;
-    if median {
-        return Ok((input, vec![0.5]));
-    }
-    let value = match Expression::parse(probabilities.unwrap(), context)?.optimize()? {
-        Expression::Constant(value) => value,
-        Expression::Remove => return Err(error(7750301, "percentile p must be a nonempty array")),
-        _ => return Err(error(7750300, "percentile p must be constant")),
-    };
-    let Data::Array(values) = value.data() else {
-        return Err(error(7750301, "percentile p must be a nonempty array"));
-    };
-    if values.is_empty() {
-        return Err(error(7750301, "percentile p must be a nonempty array"));
-    }
-    let probabilities = values
-        .iter()
-        .map(|value| {
-            let number = value
-                .scalar()
-                .and_then(numeric)
-                .ok_or_else(|| error(7750302, "percentile p elements must be numeric"))?;
-            if !number.is_finite() || !(0.0..=1.0).contains(&number) {
-                return Err(error(7750303, "percentile p must be between zero and one"));
-            }
-            Ok(number)
-        })
-        .collect::<Result<_>>()?;
-    Ok((input, probabilities))
-}
-
-fn numeric(value: &Bson) -> Option<f64> {
-    Some(match value {
-        Bson::Int32(value) => f64::from(*value),
-        Bson::Int64(value) => *value as f64,
-        Bson::Double(value) => *value,
-        Bson::Decimal128(value) => {
-            if u128::from_le_bytes(value.bytes()) >> 122 & 31 == 31 {
-                f64::NAN
-            } else {
-                value.to_string().parse().expect("decimal number")
-            }
-        }
-        _ => return None,
-    })
-}
 
 pub(in crate::aggregate::grouping) struct Quantiles {
     digest: Digest,
