@@ -503,6 +503,46 @@ fn c_function_access_edges_fk_default() {
     );
 }
 
+#[test]
+fn c_aggregate_context_and_groups() {
+    run_c_application(Some("aggregate-basic"), 15, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_errors_and_cleanup() {
+    run_c_application(Some("aggregate-edges"), 15, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_constant_errors_and_nomem() {
+    run_c_application(Some("aggregate-errors"), 15, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_callback_ownership() {
+    run_c_application(Some("aggregate-ownership"), 25, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_callback_replacement() {
+    run_c_application(Some("aggregate-replacement"), 33, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_registration_flags() {
+    run_c_application(Some("aggregate-registration"), 27, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_allocation_cleanup() {
+    run_c_application(Some("aggregate-allocation"), 16, "aggregate callbacks passed");
+}
+
+#[test]
+fn c_aggregate_value_types() {
+    run_c_application(Some("aggregate-values"), 11, "aggregate callbacks passed");
+}
+
 fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
     let driver = std::env::var_os("MAKO_SQL_CAPI_C_DRIVER")
         .expect("compile tests/c_smoke.c against the production library before this suite");
@@ -522,7 +562,10 @@ fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
             .expect("set a retained output path for the production C consumer"),
     );
     if let Some(suite) = suite {
-        let label = if suite.starts_with("access-") || suite.starts_with("projection-") {
+        let label = if suite.starts_with("access-")
+            || suite.starts_with("projection-")
+            || suite.starts_with("aggregate-")
+        {
             suite.to_owned()
         } else {
             format!("determinism-{suite}")

@@ -71,3 +71,4 @@
 0070-c-api-deterministic-schema-functions.patch
 0071-c-api-schema-function-access.patch
 0072-prune-unused-sqlite-subquery-results.patch
+0073-support-sqlite-aggregate-callbacks.patch

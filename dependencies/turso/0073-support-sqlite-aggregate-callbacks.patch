@@ -1,0 +1,867 @@
+diff --git a/bindings/c/src/aggregate.rs b/bindings/c/src/aggregate.rs
+new file mode 100644
+index 000000000..84527e5e3
+--- /dev/null
++++ b/bindings/c/src/aggregate.rs
+@@ -0,0 +1,134 @@
++//! Owned SQLite aggregate contexts, separate from registration ownership.
++use super::{sqlite3_value, FunctionCallback, FunctionCallbacks, FunctionOwner, SqliteContext};
++use std::{
++    ffi, fmt,
++    sync::{Arc, Mutex},
++};
++use turso_core::{
++    alloc::TryClone,
++    native_ext::{Aggregate, AggregateFunction},
++    types::IOResultOr,
++    IOResult, LimboError, Value,
++};
++use turso_ext::{Value as ExtValue, ValueType};
++
++pub(super) struct Factory(pub(super) Arc<FunctionCallback>);
++
++impl fmt::Debug for Factory {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter
++            .debug_struct("SqliteAggregateFactory")
++            .finish_non_exhaustive()
++    }
++}
++
++impl AggregateFunction for Factory {
++    type Accumulator = Accumulator;
++
++    fn create_accumulator(&self) -> Result<Accumulator, LimboError> {
++        let owner = self.0.owner.lock().unwrap().clone().ok_or_else(|| {
++            LimboError::ExtensionError("SQL function registration expired".into())
++        })?;
++        let FunctionCallbacks::Aggregate { step, finalize } = self.0.callbacks else {
++            unreachable!("aggregate factory requires aggregate callbacks");
++        };
++        Ok(Accumulator {
++            // Mutex supplies Sync for core's owned factory contract. Execution
++            // has exclusive access and uses get_mut rather than locking it.
++            context: Mutex::new(SqliteContext {
++                result: ExtValue::null(),
++                p_app: owner.p_app as *mut ffi::c_void,
++                db: self.0.db as *mut super::sqlite3,
++                aggregate: Some(std::ptr::null_mut()),
++                aggregate_started: false,
++            }),
++            _owner: owner,
++            step,
++            finalize,
++            finished: false,
++        })
++    }
++}
++
++pub(super) struct Accumulator {
++    context: Mutex<SqliteContext>,
++    // Context memory is released before the registration data can be destroyed.
++    _owner: Arc<FunctionOwner>,
++    step: super::FunctionStep,
++    finalize: super::FunctionFinal,
++    finished: bool,
++}
++
++impl fmt::Debug for Accumulator {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter
++            .debug_struct("SqliteAggregate")
++            .field("finished", &self.finished)
++            .finish()
++    }
++}
++
++impl Aggregate for Accumulator {
++    fn step(&mut self, args: &[Value]) -> IOResultOr<()> {
++        assert!(!self.finished, "aggregate step after finalization");
++        let mut values = args
++            .iter()
++            .map(|arg| arg.try_clone().map(sqlite3_value::new))
++            .collect::<Result<Vec<_>, _>>()?;
++        let mut pointers = values
++            .iter_mut()
++            .map(|value| value as *mut sqlite3_value as *mut ffi::c_void)
++            .collect::<Vec<_>>();
++        let context = self.context.get_mut().unwrap();
++        // C sees borrowed values and context for this invocation only.
++        unsafe {
++            (self.step)(
++                context as *mut SqliteContext as *mut ffi::c_void,
++                pointers.len() as ffi::c_int,
++                pointers.as_mut_ptr(),
++            )
++        };
++        let result = std::mem::take(&mut context.result);
++        let status = if result.value_type() == ValueType::Error {
++            Value::from_ffi(result).map(|_| ())
++        } else {
++            // xStep's ordinary result is ignored, but its allocation is owned.
++            unsafe { result.__free_internal_type() };
++            Ok(())
++        };
++        // On error the VM drops accumulators in register order. Drop finalizes
++        // requested contexts without replacing the error from this step.
++        status.map(IOResult::Done).map_err(Into::into)
++    }
++
++    fn finalize(&mut self) -> IOResultOr<Value> {
++        self.invoke_final();
++        Value::from_ffi(std::mem::take(&mut self.context.get_mut().unwrap().result))
++            .map(IOResult::Done)
++            .map_err(Into::into)
++    }
++}
++
++impl Drop for Accumulator {
++    fn drop(&mut self) {
++        if !self.finished && self.context.get_mut().unwrap().aggregate_started {
++            self.finish_discard();
++        }
++    }
++}
++
++impl Accumulator {
++    fn finish_discard(&mut self) {
++        self.invoke_final();
++        self.context.get_mut().unwrap().set_result(ExtValue::null());
++    }
++
++    fn invoke_final(&mut self) {
++        assert!(!self.finished, "aggregate finalized twice");
++        self.finished = true;
++        let context = self.context.get_mut().unwrap();
++        // The accumulator retains both the C handle's registration owner and
++        // its group allocation until after this final callback returns.
++        unsafe { (self.finalize)(context as *mut SqliteContext as *mut ffi::c_void) };
++    }
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index c19a54b1e..7196547ec 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -10,6 +10,8 @@ use turso_core::{CheckpointMode, LimboError, Value};
+ #[cfg(any(not(feature = "external-storage"), test))]
+ use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+ use turso_ext::Value as ExtValue;
++
++mod aggregate;
+ #[cfg(any(not(feature = "external-storage"), test))]
+ use turso_sqlite::SqliteDialect;
+ use turso_sqlite::{SQLITE_VERSION, SQLITE_VERSION_NUMBER};
+@@ -222,7 +224,7 @@ struct sqlite3Inner {
+     live: Option<LiveConnection>,
+     /// Registration ownership is separate from references in old compiled
+     /// programs, which may remain alive until their next step or finalize.
+-    scalar_callbacks: std::collections::BTreeMap<(String, i32), Arc<ScalarCallback>>,
++    function_callbacks: std::collections::BTreeMap<(String, i32), Arc<FunctionCallback>>,
+     pub(crate) err_code: ffi::c_int,
+     pub(crate) err_mask: ffi::c_int,
+     pub(crate) malloc_failed: bool,
+@@ -251,7 +253,7 @@ impl Drop for sqlite3Inner {
+         if let Some(live) = &self.live {
+             let _ = live.conn.close();
+         }
+-        for callback in self.scalar_callbacks.values() {
++        for callback in self.function_callbacks.values() {
+             callback.retire();
+         }
+         if let Some(path) = &self.temp_path {
+@@ -278,7 +280,7 @@ impl sqlite3 {
+                 _db: db,
+                 conn,
+             }),
+-            scalar_callbacks: std::collections::BTreeMap::new(),
++            function_callbacks: std::collections::BTreeMap::new(),
+             err_code: SQLITE_OK,
+             // Extended result codes are disabled by default, as in SQLite;
+             // sqlite3_extended_result_codes() widens the mask.
+@@ -308,7 +310,7 @@ impl sqlite3 {
+         Self {
+             inner: Mutex::new(sqlite3Inner {
+                 live: None,
+-                scalar_callbacks: std::collections::BTreeMap::new(),
++                function_callbacks: std::collections::BTreeMap::new(),
+                 err_code: code,
+                 err_mask: 0xff,
+                 malloc_failed: code == SQLITE_NOMEM,
+@@ -404,12 +406,35 @@ impl sqlite3_stmt {
+ 
+ // ===== Custom SQL function registration infrastructure =====
+ 
+-/// Context passed to scalar function callbacks registered via sqlite3_create_function_v2.
++/// Context passed to callbacks registered via sqlite3_create_function_v2.
+ /// Exposed as an opaque `void*` to C callers.
+ pub struct SqliteContext {
+     pub(crate) result: ExtValue,
+     pub(crate) p_app: *mut ffi::c_void,
+     pub(crate) db: *mut sqlite3,
++    /// None for scalars; aggregate groups start with a null allocation.
++    aggregate: Option<*mut ffi::c_void>,
++    /// A positive context request enables xFinal during aborted cleanup,
++    /// including when that allocation fails. Normal finalization is explicit.
++    aggregate_started: bool,
++}
++
++impl SqliteContext {
++    fn set_result(&mut self, result: ExtValue) {
++        let old = std::mem::replace(&mut self.result, result);
++        // Callback results use the extension value allocator.
++        unsafe { old.__free_internal_type() };
++    }
++}
++
++impl Drop for SqliteContext {
++    fn drop(&mut self) {
++        self.set_result(ExtValue::null());
++        if let Some(allocation) = self.aggregate {
++            // Each group owns one allocation until its final callback returns.
++            unsafe { sqlite3_free(allocation) };
++        }
++    }
+ }
+ 
+ // SAFETY: SqliteContext is only used single-threaded within a function call.
+@@ -430,14 +455,23 @@ impl Drop for FunctionOwner {
+     }
+ }
+ 
+-struct ScalarCallback {
++type FunctionStep = unsafe extern "C" fn(*mut ffi::c_void, ffi::c_int, *mut *mut ffi::c_void);
++type FunctionFinal = unsafe extern "C" fn(*mut ffi::c_void);
++
++#[derive(Clone, Copy)]
++enum FunctionCallbacks {
++    Scalar(FunctionStep),
++    Aggregate { step: FunctionStep, finalize: FunctionFinal },
++}
++
++struct FunctionCallback {
+     owner: Mutex<Option<Arc<FunctionOwner>>>,
+-    x_func: unsafe extern "C" fn(*mut ffi::c_void, ffi::c_int, *mut *mut ffi::c_void),
++    callbacks: FunctionCallbacks,
+     // Statements retain the enclosing C handle while a callback can execute.
+     db: usize,
+ }
+ 
+-impl ScalarCallback {
++impl FunctionCallback {
+     fn retire(&self) {
+         let owner = self.owner.lock().unwrap().take();
+         // Destructors may re-enter SQLite; invoke them outside the owner lock.
+@@ -446,7 +480,7 @@ impl ScalarCallback {
+ }
+ 
+ unsafe extern "C" fn destroy_scalar_callback(context: usize) {
+-    drop(Arc::from_raw(context as *const ScalarCallback));
++    drop(Arc::from_raw(context as *const FunctionCallback));
+ }
+ 
+ unsafe extern "C" fn dispatch_scalar_callback(
+@@ -456,7 +490,7 @@ unsafe extern "C" fn dispatch_scalar_callback(
+     _context_destructor: Option<turso_ext::ContextDestructor>,
+     _value_destructor: Option<turso_ext::ValueDestructor>,
+ ) -> ExtValue {
+-    let callback = &*(context as *const ScalarCallback);
++    let callback = &*(context as *const FunctionCallback);
+     let Some(owner) = callback.owner.lock().unwrap().clone() else {
+         // Expired bytecode must reprepare before calling a retired definition.
+         // Keep a defensive refusal instead of using released C user data.
+@@ -475,15 +509,20 @@ unsafe extern "C" fn dispatch_scalar_callback(
+         result: ExtValue::null(),
+         p_app: owner.p_app as *mut ffi::c_void,
+         db: callback.db as *mut sqlite3,
++        aggregate: None,
++        aggregate_started: false,
+     };
+ 
+-    (callback.x_func)(
++    let FunctionCallbacks::Scalar(x_func) = callback.callbacks else {
++        unreachable!("scalar dispatcher requires a scalar callback");
++    };
++    (x_func)(
+         &mut ctx as *mut SqliteContext as *mut ffi::c_void,
+         argc,
+         arg_ptrs.as_mut_ptr(),
+     );
+ 
+-    ctx.result
++    std::mem::take(&mut ctx.result)
+ }
+ 
+ // ===== End custom function infrastructure =====
+@@ -616,12 +655,8 @@ fn parse_uri_filename(uri: &str) -> Result<(String, bool, bool), ()> {
+                     "ro" | "rw" | "rwc" => {} // valid modes, no-op (Turso doesn't enforce read-only yet)
+                     _ => return Err(()),      // unknown mode -> SQLITE_CANTOPEN
+                 },
+-                "cache" => {
+-                    if value == "shared" {
+-                        cache_shared = true;
+-                    }
+-                    // "private" is also valid but is the default behavior
+-                }
++                "cache" if value == "shared" => cache_shared = true,
++                // "private" is also valid but is the default behavior.
+                 _ => {}
+             }
+         }
+@@ -2746,7 +2781,7 @@ pub unsafe extern "C" fn sqlite3_result_null(context: *mut ffi::c_void) {
+         return;
+     }
+     let ctx = &mut *(context as *mut SqliteContext);
+-    ctx.result = ExtValue::null();
++    ctx.set_result(ExtValue::null());
+ }
+ 
+ #[no_mangle]
+@@ -2755,7 +2790,7 @@ pub unsafe extern "C" fn sqlite3_result_int64(context: *mut ffi::c_void, val: i6
+         return;
+     }
+     let ctx = &mut *(context as *mut SqliteContext);
+-    ctx.result = ExtValue::from_integer(val);
++    ctx.set_result(ExtValue::from_integer(val));
+ }
+ 
+ #[no_mangle]
+@@ -2769,7 +2804,7 @@ pub unsafe extern "C" fn sqlite3_result_double(context: *mut ffi::c_void, val: f
+         return;
+     }
+     let ctx = &mut *(context as *mut SqliteContext);
+-    ctx.result = ExtValue::from_float(val);
++    ctx.set_result(ExtValue::from_float(val));
+ }
+ 
+ #[no_mangle]
+@@ -2791,7 +2826,7 @@ pub unsafe extern "C" fn sqlite3_result_text(
+             let bytes = std::slice::from_raw_parts(text.cast::<u8>(), len as usize);
+             String::from_utf8_lossy(bytes).into_owned()
+         };
+-        ctx.result = ExtValue::from_text(s);
++        ctx.set_result(ExtValue::from_text(s));
+     }
+     // Turso never keeps the caller's buffer, so release it now unless it is SQLITE_TRANSIENT (-1).
+     if let Some(destructor_fn) = destructor {
+@@ -2815,7 +2850,7 @@ pub unsafe extern "C" fn sqlite3_result_blob(
+     if !context.is_null() && len >= 0 {
+         let ctx = &mut *(context as *mut SqliteContext);
+         let bytes = std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec();
+-        ctx.result = ExtValue::from_blob(bytes);
++        ctx.set_result(ExtValue::from_blob(bytes));
+     }
+     // Turso never keeps the caller's buffer, so release it now unless it is SQLITE_TRANSIENT (-1).
+     if let Some(destructor_fn) = destructor {
+@@ -2831,7 +2866,7 @@ pub unsafe extern "C" fn sqlite3_result_error_nomem(context: *mut ffi::c_void) {
+         return;
+     }
+     let ctx = &mut *(context as *mut SqliteContext);
+-    ctx.result = ExtValue::error(turso_ext::ResultCode::OoM);
++    ctx.set_result(ExtValue::error(turso_ext::ResultCode::OoM));
+ }
+ 
+ #[no_mangle]
+@@ -2840,7 +2875,7 @@ pub unsafe extern "C" fn sqlite3_result_error_toobig(context: *mut ffi::c_void)
+         return;
+     }
+     let ctx = &mut *(context as *mut SqliteContext);
+-    ctx.result = ExtValue::error(turso_ext::ResultCode::Error);
++    ctx.set_result(ExtValue::error(turso_ext::ResultCode::Error));
+ }
+ 
+ #[no_mangle]
+@@ -2861,15 +2896,29 @@ pub unsafe extern "C" fn sqlite3_result_error(
+         let bytes = std::slice::from_raw_parts(err.cast::<u8>(), len as usize);
+         String::from_utf8_lossy(bytes).into_owned()
+     };
+-    ctx.result = ExtValue::error_with_message(msg);
++    ctx.set_result(ExtValue::error_with_message(msg));
+ }
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_aggregate_context(
+-    _context: *mut ffi::c_void,
+-    _n: ffi::c_int,
++    context: *mut ffi::c_void,
++    n: ffi::c_int,
+ ) -> *mut ffi::c_void {
+-    stub!();
++    if context.is_null() { return std::ptr::null_mut(); }
++    let ctx = &mut *(context as *mut SqliteContext);
++    let Some(allocation) = ctx.aggregate.as_mut() else { return std::ptr::null_mut(); };
++    if !ctx.aggregate_started && n > 0 {
++        ctx.aggregate_started = true;
++        *allocation = sqlite3_malloc(n);
++        if allocation.is_null() {
++            ctx.set_result(ExtValue::error(turso_ext::ResultCode::OoM));
++            return std::ptr::null_mut();
++        }
++        // SQLite allocates once, zeros the first allocation, and ignores later
++        // size requests. malloc supplies alignment suitable for C aggregates.
++        std::ptr::write_bytes(allocation.cast::<u8>(), 0, n as usize);
++    }
++    *allocation
+ }
+ 
+ // `unsafe_op_in_unsafe_fn`: opt this FFI entry point out of the legacy rule that an
+@@ -3190,7 +3239,7 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         p_app: context as usize,
+         destroy: destroy.map(|f| std::mem::transmute(f)),
+     };
+-    if db.is_null() || name.is_null() || n_args < -1 {
++    if db.is_null() || name.is_null() || !(-1..=1000).contains(&n_args) {
+         return SQLITE_MISUSE;
+     }
+     let conn = match (*db).inner.lock().unwrap().connection() {
+@@ -3201,11 +3250,21 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         Ok(name) => name,
+         Err(_) => return SQLITE_MISUSE,
+     };
+-    // Aggregate callbacks need their own execution context; they must not be
+-    // silently accepted as a scalar registration or mistaken for deletion.
+-    if step.is_some() || final_.is_some() {
+-        return SQLITE_ERROR;
++    if func_name.len() > 255 {
++        return SQLITE_MISUSE;
+     }
++    let callbacks = match (func, step, final_) {
++        (Some(func), None, None) => Some(FunctionCallbacks::Scalar(std::mem::transmute::<
++            unsafe extern "C" fn(),
++            FunctionStep,
++        >(func))),
++        (None, Some(step), Some(finalize)) => Some(FunctionCallbacks::Aggregate {
++            step: std::mem::transmute::<unsafe extern "C" fn(), FunctionStep>(step),
++            finalize: std::mem::transmute::<unsafe extern "C" fn(), FunctionFinal>(finalize),
++        }),
++        (None, None, None) => None,
++        _ => return SQLITE_MISUSE,
++    };
+     let replacing = conn
+         .external_function_arity_matches(func_name, n_args)
+         .unwrap_or_else(|| {
+@@ -3216,41 +3275,44 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         return set_db_err_code(&mut inner, SQLITE_BUSY);
+     }
+     let key = (func_name.to_ascii_lowercase(), n_args);
+-    let Some(func) = func else {
++    let Some(callbacks) = callbacks else {
+         // Removing an absent arity must not reserve it or shadow a variadic
+         // callback. SQLite treats this deletion as a no-op.
+         if !replacing {
+             return SQLITE_OK;
+         }
+         conn.unregister_external_function(func_name, n_args);
+-        let old = (*db).inner.lock().unwrap().scalar_callbacks.remove(&key);
++        let old = (*db).inner.lock().unwrap().function_callbacks.remove(&key);
+         if let Some(old) = old {
+             old.retire();
+         }
+         return SQLITE_OK;
+     };
+-    let api = conn._build_turso_ext();
+-    let callback = Arc::new(ScalarCallback {
++    let callback = Arc::new(FunctionCallback {
+         owner: Mutex::new(Some(Arc::new(owner))),
+-        x_func: std::mem::transmute(func),
++        callbacks,
+         db: db as usize,
+     });
+-    let core_context = Arc::into_raw(callback.clone()) as usize;
+-    let rc = (api.register_scalar_function)(
+-        api.ctx,
+-        name,
+-        n_args,
+-        enc & SQLITE_DETERMINISTIC != 0,
+-        core_context,
+-        dispatch_scalar_callback,
+-        Some(destroy_scalar_callback),
+-        None,
+-    );
+-    conn._free_extension_ctx(api);
+-    if rc != turso_ext::ResultCode::OK {
+-        // A refused core registration has not taken ownership of the context.
+-        destroy_scalar_callback(core_context);
+-        return SQLITE_ERROR;
++    match callbacks {
++        FunctionCallbacks::Scalar(_) => {
++            let api = conn._build_turso_ext();
++            let core_context = Arc::into_raw(callback.clone()) as usize;
++            let rc = (api.register_scalar_function)(
++                api.ctx, name, n_args, enc & SQLITE_DETERMINISTIC != 0,
++                core_context, dispatch_scalar_callback, Some(destroy_scalar_callback), None,
++            );
++            conn._free_extension_ctx(api);
++            if rc != turso_ext::ResultCode::OK {
++                // A refused core registration has not taken ownership.
++                destroy_scalar_callback(core_context);
++                return SQLITE_ERROR;
++            }
++        }
++        FunctionCallbacks::Aggregate { .. } => {
++            if conn.register_native_aggregate(func_name, n_args, enc & SQLITE_DETERMINISTIC != 0, aggregate::Factory(callback.clone())).is_err() {
++                return SQLITE_ERROR;
++            }
++        }
+     }
+     if conn
+         .set_external_function_access(
+@@ -3269,7 +3331,7 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         .inner
+         .lock()
+         .unwrap()
+-        .scalar_callbacks
++        .function_callbacks
+         .insert(key, callback);
+     if let Some(old) = old {
+         old.retire();
+@@ -3796,6 +3858,7 @@ fn limbo_err_code(err: &LimboError) -> i32 {
+         | LimboError::Raise(..) => SQLITE_CONSTRAINT,
+         LimboError::DatabaseFull | LimboError::SequenceExhausted { .. } => SQLITE_FULL,
+         LimboError::TableLocked => SQLITE_LOCKED,
++        LimboError::OutOfMemory => SQLITE_NOMEM,
+         LimboError::ReadOnly => SQLITE_READONLY,
+         LimboError::Busy => SQLITE_BUSY,
+         // SQLite reports operations on an expired blob handle (its row's table was
+diff --git a/core/connection.rs b/core/connection.rs
+index a80c779d1..5e021b212 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -4730,6 +4730,31 @@ impl Connection {
+         Ok(())
+     }
+ 
++    /// Install an owned aggregate factory on this connection. Retired factories
++    /// may run application destructors, so release them outside the symbol lock.
++    pub fn register_native_aggregate<F: crate::native_ext::AggregateFunction + 'static>(
++        &self,
++        name: &str,
++        argc: i32,
++        deterministic: bool,
++        aggregate: F,
++    ) -> Result<()> {
++        let name = crate::util::normalize_ident(name);
++        let mut function = function::ExternalFunc::new_native_aggregate(name.clone(), argc, aggregate)?;
++        let function::ExtFunc::NativeAggregate { deterministic: flag, .. } = &mut function.func else {
++            unreachable!("native aggregate constructor returns a native aggregate");
++        };
++        *flag = deterministic;
++        let retired = self
++            .syms
++            .write()
++            .functions
++            .insert((name, argc), Some(Arc::new(function)));
++        self.bump_prepare_context_generation();
++        drop(retired);
++        Ok(())
++    }
++
+     /// Remove one external function arity while retaining its reservation.
+     /// SQLite's deletion shadows a variadic registration of the same name.
+     pub fn unregister_external_function(&self, name: &str, argc: i32) {
+@@ -4755,7 +4780,10 @@ impl Connection {
+                         name.clone(),
+                         f.func.is_aggregate(),
+                         *argc,
+-                        function::Deterministic::is_deterministic(f.as_ref()),
++                        match &f.func {
++                            function::ExtFunc::NativeAggregate { deterministic, .. } => *deterministic,
++                            _ => function::Deterministic::is_deterministic(f.as_ref()),
++                        },
+                     )
+                 })
+             })
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index aaca28249..9247c7496 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -349,6 +349,12 @@ pub trait Dialect: Send + Sync + 'static {
+         false
+     }
+ 
++    /// Whether constant function expressions wait until their first use.
++    /// Skipped branches and empty inputs must not evaluate these functions.
++    fn evaluates_constant_functions_on_demand(&self) -> bool {
++        true
++    }
++
+     /// Whether unused scalar outputs of ordinary subqueries may be skipped.
+     /// SQLite permits this even for application functions with side effects.
+     /// Other dialects retain evaluation unless they explicitly opt in.
+diff --git a/core/error.rs b/core/error.rs
+index 8a796d57d..3678cbe5f 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -311,6 +311,7 @@ impl LimboError {
+             | Self::Raise(..) => 19,
+             Self::Busy | Self::BusySnapshot | Self::StatementsInProgress(_) => 5,
+             Self::TableLocked => 6,
++            Self::OutOfMemory => 7,
+             Self::ReadOnly => 8,
+             Self::Interrupt => 9,
+             Self::IoBackendUnavailable(_)
+diff --git a/core/ext/function.rs b/core/ext/function.rs
+index 1f1f9d815..aaece9172 100644
+--- a/core/ext/function.rs
++++ b/core/ext/function.rs
+@@ -118,6 +118,7 @@ impl ExternalFunc {
+             access: crate::function::FunctionAccess::default(),
+             func: ExtFunc::NativeAggregate {
+                 argc,
++                deterministic: false,
+                 function: Arc::new(function),
+             },
+         })
+@@ -172,7 +173,7 @@ impl ExtFunc {
+         start_reg: usize,
+     ) -> IOResultOr<()> {
+         match self {
+-            Self::NativeAggregate { argc, function } => {
++            Self::NativeAggregate { argc, function, .. } => {
+                 let args = registers[start_reg..start_reg + (*argc).max(0) as usize]
+                     .iter()
+                     .map(|arg| arg.get_value().try_clone())
+diff --git a/core/function.rs b/core/function.rs
+index 89c7d0c15..b37dc9632 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -152,6 +152,9 @@ pub enum ExtFunc {
+     },
+     NativeAggregate {
+         argc: i32,
++        // Registration metadata. An aggregate still depends on its input rows
++        // and must not be treated as a constant scalar expression.
++        deterministic: bool,
+         function: Arc<dyn crate::native_ext::AggregateFactory>,
+     },
+ }
+@@ -285,8 +288,9 @@ impl ExtFunc {
+                 value_destructor: *value_destructor,
+                 context_owner: context_owner.clone(),
+             },
+-            Self::NativeAggregate { function, .. } => Self::NativeAggregate {
++            Self::NativeAggregate { function, deterministic, .. } => Self::NativeAggregate {
+                 argc: arg_count as i32,
++                deterministic: *deterministic,
+                 function: function.clone(),
+             },
+             _ => self.clone(),
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 782a2ebf6..2d6b7a81e 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -121,6 +121,15 @@ pub fn translate_expr(
+     target_register: usize,
+     resolver: &Resolver,
+ ) -> Result<usize> {
++    if resolver.catalog.dialect.evaluates_constant_functions_on_demand()
++        && !program.constant_expression_caching_is_disabled()
++        && expr.is_constant(resolver)
++        && walk::expr_contains_function(expr, resolver, |_| true)?
++    {
++        return translate_lazy_constant_function(
++            program, referenced_tables, expr, target_register, resolver,
++        );
++    }
+     let constant_span = if expr.is_constant(resolver) {
+         if !program.constant_span_is_open() {
+             Some(program.constant_span_start())
+@@ -158,6 +167,32 @@ pub fn translate_expr(
+     Ok(target_register)
+ }
+ 
++/// Keep a constant function at its use site, where an empty scan or a branch
++/// can skip it. A private register retains its value when the caller reuses
++/// the destination register on later rows.
++fn translate_lazy_constant_function(
++    program: &mut ProgramBuilder,
++    referenced_tables: Option<&TableReferences>,
++    expr: &ast::Expr,
++    target_register: usize,
++    resolver: &Resolver,
++) -> Result<usize> {
++    program.constant_span_end_all();
++    let span = program.constants_in_place_start();
++    let cached = program.alloc_register();
++    let ready = program.allocate_label();
++    program.emit_insn(Insn::Once { target_pc_when_reentered: ready });
++    translate_expr_by_kind(program, referenced_tables, expr, cached, resolver)?;
++    program.preassign_label_to_next_insn(ready);
++    program.constant_spans_invalidate_after(span);
++    program.emit_insn(Insn::Copy {
++        src_reg: cached,
++        dst_reg: target_register,
++        extra_amount: 0,
++    });
++    Ok(target_register)
++}
++
+ /// Each kind of expression is translated in its own function, which is never
+ /// inlined. Every level of a recursive translation then only pays for the
+ /// stack frame of the kind of expression it handles, instead of a frame big
+diff --git a/core/types.rs b/core/types.rs
+index 7c223259f..6ddf16212 100644
+--- a/core/types.rs
++++ b/core/types.rs
+@@ -1045,6 +1045,7 @@ impl Value {
+                     return Ok(Value::Null);
+                 };
+                 match err {
++                    (turso_ext::ResultCode::OoM, _) => Err(LimboError::OutOfMemory),
+                     (_, Some(msg)) => Err(LimboError::ExtensionError(msg)),
+                     (code, None) => Err(LimboError::ExtensionError(code.to_string())),
+                 }
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index a6a2774ac..5f591a213 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -1346,6 +1346,12 @@ impl ProgramBuilder {
+         self.constant_spans.len()
+     }
+ 
++    /// Whether the caller requires evaluation on each use. Custom type
++    /// decoders use this for expressions whose `value` changes inside a loop.
++    pub fn constant_expression_caching_is_disabled(&self) -> bool {
++        self.constants_in_place_depth != 0
++    }
++
+     /// Invalidate all constant spans after the given index. This is used when we want to
+     /// be sure that constant optimization is never used for translating a given expression.
+     /// See `crate::translate::expr::translate_expr_no_constant_opt()` for more details.
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index f3a2a53ab..b9472a7fe 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -10172,6 +10172,11 @@ fn op_agg_step_slow(
+             state,
+             ext_func.step_aggregate(&mut state.registers, *acc_reg, *col)
+         );
++        // A callback can interrupt a query shorter than the VM's periodic
++        // check interval. Stop before another step or a result is emitted.
++        if connection.is_interrupted() {
++            return Ok(InsnFunctionStepResult::Interrupt);
++        }
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
+diff --git a/docs/sql-reference/functions/aggregate.mdx b/docs/sql-reference/functions/aggregate.mdx
+index d31039c44..fcc428af2 100644
+--- a/docs/sql-reference/functions/aggregate.mdx
++++ b/docs/sql-reference/functions/aggregate.mdx
+@@ -10,6 +10,11 @@ Aggregate functions compute a single result from a set of input rows. They are t
+ 
+ All standard aggregate functions ignore NULL values (except `count(*)`). If every input value is NULL, the aggregate returns NULL, with the exception of `count()` (which returns 0) and `total()` (which returns 0.0).
+ 
++Constant function arguments are evaluated when an input row reaches the
++aggregate. Empty input and rows excluded by `FILTER` skip those arguments,
++including errors they would otherwise raise. A constant argument's value can
++be reused by later rows in the same statement.
++
+ ## Function Reference
+ 
+ | Function | Return Type | Description |
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index 6c81e162a..e766ee025 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -62,6 +62,11 @@ const CONSTRAINT_OID_START: i64 = 1 << 30;
+ pub struct PostgresDialect;
+ 
+ impl Dialect for PostgresDialect {
++    fn evaluates_constant_functions_on_demand(&self) -> bool {
++        // Preserve this frontend's existing constant placement.
++        false
++    }
++
+     fn name(&self) -> &'static str {
+         "postgres"
+     }
+diff --git a/sqlite/conformance/sqlite-sqltests/constant-functions-at-use.sqltest b/sqlite/conformance/sqlite-sqltests/constant-functions-at-use.sqltest
+new file mode 100644
+index 000000000..7716179f2
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/constant-functions-at-use.sqltest
+@@ -0,0 +1,84 @@
++@database :memory:
++
++setup rows {
++    CREATE TABLE t(x INTEGER);
++    INSERT INTO t VALUES(1),(2),(3);
++}
++
++@setup rows
++test constant-error-empty-input {
++    SELECT coalesce(sum(abs(CAST('-9223372036854775808' AS INTEGER))),73) FROM t WHERE 0;
++}
++expect { 73 }
++
++@setup rows
++test constant-error-runtime-empty-input {
++    SELECT coalesce(sum(abs(CAST('-9223372036854775808' AS INTEGER))),73) FROM t WHERE x>10;
++}
++expect { 73 }
++
++@setup rows
++test constant-error-filtered-input {
++    SELECT coalesce(sum(abs(CAST('-9223372036854775808' AS INTEGER))) FILTER(WHERE 0),73) FROM t;
++}
++expect { 73 }
++
++@setup rows
++test constant-error-nested-in-row-expression {
++    SELECT coalesce(sum(x+abs(CAST('-9223372036854775808' AS INTEGER))),73) FROM t WHERE x>10;
++}
++expect { 73 }
++
++@setup rows
++test constant-scalar-empty-input {
++    SELECT abs(CAST('-9223372036854775808' AS INTEGER)) FROM t WHERE x>10;
++}
++expect { }
++
++@setup rows
++test constant-scalar-skipped-case {
++    SELECT CASE WHEN x=1 THEN 42 ELSE abs(CAST('-9223372036854775808' AS INTEGER)) END FROM t WHERE x=1;
++}
++expect { 42 }
++
++test constant-scalar-skipped-coalesce {
++    SELECT coalesce('kept',abs(CAST('-9223372036854775808' AS INTEGER)));
++}
++expect { kept }
++
++@setup rows
++test constant-aggregate-argument-retained {
++    SELECT sum(abs(-2)) FROM t;
++}
++expect { 6 }
++
++@setup rows
++test constant-aggregate-argument-across-groups {
++    SELECT x%2,sum(abs(-2)) FROM t GROUP BY x%2 ORDER BY x%2;
++}
++expect {
++    0|2
++    1|4
++}
++
++@setup rows
++test multiple-constant-aggregate-arguments {
++    SELECT sum(abs(-2)),sum(abs(-3)) FROM t;
++}
++expect { 6|9 }
++
++@setup rows
++test constant-function-arithmetic {
++    SELECT sum(abs(-2)+abs(-3)) FROM t;
++}
++expect { 15 }
++
++@setup rows
++test constant-text-retained {
++    SELECT upper('a')||x FROM t ORDER BY x;
++}
++expect {
++    A1
++    A2
++    A3
++}

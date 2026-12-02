@@ -102,6 +102,12 @@ case "${1:-core}" in
             sql/mako-sql-capi/tests/c_function_determinism.c \
             sql/mako-sql-capi/tests/c_function_access.c \
             sql/mako-sql-capi/tests/c_projection.c \
+            sql/mako-sql-capi/tests/c_aggregate.c \
+            sql/mako-sql-capi/tests/c_aggregate_allocation.c \
+            sql/mako-sql-capi/tests/c_aggregate_ownership.c \
+            sql/mako-sql-capi/tests/c_aggregate_replacement.c \
+            sql/mako-sql-capi/tests/c_aggregate_registration.c \
+            sql/mako-sql-capi/tests/c_aggregate_values.c \
             -I sql/mako-sql-capi/include \
             -I "$sql_build_dir/sqlite-oracle" -L "$run_dir/capi-library" \
             -Wl,-rpath,"$run_dir/capi-library" -lmako_sql_capi -o "$MAKO_SQL_CAPI_C_DRIVER"

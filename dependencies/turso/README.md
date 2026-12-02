@@ -262,3 +262,17 @@ library checks pass. Native Mako qualification passes on both storage
 engines, with 31 fresh-process C cases and 3,316 exact observations per
 engine. The 22 count-only differences and remaining compatibility and
 recovery gates remain open.
+
+Patch 0073 adds owned SQLite aggregate callbacks, per-group zeroed context,
+registration metadata and allocation-sensitive error cleanup. Extension
+out-of-memory errors retain SQLITE_NOMEM. Constant functions wait until first
+use, while explicit per-use evaluation and PostgreSQL's prior policy remain.
+The prepared tree is `2d6b4eb9d9bd62b6db029364ce11e62c8770c987`. The final binding passes
+157 aggregate and 3,316 retained C observations. The unchanged core passes
+24,162 SQL cases with 873 existing skips and the selected Rust suites.
+
+Both engines pass candidate08's full 38-case native suite and 3,457 C
+observations. Candidate09 fixes nine allocation-cleanup count differences in
+two binding files; both engines repeat all eight aggregate cases and 157
+observations, with ownership, strict Clippy, header and dependency checks.
+Window callbacks and the remaining compatibility/recovery gates stay open.
