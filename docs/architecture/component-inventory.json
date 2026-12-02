@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "30ccd353b80cd4902e021de84ed19eee697b44cbef32337f700b668ac853faa0",
+  "source_sha256": "a1f3f644c501ee18a2c4221a3c03dd765ee57597cf599700a08737aff5116d71",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -186,14 +186,14 @@
     "mako-sql-corpus": {
       "path": "sql/mako-sql-corpus",
       "kind": "cargo",
-      "source": 1075,
+      "source": 1092,
       "tests": 709,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 8,
-      "lines": 1839,
-      "nloc": 1784,
+      "lines": 1856,
+      "nloc": 1801,
       "pub_hits": 8,
       "out": [
         "mako-kv",
@@ -3756,7 +3756,7 @@
     {"path": "sql/mako-sql-cli/src/main.rs", "component": "mako-sql-cli", "category": "source", "lines": 355, "nloc": 350, "pub_hits": 0},
     {"path": "sql/mako-sql-cli/tests/process.rs", "component": "mako-sql-cli", "category": "tests", "lines": 621, "nloc": 605, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/sqltests/logical-triggers.sqltest", "component": "mako-sql-corpus", "category": "tests", "lines": 141, "nloc": 115, "pub_hits": 0},
-    {"path": "sql/mako-sql-corpus/src/backend.rs", "component": "mako-sql-corpus", "category": "source", "lines": 280, "nloc": 276, "pub_hits": 2},
+    {"path": "sql/mako-sql-corpus/src/backend.rs", "component": "mako-sql-corpus", "category": "source", "lines": 297, "nloc": 293, "pub_hits": 2},
     {"path": "sql/mako-sql-corpus/src/backend_tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 207, "nloc": 198, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/fixtures/import.rs", "component": "mako-sql-corpus", "category": "source", "lines": 356, "nloc": 351, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/fixtures/mod.rs", "component": "mako-sql-corpus", "category": "source", "lines": 222, "nloc": 219, "pub_hits": 3},

@@ -101,16 +101,24 @@ failure. The corrected source passes 18 focused histories per engine, 170 models
 and strict SQL Clippy against 947 frozen inputs. The preserved failures and final
 results are in `sql-compile-health-qualified-01.json`.
 
+The corpus runner now accepts a separate listener range. Its two native tooling
+tests and strict Clippy pass on each engine; three invalid-range controls fail
+as intended. The 160-case upstream attachment selection has 154 passes, five
+failures and one materialized-view capability skip on each engine. The record is
+`sql-private-attachment-corpus-discovery-01.json`; this is a failing discovery
+run, not corpus qualification.
+
 The next checkpoints are:
 
-1. Integrate the private attachment and compilation-health chain and finish full
+1. Fix catalog dispatch for private page controls and reduce the change-capture
+   failures to their missing main transaction. Three CDC cases fail with a
+   missing logical transaction; an attached page-count case rejects its native
+   private pager. The fifth case needs logical main page limits.
+2. Integrate the private attachment and compilation-health chain and finish full
    SQL composition on both engines with current mainline and the qualified range
    cache. The earlier combined persistent-attachment run remains in progress.
-2. Run the broader Mako SQL corpus, beginning with attached-catalog cases. Give
-   the corpus runner a configurable listener range so its process cannot compete
-   with concurrent native replication gates.
-3. Close the remaining application API, recovery, sanitizer and
-   performance/package gates. Full SQLite compatibility remains incomplete.
+3. Continue the full Mako SQL corpus and remaining application API, recovery,
+   sanitizer and performance/package gates. Full compatibility is incomplete.
 
 ## Architecture and ownership
 

@@ -55,7 +55,24 @@ impl Mako {
             .as_nanos();
         let directory = parent.join(format!("run-{}-{stamp}", std::process::id()));
         std::fs::create_dir(&directory).map_err(|e| error(e.to_string()))?;
-        let listener = (41000..64000)
+        // Concurrent worktrees can reserve a disjoint block of test listeners.
+        let mut ports = match std::env::var("MAKO_SQL_CORPUS_PORT_START") {
+            Ok(value) => {
+                let start: u16 = value
+                    .parse()
+                    .map_err(|_| error("MAKO_SQL_CORPUS_PORT_START must be numeric".into()))?;
+                let end = start
+                    .checked_add(1000)
+                    .filter(|_| start >= 1024)
+                    .ok_or_else(|| {
+                        error("MAKO_SQL_CORPUS_PORT_START must be between 1024 and 64535".into())
+                    })?;
+                start..end
+            }
+            Err(std::env::VarError::NotPresent) => 41000..64000,
+            Err(cause) => return Err(error(format!("invalid corpus port start: {cause}"))),
+        };
+        let listener = ports
             .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
             .ok_or_else(|| error("no free native test port".into()))?;
         let address = listener

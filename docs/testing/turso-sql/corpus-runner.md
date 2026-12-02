@@ -13,6 +13,9 @@ Closing a fixture rolls back unfinished explicit work and drops the connection.
 The runner retains native files and traces under `MAKO_SQL_CORPUS_ROOT`.
 Uncertain completion and serious storage failures become framework errors with
 their original transaction IDs. They cannot satisfy an expected SQL error.
+Set `MAKO_SQL_CORPUS_PORT_START` to reserve a 1,000-port listener range for a
+corpus run alongside other native suites. Valid starts are 1024 through 64535;
+unset runs retain the existing 41000 through 63999 search range.
 The runner never retries a SQL body. A VM progress callback bounds query work;
 timeouts are also framework errors.
 
@@ -60,7 +63,8 @@ bash ci/sql.sh mako-corpus \
   sqlite-sqltests/composite-index-sort-elim.sqltest
 ```
 
-Omitting paths selects all three upstream corpus directories. That full run is
+Omitting paths selects all three upstream corpus directories and the owned
+regressions in `sql/mako-sql-corpus/sqltests`. That full run is
 not qualified yet. The CI mode also runs the adapter's native test, strict
 Clippy and the production dependency check. `ci/sql.sh conformance` continues
 to test Turso's native storage separately.
@@ -87,3 +91,18 @@ gates. Next, run the full applicable corpus through Mako and reduce its failures
 to concrete compatibility fixes. File corruption fixtures need Mako-specific invariant
 tests; importing their rows would erase the corruption being tested. Snapshot
 checks and experimental Turso features also require explicit coverage decisions.
+
+The attachment discovery checkpoint uses frontend tree
+`ef9024d404ae3629789825db7b202f0585f64427` and 947 frozen source inputs. Both
+engines pass the runner's two native tests, strict Clippy and production graph
+check. Listener ranges start at 30000 and 32000; three malformed or out-of-range
+settings fail before runtime startup. Evidence is in
+`/build/logs/sql-corpus-port-range-qualified-01.json`.
+
+The unchanged upstream attachment directory and attached deferred-FK file run
+160 cases per engine. Each reports 154 passes, five failures and one existing
+materialized-view capability skip. The failures are main `max_page_count`,
+three attached CDC histories and private `page_count`. These remain open;
+`/build/logs/sql-private-attachment-corpus-discovery-01.json` records the failed
+results, source hashes, exact executables, SQL traces and native artifact roots.
+The selected corpus is not qualified yet.
