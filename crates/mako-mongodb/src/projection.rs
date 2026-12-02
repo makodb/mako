@@ -75,6 +75,19 @@ impl Projection {
         self.root.optimize()
     }
 
+    pub fn validate_serialization_depth(&self, pipeline: bool) -> Result<()> {
+        fn visit(node: &Node, depth: usize, pipeline: bool) -> Result<()> {
+            if let Some(Action::Computed(expression)) = &node.action {
+                expression.validate_serialization_depth(if pipeline { depth } else { 0 })?;
+            }
+            for (_, child) in &node.children {
+                visit(child, depth.saturating_add(1), pipeline)?;
+            }
+            Ok(())
+        }
+        visit(&self.root, 0, pipeline)
+    }
+
     pub fn reparse_constants(&mut self) {
         fn visit(node: &mut Node) {
             if let Some(Action::Computed(expression)) = &mut node.action {

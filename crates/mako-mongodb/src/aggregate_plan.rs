@@ -34,6 +34,11 @@ impl SourcePlan {
         }
         for stage in &mut stages[..end] {
             if let Stage::Match(query) = stage {
+                // Constructing the source query clones its expression filters,
+                // even when the collection does not exist.
+                if !query.trivially_false() {
+                    query.validate_expression_serialization()?;
+                }
                 query.clear_expression_caches();
             }
         }
@@ -48,6 +53,15 @@ impl SourcePlan {
         // pushed into the source query. This also preserves cursor cache state.
         if end == stages.len() {
             return Ok(plan);
+        }
+        // Projection pushdown serializes the whole optimized projection before
+        // checking dependencies or whether expressions can run in the source.
+        if let Stage::Transform(transform) = &stages[end] {
+            if let super::Transform::Project(projection) = transform.as_ref() {
+                if projection.inclusion() {
+                    projection.validate_serialization_depth(true)?;
+                }
+            }
         }
         let mut dependencies = Dependencies::default();
         if let Some(index) = plan.sort {

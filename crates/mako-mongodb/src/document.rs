@@ -1159,6 +1159,21 @@ impl Context {
         } else {
             ScanOrder::Natural(reverse)
         };
+        // EOF and literal identifier plans do not clone expression trees.
+        // Other plans serialize them only after resolving an existing source.
+        let literal_point = !disable_point
+            && skip == 0
+            && filter.len() == 1
+            && literal_id
+            && query.fast_point_id().is_some();
+        let serialization_error = if plan_eof || literal_point {
+            None
+        } else {
+            query
+                .validate_expression_serialization()
+                .and_then(|_| projection.validate_serialization_depth(false))
+                .err()
+        };
         if !secondary {
             query.prepare_expression_constants(bounds.is_some());
         }
@@ -1219,6 +1234,11 @@ impl Context {
                 source.resolve(tx, database, collection, &hint)?;
             } else {
                 hint.validate_collection(cursor.generation.is_some())?;
+            }
+            if cursor.generation.is_some() {
+                if let Some(error) = &serialization_error {
+                    return Err(error.clone());
+                }
             }
             cursor.data_page(tx, batch_size, true)
         })?;

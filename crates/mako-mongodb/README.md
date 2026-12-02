@@ -219,8 +219,8 @@ no logical session timeout. This negotiation does not claim full API support.
   nullish inputs and executor-specific errors. Field comparisons enforce the
   default BSON size and buffer limits. Classic document comparison retains
   visited field caches for subsequent allocation accounting. Input order from
-  set expressions and equal-key ordering remain unspecified. General planner
-  serialization checks for deeply folded constants and collation remain open.
+  set expressions and equal-key ordering remain unspecified. Planner nesting
+  checks cover optimized constants; planner byte limits and collation remain open.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during
@@ -580,6 +580,14 @@ so a later aggregation stage can shrink an oversized intermediate value. Find
 projections evaluate expressions before serializing the complete result, preserving
 expression-error precedence. Aggregation preserves the distinction between source
 projections and transforms left for later pipeline execution.
+Planner nesting checks measure the serialized optimized expression tree without
+expanding shared constants. Source aggregation filters and inclusion projections
+are checked even for missing collections. Ordinary find plans check existing
+collections, while literal identifier lookups and known-empty filters bypass
+expression cloning. Native groups check constant conversion before accumulator
+initialization. Command variables remain references until their optimizer visits
+them, preserving deferred operators. Planner byte limits, remaining planning paths
+and the full error-order audit are still open.
 Unhinted identifier candidate trials share a collection-local plan cache across
 find and aggregation. Entries start inactive and become active after a subsequent
 trial meets their work threshold. Cached execution gets ten times the recorded

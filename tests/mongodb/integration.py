@@ -44,6 +44,7 @@ from expression_sort_array_cases import (expression_sort_array_parser, expressio
 from expression_sort_array_raw_cases import expression_sort_array_raw
 from expression_sort_array_resource_cases import expression_sort_array_resources, expression_sort_array_exact_sizes
 from expression_sort_array_context_cases import (expression_sort_array_scopes, expression_sort_array_updates, expression_sort_array_command_bindings, expression_sort_array_composition, expression_sort_array_cursors)
+from expression_planner_cases import (expression_planner_depth, expression_planner_operators, expression_planner_phase, expression_planner_queries, expression_planner_precedence)
 from expression_zip_cases import (expression_zip_parser, expression_zip_order, expression_zip_values, expression_zip_defaults, expression_zip_folding, expression_zip_missing)
 from expression_zip_context_cases import (expression_zip_updates, expression_zip_command_bindings, expression_zip_composition, expression_zip_cursors)
 from expression_zip_pipeline_cases import (expression_zip_pipeline)
@@ -709,6 +710,11 @@ def main():
                                               + expression_sort_array_command_bindings(addresses, client)
                                               + expression_sort_array_composition(addresses, client)
                                               + expression_sort_array_cursors(addresses, client))
+                    planner_expressions = (expression_planner_depth(addresses, client)
+                                           + expression_planner_operators(addresses, client)
+                                           + expression_planner_phase(addresses, client)
+                                           + expression_planner_queries(addresses, client)
+                                           + expression_planner_precedence(addresses, client))
                     zip_expressions = (expression_zip_parser(addresses, client)
                                        + expression_zip_order(addresses, client)
                                        + expression_zip_values(addresses, client)
@@ -1030,7 +1036,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs", "expression_planner_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -1080,6 +1086,7 @@ def main():
                               "python_iteration_expression_cases": iteration_expressions,
                               "python_zip_expression_cases": zip_expressions,
                               "python_sort_array_expression_cases": sort_array_expressions,
+                              "python_planner_expression_cases": planner_expressions,
                               "python_field_expression_cases": field_expressions,
                               "python_conversion_expression_cases": conversion_expressions,
                               "python_find_let_cases": find_variables,

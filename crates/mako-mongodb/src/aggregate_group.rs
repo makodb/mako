@@ -25,6 +25,7 @@ pub(super) struct Grouping {
     named_key: bool,
     accumulators: Vec<Spec>,
     classic_required: bool,
+    serialization_error: Option<Error>,
     buckets: HashMap<u64, Vec<usize>>,
     groups: Vec<Record>,
     bytes: usize,
@@ -90,6 +91,7 @@ impl Grouping {
             named_key,
             accumulators,
             classic_required: false,
+            serialization_error: None,
             buckets: HashMap::new(),
             groups: Vec::new(),
             bytes: 0,
@@ -105,6 +107,22 @@ impl Grouping {
 
     pub fn set_classic(&mut self, classic: bool) {
         let classic = classic || self.classic_required;
+        self.serialization_error = if classic {
+            None
+        } else {
+            self.key
+                .validate_native_constants()
+                .and_then(|_| {
+                    for spec in &mut self.accumulators {
+                        spec.expression.validate_native_constants()?;
+                        if let Some(initializer) = &mut spec.initializer {
+                            initializer.validate_native_constants()?;
+                        }
+                    }
+                    Ok(())
+                })
+                .err()
+        };
         self.key.configure_group_execution(classic);
         self.key.configure_group_key();
         for spec in &mut self.accumulators {
@@ -154,6 +172,9 @@ impl Grouping {
     }
 
     pub fn validate_open(&self) -> Result<()> {
+        if let Some(error) = &self.serialization_error {
+            return Err(error.clone());
+        }
         for spec in &self.accumulators {
             spec.validate_open()?;
         }

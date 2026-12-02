@@ -183,9 +183,7 @@ impl Context {
 }
 
 fn bound(value: Option<&Value>, path: &[String]) -> Expression {
-    variable_path(value, path)
-        .map(Expression::Constant)
-        .unwrap_or(Expression::Remove)
+    Expression::BoundVariable(variable_path(value, path))
 }
 
 pub(super) fn local_variable_path(value: Option<&Value>, path: &[String]) -> Option<Value> {

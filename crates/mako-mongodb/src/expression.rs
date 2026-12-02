@@ -48,6 +48,8 @@ mod rounding;
 mod scope;
 #[path = "expression_sequence.rs"]
 mod sequence;
+#[path = "expression_serialization.rs"]
+mod serialization;
 #[path = "expression_sort_array.rs"]
 mod sort_array;
 #[path = "expression_zip.rs"]
@@ -69,6 +71,9 @@ pub(crate) use context::Context;
 #[derive(Clone)]
 pub(crate) enum Expression {
     Constant(Value),
+    // Bound command variables remain references until optimization visits them.
+    // Operators that defer child optimization must not serialize their values.
+    BoundVariable(Option<Value>),
     Field(Vec<String>),
     Variable(usize, Vec<String>),
     Let(Box<local::Function>),
@@ -208,6 +213,7 @@ impl Expression {
                 }
             },
             Self::Constant(_)
+            | Self::BoundVariable(_)
             | Self::Field(_)
             | Self::Variable(_, _)
             | Self::Remove
@@ -219,6 +225,7 @@ impl Expression {
 
     fn optimize_tracking(self, classic: &mut bool) -> Result<Self> {
         let expression = match self {
+            Self::BoundVariable(value) => value.map(Self::Constant).unwrap_or(Self::Remove),
             Self::Let(function) => function.optimize(classic)?,
             Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),
             Self::Zip(function) => Self::Zip(Box::new(function.optimize(classic)?)),
@@ -291,6 +298,7 @@ impl Expression {
         match self {
             Self::Constant(_) | Self::Remove => true,
             Self::Field(_)
+            | Self::BoundVariable(_)
             | Self::Variable(_, _)
             | Self::Let(_)
             | Self::Iteration(_)
@@ -504,6 +512,7 @@ impl Expression {
             }
             Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),
+            Self::BoundVariable(value) => value.clone(),
             Self::Remove | Self::MissingSearchMetadata => None,
             Self::EmptyGroupRoot => Some(Value::object(Vec::new())),
             Self::UnavailableBuiltin(name) => {

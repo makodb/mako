@@ -142,6 +142,7 @@ impl Expression {
         }
         match self {
             Self::Field(_)
+            | Self::BoundVariable(_)
             | Self::Variable(_, _)
             | Self::Constant(_)
             | Self::Remove

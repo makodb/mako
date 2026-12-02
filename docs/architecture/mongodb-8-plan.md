@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 76 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 77 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2801,15 +2801,14 @@ Mako operation has actually completed.
   equal keys and is also checked by membership. Numeric ascending and descending
   sorts of set results still require exact order. Failed earlier comparisons
   remain preserved rather than being reported as passes.
-- A separate 260-case diagnostic exposed 41 unresolved planner depth differences.
+- A separate 260-case diagnostic exposed 41 planner depth differences at this increment.
   Ordered command `let` bindings build deep constants without a deep wire AST.
   With `$isArray` around a two-element `$sortArray`, MongoDB rejects constant
   object depth 194 in an absorbed aggregate projection, 195 in a find
   projection and 199 in native grouping. A dynamic array member shifts the
   native boundary to 200. Classic grouping and folded control expressions
-  behave differently. These are planner serialization checks; the current
-  comparator depth guard does not implement them. The captured diagnostic is
-  excluded from passing coverage and this gap is explicit in the inventory.
+  behave differently. These are planner serialization checks; the comparator guard alone does
+  not implement them. The following planner increment addresses this diagnostic.
 - The Node checks exposed an existing test defect: a small random cursor ID
   could be promoted to a JavaScript number and sent as a double in raw
   `getMore`. The test now retains BSON Long values. The new dotted-field sorting
@@ -2832,3 +2831,50 @@ Mako operation has actually completed.
   transactions, distributed execution and the remaining semantic and resource
   audits are still open. Complete support and inventory-audited status remain
   false.
+
+
+## Optimized expression nesting in query plans
+
+- Planner checks now measure canonical expression nesting after optimization,
+  including `$const` wrappers, operator operand arrays, branch objects and nested
+  projection paths. Constants retain shared storage; the check never expands a
+  logical BSON graph. A native test exercises shared objects whose logical byte
+  size saturates `usize` while their nesting remains measurable.
+- Aggregation source filters and leading inclusion projections validate their
+  serialization before collection access and source dependency fallback.
+  Known-empty filters bypass expression cloning. Ordinary find plans validate
+  existing collections after hint resolution; literal identifier point plans,
+  empty plans and missing collections preserve their distinct behavior.
+- Native group constant conversion validates nesting before accumulator
+  initialization within each group. Earlier groups retain their error priority
+  over later groups. Classic execution and missing collections preserve their
+  captured behavior.
+- Bound command variables remain expression references until optimization visits
+  them. Quantile, bounded-array and field operators defer child optimization;
+  expanding those references during parsing caused 281 false overflow errors in
+  the first broad matrix. The new representation fixes those differences without
+  materializing shared values.
+- The registered new matrix contains 12,783 comparisons: 975 depth cases,
+  8,100 operator cases, 1,512 planning-phase cases, 1,836 source-query cases and
+  360 group error-order cases. All pass on the final binary, which also passes 20,137 regression comparisons, the original
+  260-case diagnostic, 156 library tests, 22 native integration tests and
+  35 Node scenarios. The shared-value test, formatting and all-target Clippy pass.
+- Failed candidates and harness corrections remain in the validation record.
+  These include the initial compile error, tuple/JSON-array comparison mismatch,
+  command-variable substitution, source-filter handling and 48 group error-order
+  differences. Copied V4/V5 shell launchers incorrectly called older Python or
+  Node scripts; those runs are excluded from final evidence. Corrected launchers
+  verify the frozen source and binary hashes before execution and use separate
+  result paths.
+- A separate 80-case byte diagnostic still has 57 differences on the final
+  binary. Planner serialization must also enforce the 16 MiB plus 16 KiB object
+  limit and 125 MiB buffer limit, with exact canonical BSON sizes and validation
+  order. These cases are explicitly excluded from passing coverage. Remaining
+  query/write planning paths, canonical metadata, configurable limits, collation
+  and the full error-order audit remain open.
+- The registered full suite now expects 734,022 Python comparisons, 662 Rust
+  tests and doctests, and 35 Node scenarios. The preceding array-sorting commit
+  still has its own full run in an immutable runtime. A full run of this planner
+  increment has not yet been performed. The inventory remains 153 expressions:
+  77 partial and 76 pending. Complete support and inventory-audited status remain
+  false; byte limits are the next concrete planner gap.
