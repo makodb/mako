@@ -75,6 +75,18 @@ impl Projection {
         self.root.optimize()
     }
 
+    pub fn reparse_constants(&mut self) {
+        fn visit(node: &mut Node) {
+            if let Some(Action::Computed(expression)) = &mut node.action {
+                expression.reparse_constants();
+            }
+            for (_, child) in &mut node.children {
+                visit(child);
+            }
+        }
+        visit(&mut self.root);
+    }
+
     pub fn parse_unoptimized(document: &Document, context: &Context) -> Result<Self> {
         let mut parser = Parser {
             context: context.clone(),

@@ -365,7 +365,11 @@ impl Sorting {
     }
 
     fn spill(&mut self) -> Result<()> {
-        let mut writer = Writer::new(self.shared_spill)?;
+        let shared = self.shared_spill
+            || self.rows.iter().any(|record| {
+                record.row.has_missing_slots() || record.key.iter().any(Value::has_missing_slots)
+            });
+        let mut writer = Writer::new(shared, !self.shared_spill)?;
         for row in self.rows.drain(..) {
             writer.push(&row)?;
         }
@@ -392,7 +396,10 @@ impl Sorting {
     }
 
     fn merge(&self, mut left: Run, mut right: Run) -> Result<Run> {
-        let mut writer = Writer::new(self.shared_spill)?;
+        let mut writer = Writer::new(
+            self.shared_spill || left.shared || right.shared,
+            !self.shared_spill,
+        )?;
         let mut a = left.next()?;
         let mut b = right.next()?;
         while a.is_some() || b.is_some() {
@@ -514,6 +521,7 @@ impl Sorting {
 
 struct Writer {
     shared: bool,
+    bounded: bool,
     file: BufWriter<File>,
     count: usize,
 }
@@ -526,14 +534,26 @@ fn io(error: impl std::fmt::Display) -> Error {
     Error::new(1, "InternalError", format!("aggregate sort spill: {error}"))
 }
 impl Writer {
-    fn new(shared: bool) -> Result<Self> {
+    fn new(shared: bool, bounded: bool) -> Result<Self> {
         Ok(Self {
             shared,
+            bounded,
             file: BufWriter::new(tempfile::tempfile().map_err(io)?),
             count: 0,
         })
     }
     fn push(&mut self, record: &Record) -> Result<()> {
+        if self.bounded
+            && (record.row.bytes() > INTERNAL_BYTES
+                || Value::object(vec![("k".into(), Value::array(record.key.clone()))]).bytes()
+                    > INTERNAL_BYTES)
+        {
+            return Err(Error::new(
+                13548,
+                "Location13548",
+                "sort spill exceeds BSON buffer limit",
+            ));
+        }
         if self.shared {
             let value = Value::array(vec![Value::array(record.key.clone()), record.row.clone()]);
             let bytes = crate::expression_value::storage::serialize(&value)?;
@@ -548,13 +568,6 @@ impl Writer {
             Value::object(vec![("k".into(), Value::array(record.key.clone()))]),
             record.row.clone(),
         ] {
-            if value.bytes() > INTERNAL_BYTES {
-                return Err(Error::new(
-                    13548,
-                    "Location13548",
-                    "sort spill exceeds BSON buffer limit",
-                ));
-            }
             let Bson::Document(document) = value.materialize(INTERNAL_BYTES)? else {
                 unreachable!()
             };
@@ -635,6 +648,39 @@ impl Run {
 mod tests {
     use super::*;
     use bson::{doc, Regex};
+
+    #[test]
+    fn merging_bson_and_shared_runs_preserves_missing_array_positions() {
+        let mut sort = Sorting::parse(&Bson::Document(doc! {"_id": -1}), true).unwrap();
+        sort.memory_limit = 256;
+        for index in 0..40 {
+            let middle = if index % 2 == 0 {
+                Value::null()
+            } else {
+                Value::missing()
+            };
+            sort.push(Value::object(vec![
+                ("_id".into(), Value::int32(index)),
+                (
+                    "v".into(),
+                    Value::array(vec![Value::int32(1), middle, Value::int32(3)]),
+                ),
+            ]))
+            .unwrap();
+        }
+        assert!(sort.runs.iter().any(Option::is_some));
+        sort.finish().unwrap();
+        for index in (0..40).rev() {
+            let row = sort.next().unwrap().unwrap();
+            assert_eq!(row.get("_id").unwrap().scalar(), Some(&Bson::Int32(index)));
+            let Data::Array(values) = row.get("v").unwrap().data() else {
+                panic!("array")
+            };
+            assert_eq!(values.len(), 3);
+            assert_eq!(values[1].is_missing(), index % 2 != 0);
+        }
+        assert!(sort.next().unwrap().is_none());
+    }
 
     #[test]
     fn encoded_keys_keep_lexical_order_across_spill_runs() {

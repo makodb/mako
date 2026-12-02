@@ -295,6 +295,11 @@ impl Pipeline {
         let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
             return Ok(());
         };
+        for stage in &mut self.stages[..self.source_end] {
+            if let Stage::Match(query) = stage {
+                query.prepare_secondary_expression_constants(&index)?;
+            }
+        }
         let query = match self.stages.first() {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,

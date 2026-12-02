@@ -155,7 +155,12 @@ impl Request {
             }
         }
         hint.natural_direction()?;
-        let query = Query::parse_with_context(&query, context, false)?;
+        let mut query = Query::parse_with_context(&query, context, false)?;
+        if query.uses_expression() && !hint.secondary() {
+            let bounded =
+                hint.natural_direction()?.is_none() && query.identifier_bounds()?.is_some();
+            query.prepare_expression_constants(bounded);
+        }
         Ok(Self {
             query,
             hint,
@@ -190,8 +195,10 @@ impl Request {
             let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
                 return Ok(0);
             };
-            let plan = crate::secondary_bounds::Plan::new(&index, &self.query)?;
-            let exact = self.query.count_secondary_exact(&plan, &index)?;
+            let mut query = self.query.clone();
+            query.prepare_secondary_expression_constants(&index)?;
+            let plan = crate::secondary_bounds::Plan::new(&index, &query)?;
+            let exact = query.count_secondary_exact(&plan, &index)?;
             if exact && plan.step_single() {
                 return tx.count_index_bounds(
                     database,
@@ -206,7 +213,7 @@ impl Request {
                 .paths
                 .as_ref()
                 .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()));
-            if let Some(plans) = self.query.count_secondary_trials(&index)? {
+            if let Some(plans) = query.count_secondary_trials(&index)? {
                 let plans = plans
                     .into_iter()
                     .map(|(plan, prefix, filter)| (plan, prefix, false, filter))
@@ -233,7 +240,7 @@ impl Request {
                                 true
                             } else {
                                 match tx.fetch_secondary_reference(&index, &key, &record)? {
-                                    Some(document) => self.query.matches(&document)?,
+                                    Some(document) => query.matches(&document)?,
                                     None => false,
                                 }
                             };

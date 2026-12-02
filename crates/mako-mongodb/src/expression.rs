@@ -48,6 +48,8 @@ mod rounding;
 mod scope;
 #[path = "expression_sequence.rs"]
 mod sequence;
+#[path = "expression_zip.rs"]
+mod zip;
 use scope::Scope;
 #[path = "expression_set.rs"]
 mod sets;
@@ -69,6 +71,7 @@ pub(crate) enum Expression {
     Variable(usize, Vec<String>),
     Let(Box<local::Function>),
     Iteration(Box<iteration::Function>),
+    Zip(Box<zip::Function>),
     Array {
         values: Vec<Expression>,
         classic: bool,
@@ -159,6 +162,7 @@ impl Expression {
             | Self::Bounded(_)
             | Self::Bitwise(_)
             | Self::Iteration(_)
+            | Self::Zip(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Measure(function) => {
@@ -213,6 +217,7 @@ impl Expression {
         let expression = match self {
             Self::Let(function) => function.optimize(classic)?,
             Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),
+            Self::Zip(function) => Self::Zip(Box::new(function.optimize(classic)?)),
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
@@ -284,6 +289,7 @@ impl Expression {
             | Self::Variable(_, _)
             | Self::Let(_)
             | Self::Iteration(_)
+            | Self::Zip(_)
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
@@ -341,6 +347,7 @@ impl Expression {
                     }
                     match operator.as_str() {
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
+                        "$zip" => Ok(Self::Zip(Box::new(zip::Function::parse(value, context)?))),
                         "$map" | "$filter" | "$reduce" => Ok(Self::Iteration(Box::new(
                             iteration::Function::parse(operator, value, context)?,
                         ))),
@@ -457,6 +464,7 @@ impl Expression {
         let result = match self {
             Self::Let(function) => function.evaluate(root)?,
             Self::Iteration(function) => function.evaluate(root)?,
+            Self::Zip(function) => function.evaluate(root)?,
             Self::Variable(id, path) => {
                 let value = root.variable(*id)?;
                 context::local_variable_path(value.as_ref(), path)
@@ -662,6 +670,7 @@ impl Expression {
                 Some(Value::array(slice(array, skip, count)))
             }
         };
+        let result = result.filter(|value| !value.is_missing());
         if let Some(value) = &result {
             value.check_size(limit)?;
         }

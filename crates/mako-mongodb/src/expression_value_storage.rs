@@ -83,6 +83,7 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
         return Ok(*index);
     }
     let mut record = match value.data() {
+        Data::Missing => doc! {"kind": 3},
         Data::Scalar(scalar) => doc! {"kind": 0, "value": scalar.clone()},
         Data::Array(values) => {
             let children = values
@@ -162,6 +163,7 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
                     .map(|(name, index)| Ok((name.clone(), child(index)?)))
                     .collect::<Result<_>>()?,
             ),
+            3 => Value::missing(),
             _ => return Err(invalid("invalid node kind")),
         };
         Arc::get_mut(&mut value.0).unwrap().budget =

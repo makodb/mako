@@ -423,19 +423,23 @@ pub(super) fn digest(root: &Value, memo: &mut HashMap<usize, u64>) -> Result<u64
         if memo.contains_key(&value.identity()) {
             continue;
         }
-        if !visited && !matches!(value.data(), Data::Scalar(_)) {
+        if !visited && !matches!(value.data(), Data::Missing | Data::Scalar(_)) {
             pending.push((value, true));
             match value.data() {
                 Data::Array(values) => pending.extend(values.iter().map(|value| (value, false))),
                 Data::Object { fields, .. } => {
                     pending.extend(fields.iter().map(|(_, value)| (value, false)))
                 }
-                Data::Scalar(_) => unreachable!(),
+                Data::Missing | Data::Scalar(_) => unreachable!(),
             }
             continue;
         }
         let mut hash = DefaultHasher::new();
         match value.data() {
+            Data::Missing => {
+                0u8.hash(&mut hash);
+                crate::ordered_key::encode(&Bson::Undefined)?.hash(&mut hash);
+            }
             Data::Scalar(scalar) => {
                 0u8.hash(&mut hash);
                 crate::ordered_key::encode(scalar)?.hash(&mut hash);

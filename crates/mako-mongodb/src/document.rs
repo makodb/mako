@@ -782,6 +782,9 @@ impl Context {
                     upsert,
                 )?;
                 query.normalize();
+                if query.uses_expression() {
+                    query.prepare_expression_constants(query.identifier_bounds()?.is_some());
+                }
                 let mut continuation = None;
                 let mut matched = 0i64;
                 let mut changed = 0i64;
@@ -866,7 +869,7 @@ impl Context {
                 let query = deletion
                     .get_document("q")
                     .map_err(|_| type_error("q", "object"))?;
-                let query = Query::parse_with_context(
+                let mut query = Query::parse_with_context(
                     query,
                     &self
                         .engine
@@ -876,6 +879,9 @@ impl Context {
                         .for_query(),
                     false,
                 )?;
+                if query.uses_expression() {
+                    query.prepare_expression_constants(query.identifier_bounds()?.is_some());
+                }
                 let generation = self.engine.store.transaction(&mut self.worker, |tx| {
                     tx.collection_generation(database, collection)
                 })?;
@@ -1167,6 +1173,9 @@ impl Context {
         } else {
             ScanOrder::Natural(reverse)
         };
+        if !secondary {
+            query.prepare_expression_constants(bounds.is_some());
+        }
         let sort = sort.filter(|_| !index_sort);
         let cache_key = if trial.is_some() && !hint.explicit() {
             Some(crate::plan_cache::Key::new(

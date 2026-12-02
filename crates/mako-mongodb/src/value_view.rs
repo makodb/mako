@@ -14,7 +14,7 @@ pub(crate) enum ValueView<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum ArrayView<'a> {
     Bson(&'a [Bson]),
-    Shared(&'a [Value]),
+    Shared(&'a [Value], bool),
 }
 
 #[derive(Clone, Copy)]
@@ -52,7 +52,7 @@ impl<'a> DocumentView<'a> {
     pub fn to_value(self) -> Result<Value> {
         match self {
             Self::Bson(document) => Value::from_document(document.clone()),
-            Self::Shared(value) => Ok(value.clone()),
+            Self::Shared(value) => Ok(value.without_missing_slots()),
             Self::Indexed(values) => Ok(Value::object(
                 values
                     .iter()
@@ -68,19 +68,34 @@ impl<'a> ArrayView<'a> {
     pub fn len(self) -> usize {
         match self {
             Self::Bson(values) => values.len(),
-            Self::Shared(values) => values.len(),
+            Self::Shared(values, false) => values.len(),
+            Self::Shared(values, true) => values.iter().filter(|value| !value.is_missing()).count(),
         }
     }
 
     pub fn get(self, index: usize) -> Option<ValueView<'a>> {
         match self {
             Self::Bson(values) => values.get(index).map(ValueView::Bson),
-            Self::Shared(values) => values.get(index).map(ValueView::Shared),
+            Self::Shared(values, false) => values.get(index).map(ValueView::Shared),
+            Self::Shared(values, true) => values
+                .iter()
+                .filter(|value| !value.is_missing())
+                .nth(index)
+                .map(ValueView::Shared),
         }
     }
 
     pub fn iter(self) -> impl Iterator<Item = ValueView<'a>> {
-        (0..self.len()).map(move |index| self.get(index).unwrap())
+        let (bson, shared, compact) = match self {
+            Self::Bson(values) => (values, &[][..], false),
+            Self::Shared(values, compact) => (&[][..], values, compact),
+        };
+        bson.iter().map(ValueView::Bson).chain(
+            shared
+                .iter()
+                .filter(move |value| !compact || !value.is_missing())
+                .map(ValueView::Shared),
+        )
     }
 }
 
@@ -97,7 +112,7 @@ impl<'a> ValueView<'a> {
         match self {
             Self::Bson(Bson::Array(values)) => Some(ArrayView::Bson(values)),
             Self::Shared(value) => match value.data() {
-                Data::Array(values) => Some(ArrayView::Shared(values)),
+                Data::Array(values) => Some(ArrayView::Shared(values, value.has_missing_slots())),
                 _ => None,
             },
             _ => None,
@@ -116,6 +131,7 @@ impl<'a> ValueView<'a> {
         match self {
             Self::Bson(value) => value.element_type() as u8,
             Self::Shared(value) => match value.data() {
+                Data::Missing => 0,
                 Data::Scalar(value) => value.element_type() as u8,
                 Data::Object { .. } => 3,
                 Data::Array(_) => 4,
@@ -127,6 +143,7 @@ impl<'a> ValueView<'a> {
         match self {
             Self::Bson(value) => crate::compare::rank(value),
             Self::Shared(value) => match value.data() {
+                Data::Missing => 0,
                 Data::Scalar(value) => crate::compare::rank(value),
                 Data::Object { .. } => 20,
                 Data::Array(_) => 25,
@@ -137,7 +154,7 @@ impl<'a> ValueView<'a> {
     pub fn to_value(self) -> Result<Value> {
         match self {
             Self::Bson(value) => Value::from_bson(value.clone()),
-            Self::Shared(value) => Ok(value.clone()),
+            Self::Shared(value) => Ok(value.without_missing_slots()),
         }
     }
 
@@ -153,18 +170,23 @@ impl<'a> ValueView<'a> {
             Self::Bson(value) => return crate::compare::compare(value, other),
         };
         match value.data() {
+            Data::Missing => Ok(Ordering::Equal),
             Data::Scalar(value) => crate::compare::compare(value, other),
             Data::Array(values) => {
                 let Bson::Array(other) = other else {
                     unreachable!()
                 };
-                for (value, other) in values.iter().zip(other) {
+                for (value, other) in values.iter().filter(|value| !value.is_missing()).zip(other) {
                     let order = Self::Shared(value).compare_bson(other)?;
                     if order != Ordering::Equal {
                         return Ok(order);
                     }
                 }
-                Ok(values.len().cmp(&other.len()))
+                Ok(values
+                    .iter()
+                    .filter(|value| !value.is_missing())
+                    .count()
+                    .cmp(&other.len()))
             }
             Data::Object { fields, .. } => {
                 let Bson::Document(other) = other else {

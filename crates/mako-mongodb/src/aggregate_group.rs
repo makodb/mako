@@ -399,6 +399,10 @@ fn digest(value: &Value) -> Result<u64> {
         }
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         match value.data() {
+            Data::Missing => {
+                0u8.hash(&mut hash);
+                crate::ordered_key::encode(&Bson::Undefined)?.hash(&mut hash);
+            }
             Data::Scalar(value) => {
                 0u8.hash(&mut hash);
                 crate::ordered_key::encode(value)?.hash(&mut hash);
@@ -429,6 +433,55 @@ fn digest(value: &Value) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_keys_and_accumulators_keep_missing_slots_across_spills() {
+        let operand = Bson::Document(doc! {
+            "_id": "$key", "n": {"$sum": 1}, "first": {"$first": "$key"},
+            "push": {"$push": "$key"}, "set": {"$addToSet": "$key"},
+        });
+        for classic in [false, true] {
+            let mut grouped = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouped.set_classic(classic);
+            grouped.memory_limit = 1024;
+            for index in 0..120 {
+                grouped
+                    .push(Value::object(vec![(
+                        "key".into(),
+                        Value::array(vec![Value::int32(index % 3), Value::missing()]),
+                    )]))
+                    .unwrap();
+            }
+            assert!(grouped.spill.is_some());
+            grouped.finish().unwrap();
+            let mut count = 0;
+            while let Some(row) = grouped.next().unwrap() {
+                assert_eq!(row.get("n").unwrap().scalar(), Some(&Bson::Int32(40)));
+                for name in ["_id", "first"] {
+                    let Data::Array(values) = row.get(name).unwrap().data() else {
+                        panic!("array")
+                    };
+                    assert_eq!(values.len(), 2);
+                    assert!(values[1].is_missing());
+                }
+                for (name, length) in [("push", 40), ("set", 1)] {
+                    let Data::Array(values) = row.get(name).unwrap().data() else {
+                        panic!("array")
+                    };
+                    assert_eq!(values.len(), length);
+                    for value in values {
+                        let Data::Array(values) = value.data() else {
+                            panic!("array")
+                        };
+                        assert_eq!(values.len(), 2);
+                        assert!(values[1].is_missing());
+                    }
+                }
+                count += 1;
+            }
+            assert_eq!(count, 3);
+        }
+    }
 
     #[test]
     fn spilled_accumulators_preserve_groups_input_order_and_numeric_state() {

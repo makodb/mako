@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 75 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 76 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2685,3 +2685,49 @@ Mako operation has actually completed.
   sessions, transactions, security, distributed execution, collation,
   configurable server limits, cancellation and full semantic/resource audits
   remain open. Complete support and inventory-audited status remain false.
+
+
+## Zipped arrays and constant allocation in query plans
+
+- Added `$zip` with shortest and longest input handling, default expressions,
+  nullish input behavior, argument and child-error precedence, deferred
+  evaluation and classic grouping execution. Defaults are evaluated when input
+  lengths differ, including defaults for columns that need no padding. The
+  default output limit counts complete rows and excludes the outer array header.
+- Missing defaults retain their internal array positions. BSON serialization
+  omits those elements, while subsequent expressions still see their positions
+  and missing types. Query predicates see the compacted BSON representation.
+  Sorting and grouping preserve missing positions through private spill files;
+  ordinary sort spill retains its existing BSON size bound. Tests distinguish
+  missing elements from legacy BSON Undefined values and nulls, including
+  comparison, set membership, group keys, accumulator inputs and stored updates.
+- Query plans reparse folded constants through BSON. Bounded index planning also
+  populates nested constant field caches. Whole scans, bounded index filters,
+  absorbed projections and residual pipeline expressions therefore have
+  different allocation costs. Reference fixtures cover 144 zipped values,
+  60 execution contexts and 16 nested constant values. Copies and private spill
+  restoration retain the measured layout. Boundary checks exercise source
+  queries, projections, grouping, explicit hints, writes and the default limits.
+- Earlier candidates remain preserved with their failures. One lacked constant
+  reparsing and failed 30 allocation checks; its unordered group comparison also
+  differed in batch order and was corrected with an explicit final sort. Another
+  failed to compile a boxed transform pattern. Two later reference-side boundary
+  assertions exposed timed multi-delete rechecks and cached index constants.
+- Timed multi-delete rechecks remain an explicit open gap. The reference can
+  yield after staging a match and then reevaluate its original predicate, with
+  different constant allocation from the scan predicate. Scan boundary tests
+  use a false multi-delete predicate to isolate scan accounting; they do not
+  establish compatibility for that recheck path. Proper timed staging and
+  snapshot rechecks are the next follow-up, before `$sortArray`.
+- The final candidate passes 5,382 new Python comparisons and 92,598 earlier
+  comparisons, totaling 97,980 on one binary. All 145 library tests, 22 native
+  integration tests and 33 Node driver scenarios pass, with formatting and
+  all-target Clippy. Production and tests remain unchanged after the candidate
+  freeze. The full run on `196a5daea` remains active on its private runtime;
+  focused verification does not establish a current full-suite pass. The
+  registered suite now expects 714,972 Python checks, 651 Rust tests/doctests
+  and 33 Node scenarios.
+- The expression inventory now has 76 partial implementations and 77 pending
+  entries. Remaining commands, expressions, stages, transactions, security,
+  distributed execution, collation and semantic/resource audits remain open.
+  Complete support and inventory-audited status remain false.

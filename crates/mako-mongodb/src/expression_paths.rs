@@ -30,6 +30,22 @@ impl Expression {
         });
     }
 
+    pub fn reparse_constants(&mut self) {
+        self.visit(&mut |expression| {
+            if let Self::Constant(value) = expression {
+                *value = value.reparsed_constant();
+            }
+        });
+    }
+
+    pub fn cache_constant_fields(&mut self) {
+        self.visit(&mut |expression| {
+            if let Self::Constant(value) = expression {
+                value.cache_constant_fields();
+            }
+        });
+    }
+
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
         self.visit_fields(false, &mut |path| dependencies.insert(path));
     }
@@ -167,6 +183,11 @@ impl Expression {
                     value.visit_if(visitor);
                 }
                 function.body.visit_if(visitor);
+            }
+            Self::Zip(function) => {
+                for child in function.inputs.iter_mut().chain(&mut function.defaults) {
+                    child.visit_if(visitor);
+                }
             }
             Self::Iteration(function) => {
                 function.input.visit_if(visitor);

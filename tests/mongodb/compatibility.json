@@ -314,7 +314,8 @@
         "collation",
         "hint",
         "write concern variants",
-        "time-based batch draining, custom staging parameters and concurrent/index-backed delete plans"
+        "time-based batch draining, custom staging parameters and concurrent/index-backed delete plans",
+        "after a timed multi-delete yield, recheck using original predicate constant layout; captured allocation difference remains open"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2984,8 +2985,28 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/year/"
     },
     "$zip": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/zip/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/zip/",
+      "gaps": [
+        "remaining expression dependencies and configurable output limits",
+        "complete optimizer, parser, resource, collation and error-context audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_zip.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/src/expression_value_query.rs",
+        "crates/mako-mongodb/src/expression_value_storage.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/tests/fixtures/zip_expression_memory.tsv",
+        "tests/mongodb/expression_zip_cases.py",
+        "tests/mongodb/expression_zip_context_cases.py",
+        "tests/mongodb/expression_zip_driver.mjs",
+        "tests/mongodb/expression_zip_pipeline_cases.py",
+        "tests/mongodb/expression_zip_raw_cases.py",
+        "tests/mongodb/expression_zip_resource_cases.py",
+        "crates/mako-mongodb/tests/fixtures/zip_memory_modes.tsv",
+        "crates/mako-mongodb/tests/fixtures/zip_index_constant_memory.tsv"
+      ]
     },
     "$sum": {
       "status": "partial",

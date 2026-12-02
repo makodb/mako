@@ -14,6 +14,9 @@ mod sizing;
 use memory::Budget;
 pub(crate) use memory::Layout;
 
+#[path = "expression_value_query.rs"]
+mod query;
+
 #[path = "expression_value_storage.rs"]
 pub(crate) mod storage;
 
@@ -28,6 +31,7 @@ struct Inner {
     budget: Budget,
     source_bson: bool,
     array_set: bool,
+    has_missing: bool,
     classic_snapshot: OnceLock<usize>,
 }
 
@@ -38,7 +42,7 @@ impl Inner {
             Data::Object { fields, .. } => {
                 pending.extend(fields.into_iter().map(|(_, value)| value));
             }
-            Data::Scalar(_) => (),
+            Data::Missing | Data::Scalar(_) => (),
         }
     }
 }
@@ -59,6 +63,7 @@ impl Drop for Inner {
 
 #[derive(Clone)]
 pub(crate) enum Data {
+    Missing,
     Scalar(Bson),
     Array(Vec<Value>),
     Object {
@@ -96,6 +101,7 @@ impl Value {
                     budget: Budget::Fixed(budget),
                     source_bson: false,
                     array_set: false,
+                    has_missing: false,
                     classic_snapshot: OnceLock::new(),
                 })))
             }
@@ -131,7 +137,7 @@ impl Value {
     pub fn with_literal_field(&self, name: &str, value: Option<Self>) -> Self {
         let (budget, order) = self.0.budget.edit(self, name);
         let mut fields: BTreeMap<_, _> = self.fields().unwrap().iter().cloned().collect();
-        match value {
+        match value.filter(|value| !value.is_missing()) {
             Some(value) => {
                 fields.insert(name.to_owned(), value);
             }
@@ -147,7 +153,8 @@ impl Value {
         Self::build_object(fields, budget)
     }
 
-    fn build_object(fields: Vec<(String, Value)>, budget: Budget) -> Self {
+    fn build_object(mut fields: Vec<(String, Value)>, budget: Budget) -> Self {
+        fields.retain(|(_, value)| !value.is_missing());
         let mut bytes = 5usize;
         let mut depth = 1;
         // Object memory uses an estimate; matching every backing BSON/cache
@@ -167,6 +174,7 @@ impl Value {
         }
         let source_bson = matches!(budget, Budget::Bson { .. });
         Self(Arc::new(Inner {
+            has_missing: fields.iter().any(|(_, value)| value.has_missing_slots()),
             data: Data::Object { fields, index },
             bytes,
             memory,
@@ -198,15 +206,20 @@ impl Value {
         // The pinned 64-bit reference counts 56 bytes for an array value and
         // its shared vector, plus the logical sizes of its children.
         let mut memory = 56usize;
-        for (index, value) in values.iter().enumerate() {
-            bytes = bytes
-                .saturating_add(index.to_string().len())
-                .saturating_add(2)
-                .saturating_add(value.bytes());
+        let mut index = 0usize;
+        for value in &values {
+            if !value.is_missing() {
+                bytes = bytes
+                    .saturating_add(index.to_string().len())
+                    .saturating_add(2)
+                    .saturating_add(value.bytes());
+                index += 1;
+            }
             depth = depth.max(value.depth().saturating_add(1));
             memory = memory.saturating_add(value.memory());
         }
         Self(Arc::new(Inner {
+            has_missing: values.iter().any(Value::has_missing_slots),
             data: Data::Array(values),
             bytes,
             memory,
@@ -218,8 +231,26 @@ impl Value {
         }))
     }
 
+    /// Missing can occupy an internal array slot. BSON output omits that slot;
+    /// logical indexing, comparison and allocation still include it.
+    pub fn missing() -> Self {
+        let mut value = Self::null();
+        Arc::get_mut(&mut value.0).unwrap().data = Data::Missing;
+        Arc::get_mut(&mut value.0).unwrap().has_missing = true;
+        value
+    }
+
+    pub fn has_missing_slots(&self) -> bool {
+        self.0.has_missing
+    }
+
+    pub fn is_missing(&self) -> bool {
+        matches!(self.data(), Data::Missing)
+    }
+
     pub fn null() -> Self {
         Self(Arc::new(Inner {
+            has_missing: false,
             data: Data::Scalar(Bson::Null),
             bytes: 0,
             memory: 16,
@@ -233,6 +264,7 @@ impl Value {
 
     pub fn int32(value: i32) -> Self {
         Self(Arc::new(Inner {
+            has_missing: false,
             data: Data::Scalar(Bson::Int32(value)),
             bytes: 4,
             memory: 16,
@@ -270,6 +302,7 @@ impl Value {
                 budget,
                 source_bson: self.0.source_bson,
                 array_set: self.0.array_set,
+                has_missing: self.0.has_missing,
                 classic_snapshot: self.0.classic_snapshot.clone(),
             })),
             None => self.clone(),
@@ -299,8 +332,8 @@ impl Value {
     pub fn serialization_depth(&self) -> usize {
         fn children(value: &Value) -> Vec<&Value> {
             match value.data() {
-                Data::Scalar(_) => Vec::new(),
-                Data::Array(values) => values.iter().collect(),
+                Data::Missing | Data::Scalar(_) => Vec::new(),
+                Data::Array(values) => values.iter().filter(|value| !value.is_missing()).collect(),
                 Data::Object { fields, .. } => {
                     if let Some(cached) = value.0.budget.serialized_fields(value) {
                         cached.into_iter().map(|index| &fields[index].1).collect()
@@ -354,7 +387,10 @@ impl Value {
     }
 
     pub fn is_nullish(&self) -> bool {
-        matches!(self.data(), Data::Scalar(Bson::Null | Bson::Undefined))
+        matches!(
+            self.data(),
+            Data::Missing | Data::Scalar(Bson::Null | Bson::Undefined)
+        )
     }
 
     pub fn scalar(&self) -> Option<&Bson> {
@@ -379,10 +415,18 @@ impl Value {
     pub fn materialize(&self, limit: usize) -> Result<Bson> {
         self.check_size(Some(limit))?;
         Ok(match self.data() {
+            Data::Missing => {
+                return Err(Error::new(
+                    2,
+                    "BadValue",
+                    "missing has no standalone BSON encoding",
+                ))
+            }
             Data::Scalar(value) => value.clone(),
             Data::Array(values) => Bson::Array(
                 values
                     .iter()
+                    .filter(|value| !value.is_missing())
                     .map(|value| value.materialize(limit))
                     .collect::<Result<_>>()?,
             ),
@@ -430,6 +474,36 @@ fn bson_depth(value: &Bson) -> usize {
 mod tests {
     use super::*;
     use bson::{doc, spec::BinarySubtype, Binary, JavaScriptCodeWithScope, Regex};
+
+    #[test]
+    fn missing_array_slots_survive_spilling_and_only_disappear_from_bson_views() {
+        let value = Value::array(vec![Value::int32(1), Value::missing(), Value::int32(3)]);
+        for value in [
+            value.clone(),
+            value.owned(),
+            storage::decode(&storage::serialize(&value).unwrap()).unwrap(),
+        ] {
+            let Data::Array(values) = value.data() else {
+                panic!("array")
+            };
+            assert_eq!(values.len(), 3);
+            assert!(values[1].is_missing());
+            assert!(value.has_missing_slots());
+            assert_eq!(value.expression_memory(true), 104);
+            let expected = Bson::Array(vec![1.into(), 3.into()]);
+            assert_eq!(value.materialize(1024).unwrap(), expected);
+            assert_eq!(
+                value.bytes(),
+                crate::expression::value_size(&expected).unwrap()
+            );
+            let view = value.without_missing_slots();
+            assert!(!view.has_missing_slots());
+            let Data::Array(values) = view.data() else {
+                panic!("array")
+            };
+            assert_eq!(values.len(), 2);
+        }
+    }
 
     #[test]
     fn deep_shared_intermediates_measure_and_drop_without_recursion_or_leaks() {

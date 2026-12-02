@@ -7,7 +7,7 @@ impl Value {
     /// Constants become native containers in the newer executor. Preserve the
     /// classic budget separately, including cache state and shared descendants.
     pub fn native_copy(&self) -> Self {
-        if matches!(self.data(), Data::Scalar(_)) {
+        if matches!(self.data(), Data::Missing | Data::Scalar(_)) {
             return self.clone();
         }
         let mut copies: HashMap<usize, Value> = HashMap::new();
@@ -16,7 +16,7 @@ impl Value {
             if copies.contains_key(&value.identity()) {
                 continue;
             }
-            if matches!(value.data(), Data::Scalar(_)) {
+            if matches!(value.data(), Data::Missing | Data::Scalar(_)) {
                 copies.insert(value.identity(), value.clone());
                 continue;
             }
@@ -40,7 +40,7 @@ impl Value {
                         .collect(),
                     index: index.clone(),
                 },
-                Data::Scalar(_) => unreachable!(),
+                Data::Missing | Data::Scalar(_) => unreachable!(),
             };
             copies.insert(
                 value.identity(),
@@ -52,6 +52,7 @@ impl Value {
                     budget: value.0.budget.clone(),
                     source_bson: false,
                     array_set: value.0.array_set,
+                    has_missing: value.0.has_missing,
                     classic_snapshot: value.0.classic_snapshot.clone(),
                 })),
             );
@@ -90,6 +91,7 @@ impl Value {
                 Data::Object { fields, .. } => fields
                     .iter()
                     .fold(81usize, |size, (name, _)| size.saturating_add(name.len())),
+                Data::Missing => 9,
                 Data::Scalar(scalar) => match scalar {
                     Bson::Null
                     | Bson::Undefined
@@ -116,7 +118,7 @@ impl Value {
 
 fn children(value: &Value) -> Vec<&Value> {
     match value.data() {
-        Data::Scalar(_) => Vec::new(),
+        Data::Missing | Data::Scalar(_) => Vec::new(),
         Data::Array(values) => values.iter().collect(),
         Data::Object { fields, .. } => fields.iter().map(|(_, child)| child).collect(),
     }

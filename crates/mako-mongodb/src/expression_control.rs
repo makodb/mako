@@ -299,13 +299,15 @@ fn optimize_all(operands: Vec<Expression>, classic: &mut bool) -> Result<Vec<Exp
 }
 
 pub(super) fn truthy(value: Option<&Value>) -> Result<bool> {
-    Ok(match value.map(Value::scalar) {
-        None | Some(Some(Bson::Null | Bson::Undefined | Bson::Boolean(false))) => false,
-        Some(Some(value)) if crate::compare::rank(value) == 10 => {
-            crate::compare::compare(value, &Bson::Int32(0))? != std::cmp::Ordering::Equal
-        }
-        _ => true,
-    })
+    Ok(
+        match value.filter(|value| !value.is_missing()).map(Value::scalar) {
+            None | Some(Some(Bson::Null | Bson::Undefined | Bson::Boolean(false))) => false,
+            Some(Some(value)) if crate::compare::rank(value) == 10 => {
+                crate::compare::compare(value, &Bson::Int32(0))? != std::cmp::Ordering::Equal
+            }
+            _ => true,
+        },
+    )
 }
 
 fn boolean(value: bool) -> Result<Option<Value>> {

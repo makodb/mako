@@ -53,7 +53,7 @@ impl Operator {
 
 fn type_name(value: Option<&Value>) -> &'static str {
     match value.map(Value::data) {
-        None => "missing",
+        None | Some(Data::Missing) => "missing",
         Some(Data::Array(_)) => "array",
         Some(Data::Object { .. }) => "object",
         Some(Data::Scalar(value)) => match value {

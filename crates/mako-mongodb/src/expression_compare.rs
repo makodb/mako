@@ -96,6 +96,8 @@ fn native_order(
     right: Option<&Value>,
     equal: &mut HashSet<(usize, usize)>,
 ) -> Result<Option<Ordering>> {
+    let left = left.filter(|value| !value.is_missing());
+    let right = right.filter(|value| !value.is_missing());
     let (Some(a), Some(b)) = (left, right) else {
         return compare(left, right, equal).map(Some);
     };
@@ -145,7 +147,7 @@ fn native_order(
 
 fn rank(value: Option<&Value>) -> i32 {
     match value.map(Value::data) {
-        None => 0,
+        None | Some(Data::Missing) => 0,
         Some(Data::Scalar(value)) => crate::compare::rank(value),
         Some(Data::Object { .. }) => 20,
         Some(Data::Array(_)) => 25,
@@ -157,6 +159,8 @@ fn compare(
     right: Option<&Value>,
     equal: &mut HashSet<(usize, usize)>,
 ) -> Result<Ordering> {
+    let left = left.filter(|value| !value.is_missing());
+    let right = right.filter(|value| !value.is_missing());
     let types = rank(left).cmp(&rank(right));
     if types != Ordering::Equal {
         return Ok(types);

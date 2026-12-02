@@ -205,6 +205,15 @@ no logical session timeout. This negotiation does not claim full API support.
   memory bound; reduction also checks accumulated nesting depth periodically.
   These operators force classic expression execution in grouping. Configurable
   server limits, cancellation and the remaining semantic audit are pending.
+- `$zip` combines array positions, truncating to the shortest input or padding
+  to the longest with defaults. Nullish input returns null. Defaults are
+  evaluated only when input lengths differ, including defaults for columns
+  that need no padding. Missing defaults retain internal array positions through
+  expression evaluation, sorting and grouping spills. BSON output omits these
+  positions; query predicates see that compacted representation. The operator
+  enforces the default expression output allocation limit and uses classic
+  grouping execution. Folded object constants retain the distinct allocation
+  behavior of source queries, absorbed projections and residual pipeline stages.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during

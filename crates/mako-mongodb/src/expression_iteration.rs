@@ -271,7 +271,7 @@ fn checked_depth(root: &Value) -> Result<usize> {
                 }
                 fields.iter().map(|(_, child)| child).collect()
             }
-            Data::Scalar(_) => Vec::new(),
+            Data::Missing | Data::Scalar(_) => Vec::new(),
         };
         if !visited && !children.is_empty() {
             pending.push((value, true));

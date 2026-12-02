@@ -288,20 +288,56 @@ impl Query {
     }
 
     pub fn clear_expression_caches(&mut self) {
-        fn visit(expression: &mut Expression) {
+        self.visit_computations(&mut Computation::clear_query_caches);
+    }
+
+    /// Plans clone filters through BSON. Bounded index planning also populates
+    /// the constant containers' field caches while comparing filter trees.
+    pub fn prepare_expression_constants(&mut self, bounded: bool) {
+        self.visit_computations(&mut |expression| {
+            expression.reparse_constants();
+            if bounded {
+                expression.cache_constant_fields();
+            }
+        });
+    }
+
+    pub fn prepare_secondary_expression_constants(
+        &mut self,
+        index: &crate::secondary_scan::Index,
+    ) -> Result<()> {
+        if self.uses_expression() {
+            let first = index
+                .spec
+                .get_document("key")
+                .expect("normalized index")
+                .keys()
+                .next()
+                .expect("nonempty index");
+            let bounded = self
+                .secondary_scoped_bounds(first, index.paths.as_ref().map(|paths| &paths[0]))?
+                .bounds
+                .is_some();
+            self.prepare_expression_constants(bounded);
+        }
+        Ok(())
+    }
+
+    fn visit_computations(&mut self, visitor: &mut impl FnMut(&mut Computation)) {
+        fn visit(expression: &mut Expression, visitor: &mut impl FnMut(&mut Computation)) {
             match expression {
-                Expression::Computed(expression) => expression.clear_query_caches(),
+                Expression::Computed(expression) => visitor(expression),
                 Expression::And(children)
                 | Expression::Or(children)
                 | Expression::Nor(children) => {
                     for child in children {
-                        visit(child);
+                        visit(child, visitor);
                     }
                 }
                 _ => (),
             }
         }
-        visit(&mut self.root);
+        visit(&mut self.root, visitor);
     }
 
     pub fn matches<'a>(&self, document: impl Into<DocumentView<'a>>) -> Result<bool> {

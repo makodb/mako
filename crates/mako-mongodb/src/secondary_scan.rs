@@ -88,6 +88,7 @@ impl Cursor {
         {
             self.dedup = true;
         }
+        self.query.prepare_secondary_expression_constants(&index)?;
         self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
         if !self.plan_eof {
             if let Some(plans) = self.query.secondary_trial_plans(&index)? {

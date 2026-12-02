@@ -123,7 +123,9 @@ impl Values {
             let removed = self.values.pop_front().unwrap();
             self.bytes = self.bytes.saturating_sub(removed.memory());
         }
-        let value = value.unwrap_or_else(Value::null);
+        let value = value
+            .filter(|value| !value.is_missing())
+            .unwrap_or_else(Value::null);
         self.bytes = self.bytes.saturating_add(value.memory());
         if self.bytes > MEMORY_LIMIT {
             return Err(Error::new(

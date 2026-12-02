@@ -446,6 +446,13 @@ impl Pipeline {
         let natural_hint = hint.natural_direction()?.is_some();
         let source_plan = plan::SourcePlan::build(&mut stages)?;
         let source_end = source_plan.end;
+        if source_plan.materialized {
+            if let Some(Stage::Transform(transform)) = stages.get_mut(source_end - 1) {
+                if let Transform::Project(projection) = transform.as_mut() {
+                    projection.reparse_constants();
+                }
+            }
+        }
         let point_group = !hint.explicit()
             && source_plan.sort.is_none_or(|index| matches!(&stages[index], Stage::Sort(sort) if sort.identifier_direction().is_some()))
             && matches!(stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some()
@@ -475,6 +482,13 @@ impl Pipeline {
             }
             if source_bounds.is_some() {
                 source_order = ScanOrder::Identifier(false);
+            }
+        }
+        if !secondary_hint {
+            for stage in &mut stages[..source_end] {
+                if let Stage::Match(query) = stage {
+                    query.prepare_expression_constants(source_bounds.is_some());
+                }
             }
         }
         let query_plan = source_end == stages.len();
