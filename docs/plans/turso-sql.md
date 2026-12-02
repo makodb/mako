@@ -22,7 +22,57 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-Patch 0070 is qualified on `feature/turso-sql-capi-function-flags`.
+Patch 0071 is packaged on `feature/turso-sql-function-access` with frontend
+source tree `2c1ee47f707b30b5a2f459cb64b01cb6a048c529`. It carries
+DIRECTONLY/INNOCUOUS through callback registration, implements trusted_schema,
+and checks the owning catalog when schema expressions are compiled. Cached
+schemas retain their load status; cold malformed schemas report corruption
+before use-time access errors. Ordinary unused scalar view projections no
+longer evaluate callbacks after access checks have passed.
+
+The current standalone comparisons match all 400 main/TEMP origin observations,
+270 cached-schema scenarios, 12 cold/cached schema histories, 68 setting and
+nested-object scenarios, and 186 generated-column/default/FK scenarios. The
+latter uncovered access errors around indexed virtual columns and UPDATE
+replacement defaults, plus repeated virtual-column evaluation in DELETE
+RETURNING. The corrected build matches all of those observations. The expanded
+shared C fixture now contains 1,770 access observations across fourteen native modes after partitioning the original four groups.
+The preceding candidate06 passed all 1,770 access observations, 936 retained
+C observations and the broad frontend regression. Its full corpus run then
+failed 118 window queries, with 24,032 passes and 873 existing skips. The failed
+run is retained in `sql-function-access-corpus-failed-01.json`.
+
+Candidate07 repairs the missing use metadata for generated window inputs.
+Pruning now follows an explicit dialect policy; SQLite opts in, while custom
+dialects retain expression evaluation. The same access comparisons pass again.
+All 833 cases in the affected window files, 1,770 access C observations and
+the complete frontend regression pass on 1,026 frozen inputs. All 64 randomized
+C scenarios pass. Full corpus02 passes all 24,150 cases with the same 873 existing skips.
+Native01 hits the 180-second per-test limit in the 270-scenario cached-access
+group; its exact artifacts and history are retained. Test-only changes split
+the 1,770 observations into 14 groups and stream output before waiting, retaining
+the same assertions and deadline. Full and split C fixtures match without
+omissions or duplicates. Native02 passes all 25 cases and 2,706 observations
+on each Mako engine, plus four ownership tests, strict Clippy, C/C++ headers
+and the production dependency audit. The qualified checkpoint is ready for
+integration. An expanded 146-case projection probe records 56 callback-count differences.
+An erroring callback turns 48 of those observations into success/error
+differences. The next checkpoint addresses unused expressions with ORDER BY,
+CTEs, UNION ALL and scalar subqueries; join/CTE plan count differences remain
+separately recorded. The packaged checkpoint handles only simple projections.
+A separate frontend draft extends pruning to ordered results, UNION ALL,
+single-use CTEs and unused scalar subqueries. Its second candidate reduces
+the comparison to 14 callback-count differences and eight success/error
+differences, with no new mismatches in that matrix. Its broad regression is
+running; it is not part of patch 0071 or native02 qualification.
+
+A focused logical-storage test passes 16 query/repair scenarios after a failed
+schema load, including constant views, EXPLAIN, table_info and optimized-away
+row reads. Its source and executable are retained in
+`sql-schema-no-rows-qualified-01.json`. This is model coverage, separate from
+native Mako qualification.
+
+Patch 0070 is qualified in `f7d2cf75d` and integrated in `f5982db37`.
 It carries `SQLITE_DETERMINISTIC` into callback registration, validates generated
 columns and indexes against each connection's functions, and follows SQLite's
 schema-cache error timing. Failed logical schema loads remain marked until a
@@ -34,11 +84,9 @@ fresh-process C cases, 936 observations and their component/audit checks. The fi
 `49db1d39fa1257384435c4a05e53f7ea414517f9`, with 1,013 frozen inputs.
 
 The logical regression, window-diagnostic and first native schema-cache failures
-remain preserved with their exact binaries and histories. The next access-policy
-reference covers DIRECTONLY, INNOCUOUS and trusted_schema, including TEMP and
-persistent object origins. Its standalone main/TEMP comparison retains 111
-differences in 400 SQL observations. Logical coverage of schema users without
-row reads is also pending. Full compatibility remains open.
+remain preserved with their exact binaries and histories. Native coverage of
+the expanded no-row failed-load queries remains pending. Full compatibility
+remains open.
 
 Patches 0067 through 0069 and Mako's SQLite dialect delegate are qualified.
 They add 342 pinned SQLite observations for builtin overrides and registration
@@ -56,7 +104,7 @@ and two corrected arity-fixture passes, with 873 existing skips and the original
 failed run preserved. Five native CDC transaction histories and strict SQL
 Clippy now pass on both engines against 1,007 source inputs. They cover busy
 commit/retry, deferred constraints, sibling writers, read-only completion and
-uncertain commit identity. The next implementation step after patch 0070 is SQLite function access
+uncertain commit identity. The active implementation step after patch 0070 is SQLite function access
 policy. The earlier flag baseline retained 18 differences across 58 observations;
 the determinism cases now pass, while access-policy gaps remain.
 Full Mako corpus and application API closure remain open.
@@ -96,7 +144,8 @@ failure-free run or a production fix for the deadline.
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch51 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch54 found no newer commits. The older local `mako-dev` is already an
+ancestor of the remote and feature branches.
 
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft

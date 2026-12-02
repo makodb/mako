@@ -263,10 +263,215 @@ remaining work, not qualified Mako support.
 `sql-schema-failed-load-queries-reference-01.json` and its candidate record
 check constant views, EXPLAIN, table_info and optimized-away row reads after a
 failed schema load. The standalone frontend matches all eight error-timing
-cases. Logical storage coverage remains required.
+cases. The later logical model qualification below covers 16 query/repair
+scenarios; native coverage of these additions remains required.
 
 `sql-trusted-schema-reference-01.json` adds 55 pragma parsing/qualification
 scenarios, 12 retained-program scenarios and 12 nested-view/trigger scenarios.
 Changing trusted_schema invalidates retained programs even when the value stays
 the same. Persistent views and triggers enforce access checks before WHERE 0 or
 WHEN 0 can remove their bodies. TEMP objects retain the reference exemption.
+
+## Access-policy draft
+
+The first draft keeps DIRECTONLY and INNOCUOUS with each selected callback and
+reports them in function_list. trusted_schema is a connection setting that
+invalidates prepared programs without discarding a previously loaded schema.
+View and trigger calls are checked before optimization, including constant
+projections and false predicates. The extension registration ABI is unchanged.
+
+`sql-function-access-candidate-recorded-01.json` preserves the draft source and
+library. `sql-function-access-origin-comparison-03.json` retains 86 differences
+in the 400-observation main/TEMP matrix. Of these, 11 concern evaluation of an
+unused view result; the remaining differences concern schema expressions whose
+owner context is still being implemented. `sql-trusted-schema-comparison-01.json`
+finds no code/row/step differences in 68 scenarios. Error text and reprepare
+counters were excluded from that comparison. Attached catalogs are excluded
+because the standalone C frontend rejects their setup.
+
+`sql-trusted-schema-cache-reference-01.json` records cold versus cached generated,
+index, CHECK and DEFAULT schemas. After trusted_schema becomes OFF, a cached
+STORED value can still be read, while callback evaluation is refused. A cold
+schema containing the same disallowed generated/index/CHECK callback reports
+corruption during preparation. DEFAULT callbacks are checked on evaluation.
+
+`sql-schema-no-rows-qualified-01.json` records the passing logical model test
+for 16 no-row query/repair scenarios. The next access draft adds DDL and loaded
+schema checks. It still needs evaluation contexts, full regression and native
+qualification. No access-policy support is claimed from these partial drafts.
+
+The second draft is retained in `sql-function-access-candidate-recorded-02.json`.
+Its origin comparison `sql-function-access-origin-comparison-04.json` has 21
+remaining differences: 10 default-access observations and 11 unused view result
+callbacks. `sql-trusted-schema-comparison-02.json` still matches 68 scenarios.
+`sql-trusted-schema-cache-comparison-01.json` matches all five cold generated,
+index and CHECK schemas, while seven cached/default scenarios still differ.
+The next change must carry catalog ownership through actual schema-expression
+evaluation, including NOT NULL replacement and foreign-key SET DEFAULT.
+
+
+## Access-policy runtime checks and C fixture
+
+The third draft threads catalog ownership through DEFAULT evaluation, generated
+columns, CHECK constraints, expression-index keys and partial predicates. It
+also covers NOT NULL replacement defaults and foreign-key SET DEFAULT. SELECT
+checks referenced virtual generated columns before optimization. UPDATE checks
+generated expressions even when the changed column does not require their value.
+Index and CHECK evaluation retain the existing affected-column selection.
+
+`sql-function-access-candidate-recorded-03.json` preserves that source and
+library. All 270 cached-schema scenarios match SQLite in
+`sql-cached-function-access-comparison-01.json`. The 12 cold/cached histories
+expose five error-code differences: runtime validation can report an unsafe
+callback before the unvalidated schema reports corruption. These failures remain
+in `sql-trusted-schema-cache-comparison-02.json`.
+
+The fourth draft checks an unvalidated owning schema before returning a
+use-time access error. Loaded schemas keep their previous validation status.
+It also removes unused simple scalar projections after view access checks.
+`sql-function-access-candidate-recorded-04.json` identifies the library and
+source. All 400 origin observations, 270 cached scenarios, 12 cold/cached
+histories and 68 setting/nested-object scenarios match in origin comparison06,
+cached comparison02, schema-cache comparison03 and trusted-schema comparison04.
+The latter comparisons exclude diagnostic text and reprepare counters; they do
+not establish exact diagnostic or counter compatibility. The 400-observation
+origin comparison includes callback counts.
+
+`sql-function-access-fixture-qualified-01.json` records the same compiled C
+consumer against SQLite 3.50.4 and Turso: 528 origin observations including
+128 direct-call controls, 810 cached-state observations and 60 reopen/repair
+observations. The consumer preserves callback counts where the reference
+recorded them. Three new fresh-process native cases run these groups through
+Mako's production shared library. Their native qualification is still pending.
+
+Patch 0071 records frontend tree `9a34bd1eb4be24d42f9c01b9abb97c613546170b`.
+`sql-function-access-patch-01.json` verifies the package, and
+`sql-function-access-regression-inputs-01.json` freezes 1,024 inputs for the
+broader regression run. No native or full compatibility claim follows from
+these standalone results.
+
+`sql-unused-projection-comparison-01.json` retains eight differences in 40
+additional callback-count probes, covering unused results with ORDER BY,
+ordinary CTEs, UNION ALL and scalar subqueries. The simple projection change
+does not resolve those cases. Attached-catalog access, remaining builtin access
+flags, full application compatibility and recovery gates also remain open.
+
+
+The first broad gate passed in `sql-function-access-regression-qualified-01.json`:
+936 retained C observations, binding 11, provider 1, Mako ownership 4, strict
+binding Clippy, core 1,874 with nine existing ignores, extensions 44, lifecycle
+49, logical-storage 178, dialect 36, CDC 82 and ALTER 15. It freezes the preceding
+`9a34bd1e` tree; it does not qualify later corrections.
+
+`sql-function-access-edges-reference-01.json` adds 186 MAIN/TEMP scenarios for
+indexes on virtual columns, generated-column dependency chains, NOT NULL
+replacement defaults and foreign-key SET DEFAULT. Candidate04 has 22 differences:
+ten access-policy results and twelve callback counts. Candidate05 fixes the
+access-policy results and indexed reads, leaving eight callback-count differences
+for DELETE RETURNING with virtual-column dependencies. Both comparisons and
+libraries are preserved.
+
+Candidate06 matches all 186 scenarios, including callback counts and resulting
+table state. An index on a virtual column is now recognized as a column index,
+and virtual-column access checks run when code computes the value. Reading the
+value already stored in an index needs no callback. UPDATE's replacement-default
+path also checks the owning schema. DELETE reads each OLD column as a column
+expression, including repeated virtual dependencies. The earlier 400 origin,
+270 cached, 12 reopen and 68 setting/nested-object comparisons still match.
+
+`sql-function-access-candidate-recorded-06.json` retains the current library and
+source. `sql-function-access-edges-comparison-03.json`, cached comparison04,
+schema-cache comparison05, trusted-schema comparison06 and origin comparison08
+record its comparisons. `sql-function-access-patch-02.json` identifies the
+updated package at `dcdc401313ccd76debcf70a2ce86a335002ef5d1`. The C fixture adds
+372 edge observations to its preceding 1,398. A fourth native case runs them;
+fixture02 and regression02 pass at this source. The full corpus then exposes
+118 window-query failures, with 24,032 passes and 873 existing skips.
+`sql-function-access-corpus-failed-01.json` preserves the runner and logs.
+Native qualification has not started.
+
+
+Candidate07 marks all selected inputs of generated window subqueries as used.
+The window VM consumes them by position, without the normal outer name-binding
+pass that populates column-use masks. It also adds a dialect policy for unused
+scalar output pruning. SQLite and Mako's SQLite dialect opt in; custom dialects
+keep evaluation, covered by an execution-error regression case.
+
+`sql-function-access-patch-03.json` packages frontend tree
+`2c1ee47f707b30b5a2f459cb64b01cb6a048c529`. Candidate07 retains the library
+and source. Origin comparison09, cached comparison05, schema-cache comparison06,
+trusted-schema comparison07 and edges comparison04 again have no differences
+within their recorded scopes. Affected-window fixtures and the full frontend,
+corpus and native gates are being rerun before integration.
+
+`sql-function-access-candidate-log-correction-01.json` records an orchestration
+mistake: candidate07 reused the candidate06 build-log filename. Candidate06's
+original build-log bytes are unavailable. Its source, library archive, original
+record and separate passing regression02 evidence remain preserved. Candidate07's
+build log has a distinct copy; neither historical record has been rewritten.
+
+
+The window repair passes all 833 cases in the affected upstream files, including
+all 118 earlier failures. `sql-function-access-windows-qualified-02.json` records
+the same execution after correcting a result parser that incorrectly required
+a skipped-count field even when there were no skips. The parser failure remains
+preserved; the tests were not rerun to replace that evidence.
+
+`sql-function-access-fixture-qualified-03.json` passes all 1,770 observations on
+both pinned SQLite and the current standalone frontend. Regression03 passes the
+936 retained C observations, binding 11, provider 1, ownership 4, strict binding
+Clippy, core 1,874 with nine existing ignores, extensions 44, lifecycle 49,
+logical-storage 178, dialect 36, CDC 82 and ALTER 15. It freezes 1,026 source
+inputs at `2c1ee47f707b30b5a2f459cb64b01cb6a048c529`. The 64 randomized C
+scenarios also pass in `sql-capi-pinned-oracle-qualified-12.json`. Full corpus02
+and native01 qualification are still required before integration.
+
+The next projection checkpoint has a broader preserved baseline.
+`sql-unused-projection-comparison-02.json` records 146 observations, with 56
+callback-count differences and identical rows and result codes. Replacing the
+callback with one that raises an error exposes 48 success/error differences in
+`sql-unused-projection-errors-comparison-01.json`. This separates unused
+expression evaluation from count-only changes caused by different join or CTE
+plans. These discovery cases are additional open work, not passing access-policy
+coverage. Both reference libraries, scripts and frontend identity are recorded.
+
+
+The corrected full corpus passes 24,150 cases with the same 873 skips in
+`sql-function-access-corpus-qualified-02.json`. Native01 then times out in the
+270-scenario cached-access process at the unchanged 180-second limit. The
+preceding three native cases pass. No cached-access observation count can be
+claimed because the test buffered C output until completion.
+`sql-function-access-native-rocksdb-failed-01.json` and
+`sql-function-access-timeout-preserved-01.json` retain its exact sources,
+executables, production library and database history. Masstree was not started.
+
+The test revision partitions the same 1,770 observations into 14 independent
+process groups: two origin scopes, six cached-schema kinds, one reopen group
+and five generated/default groups. It also streams stdout and stderr before
+waiting for the C process. Future timeouts retain completed observations.
+There are now 25 native cases including the preceding eleven. The per-test
+limit and all semantic assertions remain unchanged.
+
+`sql-function-access-fixture-qualified-04.json` compares both the full and split
+C groups against the prior pinned SQLite observations on SQLite and Turso. Every
+observation appears exactly once in the split selection. Only the access C
+consumer, its data header and the native test module changed.
+`sql-function-access-regression-qualified-04.json` records that test-only
+inheritance from frontend03 and corpus02, plus the new C fixture and syntax
+checks. Native02 now qualifies all 25 cases and 2,706 total C observations
+on each engine. Both engines also pass four ownership tests, strict Clippy,
+C/C++ headers and the production dependency audit. The aggregate record is
+`sql-function-access-native-qualified-02.json`, bound to 1,026 source inputs
+and frontend tree `2c1ee47f707b30b5a2f459cb64b01cb6a048c529`.
+Partitioning is not a production performance fix or a complete compatibility
+claim. The earlier timeout and window failures remain preserved.
+
+The next checkpoint is being developed in a separate frontend checkout while
+the qualified patch 0071 source remains unchanged. Projection candidate02 is
+tree `7726300e8456cdaff2d5e628adba237ce3c280ef`. It handles ordered scalar
+outputs, UNION ALL, single-use nonmaterialized CTEs and unused scheduled scalar
+subqueries. The 146-observation comparison drops from 56 to 14 count differences;
+the erroring-callback comparison drops from 48 to eight success/error differences.
+Neither comparison introduces a new mismatch. Shared CTEs, nested demand and
+outer sort elision still need work. Its full SQL regression is running; this
+draft is excluded from patch 0071 qualification and integration.

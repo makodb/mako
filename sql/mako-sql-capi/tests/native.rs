@@ -363,6 +363,96 @@ fn c_schema_lookup_refreshes_columns_and_defers_cached_table_errors() {
     run_c_application(Some("lookup"), 13, "function determinism passed");
 }
 
+#[test]
+fn c_function_access_origin_main() {
+    run_c_application(Some("access-origin-main"), 264, "function access passed");
+}
+
+#[test]
+fn c_function_access_origin_temp() {
+    run_c_application(Some("access-origin-temp"), 264, "function access passed");
+}
+
+#[test]
+fn c_function_access_cached_stored() {
+    run_c_application(Some("access-cached-stored"), 135, "function access passed");
+}
+
+#[test]
+fn c_function_access_cached_virtual() {
+    run_c_application(Some("access-cached-virtual"), 135, "function access passed");
+}
+
+#[test]
+fn c_function_access_cached_index() {
+    run_c_application(Some("access-cached-index"), 135, "function access passed");
+}
+
+#[test]
+fn c_function_access_cached_partial() {
+    run_c_application(Some("access-cached-partial"), 135, "function access passed");
+}
+
+#[test]
+fn c_function_access_cached_check() {
+    run_c_application(Some("access-cached-check"), 135, "function access passed");
+}
+
+#[test]
+fn c_function_access_cached_default() {
+    run_c_application(Some("access-cached-default"), 135, "function access passed");
+}
+
+#[test]
+fn c_function_access_reopen() {
+    run_c_application(Some("access-reopen"), 60, "function access passed");
+}
+
+#[test]
+fn c_function_access_edges_virtual_index() {
+    run_c_application(
+        Some("access-edges-virtual-index"),
+        84,
+        "function access passed",
+    );
+}
+
+#[test]
+fn c_function_access_edges_virtual_chain() {
+    run_c_application(
+        Some("access-edges-virtual-chain"),
+        72,
+        "function access passed",
+    );
+}
+
+#[test]
+fn c_function_access_edges_stored_chain() {
+    run_c_application(
+        Some("access-edges-stored-chain"),
+        72,
+        "function access passed",
+    );
+}
+
+#[test]
+fn c_function_access_edges_replace_default() {
+    run_c_application(
+        Some("access-edges-replace-default"),
+        72,
+        "function access passed",
+    );
+}
+
+#[test]
+fn c_function_access_edges_fk_default() {
+    run_c_application(
+        Some("access-edges-fk-default"),
+        72,
+        "function access passed",
+    );
+}
+
 fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
     let driver = std::env::var_os("MAKO_SQL_CAPI_C_DRIVER")
         .expect("compile tests/c_smoke.c against the production library before this suite");
@@ -377,23 +467,31 @@ fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
     if let Some(suite) = suite {
         command.arg(suite);
     }
-    let result = command.output().unwrap();
     let mut output = std::path::PathBuf::from(
         std::env::var_os("MAKO_SQL_CAPI_C_OUTPUT")
             .expect("set a retained output path for the production C consumer"),
     );
     if let Some(suite) = suite {
-        output = output.with_file_name(format!("capi-c-determinism-{suite}-output.log"));
+        let label = if suite.starts_with("access-") {
+            suite.to_owned()
+        } else {
+            format!("determinism-{suite}")
+        };
+        output = output.with_file_name(format!("capi-c-{label}-output.log"));
     }
-    std::fs::write(&output, &result.stdout).unwrap();
-    std::fs::write(output.with_extension("stderr.log"), &result.stderr).unwrap();
-    assert!(
-        result.status.success(),
-        "C consumer failed: {}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&result.stdout);
+    // Stream observations before waiting so an outer process timeout retains
+    // every completed comparison, including the last scenario reached.
+    command.stdout(std::process::Stdio::from(
+        std::fs::File::create(&output).unwrap(),
+    ));
+    let errors = output.with_extension("stderr.log");
+    command.stderr(std::process::Stdio::from(
+        std::fs::File::create(&errors).unwrap(),
+    ));
+    let status = command.status().unwrap();
+    let stdout = std::fs::read_to_string(&output).unwrap();
+    let stderr = std::fs::read_to_string(&errors).unwrap();
+    assert!(status.success(), "C consumer failed: {stdout}\n{stderr}");
     let observations: Vec<serde_json::Value> = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
