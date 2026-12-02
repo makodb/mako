@@ -16,6 +16,7 @@ int mako_sql_check_step_errors(const char *name);
 int mako_sql_check_function_resolution(const char *name);
 int mako_sql_check_function_determinism(const char *name, const char *suite);
 int mako_sql_check_function_access(const char *name, const char *suite);
+int mako_sql_check_projection(const char *name, const char *suite);
 
 static void check(int code, mako_sql_error *error) {
     if (code == SQLITE_OK) { assert(error == NULL); return; }
@@ -52,7 +53,10 @@ int main(int argc, char **argv) {
     check(code, error);
     mako_sql_runtime_close(runtime);
     if (argc == 3) {
-        if (!strncmp(argv[2], "access-", 7)) {
+        if (!strncmp(argv[2], "projection-", 11)) {
+            assert(mako_sql_check_projection("c-application", argv[2] + 11) == 0);
+            puts("C application: projection evaluation passed");
+        } else if (!strncmp(argv[2], "access-", 7)) {
             assert(mako_sql_check_function_access("c-application", argv[2] + 7) == 0);
             puts("C application: function access passed");
         } else {

@@ -249,3 +249,16 @@ matrix first hit its process timeout. Its independent scenarios now run in
 smaller groups with streamed output. Both engines pass all 25 native cases,
 2,706 C observations, four ownership tests and the component audit checks.
 General unused-expression behavior and wider SQL/application gates remain open.
+
+Patch 0072 extends unused-result pruning to ordered subqueries, UNION ALL,
+CTEs and scheduled scalar subqueries. It combines shared CTE column demand
+before materialization and preserves required sorts for window inputs, LIMIT,
+explicit MATERIALIZED and order-sensitive aggregates. The candidate tree is
+`b5d6ced660fc5fc6bc1e14540421a20766acb888`. Its targeted comparisons match
+632 observations for rows and result codes; 22 count-only differences remain
+recorded separately. The shared C fixture passes 610 exact observations on
+SQLite and Turso. The full corpus, frontend regressions and packaged
+library checks pass. Native Mako qualification passes on both storage
+engines, with 31 fresh-process C cases and 3,316 exact observations per
+engine. The 22 count-only differences and remaining compatibility and
+recovery gates remain open.

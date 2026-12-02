@@ -118,7 +118,7 @@ preferences and aggregate/window callbacks still require implementation; the
 wider Mako SQL and application compatibility gates remain open.
 
 
-The patch 0071 draft implements DIRECTONLY, INNOCUOUS and trusted_schema with
+Patch 0071 implements DIRECTONLY, INNOCUOUS and trusted_schema with
 checks at schema load and expression use. Its fourteen native C test groups retain 1,770
 observations for persistent/TEMP origins, cached-schema access and cold-schema
 repair, generated-column indexes, replacement defaults and foreign-key defaults.
@@ -127,3 +127,10 @@ The full and split C selections preserve every reference observation. Native
 Mako qualification passes on both engines after partitioning an earlier large
 process test that timed out. Each engine passes 25 process cases and 2,706 C
 observations with the same per-case deadline. Full compatibility is incomplete.
+
+Patch 0072 is qualified on both storage engines. Its projection fixture adds
+610 exact SQLite observations across six process cases for unused results,
+CTE consumers, ordering and callback errors. Each engine passes all 31
+fresh-process C cases and 3,316 observations, plus ownership and component
+checks. The broader discovery comparisons retain 22 count-only differences
+outside that fixture. Full SQLite compatibility remains incomplete.

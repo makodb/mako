@@ -369,6 +369,56 @@ fn c_function_access_origin_main() {
 }
 
 #[test]
+fn c_projection_skips_unused_scalar_results() {
+    run_c_application(Some("projection-base"), 140, "projection evaluation passed");
+}
+
+#[test]
+fn c_projection_preserves_expression_errors() {
+    run_c_application(
+        Some("projection-errors"),
+        146,
+        "projection evaluation passed",
+    );
+}
+
+#[test]
+fn c_projection_tracks_cte_columns() {
+    run_c_application(
+        Some("projection-cte-values"),
+        44,
+        "projection evaluation passed",
+    );
+}
+
+#[test]
+fn c_projection_preserves_cte_errors() {
+    run_c_application(
+        Some("projection-cte-errors"),
+        60,
+        "projection evaluation passed",
+    );
+}
+
+#[test]
+fn c_projection_preserves_order_consumers() {
+    run_c_application(
+        Some("projection-order-values"),
+        110,
+        "projection evaluation passed",
+    );
+}
+
+#[test]
+fn c_projection_preserves_required_sort_errors() {
+    run_c_application(
+        Some("projection-order-errors"),
+        110,
+        "projection evaluation passed",
+    );
+}
+
+#[test]
 fn c_function_access_origin_temp() {
     run_c_application(Some("access-origin-temp"), 264, "function access passed");
 }
@@ -472,7 +522,7 @@ fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
             .expect("set a retained output path for the production C consumer"),
     );
     if let Some(suite) = suite {
-        let label = if suite.starts_with("access-") {
+        let label = if suite.starts_with("access-") || suite.starts_with("projection-") {
             suite.to_owned()
         } else {
             format!("determinism-{suite}")
