@@ -136,6 +136,7 @@ impl Function {
         self.operands.iter().any(|operand| {
             (!matches!(operand, Expression::Constant(_)) && super::strings::known_null(operand))
                 || matches!(operand, Expression::Replace(function) if function.simplifies_native_bindings())
+                || matches!(operand, Expression::Regex(function) if function.known_default_result())
         })
     }
 

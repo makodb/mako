@@ -86,6 +86,7 @@ impl Expression {
             Self::StringPositions(function) => function.classic = classic,
             Self::Trim(function) => function.classic = classic,
             Self::Replace(function) => function.classic = classic,
+            Self::Regex(function) => function.classic = classic,
             Self::SortArray(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
@@ -124,6 +125,9 @@ impl Expression {
                 function.group_key = true;
             }
             if let Self::Replace(function) = expression {
+                function.group_key = true;
+            }
+            if let Self::Regex(function) = expression {
                 function.group_key = true;
             }
             if let Self::Let(function) = expression {
@@ -221,6 +225,13 @@ impl Expression {
             Self::Replace(function) => {
                 for operand in &mut function.operands {
                     operand.visit_if(visitor);
+                }
+            }
+            Self::Regex(function) => {
+                function.input.visit_if(visitor);
+                function.pattern.visit_if(visitor);
+                if let Some(options) = &mut function.options {
+                    options.visit_if(visitor);
                 }
             }
             Self::SortArray(function) => function.input.visit_if(visitor),

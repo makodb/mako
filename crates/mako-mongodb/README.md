@@ -203,6 +203,15 @@ no logical session timeout. This negotiation does not claim full API support.
   raw and legacy BSON, scopes, nested expressions, cursors and atomic updates.
   Remaining expression dependencies, malformed names, complete error payloads
   and the wider optimizer/resource audit remain open.
+- `$regexFind`, `$regexFindAll` and `$regexMatch` use PCRE2 10.40. They preserve
+  optional capture nulls, code point indexes, nonoverlapping matches and empty
+  match advancement. Constant patterns compile during optimization while the
+  expressions retain their evaluation phase. Classic and native paths keep
+  their distinct validation order, null/missing/undefined behavior and errors.
+  Tests cover BSON output, canonical forms, nested bindings, scopes, cursors,
+  pipeline updates and both sides of the 125 MiB result-allocation limit.
+  The larger subject-size sweep is still running. Complete error payloads,
+  malformed legacy text/names and the broader semantic/resource audit remain open.
 - `$concatArrays` joins array operands, `$reverseArray` reverses their top-level
   elements, and `$range` constructs BSON Int32 sequences with an exclusive end.
   They retain the tested classic and newer group execution rules for nulls,

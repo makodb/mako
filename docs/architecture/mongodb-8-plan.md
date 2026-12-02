@@ -3212,3 +3212,46 @@ Behavior was compared with MongoDB 8.0.38 and its
 [replacement implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp).
 The [MongoDB 8.0 operator documentation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceall/)
 also specifies case-sensitive matching without Unicode normalization.
+
+### Regex expressions and nested bindings
+
+- Added `$regexFind`, `$regexFindAll` and `$regexMatch` using the pinned PCRE2
+  engine. Results preserve capture order, null placeholders for unmatched
+  groups, code point indexes, nonoverlapping matches and empty-match advancement.
+  Constant patterns compile during optimization without folding the expression.
+  Classic and native execution retain distinct validation order and errors,
+  including dynamic options and null, missing and undefined patterns.
+- Native binding analysis recognizes known regex defaults when other string
+  and arithmetic expressions consume them. Tests exercise those rewrites in
+  group keys, accumulator inputs and N initializers, including competing errors
+  and bindings eliminated by the reference optimizer.
+- The final candidate passed 97,401 focused comparisons, including 36 checks
+  immediately around the classic and native 125 MiB allocation boundaries.
+  It also passed 66,078 captured comparisons and 57,792 existing shared-expression
+  regressions: 221,271 Python comparisons in total. Validation includes 172
+  library tests, 22 native integration tests, 42 Node scenarios, formatting and
+  Clippy. The build with the permanent fixtures produced the same runtime binary
+  as the candidate used for the captured replay and allocation boundaries.
+- New fixtures retain 27,762 deduplicated BSON/error observations and 126
+  canonical forms, bringing canonical coverage to 464 expressions. Capture
+  hashes, versioned source archives and `expression-regex-verified-evidence.json`
+  record the tested inputs and candidate. Failed intermediate candidates and
+  their comparisons remain preserved.
+- A separate 60-case large-subject resource sweep remains active on an earlier
+  frozen candidate. Reference operations in this sweep can take several minutes
+  each. Its pending results are not included in the passing totals above.
+  Complete error payloads, malformed legacy pattern text and names, remaining
+  expression dependencies, configurable limits and wider cross-command behavior
+  remain open. Inventory counts are 97 partial expressions and 56 pending;
+  complete support and inventory-audited status remain false.
+- The registered suite now expects 1,066,160 Python checks, including 24
+  separate reference-crash safety checks, 678 Rust tests and doctests, and 42
+  Node scenarios. The full run at `ed6619cf12cd55e294e97c4a05fdf8419a759535`
+  remains isolated from these later changes; no full pass is inferred for this
+  candidate. The next arithmetic increment starts with `$sqrt`; a reference
+  probe has captured 2,448 parser, numeric and optimizer observations.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[classic regex expressions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[native lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp)
+and [native regex functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/vm/vm.cpp).

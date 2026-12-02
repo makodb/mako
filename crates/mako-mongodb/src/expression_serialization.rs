@@ -22,6 +22,9 @@ impl Expression {
                     .or_insert_with(|| value.validate_planned_field())
                     .clone();
             }
+            if let Self::Regex(function) = expression {
+                result = function.validate_native();
+            }
             true
         });
         result
@@ -81,6 +84,16 @@ impl Expression {
                     ("replacement", function.operands[2].serialize_for_plan()?),
                 ]),
             )]),
+            Self::Regex(function) => {
+                let mut fields = vec![
+                    ("input", function.input.serialize_for_plan()?),
+                    ("regex", function.pattern.serialize_for_plan()?),
+                ];
+                if let Some(options) = &function.options {
+                    fields.push(("options", options.serialize_for_plan()?));
+                }
+                object([(function.name(), object(fields))])
+            }
             Self::Trim(function) => {
                 let mut fields = vec![("input", function.input.serialize_for_plan()?)];
                 if let Some(chars) = &function.chars {

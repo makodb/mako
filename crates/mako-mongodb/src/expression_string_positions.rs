@@ -333,6 +333,7 @@ fn known_null(operand: &Expression) -> bool {
 fn known_nonstring(operand: &Expression) -> bool {
     known_null(operand)
         || matches!(operand, Expression::Constant(value) if value.scalar().and_then(Bson::as_string_bytes).is_none())
+        || matches!(operand, Expression::Regex(function) if function.known_default_result())
 }
 
 fn string(value: Option<&Value>, code: i32) -> Result<&[u8]> {

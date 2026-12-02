@@ -76,6 +76,10 @@ impl Function {
             return Ok(Value::null());
         }
         if !self.classic && self.group_key {
+            if matches!(&self.input, Expression::Regex(function) if function.known_default_result())
+            {
+                return Err(error(5156302));
+            }
             if let Expression::Constant(value) = &self.input {
                 if value.scalar().and_then(Bson::as_string_bytes).is_none() {
                     return Err(error(5156302));

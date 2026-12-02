@@ -60,6 +60,10 @@ impl Function {
             return Ok(Value::null());
         }
         if !self.classic && self.group_key {
+            if matches!(&self.operands[0], Expression::Regex(function) if function.known_default_result())
+            {
+                return Err(error(5155300, "rounding requires a numeric argument"));
+            }
             if let Expression::Constant(value) = &self.operands[0] {
                 if value
                     .scalar()
@@ -160,6 +164,7 @@ impl Function {
     pub fn known_missing_initializer(&self) -> bool {
         matches!(&self.operands[0], Expression::Constant(value) if value.is_nullish())
             || matches!(&self.operands[0], Expression::Replace(function) if function.known_null_result())
+            || matches!(&self.operands[0], Expression::Regex(function) if function.known_null_result())
     }
 }
 
