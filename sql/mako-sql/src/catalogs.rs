@@ -42,8 +42,11 @@ impl Session {
             .alias
             .clone()
             .ok_or_else(|| LimboError::InternalError("SQL catalog has no captured alias".into()))?;
+        let maximum_pages = state.catalog(self.catalog_id).format.maximum_pages;
         let result = match &mut state.source {
-            Source::Active(writer) => writer.select_alias(alias),
+            Source::Active(writer) => writer.select_alias(alias).map(|()| {
+                writer.maximum_pages = maximum_pages;
+            }),
             Source::Retained(reader) if reader.session.id() == alias.transaction_id() => {
                 reader.alias = alias;
                 Ok(())

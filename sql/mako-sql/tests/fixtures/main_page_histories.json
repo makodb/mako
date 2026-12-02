@@ -1,0 +1,3810 @@
+{
+  "sqlite_version": "3.50.4",
+  "sqlite_source_id": "2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3",
+  "cases": [
+    {
+      "name": "connection-local-limit-and-foreign-growth",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "b",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ROLLBACK",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "b",
+          "sql": "INSERT INTO t VALUES(zeroblob(16384))",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "6"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "6"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "6"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(zeroblob(8192))",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "b",
+          "sql": "SELECT count(*) FROM t",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "$reopen",
+          "result": {
+            "reopened": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "full-aborts-the-entire-transaction",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SAVEPOINT s",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(zeroblob(8192))",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT count(*) FROM t",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX i ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT name FROM sqlite_schema ORDER BY name",
+          "result": {
+            "rows": [
+              [
+                [
+                  "text",
+                  "74"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "free-pages-reused-under-the-limit",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(id INTEGER PRIMARY KEY,x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX i ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(1,1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "DROP TABLE t",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA freelist_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(id INTEGER PRIMARY KEY,x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX i ON t(x)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(1,1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA freelist_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "argument-bounds",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=-1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=0",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2147483648",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2147483648"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4294967294",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4294967295",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4294967296",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=9223372036854775807",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='nope'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=1.5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2e3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "argument-token-conversion",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=-1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=0",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2147483648",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2147483648"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4294967294",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4294967295",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=4294967296",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=9223372036854775807",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=9223372036854775808",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=-9223372036854775809",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='nope'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=ON",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=1.5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2e3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=' 7'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='7 '",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='+7'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='-7'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=0x10",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "16"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=0xffffffffffffffff",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=-0x10",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='0x10'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "16"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='07'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='7abc'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=+7",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count='0000000000000000000000000007'",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "catalog-limits-and-global-full-rollback",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "ATTACH 'aux' AS aux",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE aux.t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TEMP TABLE scratch(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ATTACH ':memory:' AS mem",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE mem.t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA main.max_page_count=10",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "10"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.max_page_count=2",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA main.max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "10"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO main.t VALUES(1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO aux.t VALUES(2)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO scratch VALUES(3)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO mem.t VALUES(4)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SAVEPOINT s",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO aux.t VALUES(zeroblob(8192))",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM main.t",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM aux.t",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM scratch",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM mem.t",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA main.max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "10"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ROLLBACK TO s",
+          "result": {
+            "rows": [],
+            "rc": 1,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.max_page_count=10",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "10"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO aux.t VALUES(9)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM aux.t",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "9"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "readonly-local-limit-and-attachment-reuse",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(7)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "PRAGMA max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "PRAGMA max_page_count=40",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "40"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            1,
+            1,
+            0
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "PRAGMA max_page_count=20",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "20"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            1,
+            1,
+            0
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "ROLLBACK",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "20"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "c",
+          "sql": "SELECT * FROM t",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "7"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ATTACH 'aux' AS aux",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.max_page_count=3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE aux.t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "DETACH aux",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ATTACH 'aux' AS aux",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4294967294"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA aux.page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "limit-and-usage-savepoint-undo",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=5",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "5"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SAVEPOINT s",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE discarded(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "ROLLBACK TO s",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "RELEASE s",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "COMMIT",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA freelist_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX i ON t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=2",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "DROP INDEX i",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA freelist_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE INDEX j ON t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA freelist_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "full-rolls-back-trigger-and-returning",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE audit(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TRIGGER logging AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.v); END",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(1)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SAVEPOINT s",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT OR FAIL INTO t VALUES(zeroblob(8192)) RETURNING length(v)",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM t",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM audit",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(9) RETURNING v",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "9"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT * FROM audit",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ],
+              [
+                [
+                  "integer",
+                  "9"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "first-write-full-preserves-local-geometry",
+      "steps": [
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_size=512",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=1",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE discarded(v)",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT count(*) FROM sqlite_schema",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "1"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_size=8192",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_size",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "512"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "b",
+          "sql": "$reopen",
+          "result": {
+            "reopened": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "b",
+          "sql": "PRAGMA page_size",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "4096"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count=3",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "CREATE TABLE t(v)",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "BEGIN",
+          "result": {
+            "rows": [],
+            "rc": 0,
+            "autocommit": false
+          },
+          "autocommit": [
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "INSERT INTO t VALUES(zeroblob(4096))",
+          "result": {
+            "rows": [],
+            "rc": 13,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "SELECT count(*) FROM t",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "0"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "2"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "connection": "a",
+          "sql": "PRAGMA max_page_count",
+          "result": {
+            "rows": [
+              [
+                [
+                  "integer",
+                  "3"
+                ]
+              ]
+            ],
+            "rc": 0,
+            "autocommit": true
+          },
+          "autocommit": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    }
+  ]
+}

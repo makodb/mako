@@ -1,0 +1,330 @@
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index c986d782f..eeb75dd87 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -150,6 +150,25 @@ pub trait Catalog: Send + Sync {
+         ))
+     }
+ 
++    /// Allocation count in the current transaction, including private writes.
++    /// Providers define their allocation units; these need not be file pages.
++    /// Errors propagate, including an unavailable or invalid retained view.
++    fn page_count(&self) -> IOResultOr<u32> {
++        Err(crate::LimboError::InvalidArgument(
++            "page counts are not implemented for logical storage".into(),
++        ).into())
++    }
++    /// Read or set this connection's limit for this catalog. Zero queries it.
++    /// Clamp requests to 4294967294 and at least the current allocation count.
++    /// The setting survives rollback, resets on reconnect, and must constrain
++    /// subsequent allocation. Exceeding it returns DatabaseFull; no write may
++    /// commit partially. Re-entry after IO resumes the original operation.
++    fn max_page_count(&self, _requested: u32) -> IOResultOr<u32> {
++        Err(crate::LimboError::InvalidArgument(
++            "page limits are not implemented for logical storage".into(),
++        ).into())
++    }
++
+     /// Check structural ownership, record encoding and total key order against
+     /// these catalog roots in the active transaction, including private writes.
+     /// None means clean; Some contains the first structural defect. Execution,
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 32e9a2e52..0348b205e 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -587,12 +587,7 @@ fn update_pragma(
+             program,
+         ),
+         PragmaName::MaxPageCount => {
+-            let data = parse_signed_number(&value)?;
+-            let max_page_count_value = match data {
+-                Value::Numeric(Numeric::Integer(i)) => i as usize,
+-                Value::Numeric(Numeric::Float(f)) => f64::from(f) as usize,
+-                _ => unreachable!(),
+-            };
++            let max_page_count_value = maximum_page_argument(&value)? as usize;
+ 
+             let result_reg = program.alloc_register();
+             program.emit_insn(Insn::MaxPgcnt {
+@@ -2256,6 +2251,18 @@ fn pragma_int_value(expr: &ast::Expr, data: &Value) -> Option<i32> {
+     Some(i32::try_from(value).unwrap_or(0))
+ }
+ 
++// SQLite uses sqlite3DecOrHexToI64 here. Invalid, negative and overflowing
++// arguments query the old limit. Fractions and exponent notation are invalid.
++fn maximum_page_argument(expr: &ast::Expr) -> crate::Result<u32> {
++    let token = pragma_token(expr, "max_page_count")?;
++    let parsed = if let Some(hex) = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")) {
++        u64::from_str_radix(hex, 16).ok().map(|value| value as i64)
++    } else {
++        token.trim_matches(|c: char| c.is_ascii_whitespace()).parse::<i64>().ok()
++    };
++    Ok(parsed.unwrap_or(0).clamp(0, i64::from(u32::MAX - 1)) as u32)
++}
++
+ // Header PRAGMAs parse token spelling, not SQL numeric expressions.
+ fn schema_pragma_integer(expr: &ast::Expr) -> crate::Result<i32> {
+     Ok(header_integer(&pragma_token(expr, "schema_version")?))
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 07c680923..1ed8f4136 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -15688,8 +15688,11 @@ pub fn op_page_count(
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(PageCount { db, dest }, insn);
+-    if connection.logical_catalog(*db).is_some() {
+-        connection.require_native_storage("physical page counts")?;
++    if let Some(catalog) = connection.logical_catalog(*db) {
++        let count = return_if_io!(state, catalog.page_count());
++        state.registers[*dest].set_int(count.into());
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
+     }
+     let pager = connection.get_pager_from_database_index(db)?;
+     let mv_store = connection.mv_store_for_db(*db);
+@@ -19856,8 +19859,11 @@ pub fn op_max_pgcnt(
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(MaxPgcnt { db, dest, new_max }, insn);
+-    if connection.logical_catalog(*db).is_some() {
+-        connection.require_native_storage("physical page limits")?;
++    if let Some(catalog) = connection.logical_catalog(*db) {
++        let maximum = return_if_io!(state, catalog.max_page_count(*new_max as u32));
++        state.registers[*dest].set_int(maximum.into());
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
+     }
+ 
+     let pager = connection.get_pager_from_database_index(db)?;
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 3ed00c5c0..1e8cfd5de 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -4271,22 +4271,26 @@ impl Program {
+                 }
+             }
+         }
+-        let interrupted_logical_writer = connection.logical_session.is_some()
+-            && matches!(err, Some(LimboError::Interrupt))
++        let failed_logical_writer = connection.logical_session.is_some()
++            && (matches!(err, Some(LimboError::Interrupt))
++                || (matches!(err, Some(LimboError::DatabaseFull))
++                    && !self.needs_stmt_subtransactions.load(Ordering::Relaxed)))
+             && !self.is_readonly()
+             && !connection.is_nested_stmt()
+             && !self.is_trigger_subprogram();
+-        if interrupted_logical_writer {
+-            // SQLite aborts the whole transaction, even when interruption
+-            // precedes write admission or this is an old RETURNING statement
+-            // resumed after ROLLBACK; BEGIN. Other readers retain their view.
++        if failed_logical_writer {
++            // FULL aborts the whole transaction only without a statement
++            // journal. With one, the ordinary statement rollback below keeps
++            // prior work, including when the statement uses OR FAIL.
++            // Interruption always aborts a writer's whole transaction; an old
++            // RETURNING statement also rolls back a newer BEGIN.
+             state.pending_fresh_tx = None;
+             let keep_read_view = connection.n_active_read_statements.load(Ordering::SeqCst)
+                 > i32::from(state.is_active_read);
+             self.rollback_current_txn(connection, pager, keep_read_view, &mut abort_error);
+             connection.set_changes(0);
+         }
+-        if interrupted_logical_writer || state.logical_writer_invalidated(connection) {
++        if failed_logical_writer || state.logical_writer_invalidated(connection) {
+             if let Err(error) =
+                 state.end_statement(connection, pager, EndStatement::ReleaseSavepoint)
+             {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 03a0b8e33..7c3dd6661 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -91,6 +91,10 @@ struct Model {
+     readonly: bool,
+     store: Arc<Mutex<Store>>,
+     fail_cookie: Arc<AtomicBool>,
++    capacity_enabled: Arc<AtomicBool>,
++    full_insert: Arc<AtomicBool>,
++    fail_capacity: Arc<AtomicBool>,
++    pause_capacity: Arc<Mutex<Option<Completion>>>,
+     fail_rollback: Arc<AtomicBool>,
+     yield_create: Arc<AtomicBool>,
+     yield_commit: Arc<AtomicBool>,
+@@ -123,6 +127,10 @@ impl Model {
+                 ..Store::default()
+             })),
+             fail_cookie: Arc::new(AtomicBool::new(false)),
++            capacity_enabled: Arc::new(AtomicBool::new(false)),
++            full_insert: Arc::new(AtomicBool::new(false)),
++            fail_capacity: Arc::new(AtomicBool::new(false)),
++            pause_capacity: Arc::new(Mutex::new(None)),
+             fail_rollback: Arc::new(AtomicBool::new(false)),
+             yield_create: Arc::new(AtomicBool::new(false)),
+             yield_commit: Arc::new(AtomicBool::new(false)),
+@@ -165,6 +173,7 @@ impl Backend for Model {
+                     .copied();
+                 Local {
+                     page_size: persisted.unwrap_or(4096) as u32,
++                    maximum_pages: u32::MAX - 1,
+                     page_size_fixed: persisted.is_some(),
+                     ..Local::default()
+                 }
+@@ -174,6 +183,7 @@ impl Backend for Model {
+ }
+ #[derive(Default)]
+ struct Local {
++    maximum_pages: u32,
+     page_size: u32,
+     page_size_fixed: bool,
+     format_materialized: bool,
+@@ -249,6 +259,33 @@ impl ModelSession {
+     }
+ }
+ impl Catalog for ModelSession {
++    fn page_count(&self) -> IOResultOr<u32> {
++        if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
++        }
++        if self.model.fail_capacity.swap(false, AtomicOrdering::SeqCst) {
++            return Err(LimboError::Corrupt("injected allocation metadata failure".into()).into());
++        }
++        if let Some(completion) = self.model.pause_capacity.lock().unwrap().take() {
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        self.event("page_count")?;
++        Ok(IOResult::Done(self.image(|image| Ok(
++            if image.cookies.contains_key(&(Cookie::PageSize as u8)) {
++                image.trees.len() as u32
++            } else { 0 }
++        ))?))
++    }
++    fn max_page_count(&self, requested: u32) -> IOResultOr<u32> {
++        let count = match self.page_count()? {
++            IOResult::Done(count) => count,
++            IOResult::IO(io) => return Ok(IOResult::IO(io)),
++        };
++        let mut local = self.local.lock().unwrap();
++        if requested != 0 { local.maximum_pages = requested.min(u32::MAX - 1); }
++        local.maximum_pages = local.maximum_pages.max(count);
++        Ok(IOResult::Done(local.maximum_pages))
++    }
+     fn page_size(&self, requested: Option<u32>) -> Result<u32> {
+         let mut local = self.local.lock().unwrap();
+         if local.failed_cleanup {
+@@ -784,6 +821,9 @@ impl CursorTrait for ModelCursor {
+         })
+     }
+     fn insert(&mut self, key: &BTreeKey) -> IOResultOr<()> {
++        if self.session.model.full_insert.swap(false, AtomicOrdering::SeqCst) {
++            return Err(LimboError::DatabaseFull.into());
++        }
+         if self.session.model.readonly {
+             return Err(LimboError::ReadOnly.into());
+         }
+@@ -8178,3 +8218,106 @@ fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_
+     assert_eq!(model.store.lock().unwrap().version, baseline + 1);
+     conn.close().unwrap();
+ }
++
++#[test]
++fn logical_capacity_full_rollback_scope_matches_sqlite() {
++    for trigger in [false, true] {
++        for insert in [
++            "INSERT INTO t VALUES(zeroblob(8192))",
++            "INSERT OR FAIL INTO t VALUES(zeroblob(8192))",
++            "INSERT INTO t VALUES(zeroblob(8192)) RETURNING v",
++            "INSERT OR FAIL INTO t VALUES(zeroblob(8192)) RETURNING v",
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let setup = "CREATE TABLE t(v); CREATE TEMP TABLE scratch(v); ATTACH ':memory:' AS mem; CREATE TABLE mem.t(v)";
++            conn.execute(setup).unwrap();
++            sqlite.execute_batch(setup).unwrap();
++            if trigger {
++                let setup = "CREATE TABLE audit(v); CREATE TRIGGER logging AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.v); END";
++                conn.execute(setup).unwrap();
++                sqlite.execute_batch(setup).unwrap();
++            }
++            // The reference fails on allocation; the model injects the same
++            // error at table insertion without copying SQLite's page layout.
++            sqlite.execute_batch(if trigger { "PRAGMA max_page_count=3" } else { "PRAGMA max_page_count=2" }).unwrap();
++            let setup = "BEGIN; INSERT INTO t VALUES(1); INSERT INTO scratch VALUES(3); INSERT INTO mem.t VALUES(4); SAVEPOINT s";
++            conn.execute(setup).unwrap();
++            sqlite.execute_batch(setup).unwrap();
++            model.full_insert.store(true, AtomicOrdering::SeqCst);
++            assert_eq!(conn.execute(insert).unwrap_err().sqlite_result_code(), 13, "{insert}");
++            assert_eq!(sqlite.execute_batch(insert).unwrap_err().sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull));
++            assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit(), "trigger={trigger}: {insert}");
++            for table in ["main.t", "temp.scratch", "mem.t"] {
++                let sql = format!("SELECT * FROM {table}");
++                assert_eq!(super::common::limbo_exec_rows(&conn, &sql), super::common::sqlite_exec_rows(&sqlite, &sql), "trigger={trigger}: {insert}: {table}");
++            }
++            if trigger {
++                assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT * FROM audit"), super::common::sqlite_exec_rows(&sqlite, "SELECT * FROM audit"));
++            }
++            assert_eq!(conn.execute("ROLLBACK TO s").is_ok(), sqlite.execute_batch("ROLLBACK TO s").is_ok());
++            conn.execute("INSERT INTO t VALUES(9)").unwrap();
++            sqlite.execute_batch("INSERT INTO t VALUES(9)").unwrap();
++            if !sqlite.is_autocommit() {
++                conn.execute("COMMIT").unwrap();
++                sqlite.execute_batch("COMMIT").unwrap();
++            }
++            assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"), super::common::sqlite_exec_rows(&sqlite, "SELECT v FROM t"));
++        }
++    }
++}
++
++#[test]
++fn logical_capacity_arguments_and_connection_settings_match_sqlite() {
++    let model = Model::new();
++    model.capacity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    for value in ["-1", "0", "1", "2147483648", "4294967294", "4294967295", "4294967296", "9223372036854775807", "9223372036854775808", "-9223372036854775809", "'nope'", "ON", "1.5", "2e3", "' 7'", "'7 '", "'+7'", "'-7'", "0x10", "0xffffffffffffffff", "-0x10", "'0x10'", "'07'", "'7abc'", "+7", "'0000000000000000000000000007'"] {
++        for sql in ["PRAGMA max_page_count=5".to_owned(), format!("PRAGMA max_page_count={value}")] {
++            assert_eq!(super::common::limbo_exec_rows(&conn, &sql), super::common::sqlite_exec_rows(&sqlite, &sql), "{sql}");
++        }
++    }
++    for sql in ["BEGIN", "PRAGMA max_page_count=20", "SAVEPOINT s", "PRAGMA max_page_count=30", "ROLLBACK TO s", "PRAGMA max_page_count", "ROLLBACK", "PRAGMA max_page_count"] {
++        assert_eq!(super::common::limbo_exec_rows(&conn, sql), super::common::sqlite_exec_rows(&sqlite, sql), "{sql}");
++        assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit(), "{sql}");
++    }
++    assert_eq!(super::common::limbo_exec_rows(&model.open(), "PRAGMA max_page_count"), vec![vec![rusqlite::types::Value::Integer(4294967294)]]);
++    assert_eq!(model.store.lock().unwrap().version, 0);
++}
++
++#[test]
++fn logical_capacity_queries_resume_the_provider_and_propagate_metadata_errors() {
++    for sql in ["PRAGMA page_count", "PRAGMA max_page_count=100"] {
++        for finish in ["resume", "reset", "drop"] {
++            let model = Model::new();
++            model.capacity_enabled.store(true, AtomicOrdering::SeqCst);
++            let conn = model.open();
++            conn.execute("CREATE TABLE t(v)").unwrap();
++            let baseline = model.store.lock().unwrap().version;
++            let mut statement = conn.prepare(sql).unwrap();
++            let completion = Completion::new_wait();
++            *model.pause_capacity.lock().unwrap() = Some(completion.clone());
++            assert!(matches!(statement.step().unwrap(), turso_core::StepResult::IO));
++            completion.complete(0);
++            match finish {
++                "resume" => {
++                    assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Row));
++                    assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Done));
++                    drop(statement);
++                }
++                "reset" => { statement.reset().unwrap(); drop(statement); }
++                "drop" => drop(statement),
++                _ => unreachable!(),
++            }
++            assert!(conn.get_auto_commit());
++            assert_eq!(model.store.lock().unwrap().version, baseline);
++            let mut statement = conn.prepare(sql).unwrap();
++            model.fail_capacity.store(true, AtomicOrdering::SeqCst);
++            assert_eq!(statement.step().unwrap_err().sqlite_result_code(), 11);
++            drop(statement);
++            conn.execute("INSERT INTO t VALUES(9)").unwrap();
++        }
++    }
++}

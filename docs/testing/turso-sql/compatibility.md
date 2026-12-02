@@ -195,3 +195,13 @@ Snapshot-only tests are excluded by the upstream testing guide's
 `--snapshot-filter __never__` selection and must be recorded as exclusions.
 Keep upstream failures separate from new backend failures. Passing this corpus
 alone does not establish full SQLite compatibility.
+
+The later [catalog/attachment checkpoint](catalog-aliases.md) implements
+persistent and private attachments, lazy selected-catalog reads, shared
+transaction ownership and failure fencing. Private page controls and main
+admission for change capture pass 127 focused histories per engine. The
+[capacity checkpoint](capacity.md) adds logical allocation counts and local page
+limits, with 24 affected native histories per engine and 202 pinned SQLite
+steps. These supersede the earlier unsupported-ATTACH/page-control findings.
+The five-case attachment corpus failure and the earlier combined maintenance
+failure are retained; complete regression on the integrated source is pending.

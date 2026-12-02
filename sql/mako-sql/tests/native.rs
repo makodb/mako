@@ -35,6 +35,10 @@ mod private_attachments;
 #[path = "support/private_pager.rs"]
 mod private_pager;
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/capacity.rs"]
+mod capacity;
+
 #[path = "support/without_rowid.rs"]
 mod without_rowid;
 

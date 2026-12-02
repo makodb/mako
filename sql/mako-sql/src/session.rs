@@ -796,6 +796,14 @@ impl logical::Catalog for Session {
     fn page_size(&self, requested: Option<u32>) -> Result<u32> {
         self.cached_page_size(requested)
     }
+    fn page_count(&self) -> IOResultOr<u32> {
+        Ok(IOResult::Done(
+            self.read(|s, db| db.page_usage(s))?.allocated,
+        ))
+    }
+    fn max_page_count(&self, requested: u32) -> IOResultOr<u32> {
+        Ok(IOResult::Done(self.maximum_page_count(requested)?))
+    }
     fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
         Ok(IOResult::Done(self.check_integrity(roots)?))
     }
@@ -847,6 +855,11 @@ impl logical::Catalog for Session {
         Ok(IOResult::Done(self.write(|s, db| db.tree(tree).clear(s))?))
     }
     fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
+        if matches!(cookie, Cookie::FreePageCount) {
+            return Ok(IOResult::Done(
+                self.read(|s, db| db.page_usage(s))?.free.into(),
+            ));
+        }
         Ok(IOResult::Done(
             self.read(|s, db| db.read_cookie(s, cookie as u32))?,
         ))

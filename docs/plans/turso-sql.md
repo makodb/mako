@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch35 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch37 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -138,26 +138,43 @@ in `sql-maintenance-budget-failed-01.json` and
 `sql-maintenance-budget-replay-01.json`. Remaining native work runs serially;
 no separate production fix is claimed for that scheduling failure.
 
-The next checkpoints are:
+Patch 0055 is integrated through `58ee7191d`. Private page controls and main
+admission for change capture pass 127 focused histories per engine, 172 logical
+models, 50 pinned SQLite steps and strict SQL Clippy. Production feature checks
+found missing guards on two test-only paths; both engine feature sets compile
+after adding the guards. Record `sql-private-pager-qualified-03.json` explicitly
+inherits the unchanged native test bodies from record 01.
 
-1. Qualify patch 0055 for private page controls and main admission for change
-   capture. Its 172 logical models and 50 pinned SQLite reference steps pass;
-   127 focused native histories per engine now run after maintenance qualification.
-2. Connect the logical allocation ledger to SQL page controls. The isolated
-   candidate passes 50 storage tests and strict Clippy, including deletion at
-   the limit without charging transient rebalancing copies. Its SQL bridge is
-   still in development.
-3. Run full SQL composition on the integrated source, then continue the Mako
-   corpus and application API, recovery, sanitizer and performance/package gates.
-   Full SQLite compatibility remains incomplete.
+The logical allocation checkpoint is integrated with patch 0056. It passes
+50 storage tests and strict Clippy, 175 logical models, 1,874 core tests and
+24,150 native SQL cases. Nine existing core ignores and 873 SQL skips remain.
+Both Mako engines pass 24 affected native histories and strict SQL Clippy.
+Ten pinned SQLite histories preserve all 202 reference steps. Evidence is in
+`sql-capacity-qualified-02.json` and
+`sql-capacity-frontend-native-qualified-02.json`, tied to 952 frozen inputs.
 
-The next capacity change has a pinned SQLite reference in
+The first native run exposed FULL rolling back too much for a trigger/RETURNING
+statement. The corrected path preserves earlier work when a statement journal
+can undo only the failing statement, and rolls back the transaction otherwise.
+The original failing executable and history remain in
+`sql-capacity-failed-01.json`. The model now compares eight trigger, RETURNING
+and conflict combinations directly with SQLite.
+
+The next checkpoint is complete SQL composition of renewal, private page/CDC
+and allocation changes: 300 native, eight replication, eight distributed,
+36 differential and 148 KV histories per engine, followed by strict Clippy.
+Then repeat the 160-case attachment corpus and continue the broader Mako corpus,
+application API, recovery, sanitizer and performance/package gates.
+Full SQLite compatibility remains incomplete.
+
+The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover
 50 steps. A page limit belongs to one connection, survives transaction rollback
 and resets on reopen. A foreign connection can grow the database beyond that
 limit; the next limit query raises it to the observed database size. SQLITE_FULL
-aborts the whole transaction, and freed pages can be reused without raising the
-allocated page count. The provider needs transactional allocation accounting,
+rolls back the failing statement when a statement journal exists, or the whole
+transaction otherwise. Freed pages can be reused without raising the allocated
+page count. The provider needs transactional allocation accounting,
 free-space reuse and a distinct full-database error before exposing the setter.
 The logical storage format also needs to define its allocation units explicitly;
 its KV objects are not SQLite file pages. See SQLite's

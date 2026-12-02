@@ -54,3 +54,4 @@
 0053-private-logical-attachments.patch
 0054-check-logical-health-before-compilation.patch
 0055-private-pager-controls-and-cdc-admission.patch
+0056-logical-allocation-controls.patch

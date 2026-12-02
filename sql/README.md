@@ -206,7 +206,7 @@ Savepoint undo retains that materialization, while full rollback discards it
 and keeps the local choice until the connection closes. Failed completion fences
 cached getters with the original outcome identity.
 
-The logical format header is version 3 and stores policy plus page size, with
+The logical format header is version 4 and stores policy plus page size, with
 zero marking an unmaterialized SQL database. Earlier development headers and
 invalid geometry are rejected without recreating data. Fixture import preserves
 both the stored size and an empty source's unmaterialized state. These changes
@@ -215,6 +215,40 @@ schema renames is still pending. Cached metadata preparation under exclusion now
 avoids catalog reads and retains the provider failure fence. Its focused Mako
 histories pass on both engines. Physical export APIs remain part of application
 compatibility work.
+
+Logical page controls use a transactional allocation
+ledger and version-2 tree metadata with live encoded-byte counts. Each live tree
+uses `max(1, ceil(encoded_bytes / page_size))` units. Encoded bytes include tree
+nodes, external keys and record values. KV key prefixes, control metadata, old
+versions and retired generations pending collection are excluded. These units
+measure the logical SQL image, not SQLite file pages or Mako's physical disk use.
+Dense packing, overflow and node layouts can therefore produce different counts
+from an equivalent SQLite file.
+
+`page_count` reports the allocation high-water count in the current certified
+view. `freelist_count` reports allocated units available for reuse. Deleting or
+clearing data releases units without shrinking that high-water count; a new tree
+can reuse them. Initialization exposes zero until the SQL header materializes.
+Savepoints and full rollback restore the ledger with the corresponding data.
+Integrity checks recompute live payload bytes and compare the tree and database
+counters. Unsupported old headers and tree metadata are rejected.
+
+`max_page_count` is a per-connection, per-catalog setting. It survives rollback
+and resets to 4294967294 after reconnect. Zero and invalid arguments query it;
+positive requests clamp to that upper bound and the current allocation count.
+Existing growth by another connection raises the observed floor. New allocation
+beyond the effective limit returns SQLITE_FULL. Tree mutations enforce the limit
+before releasing their undo mark, charging the final tree image after rebalance.
+The SQL frontend rolls back the failing statement when it has a statement
+journal. Otherwise it rolls back the whole transaction, including private catalog
+writes. The storage candidate passes 50 tests and strict Clippy. All 175 logical
+models pass, including comparison of both FULL rollback scopes with SQLite.
+The 202 pinned reference steps are unchanged. Both Mako engines pass 24 affected
+native histories and strict SQL Clippy. The frontend passes 1,874 core tests and
+24,150 native SQLite SQL cases, with nine existing core ignores and 873 SQL skips.
+The first Mako run exposed the statement-journal rollback mismatch; its failure
+and executable are retained. See the [capacity qualification](../docs/testing/turso-sql/capacity.md).
+The complete integrated SQL gate remains required.
 
 The [replication qualification](../docs/testing/turso-sql/replication.md) covers
 three application/replica processes for one logical owner on both engines.

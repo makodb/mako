@@ -6,6 +6,7 @@ pub(super) struct FormatState {
     pub fixed: bool,
     pub observed: bool,
     pub materialized: bool,
+    pub maximum_pages: u32,
 }
 impl Default for FormatState {
     fn default() -> Self {
@@ -14,6 +15,7 @@ impl Default for FormatState {
             fixed: false,
             observed: false,
             materialized: false,
+            maximum_pages: mako_sql_storage::MAX_PAGE_COUNT,
         }
     }
 }
@@ -64,6 +66,7 @@ impl Session {
         writer: &mut Writer,
         format: &mut FormatState,
     ) -> mako_sql_storage::Result<(), Failure> {
+        writer.maximum_pages = format.maximum_pages;
         let stored = self.database.catalog.page_size(writer)?;
         let size = self
             .database
@@ -87,5 +90,29 @@ impl Session {
             })?;
         state.catalog(self.catalog_id).format = format;
         Ok(())
+    }
+
+    pub(super) fn maximum_page_count(&self, requested: u32) -> Result<u32> {
+        let mut state = self.lock_state()?;
+        self.capture(&mut state)?;
+        let result = match &mut state.source {
+            Source::Active(writer) => self.database.catalog.page_usage(writer),
+            Source::Retained(reader) => self.database.catalog.page_usage(reader),
+            Source::Empty => unreachable!("captured allocation view"),
+        };
+        let usage = result.map_err(|error| {
+            state.storage_error(&error);
+            sql_error(error)
+        })?;
+        let format = &mut state.catalog(self.catalog_id).format;
+        if requested != 0 {
+            format.maximum_pages = requested.min(mako_sql_storage::MAX_PAGE_COUNT);
+        }
+        format.maximum_pages = format.maximum_pages.max(usage.allocated);
+        let limit = format.maximum_pages;
+        if let Source::Active(writer) = &mut state.source {
+            writer.maximum_pages = limit;
+        }
+        Ok(limit)
     }
 }
