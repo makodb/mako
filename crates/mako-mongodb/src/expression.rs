@@ -8,6 +8,8 @@ use bson::Bson;
 mod accumulators;
 #[path = "expression_array.rs"]
 mod arrays;
+#[path = "expression_n.rs"]
+mod bounded;
 #[path = "expression_compare.rs"]
 mod comparison;
 #[path = "expression_control.rs"]
@@ -36,6 +38,8 @@ pub(crate) enum Expression {
     Array(Vec<Expression>),
     Object(Vec<(String, Expression)>),
     Remove,
+    // An unbound search variable remains dynamic in ordinary queries.
+    MissingSearchMetadata,
     UnavailableBuiltin(&'static str),
     EmptyGroupRoot,
     Slice(Vec<Expression>),
@@ -45,6 +49,7 @@ pub(crate) enum Expression {
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
     Accumulator(accumulators::Function),
+    Bounded(Box<bounded::Function>),
 }
 
 impl Expression {
@@ -96,9 +101,11 @@ impl Expression {
     pub fn parsed_classic_group(&self) -> bool {
         use control::Control;
         match self {
-            Self::ArrayFunction(_) | Self::Slice(_) | Self::Quantile(_) | Self::Accumulator(_) => {
-                true
-            }
+            Self::ArrayFunction(_)
+            | Self::Slice(_)
+            | Self::Quantile(_)
+            | Self::Accumulator(_)
+            | Self::Bounded(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Array(values) => values.iter().any(Self::parsed_classic_group),
@@ -121,6 +128,7 @@ impl Expression {
             Self::Constant(_)
             | Self::Field(_)
             | Self::Remove
+            | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
         }
@@ -176,7 +184,10 @@ impl Expression {
     pub fn is_constant(&self) -> bool {
         match self {
             Self::Constant(_) | Self::Remove => true,
-            Self::Field(_) | Self::UnavailableBuiltin(_) | Self::EmptyGroupRoot => false,
+            Self::Field(_)
+            | Self::MissingSearchMetadata
+            | Self::UnavailableBuiltin(_)
+            | Self::EmptyGroupRoot => false,
             Self::Array(values) | Self::Slice(values) => values.iter().all(Self::is_constant),
             Self::Object(values) => values.iter().all(|(_, value)| value.is_constant()),
             Self::Control(value) => value.is_constant(),
@@ -184,9 +195,9 @@ impl Expression {
             Self::Inspect(_, operand) => operand.is_constant(),
             Self::ArrayFunction(function) => function.is_constant(),
             Self::Accumulator(function) => function.is_constant(),
-            // Quantile expressions defer their input evaluation, including
+            // Quantile and N expressions defer their input evaluation, including
             // constant branches and errors, until a document is visited.
-            Self::Quantile(_) => false,
+            Self::Quantile(_) | Self::Bounded(_) => false,
         }
     }
 
@@ -217,6 +228,9 @@ impl Expression {
                         ));
                     }
                     match operator.as_str() {
+                        "$firstN" | "$lastN" | "$minN" | "$maxN" => Ok(Self::Bounded(Box::new(
+                            bounded::Function::parse(operator, value, context)?,
+                        ))),
                         "$sum" | "$avg" | "$min" | "$max" | "$stdDevPop" | "$stdDevSamp" => {
                             Ok(Self::Accumulator(accumulators::Function::parse(
                                 operator, value, context,
@@ -289,6 +303,7 @@ impl Expression {
 
     pub fn evaluate(&self, root: &Value, limit: Option<usize>) -> Result<Option<Value>> {
         let result = match self {
+            Self::Bounded(function) => Some(function.evaluate(root)?),
             Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,
@@ -302,7 +317,7 @@ impl Expression {
             }
             Self::Control(value) => value.evaluate(root)?,
             Self::Constant(value) => Some(value.clone()),
-            Self::Remove => None,
+            Self::Remove | Self::MissingSearchMetadata => None,
             Self::EmptyGroupRoot => Some(Value::object(Vec::new())),
             Self::UnavailableBuiltin(name) => {
                 return Err(Error::new(

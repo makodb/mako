@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 32 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 36 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2158,3 +2158,41 @@ Mako operation has actually completed.
   connection controls and the broader protocol audit remain incomplete. Continue
   the expression work while the full run uses its private immutable runtime.
   Complete support and inventory-audited status remain false.
+
+
+### N-array expressions and search metadata context
+
+- Added document-local `$firstN`, `$lastN`, `$minN` and `$maxN` expressions.
+  Group accumulators and expressions share their numeric validation, bounded
+  retention and BSON selection helpers. Expressions validate `n` before evaluating
+  their array input and defer constant inputs until a document is visited.
+  Large valid bounds allocate only as values arrive; retained values obey the
+  reference's 100 MiB limit.
+- Direct field operands retain the pinned reference's cached-path behavior during
+  match/project renames. The inventory records this reference defect explicitly.
+  Nested expressions still follow renamed dependencies. Comparisons cover empty
+  collections, numeric bounds, tie ordering, raw BSON, error order, dead branches,
+  group executor selection, updates, command variables and cursor batches.
+- Ordinary queries now treat unbound `$$SEARCH_META` as a dynamic missing value.
+  Pipeline use still validates the missing search stage. Keeping the query value
+  dynamic preserves runtime error timing and empty-collection behavior across
+  finds, counts, deletes, update filters and plan-cache clearing.
+- The final candidate passes 56,176 Python comparisons: 33,188 N-expression cases,
+  264 search-metadata cases, 912 raw reference checks, 8,808 group regressions and
+  13,004 query/update/context regressions. All 124 library tests, 22 native
+  integration tests and eighteen Node scenarios pass, with formatting and
+  all-target Clippy. `expression-n-verified-evidence.json` records the executable
+  and 249 input hashes archived in `expression-n-v3-source.zip`. Earlier failures
+  remain preserved, including premature search-metadata errors and reference
+  index creation rejected for insufficient disk space. The final run passed
+  after clearing this task's rebuildable incremental compiler cache.
+- The registered full suite now targets 365,508 Python checks, 630 Rust
+  tests/doctests and eighteen Node scenarios. These are future targets. The
+  ongoing full run on `63535871a` uses its own immutable runtime and still targets
+  332,056 Python checks and seventeen Node scenarios; it has no verified final
+  report yet.
+- Thirty-six expressions now have partial implementations. Continue with
+  `$mergeObjects` expression support, then the remaining expression and stage
+  families. Window stages, JavaScript, sessions, transactions, security,
+  distribution, collation and full resource/error audits remain open. Complete
+  support and inventory-audited status remain false.

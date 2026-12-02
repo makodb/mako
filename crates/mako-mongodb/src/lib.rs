@@ -29,6 +29,8 @@ mod index_spec;
 mod insert;
 mod key;
 mod merge_slots;
+mod n_accumulator;
+mod n_selection;
 mod ordered_key;
 mod pipeline_stage;
 mod plan_cache;

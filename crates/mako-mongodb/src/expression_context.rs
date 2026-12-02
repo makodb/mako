@@ -12,6 +12,7 @@ pub(crate) struct Context {
     cluster_time: Option<bson::Timestamp>,
     variables: HashMap<String, Option<Value>>,
     binding: bool,
+    query: bool,
 }
 
 impl Default for Context {
@@ -21,11 +22,20 @@ impl Default for Context {
             cluster_time: None,
             variables: HashMap::new(),
             binding: false,
+            query: false,
         }
     }
 }
 
 impl Context {
+    /// Ordinary query execution leaves search metadata unbound. Pipelines
+    /// reject its use when no search stage provides it.
+    pub fn for_query(&self) -> Self {
+        let mut context = self.clone();
+        context.query = true;
+        context
+    }
+
     pub fn with_cluster_time(cluster_time: Option<bson::Timestamp>) -> Self {
         Self {
             cluster_time,
@@ -123,6 +133,7 @@ impl Context {
             "USER_ROLES" if self.binding => Ok(Expression::UnavailableBuiltin("USER_ROLES")),
             "JS_SCOPE" if self.binding => Ok(Expression::UnavailableBuiltin("JS_SCOPE")),
             "SEARCH_META" if self.binding => Ok(Expression::Remove),
+            "SEARCH_META" if self.query => Ok(Expression::MissingSearchMetadata),
             "NOW" => Ok(bound(
                 Some(&Value::from_bson(Bson::DateTime(self.now))?),
                 &parts,

@@ -235,7 +235,7 @@ enum Comparison {
 
 impl Query {
     pub fn parse(document: &Document) -> Result<Self> {
-        Self::parse_with_context(document, &Context::default(), false)
+        Self::parse_with_context(document, &Context::default().for_query(), false)
     }
 
     pub fn parse_with_context(

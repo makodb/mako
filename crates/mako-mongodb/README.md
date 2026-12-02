@@ -593,6 +593,15 @@ Covered plans, automatic secondary selection, other command families, general OR
 intersection, blocking-sort and merge trial families, and the full resource and
 concurrency audit remain incomplete.
 
+The `$firstN`, `$lastN`, `$minN` and `$maxN` array expressions evaluate `n`
+before their input, require an array, and share bounded retained-value state
+with grouping. They preserve the reference's deferred evaluation and direct
+field-renaming behavior. First/last retain nullish array elements; min/max
+ignore them. Memory limits apply to retained values even when a later expression
+reduces the result to its size. Numeric bounds do not cause an upfront allocation.
+Unbound `$$SEARCH_META` resolves as missing in ordinary queries and find
+projections; aggregation and update pipelines retain their metadata validation.
+
 Document-local `$sum`, `$avg`, `$min`, `$max`, `$stdDevPop` and `$stdDevSamp`
 expressions share numeric state with grouping. A single array operand contributes
 its direct members; multiple operands remain separate values. Sum, minimum and

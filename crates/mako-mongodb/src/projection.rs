@@ -62,7 +62,7 @@ struct Selection<'a> {
 
 impl Projection {
     pub fn parse(document: &Document) -> Result<Self> {
-        Self::parse_with_context(document, &Context::default())
+        Self::parse_with_context(document, &Context::default().for_query())
     }
 
     pub fn parse_with_context(document: &Document, context: &Context) -> Result<Self> {

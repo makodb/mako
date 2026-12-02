@@ -391,7 +391,7 @@ impl Context {
     fn count(&mut self, command: &Document) -> Result<Document> {
         let target = crate::count::target(command)?;
         let database = string(command, "$db")?;
-        let context = self.engine.store.expression_context();
+        let context = self.engine.store.expression_context().for_query();
         let count = self.engine.store.transaction(&mut self.worker, |tx| {
             let collection = tx.resolve_collection_name(database, &target)?;
             let request = crate::count::Request::parse(command, &context)?;
@@ -408,7 +408,7 @@ impl Context {
     fn clear_plan_cache(&mut self, command: &Document) -> Result<Document> {
         use crate::plan_cache_clear::{Request, Selection};
         let request = Request::parse(command)?;
-        let context = self.engine.store.expression_context();
+        let context = self.engine.store.expression_context().for_query();
         self.engine.store.transaction(&mut self.worker, |tx| {
             let Some(namespace) = tx.plan_cache_namespace(request.database, request.collection)?
             else {
@@ -764,7 +764,7 @@ impl Context {
                 }
                 let mut query = Query::parse_with_context(
                     statement.get_document("q").unwrap(),
-                    &context,
+                    &context.for_query(),
                     upsert,
                 )?;
                 query.normalize();
@@ -854,7 +854,7 @@ impl Context {
                     .map_err(|_| type_error("q", "object"))?;
                 let query = Query::parse_with_context(
                     query,
-                    &self.engine.store.expression_context(),
+                    &self.engine.store.expression_context().for_query(),
                     false,
                 )?;
                 let generation = self.engine.store.transaction(&mut self.worker, |tx| {
@@ -1054,7 +1054,7 @@ impl Context {
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let batch_size = find_count(command, "batchSize", 101)?;
         let single_batch = boolean(command, "singleBatch", false)?;
-        let context = self.engine.store.expression_context();
+        let context = self.engine.store.expression_context().for_query();
         let mut query = Query::parse_unoptimized(filter, &context)?;
         // Empty membership selects EOF before sort validation. Folding a
         // constant $expr has different plan behavior, so inspect the original

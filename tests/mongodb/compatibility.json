@@ -1741,8 +1741,19 @@
       ]
     },
     "$firstN": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/firstn/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/firstn/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "full parser, BSON, resource, error-context and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_n.rs",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs",
+        "tests/mongodb/expression_n_cases.py",
+        "tests/mongodb/expression_n_driver.mjs"
+      ]
     },
     "$floor": {
       "status": "pending",
@@ -1889,8 +1900,19 @@
       ]
     },
     "$lastN": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/lastn/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/lastn/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "full parser, BSON, resource, error-context and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_n.rs",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs",
+        "tests/mongodb/expression_n_cases.py",
+        "tests/mongodb/expression_n_driver.mjs"
+      ]
     },
     "$let": {
       "status": "pending",
@@ -1976,8 +1998,20 @@
       ]
     },
     "$maxN": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/maxn-array-element/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/maxn-array-element/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "full parser, BSON, resource, error-context and optimizer audit",
+        "nonbinary collation"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_n.rs",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs",
+        "tests/mongodb/expression_n_cases.py",
+        "tests/mongodb/expression_n_driver.mjs"
+      ]
     },
     "$median": {
       "status": "partial",
@@ -2026,8 +2060,20 @@
       ]
     },
     "$minN": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/minn-array-element/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/expression/minn-array-element/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "full parser, BSON, resource, error-context and optimizer audit",
+        "nonbinary collation"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_n.rs",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs",
+        "tests/mongodb/expression_n_cases.py",
+        "tests/mongodb/expression_n_driver.mjs"
+      ]
     },
     "$minute": {
       "status": "pending",
@@ -2788,7 +2834,8 @@
   "notes": [
     "Statuses record implementation scope, not a full compatibility claim.",
     "Reference index contains some Enterprise and Atlas commands; classify each explicitly during the scope audit.",
-    "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs."
+    "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs.",
+    "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -3191,6 +3238,16 @@
         "crates/mako-mongodb/src/expression_quantile.rs",
         "crates/mako-mongodb/src/expression_paths.rs"
       ]
+    },
+    {
+      "reference_version": "8.0.38",
+      "case": "An N-array predicate with direct n/input field operands moves across set/project field renames.",
+      "reference_behavior": "N array expression field-renaming optimization replaces direct n/input dependency leaves while evaluation retains their original field paths; nested expressions share rewritten children.",
+      "mako_behavior": "Preserve the pinned reference behavior for direct cached operands; nested expressions follow rewritten child paths.",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_n.rs",
+        "tests/mongodb/expression_n_cases.py"
+      ]
     }
   ],
   "group_accumulators": {
@@ -3343,7 +3400,9 @@
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/group_n_cases.py",
         "tests/mongodb/group_n_driver.mjs",
-        "tests/mongodb/group_n_execution_cases.py"
+        "tests/mongodb/group_n_execution_cases.py",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs"
       ]
     },
     "$last": {
@@ -3383,7 +3442,9 @@
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/group_n_cases.py",
         "tests/mongodb/group_n_driver.mjs",
-        "tests/mongodb/group_n_execution_cases.py"
+        "tests/mongodb/group_n_execution_cases.py",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs"
       ]
     },
     "$max": {
@@ -3426,7 +3487,9 @@
         "tests/mongodb/group_minmax_cases.py",
         "tests/mongodb/group_minmax_edge_cases.py",
         "tests/mongodb/group_minmax_driver.mjs",
-        "tests/mongodb/group_n_execution_cases.py"
+        "tests/mongodb/group_n_execution_cases.py",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs"
       ]
     },
     "$median": {
@@ -3509,7 +3572,9 @@
         "tests/mongodb/group_minmax_cases.py",
         "tests/mongodb/group_minmax_edge_cases.py",
         "tests/mongodb/group_minmax_driver.mjs",
-        "tests/mongodb/group_n_execution_cases.py"
+        "tests/mongodb/group_n_execution_cases.py",
+        "crates/mako-mongodb/src/n_accumulator.rs",
+        "crates/mako-mongodb/src/n_selection.rs"
       ]
     },
     "$percentile": {

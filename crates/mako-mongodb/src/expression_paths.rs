@@ -59,6 +59,7 @@ impl Expression {
             }
             Self::Constant(_)
             | Self::Remove
+            | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => (),
             Self::Array(values) | Self::Slice(values) => {
@@ -81,6 +82,18 @@ impl Expression {
                 for operand in &mut function.operands {
                     operand.visit_fields(empty_root, visitor);
                 }
+            }
+            Self::Bounded(function) => {
+                function
+                    .dependency_n
+                    .as_mut()
+                    .unwrap_or(&mut function.n)
+                    .visit_fields(empty_root, visitor);
+                function
+                    .dependency_input
+                    .as_mut()
+                    .unwrap_or(&mut function.input)
+                    .visit_fields(empty_root, visitor);
             }
             Self::Quantile(quantile) => quantile
                 .dependency_input
