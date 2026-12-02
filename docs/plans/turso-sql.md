@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch33 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch35 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -117,27 +117,51 @@ distributed histories. It stops during SQLite differential comparison when
 histories had passed; KV, strict Clippy and Masstree were not reached.
 
 The exact unchanged failing binary passes that history in 103.48 seconds after
-the corpus processes finish. The original failure remains open. Its evidence is
+the corpus processes finish. Its evidence is
 in `sql-combined-attachments-failed-01.json`, with the replay recorded in
-`sql-combined-view-trigger-replay-01.json`. A possible cause is background
-maintenance exhausting its shared scheduling budget before a peer request and
-then treating that local deadline as connection loss. This needs a deterministic
-regression; actual lease loss and transport failures must still fence callers.
+`sql-combined-view-trigger-replay-01.json`. Two deterministic native regressions
+now reproduce budget exhaustion invalidating completed connections and retained
+readers before any renewal request starts. Background maintenance now defers
+unsent work; actual request failures still invalidate the original handles.
+Foreground deadlines remain errors, and a partial renewal does not advance the
+retained reader's renewal timestamp.
+
+The changed core passes 636 tests and strict Clippy. All 171 upper stages pass
+in 273.29 seconds under the unchanged 300-second limit. All 148 KV histories
+pass on each engine, together with 57 staging models and strict runtime/KV
+Clippy against 948 frozen inputs. The record is
+`sql-maintenance-budget-qualified-02.json`. The first RocksDB run passes 45
+cases, then a paused successor history hits its rendezvous deadline while
+another native suite runs. The exact
+archived binary passes alone in 0.82 seconds. The failure and replay are retained
+in `sql-maintenance-budget-failed-01.json` and
+`sql-maintenance-budget-replay-01.json`. Remaining native work runs serially;
+no separate production fix is claimed for that scheduling failure.
 
 The next checkpoints are:
 
-1. Reproduce the maintenance-budget failure deterministically and distinguish
-   deferred background work from actual lease or transport failure. Preserve
-   foreground validation, original identities and failure fences.
-2. Fix catalog dispatch for private page controls and main admission for change
-   capture. The reduced CDC probe succeeds through enable and ATTACH, then fails
-   on CREATE in the attached database. Its main CDC cursor lacks explicit main
-   write admission. Private page guards also reject real private pagers.
-3. Implement logical main page limits after establishing their storage and
-   connection contract. Do not accept a setter without enforcing its limit.
-4. Run full SQL composition on the integrated source, then continue the Mako
+1. Qualify patch 0055 for private page controls and main admission for change
+   capture. Its 172 logical models and 50 pinned SQLite reference steps pass;
+   127 focused native histories per engine now run after maintenance qualification.
+2. Connect the logical allocation ledger to SQL page controls. The isolated
+   candidate passes 50 storage tests and strict Clippy, including deletion at
+   the limit without charging transient rebalancing copies. Its SQL bridge is
+   still in development.
+3. Run full SQL composition on the integrated source, then continue the Mako
    corpus and application API, recovery, sanitizer and performance/package gates.
    Full SQLite compatibility remains incomplete.
+
+The next capacity change has a pinned SQLite reference in
+`/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover
+50 steps. A page limit belongs to one connection, survives transaction rollback
+and resets on reopen. A foreign connection can grow the database beyond that
+limit; the next limit query raises it to the observed database size. SQLITE_FULL
+aborts the whole transaction, and freed pages can be reused without raising the
+allocated page count. The provider needs transactional allocation accounting,
+free-space reuse and a distinct full-database error before exposing the setter.
+The logical storage format also needs to define its allocation units explicitly;
+its KV objects are not SQLite file pages. See SQLite's
+[page-limit contract](https://www.sqlite.org/pragma.html#pragma_max_page_count).
 
 ## Architecture and ownership
 

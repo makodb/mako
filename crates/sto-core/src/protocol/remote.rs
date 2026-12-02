@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
 #[path = "remote_connection.rs"]
 mod connections;
 pub use connections::RemoteConnections;
+#[path = "remote_maintenance.rs"]
+mod maintenance;
 
 struct Peer {
     incarnation: u64,
@@ -521,23 +523,23 @@ impl RemoteReadViews {
     }
     /// Share one deadline across the complete set, including close after failure.
     pub fn all(&self, action: ReadViewAction, deadline: Instant) -> Result<()> {
-        let mut failure = None;
-        for (index, &owner) in self.peers.keys().enumerate() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(failure.unwrap_or_else(|| Error::new(ErrorCode::Transport,
-                    "retained read maintenance deadline")));
-            }
-            // Give every owner a cleanup opportunity within the total budget.
-            let timeout = remaining / (self.peers.len() - index) as u32;
-            let result = self.call(owner, action.clone(), timeout).and_then(|value| {
+        if self.visit_all(action, deadline)? { Ok(()) } else {
+            Err(Error::new(ErrorCode::Transport, "retained read maintenance deadline"))
+        }
+    }
+    /// Background renewal may defer unvisited members when its shared work
+    /// budget ends. Only true confirms renewal of the complete original set.
+    pub fn renew_with_budget(&self, deadline: Instant) -> Result<bool> {
+        self.visit_all(ReadViewAction::Renew, deadline)
+    }
+    fn visit_all(&self, action: ReadViewAction, deadline: Instant) -> Result<bool> {
+        maintenance::visit(self.peers.keys(), deadline, Instant::now, |&owner, timeout| {
+            self.call(owner, action.clone(), timeout).and_then(|value| {
                 if value == ReadViewValue::Done { Ok(()) } else {
                     Err(Error::new(ErrorCode::Transport, "missing read-view acknowledgement"))
                 }
-            });
-            if let Err(error) = result { failure.get_or_insert(error); }
-        }
-        failure.map_or(Ok(()), Err)
+            })
+        })
     }
 }
 impl Drop for RemoteReadViews {

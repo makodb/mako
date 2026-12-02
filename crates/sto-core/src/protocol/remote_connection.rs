@@ -160,21 +160,23 @@ impl RemoteConnections {
     }
 
     pub fn all(&self, action: ConnectionLeaseAction, deadline: Instant) -> Result<()> {
-        let mut failure = None;
-        for (index, (endpoint, id)) in self.peers.values().enumerate() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(failure.unwrap_or_else(|| {
-                    Error::new(ErrorCode::Transport, "connection maintenance deadline")
-                }));
-            }
-            let timeout = (remaining / (self.peers.len() - index) as u32).min(self.timeout);
-            let result = self
+        if self.visit_all(action, deadline)? { Ok(()) } else {
+            Err(Error::new(ErrorCode::Transport, "connection maintenance deadline"))
+        }
+    }
+    /// Return false when background scheduling leaves members unvisited. An
+    /// actual transport, identity or lease error is still returned unchanged.
+    pub fn renew_with_budget(&self, deadline: Instant) -> Result<bool> {
+        self.visit_all(ConnectionLeaseAction::Renew, deadline)
+    }
+    fn visit_all(&self, action: ConnectionLeaseAction, deadline: Instant) -> Result<bool> {
+        maintenance::visit(self.peers.values(), deadline, Instant::now, |(endpoint, id), timeout| {
+            self
                 .network
                 .call(
                     endpoint,
                     Message::ConnectionLease(ConnectionLeaseRequest { id: *id, action }),
-                    timeout,
+                    timeout.min(self.timeout),
                 )
                 .and_then(|reply| match reply {
                     Reply::ConnectionLease(reply) if reply.id == *id => reply.result,
@@ -183,12 +185,8 @@ impl RemoteConnections {
                         ErrorCode::Transport,
                         "connection reply identity mismatch",
                     )),
-                });
-            if let Err(error) = result {
-                failure.get_or_insert(error);
-            }
-        }
-        failure.map_or(Ok(()), Err)
+                })
+        })
     }
 }
 impl Drop for RemoteConnections {

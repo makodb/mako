@@ -202,12 +202,12 @@ impl RetainedReadView {
         let (remotes, protection) = state.resources.as_ref().expect("live read view");
         let result = protection
             .check()
-            .and_then(|()| remotes.all(ReadViewAction::Renew, deadline))
-            .and_then(|()| protection.check());
-        if result.is_ok() {
+            .and_then(|()| remotes.renew_with_budget(deadline))
+            .and_then(|renewed| protection.check().map(|()| renewed));
+        if matches!(result, Ok(true)) {
             state.last_renewal = Instant::now();
         }
-        result.map_err(|error| Self::fail(&mut state, error))
+        result.map(|_| ()).map_err(|error| Self::fail(&mut state, error))
     }
     fn target(
         &self,

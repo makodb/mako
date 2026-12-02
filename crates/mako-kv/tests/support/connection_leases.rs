@@ -12,6 +12,66 @@ fn begin(cluster: &Cluster) -> StagedSession {
     StagedSession::begin_sql_scoped(&cluster.backend, scope(), Limits::default()).unwrap()
 }
 
+#[cfg(feature = "test-hooks")]
+#[test]
+fn exhausted_maintenance_budget_does_not_fence_a_completed_connection() {
+    let cluster = Cluster::new_sql();
+    let mut source = begin(&cluster);
+    let connection = source.export_connection().unwrap();
+    source.rollback().unwrap();
+    let results = cluster.backend.test_maintain_readers(std::time::Instant::now());
+    assert!(!results.is_empty());
+    for result in results { result.unwrap(); }
+    assert_eq!(connection.outcome().unwrap(), Outcome::Abort);
+    let mut next = connection.begin_session().unwrap();
+    next.put(1, b"connection/after-budget", b"later").unwrap();
+    next.commit().unwrap();
+    connection.check().unwrap();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn exhausted_maintenance_budget_preserves_the_original_retained_read_view() {
+    let cluster = Cluster::new_sql();
+    let mut source = cluster.backend.begin_sql_scoped(scope()).unwrap();
+    assert_eq!(source.get(1, b"connection/budget").unwrap(), None);
+    let view = source.export_read_view().unwrap();
+    source.put(1, b"connection/budget", b"committed").unwrap();
+    source.commit().unwrap();
+    let results = cluster.backend.test_maintain_readers(std::time::Instant::now());
+    assert!(!results.is_empty());
+    for result in results { result.unwrap(); }
+    assert_eq!(view.outcome().unwrap(), Outcome::Commit);
+    assert_eq!(view.get(1, b"connection/budget").unwrap(), None);
+    let mut next = begin(&cluster);
+    assert_eq!(next.get(1, b"connection/budget").unwrap().unwrap(), b"committed");
+    next.rollback().unwrap();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn background_renewal_still_fences_restarted_members_under_the_original_identity() {
+    let mut cluster = Cluster::new_sql();
+    let mut source = cluster.backend.begin_sql_scoped(scope()).unwrap();
+    source.get(1, b"connection/restart").unwrap();
+    let id = source.id();
+    let connection = source.export_connection().unwrap();
+    let view = source.export_read_view().unwrap();
+    source.rollback().unwrap();
+    cluster.restart_peer();
+    let results = cluster.backend.test_maintain_readers(
+        std::time::Instant::now() + Duration::from_secs(10));
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(Result::is_err));
+    assert_eq!(connection.check().unwrap_err().transaction_id(), Some(id));
+    assert_eq!(view.check().unwrap_err().transaction_id(), Some(id));
+    let mut next = begin(&cluster);
+    next.put(1, b"connection/restart", b"new incarnation").unwrap();
+    next.commit().unwrap();
+    assert_eq!(connection.check().unwrap_err().transaction_id(), Some(id));
+    assert_eq!(view.check().unwrap_err().transaction_id(), Some(id));
+}
+
 #[test]
 fn completed_connection_releases_all_coordinator_lanes_and_remains_usable() {
     let cluster = Cluster::new_sql();

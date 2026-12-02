@@ -163,6 +163,10 @@ impl RetainedConnection {
             return Ok(());
         } // original participant heartbeats
         Self::ready(&state)?;
-        Self::operate(&mut state, ConnectionLeaseAction::Renew, deadline)
+        let (remotes, authority) = state.resources.as_ref().expect("live connection");
+        authority.check()
+            .and_then(|()| remotes.renew_with_budget(deadline))
+            .and_then(|_| authority.check())
+            .map_err(|error| Self::fail(&mut state, error))
     }
 }

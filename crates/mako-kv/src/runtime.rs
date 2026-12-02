@@ -33,6 +33,14 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 impl RuntimeBackend {
+    /// Drive registered readers at a controlled scheduling deadline. This does
+    /// not alter server leases or the foreground request timeout.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn test_maintain_readers(&self, deadline: Instant) -> Vec<Result<()>> {
+        self.readers.test_maintain(deadline)
+    }
+
     /// Native store property, when supported by the configured engine.
     pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
         self.shared.node.store.log.storage_property(name).map_err(convert)

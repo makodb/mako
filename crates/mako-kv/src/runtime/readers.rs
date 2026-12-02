@@ -288,6 +288,15 @@ pub(super) struct ReadMaintenance {
     thread: Option<JoinHandle<()>>,
 }
 impl ReadMaintenance {
+    #[cfg(feature = "test-hooks")]
+    pub fn test_maintain(&self, deadline: Instant) -> Vec<Result<()>> {
+        let mut handles: Vec<_> = self.views.lock().expect("retained readers")
+            .iter().filter_map(Weak::upgrade).map(Maintained::View).collect();
+        handles.extend(self.connections.lock().expect("retained connections")
+            .iter().filter_map(Weak::upgrade).map(Maintained::Connection));
+        handles.iter().map(|handle| handle.maintain(deadline).map_err(convert)).collect()
+    }
+
     pub fn start() -> Result<Arc<Self>> {
         let views: Arc<Mutex<Vec<Weak<RetainedReadView>>>> = Arc::new(Mutex::new(Vec::new()));
         let retained = views.clone();
