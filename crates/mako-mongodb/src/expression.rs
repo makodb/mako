@@ -26,6 +26,8 @@ mod math;
 mod paths;
 #[path = "expression_quantile.rs"]
 mod quantiles;
+#[path = "expression_unary_math.rs"]
+mod unary_math;
 pub(crate) use comparison::compare_values;
 pub(crate) use paths::Dependencies;
 
@@ -55,6 +57,7 @@ pub(crate) enum Expression {
     Accumulator(accumulators::Function),
     Math(math::Function),
     BinaryMath(binary_math::Function),
+    UnaryMath(unary_math::Function),
     Bounded(Box<bounded::Function>),
 }
 
@@ -116,6 +119,7 @@ impl Expression {
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::BinaryMath(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::UnaryMath(function) => function.operand.parsed_classic_group(),
             Self::Array(values) => values.iter().any(Self::parsed_classic_group),
             Self::Object(fields) => fields.iter().any(|(_, value)| value.parsed_classic_group()),
             Self::Compare(_, values) => values.iter().any(Self::parsed_classic_group),
@@ -147,6 +151,7 @@ impl Expression {
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
+            Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::ArrayFunction(function) => Self::ArrayFunction(function.optimize()?),
             Self::Inspect(operator, operand) => {
                 Self::Inspect(operator, Box::new(operand.optimize_tracking(classic)?))
@@ -207,6 +212,7 @@ impl Expression {
             Self::Accumulator(function) => function.is_constant(),
             Self::Math(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
+            Self::UnaryMath(function) => function.operand.is_constant(),
             // Quantile and N expressions defer their input evaluation, including
             // constant branches and errors, until a document is visited.
             Self::Quantile(_) | Self::Bounded(_) => false,
@@ -247,6 +253,9 @@ impl Expression {
                         | "$mergeObjects" => Ok(Self::Accumulator(accumulators::Function::parse(
                             operator, value, context,
                         )?)),
+                        "$abs" | "$ceil" | "$floor" => Ok(Self::UnaryMath(
+                            unary_math::Function::parse(operator, value, context)?,
+                        )),
                         "$subtract" | "$divide" => Ok(Self::BinaryMath(
                             binary_math::Function::parse(operator, value, context)?,
                         )),
@@ -324,6 +333,7 @@ impl Expression {
             Self::Accumulator(function) => Some(function.evaluate(root)?),
             Self::Math(function) => Some(function.evaluate(root)?),
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
+            Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,
             Self::Inspect(operator, operand) => {

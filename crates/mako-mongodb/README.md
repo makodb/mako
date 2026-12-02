@@ -138,6 +138,12 @@ no logical session timeout. This negotiation does not claim full API support.
   Membership uses BSON equality, including nested values and literal regexes.
   `$$ROOT`, `$$CURRENT` and `$$REMOVE` have their tested projection behavior.
   Output preserves the tested field order as well as BSON value types.
+- `$abs`, `$ceil` and `$floor` preserve numeric widths, signed zeros and the
+  tested NaN encodings. Absolute value retains Decimal128 encoding bits except
+  the sign. Decimal ceiling and floor quantize to exponent zero, producing NaN
+  when that result cannot fit. Group execution preserves distinct type and
+  integer-absolute-overflow errors. Large shared arrays and objects are validated
+  without serializing them as numeric operands.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
   Subtraction accepts a date followed by a number or date. Date differences,
   zero divisors, operand error order and leading-null simplification retain the

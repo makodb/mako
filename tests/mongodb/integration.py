@@ -40,6 +40,10 @@ from group_quantile_cases import (group_quantile_parser, group_quantile_values, 
 from aggregate_let_cases import (aggregate_let_parser, aggregate_let_precedence,
                                  aggregate_let_pipeline, aggregate_let_cursors)
 from connection_lifetime_cases import connection_idle_cases
+from expression_unary_cases import (expression_unary_parser, expression_unary_values,
+    expression_unary_groups, expression_unary_precision, expression_unary_optimization,
+    expression_unary_group_composition, expression_unary_updates, expression_unary_composition,
+    expression_unary_variables, expression_unary_shared_intermediates)
 from expression_binary_cases import (expression_binary_parser, expression_binary_values,
     expression_binary_precision, expression_binary_nan_payloads, expression_binary_order,
     expression_binary_optimization, expression_binary_updates, expression_binary_composition,
@@ -591,6 +595,16 @@ def main():
                     query_expressions = query_expression_cases(addresses, client)
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
+                    unary_expressions = (expression_unary_parser(addresses, client)
+                                         + expression_unary_values(addresses, client)
+                                         + expression_unary_groups(addresses, client)
+                                         + expression_unary_precision(addresses, client)
+                                         + expression_unary_optimization(addresses, client)
+                                         + expression_unary_group_composition(addresses, client)
+                                         + expression_unary_updates(addresses, client)
+                                         + expression_unary_composition(addresses, client)
+                                         + expression_unary_variables(addresses, client)
+                                         + expression_unary_shared_intermediates(addresses, client))
                     binary_expressions = (expression_binary_parser(addresses, client)
                                           + expression_binary_values(addresses, client)
                                           + expression_binary_precision(addresses, client)
@@ -722,7 +736,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -764,6 +778,7 @@ def main():
                               "python_merge_expression_cases": merge_expressions,
                               "python_math_expression_cases": math_expressions,
                               "python_binary_expression_cases": binary_expressions,
+                              "python_unary_expression_cases": unary_expressions,
                               "python_expression_context_cases": expression_contexts,
                               "python_aggregate_cases": aggregations,
                               "python_aggregate_transform_cases": aggregate_transforms,
@@ -797,7 +812,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 12, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 13, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, aggregation command variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

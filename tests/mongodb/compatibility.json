@@ -1466,8 +1466,19 @@
   },
   "expressions": {
     "$abs": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/abs/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/abs/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/arithmetic_unary.rs",
+        "crates/mako-mongodb/src/expression_unary_math.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_unary_cases.py",
+        "tests/mongodb/expression_unary_driver.mjs"
+      ]
     },
     "$acos": {
       "status": "pending",
@@ -1596,8 +1607,19 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonsize/"
     },
     "$ceil": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ceil/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ceil/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/arithmetic_unary.rs",
+        "crates/mako-mongodb/src/expression_unary_math.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_unary_cases.py",
+        "tests/mongodb/expression_unary_driver.mjs"
+      ]
     },
     "$cmp": {
       "status": "partial",
@@ -1781,8 +1803,19 @@
       ]
     },
     "$floor": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/floor/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/floor/",
+      "gaps": [
+        "remaining expression and variable dependencies",
+        "complete numeric, BSON, parser, resource and optimizer audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/arithmetic_unary.rs",
+        "crates/mako-mongodb/src/expression_unary_math.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "tests/mongodb/expression_unary_cases.py",
+        "tests/mongodb/expression_unary_driver.mjs"
+      ]
     },
     "$function": {
       "status": "pending",

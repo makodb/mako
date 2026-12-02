@@ -52,6 +52,7 @@ impl Expression {
         self.visit(&mut |expression| match expression {
             Self::Math(function) => function.classic = classic,
             Self::BinaryMath(function) => function.classic = classic,
+            Self::UnaryMath(function) => function.classic = classic,
             _ => (),
         });
     }
@@ -103,6 +104,7 @@ impl Expression {
                     operand.visit(visitor);
                 }
             }
+            Self::UnaryMath(function) => function.operand.visit(visitor),
             Self::BinaryMath(function) => {
                 for operand in function.operands.iter_mut() {
                     operand.visit(visitor);

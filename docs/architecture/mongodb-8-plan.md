@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 41 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 44 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -2290,3 +2290,31 @@ Mako operation has actually completed.
   stages, window operations, JavaScript, deployment, security, sessions,
   transactions, collation and complete resource/error audits remain open.
   Complete support and inventory-audited status remain false.
+
+
+### Absolute value, ceiling and floor expressions
+
+- Added `$abs`, `$ceil` and `$floor` with integer widths, null handling and
+  executor-specific type and absolute-overflow errors. Absolute value changes
+  only the sign bit of Double and Decimal128 operands, preserving signaling NaNs
+  and noncanonical encodings. Ceiling and floor quiet NaNs; decimal results
+  quantize to exponent zero and become NaN when the integer cannot fit.
+- Constant folding, command variables, query/projection use, updates, group
+  keys and accumulators, N initializers and field rewrites have differential
+  coverage. Numeric validation consumes shared intermediates without serializing
+  them; object and array cases reach 256 MiB before reduction or type validation.
+- The candidate passes 51,863 Python checks: 10,893 new live comparisons,
+  4,266 captured reference cases and 36,704 arithmetic, query, update, expression
+  and group regressions. All 124 library tests, 22 native integration tests and
+  twenty-two Node scenarios pass, with formatting and all-target Clippy.
+  `expression-unary-verified-evidence.json` checks the binary and 262 inputs
+  archived in `expression-unary-v1-verified-source.zip`.
+- The registered full suite now targets 422,747 Python checks, 630 Rust
+  tests/doctests and twenty-two Node scenarios. The ongoing full run on
+  `63535871a` remains tied to its private runtime and earlier target; it has not
+  yet produced a verified full passing report.
+- Forty-four expressions have partial implementations. Continue with remainder,
+  rounding and truncation. Remaining expression/stage families, window operations,
+  JavaScript, deployment, security, sessions, transactions, collation and full
+  resource/error audits remain open. Complete support and inventory-audited
+  status remain false.
