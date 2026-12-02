@@ -24,48 +24,44 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`. The merged core passes 630 tests,
-19 RocksDB facade models and strict Clippy. All 171 upper stages pass in
-258.507 seconds under the unchanged 300-second limit; dynamic Raft proofs and
-33 rejection controls also pass. Native composition passes 242 runtime and 144 KV histories per engine,
-36 RocksDB facade process cases, 57 staging models and strict Clippy.
-The records are `sql-temp-schema-mainline-29.json` and
-`sql-mainline29-proofs-qualified-01.json` and
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch31 found no newer commits.
+The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
+All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
+proofs and 33 rejection controls also pass. Native composition passes 242 runtime
+and 144 KV histories per engine, 36 RocksDB facade process cases and 57 staging
+models. Evidence is in `sql-mainline29-proofs-qualified-01.json` and
 `sql-mainline29-native-qualified-01.json`.
+
+The main-catalog SQL gate has 685 frozen inputs. RocksDB passes all 179 adapter,
+8 replication, 8 distributed, 36 SQLite differential and 144 KV histories, plus
+strict SQL Clippy. Its record is `sql-main-alias-rocksdb-qualified-03.json`.
+The Masstree gate is running. The immutable alias range cache passes 92 RocksDB
+component tests and brings the large SQL history within its original deadline.
+Process suites run serially because their listener ranges overlap. Earlier
+missing-manager and port-collision failures remain recorded.
+
+Persistent ATTACH execution is implemented in the isolated `feature/turso-attach`
+checkout. Configured catalogs share one Mako transaction owner. Data, metadata,
+journal settings and integrity checks select the catalog; schema rollback and
+cursor invalidation are per catalog. The first frontend checkpoint passes 32
+focused histories per engine, 168 logical models and strict SQL Clippy.
+Patch 0050 adds preparation-time schema refresh. It preserves an existing
+catalog view or completes a separate schema probe without capturing parent data.
+Its 695 frozen inputs pass 39 focused histories per engine, 168 models and strict
+SQL Clippy. The records are `sql-attachment-frontend-qualified-01.json` and
+`sql-schema-lookup-qualified-01.json`. These focused checks do not replace the
+complete SQL regression gate after integration.
 
 The next checkpoints are:
 
-1. Complete the running two-engine SQL gate for main-catalog alias routing.
-   Its 685 inputs are frozen. An initial large-transaction timeout exposed
-   repeated range timestamp scans for catalog aliases. The fix caches one
-   containing range per exact immutable alias, retains lifetime and OCC checks,
-   and passes 92 RocksDB component tests plus strict Clippy. The same large SQL
-   case now passes in 262.660 seconds within its original 600-second limit.
-   Full SQL composition, replication, distributed execution and SQLite
-   differential cases are running against both engines.
-2. Implement persistent ATTACH through configured Mako catalog identities.
-   Preserve lazy reads, duplicate aliases, per-catalog schemas and journal
-   settings, DETACH lifetimes, and one transaction/savepoint owner. All 32 pinned
-   SQLite attachment histories and failure controls must pass on both engines.
+1. Complete the Masstree main-catalog SQL gate and integrate the qualified range
+   cache, current mainline and attachment chain. Rerun affected composition.
+2. Replay all 32 pinned SQLite attachment histories against Mako on both engines,
+   preserving expected rows, result codes and every connection's transaction
+   state. The fresh SQLite reference replay passes all 484 steps. Then implement
+   private memory attachments and qualify schema, cursor and recovery failures.
 3. Finish the remaining full-corpus, application API, recovery, sanitizer and
    performance/package gates. Full SQLite compatibility remains incomplete.
-
-The attachment provider is qualified at `97f5607c7` in the ATTACH checkout.
-Its 691 frozen sources pass 21 native histories per engine, 168 Turso logical
-models and strict SQL Clippy. Configured catalogs share one transaction owner;
-schema probes complete separately and published handles capture data lazily.
-The record is `sql-attachment-probe-qualified-01.json`.
-
-Turso ATTACH execution is now being implemented. The draft selects the catalog
-for data, metadata, journal and integrity operations, excludes its execution
-placeholder from native pager completion, and restores per-catalog schemas on
-rollback. Focused SQL tests are running; this frontend change is not qualified.
-
-Process integration suites run serially because the existing SQL and RocksDB
-fixtures allocate from the same listener-port range. Missing manager build and
-port-collision failures remain in the checkpoint logs. The unchanged SQL
-restart/migration case and all eight distributed histories pass in the serial
-continuation. The RocksDB differential/KV checks and Masstree SQL gate remain.
 
 ## Architecture and ownership
 
