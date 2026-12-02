@@ -1,0 +1,28 @@
+[package]
+name = "mako-sql-capi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+default = []
+native = ["mako-sql/native", "dep:mako-runtime", "dep:serde_json"]
+masstree-engine = ["native", "mako-sql/masstree-engine"]
+test-hooks = ["native", "mako-sql/test-hooks"]
+
+[dependencies]
+serde_json = { version = "1", optional = true }
+mako-runtime = { path = "../../crates/mako-runtime", optional = true, features = ["logging", "rocksdb-engine"] }
+mako-sql = { path = "../mako-sql" }
+mako-kv = { path = "../../crates/mako-kv" }
+turso_sqlite3 = { path = "../../build_sql/turso/bindings/c", features = ["external-storage"] }
+
+
+[[test]]
+name = "native"
+required-features = ["native"]

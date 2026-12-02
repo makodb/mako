@@ -194,6 +194,26 @@ histories per engine, followed by strict Clippy. Then repeat the 160-case
 attachment corpus and continue the broader Mako corpus, C API, recovery,
 sanitizer and performance/package gates. Full SQLite compatibility is incomplete.
 
+The separate C binding draft adds `mako-sql-capi` to the existing SQL component.
+Patch 0057 gives the C entry points an external open provider; patch 0058 reports
+an unavailable backend as SQLITE_IOERR. Exact registered catalog names reuse a
+caller-owned Mako runtime. Statements retain the original connection through
+close_v2, and copied diagnostics retain outcome authority after SQL handles
+close. Four engine-free ownership and registry cases pass. The prepare regression
+reproduces a second C error conversion losing SQLITE_IOERR; patch 0059 corrects
+that path while preserving the original outcome identity and failure fence. A separate C caller also reproduces argument-width bugs in sqlite3_bind_int and
+sqlite3_malloc64. Patch 0060 corrects both signatures and the allocation ceiling;
+all ten observations now match pinned SQLite. Patch 0061 then preserves statement
+errors through cleanup, avoids evaluating unread rows, and prevents cleanup
+from retrying busy writes after a lock is released. All 28 lifecycle and nine
+busy-write C observations match pinned SQLite, with the ten scalar controls
+still passing. The native C consumer includes these shared regressions. See the
+[cleanup evidence](../testing/turso-sql/c-api-cleanup.md).
+Runtime and catalog C handles and two-engine native checks are implemented
+but await execution after the combined and attachment suites. Private/URI opens,
+failed-open SQLite handles, C attachment configuration and the complete C API
+inventory remain required. See the [binding draft](../../sql/mako-sql-capi/README.md).
+
 The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover
 50 steps. A page limit belongs to one connection, survives transaction rollback

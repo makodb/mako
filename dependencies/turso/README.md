@@ -176,6 +176,42 @@ both rollback scopes with SQLite. The corrected candidate passes 175 models,
 histories per storage engine. Nine existing core ignores and 873 SQL skips remain.
 Mako enforces limits through its transactional allocation ledger. See the
 [capacity qualification](../../docs/testing/turso-sql/capacity.md).
+Patch 0057 adds an external C open provider and handle-owned context. In that
+profile every open goes through the provider, with no native-file fallback.
+Patch 0058 maps an unavailable storage backend to SQLITE_IOERR. The candidate
+tree through patch 0058 is `27614b9950564c6bd673eddf79f220707d80a895`. The provider's lifetime test
+and eleven existing C binding unit tests pass before patch 0058. The new Mako
+binding reproduces the missing I/O result code and passes three registry and
+outcome-ownership tests after the correction. All 175 logical models and 1,874 core tests pass, with nine existing ignores.
+Patch 0059 fixes the separate C statement error conversion. A public prepare
+regression preserves the original uncertain identity and rejects work after
+resolution, but reports generic error codes before this correction. Four Mako
+binding ownership cases, the provider case and eleven default C binding cases
+pass after it. The candidate tree is `fb27be5034e7aeb57ab85ea630017067f7c8a712`.
+Native Mako C API qualification remains in progress. See the
+[C binding draft](../../sql/mako-sql-capi/README.md).
+Patch 0060 corrects the C argument widths of sqlite3_bind_int and sqlite3_malloc64,
+and rejects allocations beyond SQLite's default single-allocation ceiling.
+A separately compiled C caller reproduces two negative integers becoming positive
+and a 64-bit allocation size being truncated. The corrected caller matches all
+ten observations from the pinned SQLite amalgamation, including int64 controls.
+The regression is shared with the standalone Mako C consumer. Four Mako binding
+unit cases, one provider case, eleven default C cases and strict binding Clippy
+pass. The candidate tree is `c51b1c8b4d83766e98ca23e6012a459307173b44`.
+Native Mako C execution and the remaining C API contracts are still pending.
+Patch 0061 preserves each C statement's execution result through reset/finalize.
+Cleanup uses the core halt/reset path, so it neither evaluates unread rows nor
+retries a busy write after another connection releases its lock. It still
+finishes buffered RETURNING writes and reports cleanup failures. A separately
+compiled C caller reproduces eleven lifecycle differences and five busy-write
+differences before the fix. All 28 lifecycle and nine busy-write observations
+now match pinned SQLite; the ten scalar controls also pass. Default C unit
+tests, the external provider test, four Mako binding unit cases and strict
+binding Clippy pass. Native-file tests now run only in the default profile,
+where their open calls have the storage provider they require. The candidate
+tree is `a9ae7d6061920e665d606c4def76e624db16d1c7`. The same C checks are included
+in the pending native Mako consumer. See the
+[C cleanup evidence](../../docs/testing/turso-sql/c-api-cleanup.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

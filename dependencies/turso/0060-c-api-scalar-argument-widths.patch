@@ -1,0 +1,59 @@
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index d8254aff2..652176e31 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -236,7 +236,9 @@ void sqlite3_sleep(int _ms);
+ 
+ int sqlite3_limit(sqlite3 *_db, int _id, int _new_value);
+ 
+-void *sqlite3_malloc64(int _n);
++void *sqlite3_malloc(int _n);
++
++void *sqlite3_malloc64(uint64_t _n);
+ 
+ void sqlite3_free(void *_ptr);
+ 
+@@ -274,6 +276,8 @@ int sqlite3_bind_parameter_index(sqlite3_stmt *_stmt, const char *_name);
+ 
+ int sqlite3_bind_null(sqlite3_stmt *_stmt, int _idx);
+ 
++int sqlite3_bind_int(sqlite3_stmt *_stmt, int _idx, int _val);
++
+ int sqlite3_bind_int64(sqlite3_stmt *_stmt, int _idx, int64_t _val);
+ 
+ int sqlite3_bind_double(sqlite3_stmt *_stmt, int _idx, double _val);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 3f28c1714..625947814 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1753,12 +1753,15 @@ pub unsafe extern "C" fn sqlite3_limit(
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_malloc(n: ffi::c_int) -> *mut ffi::c_void {
+-    sqlite3_malloc64(n)
++    sqlite3_malloc64(n as u64)
+ }
+ 
+ #[no_mangle]
+-pub unsafe extern "C" fn sqlite3_malloc64(n: ffi::c_int) -> *mut ffi::c_void {
+-    if n <= 0 {
++pub unsafe extern "C" fn sqlite3_malloc64(n: u64) -> *mut ffi::c_void {
++    // SQLite's default single-allocation ceiling also prevents truncation to
++    // the platform allocator's size type. Negative sqlite3_malloc inputs cast
++    // above this bound and are rejected before reaching the allocator.
++    if n == 0 || n > 0x7fff_feff {
+         return std::ptr::null_mut();
+     }
+     libc::malloc(n as usize)
+@@ -2013,9 +2016,9 @@ pub unsafe extern "C" fn sqlite3_bind_null(stmt: *mut sqlite3_stmt, idx: ffi::c_
+ pub unsafe extern "C" fn sqlite3_bind_int(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+-    val: i64,
++    val: ffi::c_int,
+ ) -> ffi::c_int {
+-    sqlite3_bind_int64(stmt, idx, val)
++    sqlite3_bind_int64(stmt, idx, i64::from(val))
+ }
+ 
+ #[no_mangle]

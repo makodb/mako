@@ -1,0 +1,14 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index a9f9f03a1..3f28c1714 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3768,6 +3768,9 @@ pub unsafe extern "C" fn sqlite3_table_column_metadata(
+ 
+ fn limbo_err_code(err: &LimboError) -> i32 {
+     match err {
++        LimboError::IoBackendUnavailable(_)
++        | LimboError::LogicalCleanupFailure { .. }
++        | LimboError::LogicalTempCommitFailure(_) => SQLITE_IOERR,
+         LimboError::Corrupt(..) => SQLITE_CORRUPT,
+         LimboError::NotADB => SQLITE_NOTADB,
+         // A Raise is a constraint error that carries its own conflict
