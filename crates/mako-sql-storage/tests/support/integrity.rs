@@ -149,7 +149,7 @@ fn integrity_rejects_gc_of_live_generation_and_missing_gc_job() {
         .unwrap()
         .1;
     let mut bad_job = gc;
-    bad_job[31..].copy_from_slice(&metadata[2..]);
+    bad_job[31..].copy_from_slice(&metadata[2..34]);
     s.rows.insert(bad_job, vec![]);
     assert!(matches!(check(&mut s, db, tree), Err(Error::Corrupt(_))));
 }

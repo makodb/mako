@@ -161,6 +161,20 @@ on each Mako engine, 170 logical models and strict SQL Clippy. Patch 0054 checks
 settings; 18 focused native histories per engine and all 170 models pass. Full
 composition remains in progress. See the
 [catalog qualification](../../docs/testing/turso-sql/catalog-aliases.md).
+Patch 0055 selects private pagers for their page controls and declares the
+main-database write needed by change capture. It also records implicit cleanup
+before logical begin can yield. Its checkpoint passes 127 focused native
+histories per Mako engine, 172 logical models and 50 pinned SQLite steps.
+Patch 0056 adds logical page-count and page-limit callbacks and preserves SQLite's
+integer argument conversion. FULL rolls back the failing statement when it has
+a statement journal, and otherwise rolls back the transaction. The candidate
+tree is `ec1189a8b147744c3522909c12978205de6f2712`. The preceding native run
+exposed the missing statement-journal distinction; the corrected model compares
+both rollback scopes with SQLite. The corrected candidate passes 175 models,
+1,874 core tests, 24,150 native SQLite SQL cases, and 24 affected native Mako
+histories per storage engine. Nine existing core ignores and 873 SQL skips remain.
+Mako enforces limits through its transactional allocation ledger. See the
+[capacity qualification](../../docs/testing/turso-sql/capacity.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

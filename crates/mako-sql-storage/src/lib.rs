@@ -7,10 +7,12 @@
 #![forbid(unsafe_code)]
 
 mod codec;
+mod capacity;
 mod database;
 mod integrity;
 mod tree;
 
+pub use capacity::{PageUsage, MAX_PAGE_COUNT};
 pub use codec::MAX_RECORD_BYTES;
 pub use database::{Database, JournalPolicy, Kind, Tree};
 pub use tree::{Record, Seek};
@@ -28,6 +30,7 @@ pub enum Error<E> {
     Corrupt(&'static str),
     Invalid(&'static str),
     Limit(&'static str),
+    Full,
     MissingTree,
     Cleanup {
         operation: Box<Self>,
@@ -41,6 +44,7 @@ impl<E: std::fmt::Display> std::fmt::Display for Error<E> {
             Self::Corrupt(e) => write!(f, "corrupt SQL storage: {e}"),
             Self::Invalid(e) => write!(f, "invalid SQL storage operation: {e}"),
             Self::Limit(e) => write!(f, "SQL storage limit: {e}"),
+            Self::Full => f.write_str("SQL database page limit reached"),
             Self::MissingTree => f.write_str("SQL tree does not exist"),
             Self::Cleanup { operation, cleanup } => {
                 write!(f, "{operation}; cleanup failed: {cleanup}")
@@ -76,6 +80,11 @@ pub trait Read {
 
 pub trait Write: Read {
     type Mark: Copy;
+    /// Connection-local allocation ceiling for the currently selected catalog.
+    /// This setting is independent of transaction and savepoint rollback.
+    fn maximum_pages(&self) -> u32 {
+        MAX_PAGE_COUNT
+    }
     fn put(&mut self, key: &[u8], value: &[u8]) -> std::result::Result<(), Self::Error>;
     fn delete(&mut self, key: &[u8]) -> std::result::Result<(), Self::Error>;
     /// Never reuse an ID after rollback, including rollback of an outer mark.

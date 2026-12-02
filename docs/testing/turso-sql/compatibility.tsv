@@ -69,7 +69,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_key_check	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_key_list	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_keys	✅ Yes		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA freelist_count	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA freelist_count	✅ Yes		partial	capacity.md; catalog-aliases.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA full_column_names	✅ Yes	deprecated in SQLite	unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA fullfsync	🚧 Partial	Apple platforms only; ignored elsewhere	unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA function_list	✅ Yes		unqualified	
@@ -85,11 +85,11 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_alter_table	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_file_format	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA locking_mode	🚧 Partial	`EXCLUSIVE` only	unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA max_page_count	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA max_page_count	✅ Yes		partial	capacity.md; catalog-aliases.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA mmap_size	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA module_list	🚧 Partial	Works, but only `completion` and `generate_series` are registered modules	unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA optimize	❌ No		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA page_count	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA page_count	✅ Yes		partial	capacity.md; catalog-aliases.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA page_size	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA parser_trace	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA pragma_list	✅ Yes		unqualified	

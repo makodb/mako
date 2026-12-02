@@ -22,9 +22,13 @@ impl Database {
         mut validate: impl FnMut(i64, &Record) -> Result<(), S::Error>,
     ) -> Result<(), S::Error> {
         self.journal_policy(store)?;
+        let allocation = self.allocation(store)?;
+        let page_size = self.page_size(store)?.unwrap_or(4096);
         let next = self.next_id(store)?;
         let mut check = Check::default();
         let mut live = BTreeMap::new();
+        let mut live_bytes = BTreeMap::new();
+        let mut used = 0u32;
         for &(id, kind) in trees {
             if id < 1 || id >= next || live.contains_key(&id) {
                 return Err(Error::Corrupt("schema tree identity"));
@@ -37,6 +41,13 @@ impl Database {
             if root.kind != kind || (id == 1 && kind != Kind::Table) {
                 return Err(Error::Corrupt("schema tree kind"));
             }
+            used = used
+                .checked_add(
+                    crate::capacity::pages::<S::Error>(root.bytes, page_size)
+                        .map_err(|_| Error::Corrupt("tree allocation size"))?,
+                )
+                .ok_or(Error::Corrupt("live allocation overflow"))?;
+            live_bytes.insert((id, root.generation), (root.bytes, 0u64));
             check.reference()?;
             check.identity(root.generation)?;
             check.expect(tree.metadata())?;
@@ -74,7 +85,7 @@ impl Database {
             let suffix = &key[prefix.len()..];
             match suffix.first() {
                 Some(0) => match suffix.get(1..) {
-                    Some([0]) | Some([1]) => Ok(()), // Decoded above in this view.
+                    Some([0]) | Some([1]) | Some([3]) => Ok(()), // Decoded above in this view.
                     Some([2, _, _, _, _]) if value.len() == 8 => Ok(()),
                     _ => Err(Error::Corrupt("database control object")),
                 },
@@ -90,6 +101,12 @@ impl Database {
                         }
                         Ok(())
                     } else {
+                        let (_, observed) = live_bytes
+                            .get_mut(&owner)
+                            .ok_or(Error::Corrupt("live allocation owner"))?;
+                        *observed = observed
+                            .checked_add(value.len() as u64)
+                            .ok_or(Error::Corrupt("live tree byte overflow"))?;
                         check.consume(key)
                     }
                 }
@@ -99,6 +116,13 @@ impl Database {
         })?;
         if !check.objects.is_empty() {
             return Err(Error::Corrupt("referenced object absent from scan"));
+        }
+        if used != allocation.used
+            || live_bytes
+                .values()
+                .any(|(saved, observed)| saved != observed)
+        {
+            return Err(Error::Corrupt("live allocation ledger mismatch"));
         }
         Ok(())
     }

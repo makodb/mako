@@ -1,0 +1,185 @@
+diff --git a/core/translate/emitter/mod.rs b/core/translate/emitter/mod.rs
+index 69904a12d..b8f5487d9 100644
+--- a/core/translate/emitter/mod.rs
++++ b/core/translate/emitter/mod.rs
+@@ -1350,6 +1350,9 @@ pub fn prepare_cdc_if_necessary(
+     let Some(cdc_btree) = turso_cdc_table.btree() else {
+         crate::bail_parse_error!("no such table: {}", cdc_table);
+     };
++    // CDC records belong to main even when the changed table is attached.
++    // Admit that write before either catalog can produce effects.
++    program.begin_write_operation()?;
+     let cursor_id = program.alloc_cursor_id(CursorType::BTreeTable(cdc_btree.clone()));
+     program.emit_insn(Insn::OpenWrite {
+         cursor_id,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index e12fc97d8..07c680923 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -560,7 +560,7 @@ pub fn op_checkpoint(
+         },
+         insn
+     );
+-    if *database != crate::TEMP_DB_ID {
++    if connection.logical_catalog(*database).is_some() {
+         connection.require_native_storage("WAL checkpoint")?;
+     }
+     if *database == crate::TEMP_DB_ID && connection.temp.database.read().is_none() {
+@@ -570,15 +570,17 @@ pub fn op_checkpoint(
+     }
+ 
+     let pager = connection.get_pager_from_database_index(database)?;
+-    if *database == crate::TEMP_DB_ID {
+-        // SQLite checks the TEMP B-tree transaction before answering that it
+-        // has no WAL. The execution store's private WAL is not a public file.
++    let private_attachment = connection.attached_databases.read().index_to_data
++        .get(database).is_some_and(|entry| entry.private.is_some());
++    if *database == crate::TEMP_DB_ID || private_attachment {
++        // Check this private B-tree's transaction before reporting no WAL.
++        // Its execution store's private WAL is not a public database file.
+         if pager.holds_read_lock()
+             || pager.holds_write_lock()
+-            || connection
++            || (*database == crate::TEMP_DB_ID && connection
+                 .n_active_temp_read_statements
+                 .load(Ordering::SeqCst)
+-                > 0
++                > 0)
+         {
+             return Err(LimboError::TableLocked.into());
+         }
+@@ -5043,14 +5045,8 @@ pub fn op_transaction_inner(
+ 
+                 // 2. Start transaction if needed
+                 if is_logical {
+-                    if let Some(mode) = program.logical_reservation {
+-                        conn.reserve_logical(mode)?;
+-                    } else {
+-                        return_if_io!(state, conn.begin_logical_catalog(*db, write));
+-                    }
+-                    if !conn.is_nested_stmt() {
+-                        conn.materialize_logical_savepoints()?;
+-                    }
++                    // Beginning a catalog may yield after accepting ownership.
++                    // Record cleanup before returning that pending operation.
+                     if conn.get_auto_commit() && !conn.is_nested_stmt() {
+                         state.auto_txn_cleanup =
+                             if conn.n_active_logical_journals.load(Ordering::SeqCst) > 0 {
+@@ -5059,6 +5055,14 @@ pub fn op_transaction_inner(
+                                 TxnCleanup::RollbackTxn
+                             };
+                     }
++                    if let Some(mode) = program.logical_reservation {
++                        conn.reserve_logical(mode)?;
++                    } else {
++                        return_if_io!(state, conn.begin_logical_catalog(*db, write));
++                    }
++                    if !conn.is_nested_stmt() {
++                        conn.materialize_logical_savepoints()?;
++                    }
+                 } else if let Some(mv_store) = mv_store.as_ref() {
+                     if is_secondary_db {
+                         // Attached databases don't participate in the connection-level
+@@ -15684,7 +15688,7 @@ pub fn op_page_count(
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(PageCount { db, dest }, insn);
+-    if *db != crate::TEMP_DB_ID {
++    if connection.logical_catalog(*db).is_some() {
+         connection.require_native_storage("physical page counts")?;
+     }
+     let pager = connection.get_pager_from_database_index(db)?;
+@@ -17427,7 +17431,7 @@ pub fn op_integrity_check(
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
+-    if *db != crate::TEMP_DB_ID {
++    if connection.logical_catalog(*db).is_some() {
+         connection.require_native_storage("physical integrity check")?;
+     }
+ 
+@@ -19852,7 +19856,7 @@ pub fn op_max_pgcnt(
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(MaxPgcnt { db, dest, new_max }, insn);
+-    if *db != crate::TEMP_DB_ID {
++    if connection.logical_catalog(*db).is_some() {
+         connection.require_native_storage("physical page limits")?;
+     }
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 48b4ba92c..03a0b8e33 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -13,6 +13,61 @@ use turso_core::{
+ };
+ use turso_sqlite::SqliteDialect;
+ 
++#[test]
++fn logical_private_page_controls_use_the_attached_pager_without_main_writes() {
++    for path in [":memory:", ""] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup = format!("CREATE TABLE t(k); ATTACH '{path}' AS mem; CREATE TABLE mem.t(id INTEGER PRIMARY KEY,x); CREATE INDEX mem.i ON t(x); INSERT INTO mem.t VALUES(1,10)");
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        let version = model.store.lock().unwrap().version;
++        for sql in ["PRAGMA mem.page_count", "PRAGMA mem.max_page_count=1000", "PRAGMA mem.max_page_count", "PRAGMA mem.integrity_check", "PRAGMA mem.quick_check", "PRAGMA mem.wal_checkpoint"] {
++            assert_eq!(super::common::limbo_exec_rows(&conn, sql), super::common::sqlite_exec_rows(&sqlite, sql), "{path}: {sql}");
++        }
++        assert_eq!(model.store.lock().unwrap().version, version);
++        conn.execute("BEGIN; SELECT * FROM mem.t").unwrap();
++        assert_eq!(logical_temp_execute_structured(&conn, "PRAGMA mem.wal_checkpoint").unwrap_err().sqlite_result_code(), 6);
++        conn.execute("ROLLBACK").unwrap();
++        assert_eq!(model.store.lock().unwrap().version, version);
++    }
++}
++
++#[test]
++fn logical_private_cdc_waits_for_main_write_admission_and_cleans_up_cancellation() {
++    use rusqlite::types::Value::Integer;
++    for finish in ["resume", "reset", "drop", "interrupt"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE turso_cdc(change_id INTEGER PRIMARY KEY AUTOINCREMENT,change_time INTEGER,change_type INTEGER,table_name TEXT,id,before BLOB,after BLOB,updates BLOB); ATTACH ':memory:' AS aux; CREATE TABLE aux.t(x); PRAGMA capture_data_changes_conn('full')").unwrap();
++        let mut statement = conn.prepare("INSERT INTO aux.t VALUES(7)").unwrap();
++        let completion = Completion::new_wait();
++        *model.pause_begin.lock().unwrap() = Some(completion.clone());
++        let version = model.store.lock().unwrap().version;
++        assert!(matches!(statement.step().unwrap(), turso_core::StepResult::IO), "{finish}");
++        assert_eq!(model.store.lock().unwrap().version, version);
++        if finish == "interrupt" {
++            conn.interrupt();
++            assert!(matches!(statement.step().unwrap(), turso_core::StepResult::IO));
++        }
++        completion.complete(0);
++        match finish {
++            "resume" => statement.run_ignore_rows().unwrap(),
++            "reset" => statement.reset().unwrap(),
++            "drop" => (),
++            "interrupt" => assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Interrupt)),
++            _ => unreachable!(),
++        }
++        drop(statement);
++        let expected = i64::from(finish == "resume");
++        assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM aux.t"), vec![vec![Integer(expected)]], "{finish}");
++        assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM turso_cdc WHERE table_name='t'"), vec![vec![Integer(expected)]], "{finish}");
++        conn.execute("INSERT INTO aux.t VALUES(8)").unwrap();
++        assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM turso_cdc WHERE table_name='t'"), vec![vec![Integer(expected + 1)]], "{finish}");
++    }
++}
++
+ #[derive(Clone)]
+ struct Entry {
+     rowid: Option<i64>,
+@@ -563,6 +618,9 @@ impl Session for ModelSession {
+         local.schema_probe = false;
+         local.marks.clear();
+         local.pending_create = None;
++        // Cancelling an accepted begin retires that operation with its owner.
++        // A later schema probe must not resume the abandoned write request.
++        local.pending_begin = false;
+         Ok(())
+     }
+ }

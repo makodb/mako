@@ -84,7 +84,8 @@ impl Tree {
 
     /// Replace comparator-equal keys and their payload, preserving the record's
     /// identity. Returns true for an insertion, false for replacement. A value
-    /// update with identical key bytes writes only the separate value record.
+    /// update with identical key bytes writes the separate value record and,
+    /// when its length changes, the tree's allocation metadata.
     /// Byte-identical keys and values retain read dependencies without writes.
     pub fn put<S: Write>(
         &self,
@@ -113,20 +114,18 @@ impl Tree {
                 if old_key != key {
                     root.write_key(s, record_id, key)?;
                     if old_key.len() > INLINE && key.len() <= INLINE {
-                        s.delete(&root.object(1, record_id))
-                            .map_err(Error::Backend)?;
+                        root.delete_object(s, 1, record_id)?;
                     }
                     node.entries[i] = Entry::new(record_id, key);
                     root.put_node(s, id, &node)?;
                 }
-                s.put(&root.object(2, record_id), value)
-                    .map_err(Error::Backend)?;
+                root.put_object(s, 2, record_id, value)?;
+                root.finish_allocation(s)?;
                 return Ok(false);
             }
             let entry = Entry::new(fresh(s)?, key);
             root.write_key(s, entry.id, key)?;
-            s.put(&root.object(2, entry.id), value)
-                .map_err(Error::Backend)?;
+            root.put_object(s, 2, entry.id, value)?;
             let mut node = root.node(s, ROOT)?;
             if node.entries.len() == MAX_ENTRIES {
                 let child = fresh(s)?;
@@ -139,6 +138,7 @@ impl Tree {
                 root.put_node(s, ROOT, &node)?;
             }
             root.insert(s, ROOT, node, key, entry, &mut compare)?;
+            root.finish_allocation(s)?;
             Ok(true)
         })
     }
@@ -166,14 +166,13 @@ impl Tree {
                 let child = node.children[0];
                 let replacement = root.node(s, child)?;
                 root.put_node(s, ROOT, &replacement)?;
-                s.delete(&root.object(0, child)).map_err(Error::Backend)?;
+                root.delete_object(s, 0, child)?;
             }
             if entry.inline.is_none() {
-                s.delete(&root.object(1, entry.id))
-                    .map_err(Error::Backend)?;
+                root.delete_object(s, 1, entry.id)?;
             }
-            s.delete(&root.object(2, entry.id))
-                .map_err(Error::Backend)?;
+            root.delete_object(s, 2, entry.id)?;
+            root.finish_allocation(s)?;
             Ok(true)
         })
     }
@@ -206,7 +205,7 @@ impl Root {
     }
     fn write_key<S: Write>(&self, s: &mut S, id: Id, key: &[u8]) -> Result<(), S::Error> {
         if key.len() > INLINE {
-            s.put(&self.object(1, id), key).map_err(Error::Backend)?;
+            self.put_object(s, 1, id, key)?;
         }
         Ok(())
     }
@@ -373,8 +372,7 @@ impl Root {
         left.children.extend(right.children);
         self.put_node(s, left_id, &left)?;
         self.put_node(s, parent_id, parent)?;
-        s.delete(&self.object(0, right_id))
-            .map_err(Error::Backend)?;
+        self.delete_object(s, 0, right_id)?;
         Ok(left_id)
     }
     fn remove<S: Write>(

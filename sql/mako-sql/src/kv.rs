@@ -21,6 +21,7 @@ impl std::error::Error for Failure {}
 pub(crate) struct Writer {
     pub session: StagedSession,
     pub table: u64,
+    pub maximum_pages: u32,
     alias: Option<CatalogAlias>,
     next_object: u64,
     modified: std::collections::BTreeSet<Option<u64>>,
@@ -34,6 +35,7 @@ impl Writer {
         Self {
             session,
             table,
+            maximum_pages: mako_sql_storage::MAX_PAGE_COUNT,
             alias: None,
             next_object: 0,
             modified: std::collections::BTreeSet::new(),
@@ -177,6 +179,9 @@ impl Read for Reader {
 }
 impl Write for Writer {
     type Mark = Savepoint;
+    fn maximum_pages(&self) -> u32 {
+        self.maximum_pages
+    }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Failure> {
         match &self.alias {
             Some(alias) => self.session.put_alias(alias, key, value),
@@ -243,6 +248,7 @@ pub(crate) fn sql_error(error: mako_sql_storage::Error<Failure>) -> turso_core::
         E::Corrupt(message) => L::Corrupt(message.into()),
         E::Invalid(message) => L::InvalidArgument(message.into()),
         E::Limit(_) => L::TooBig,
+        E::Full => L::DatabaseFull,
         E::MissingTree => L::Corrupt("logical SQL tree missing in retained view".into()),
         E::Cleanup { operation, cleanup } => L::LogicalCleanupFailure {
             operation: Box::new(sql_error(*operation)),

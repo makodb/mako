@@ -26,6 +26,7 @@ pub(crate) struct Root {
     pub tree: Tree,
     pub kind: Kind,
     pub generation: Id,
+    pub bytes: u64,
 }
 
 struct Header {
@@ -77,7 +78,8 @@ impl Database {
     pub fn journal_policy<S: Read>(&self, s: &mut S) -> Result<JournalPolicy, S::Error> {
         Ok(self.header(s)?.policy)
     }
-    /// SQLite format geometry, not the size of logical tree nodes. None means
+    /// SQL page geometry also sets the logical allocation unit. Nodes keep
+    /// their own layout and can span units. None means
     /// that SQL has not materialized its first database header yet. Keeping an
     /// explicit state distinguishes a new database from a dropped last table.
     pub fn page_size<S: Read>(&self, s: &mut S) -> Result<Option<u32>, S::Error> {
@@ -100,6 +102,7 @@ impl Database {
                 return Ok(size);
             }
             header.page_size = Some(requested);
+            self.materialize_allocation(s, requested)?;
             self.put_header(s, &header)?;
             Ok(requested)
         })
@@ -118,10 +121,9 @@ impl Database {
     }
     fn decode_header<E>(bytes: Option<&[u8]>) -> Result<Header, E> {
         let bytes = bytes.ok_or(Error::Corrupt("uninitialized SQL database"))?;
-        // Earlier headers cannot distinguish an unmaterialized database from
-        // an existing database with no page-size metadata. Reject them rather
-        // than infer a format from catalog contents or local execution pages.
-        let [3, policy @ (0 | 1), a, b, c, d] = bytes else {
+        // Format 4 requires the allocation ledger and per-tree byte counts.
+        // Reject older headers instead of inferring or upgrading their layout.
+        let [4, policy @ (0 | 1), a, b, c, d] = bytes else {
             return Err(Error::Corrupt("database format"));
         };
         let size = u32::from_be_bytes([*a, *b, *c, *d]);
@@ -139,7 +141,7 @@ impl Database {
     }
     fn put_header<S: Write>(&self, s: &mut S, header: &Header) -> Result<(), S::Error> {
         let mut bytes = [0; 6];
-        bytes[0] = 3;
+        bytes[0] = 4;
         bytes[1] = u8::from(header.policy == JournalPolicy::Wal);
         bytes[2..].copy_from_slice(&header.page_size.unwrap_or(0).to_be_bytes());
         s.put(&self.control(0), &bytes).map_err(Error::Backend)
@@ -191,6 +193,7 @@ impl Database {
                     return Err(Error::Corrupt("catalog kind"));
                 }
                 self.next_id(s)?;
+                self.allocation(s)?;
                 return Ok(());
             }
             let mut prefix = self.prefix(0);
@@ -198,16 +201,17 @@ impl Database {
             if !scan(s, &prefix, 1)?.is_empty() {
                 return Err(Error::Corrupt("rows without database header"));
             }
-            self.catalog().create(s, Kind::Table)?;
-            s.put(&self.control(1), &2i64.to_be_bytes())
-                .map_err(Error::Backend)?;
             self.put_header(
                 s,
                 &Header {
                     policy: policy.unwrap_or(JournalPolicy::Wal),
                     page_size: None,
                 },
-            )
+            )?;
+            self.store_allocation(s, crate::capacity::Allocation::default())?;
+            self.catalog().create(s, Kind::Table)?;
+            s.put(&self.control(1), &2i64.to_be_bytes())
+                .map_err(Error::Backend)
         })
     }
     pub(crate) fn next_id<S: Read>(&self, s: &mut S) -> Result<i64, S::Error> {
@@ -291,6 +295,7 @@ impl Database {
                 tree,
                 kind: Kind::Table,
                 generation,
+                bytes: 0, // Retired objects are outside the live allocation ledger.
             };
             let rows = scan(s, &old.prefix(), limit)?;
             for (key, _) in &rows {
@@ -329,7 +334,7 @@ impl Tree {
             .map_err(Error::Backend)?
             .ok_or(Error::MissingTree)?;
         let mut input = Input(&value);
-        if input.byte()? != 1 {
+        if input.byte()? != 2 {
             return Err(Error::Corrupt("tree format"));
         }
         let kind = match input.byte()? {
@@ -341,11 +346,13 @@ impl Tree {
         if generation == ROOT {
             return Err(Error::Corrupt("tree generation"));
         }
+        let bytes = u64::from_be_bytes(input.take(8)?.try_into().expect("checked length"));
         input.end()?;
         Ok(Root {
             tree: *self,
             kind,
             generation,
+            bytes,
         })
     }
     fn create<S: Write>(&self, s: &mut S, kind: Kind) -> Result<(), S::Error> {
@@ -355,16 +362,25 @@ impl Tree {
         self.replace(s, kind)
     }
     fn replace<S: Write>(&self, s: &mut S, kind: Kind) -> Result<(), S::Error> {
+        let before = match self.load(s) {
+            Ok(root) => {
+                crate::capacity::pages(root.bytes, self.database.page_size(s)?.unwrap_or(4096))?
+            }
+            Err(Error::MissingTree) => 0,
+            Err(error) => return Err(error),
+        };
         let generation = fresh(s)?;
+        let empty = Node::default().encode()?;
         let root = Root {
             tree: *self,
             kind,
             generation,
+            bytes: empty.len() as u64,
         };
-        root.put_node(s, ROOT, &Node::default())?;
-        let mut metadata = vec![1, if kind == Kind::Table { 0 } else { 1 }];
-        metadata.extend(generation);
-        s.put(&self.metadata(), &metadata).map_err(Error::Backend)
+        self.database.resize_allocation(s, before, 1)?;
+        root.store_metadata(s)?;
+        // The complete replacement is charged above, including its empty root.
+        s.put(&root.object(0, ROOT), &empty).map_err(Error::Backend)
     }
     fn retire<S: Write>(&self, s: &mut S, root: &Root) -> Result<(), S::Error> {
         let mut key = self.database.prefix(3);
@@ -388,6 +404,9 @@ impl Tree {
         atomic(s, |s| {
             let root = self.load(s)?;
             self.retire(s, &root)?;
+            let size = self.database.page_size(s)?.unwrap_or(4096);
+            self.database
+                .resize_allocation(s, crate::capacity::pages(root.bytes, size)?, 0)?;
             s.delete(&self.metadata()).map_err(Error::Backend)
         })
     }
@@ -421,8 +440,7 @@ impl Root {
         Ok(node)
     }
     pub fn put_node<S: Write>(&self, s: &mut S, id: Id, node: &Node) -> Result<(), S::Error> {
-        s.put(&self.object(0, id), &node.encode()?)
-            .map_err(Error::Backend)
+        self.put_object(s, 0, id, &node.encode()?)
     }
 }
 
