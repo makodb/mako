@@ -2751,8 +2751,25 @@
       ]
     },
     "$sortArray": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortarray/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortarray/",
+      "gaps": [
+        "deep optimized constants require general planner serialization depth checks; command-let depth probes expose earlier Overflow errors in absorbed projections and native grouping",
+        "remaining expression dependencies and collation",
+        "complete parser, resource, optimizer, error-context and configurable-limit audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/expression_sort_array.rs",
+        "crates/mako-mongodb/src/expression_compare.rs",
+        "crates/mako-mongodb/tests/fixtures/sort_array_expression_memory.tsv",
+        "tests/mongodb/expression_sort_array_cases.py",
+        "tests/mongodb/expression_sort_array_raw_cases.py",
+        "tests/mongodb/expression_sort_array_resource_cases.py",
+        "tests/mongodb/expression_sort_array_context_cases.py",
+        "tests/mongodb/expression_sort_array_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/sort_array_field_memory.tsv",
+        "crates/mako-mongodb/tests/fixtures/sort_array_wrapped_memory.tsv"
+      ]
     },
     "$split": {
       "status": "pending",

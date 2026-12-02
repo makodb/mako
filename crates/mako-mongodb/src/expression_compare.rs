@@ -89,6 +89,10 @@ pub(crate) fn compare_values(left: &Value, right: &Value) -> Result<Ordering> {
     compare(Some(left), Some(right), &mut HashSet::new())
 }
 
+pub(super) fn compare_native_values(left: &Value, right: &Value) -> Result<Option<Ordering>> {
+    native_order(Some(left), Some(right), &mut HashSet::new())
+}
+
 // The newer comparator has no ordering between unequal native sets. Its
 // expression lowering falls back to comparing operand existence in that case.
 fn native_order(
@@ -189,20 +193,26 @@ fn compare(
             }
             left.len().cmp(&right.len())
         }
-        (Data::Object { fields: left, .. }, Data::Object { fields: right, .. }) => {
-            for ((left_name, left), (right_name, right)) in left.iter().zip(right) {
-                let order = rank(Some(left))
-                    .cmp(&rank(Some(right)))
+        (Data::Object { fields: a, .. }, Data::Object { fields: b, .. }) => {
+            // Iterating classic documents materializes each visited BSON field.
+            // Those caches remain observable in later allocation accounting.
+            left.enable_cursor_cache();
+            right.enable_cursor_cache();
+            for ((left_name, a), (right_name, b)) in a.iter().zip(b) {
+                left.cache_field(left_name);
+                right.cache_field(right_name);
+                let order = rank(Some(a))
+                    .cmp(&rank(Some(b)))
                     .then_with(|| left_name.cmp(right_name));
                 if order != Ordering::Equal {
                     return Ok(order);
                 }
-                let order = compare(Some(left), Some(right), equal)?;
+                let order = compare(Some(a), Some(b), equal)?;
                 if order != Ordering::Equal {
                     return Ok(order);
                 }
             }
-            left.len().cmp(&right.len())
+            a.len().cmp(&b.len())
         }
         _ => unreachable!("equal comparison ranks have matching value shapes"),
     };

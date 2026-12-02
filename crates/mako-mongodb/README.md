@@ -214,6 +214,13 @@ no logical session timeout. This negotiation does not claim full API support.
   enforces the default expression output allocation limit and uses classic
   grouping execution. Folded object constants retain the distinct allocation
   behavior of source queries, absorbed projections and residual pipeline stages.
+- `$sortArray` orders whole values or compound field keys. It preserves the
+  tested BSON ordering, literal dotted fields, numeric array path components,
+  nullish inputs and executor-specific errors. Field comparisons enforce the
+  default BSON size and buffer limits. Classic document comparison retains
+  visited field caches for subsequent allocation accounting. Input order from
+  set expressions and equal-key ordering remain unspecified. General planner
+  serialization checks for deeply folded constants and collation remain open.
 - `$median` and `$percentile` expressions select exact quantiles from numeric
   array members, preserve requested percentile order, and also accept numeric
   scalars. Arrays ignore NaNs; scalar NaNs retain their sign and payload during

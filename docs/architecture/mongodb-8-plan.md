@@ -2774,3 +2774,61 @@ Mako operation has actually completed.
   doctests, and 33 Node scenarios. The full run on `196a5daea` is still active
   on its private runtime; these focused checks do not establish a current
   full-suite pass.
+
+## Array sorting and comparison allocation
+
+- `$sortArray` now parses whole-value and compound field ordering, evaluates
+  its input without folding the entire sort, and retains separate classic and
+  native group behavior. Whole-value comparisons operate on shared values.
+  Field comparisons use BSON views, including missing-slot compaction, literal
+  dotted names and canonical numeric array components. Conversion checks run
+  when the comparator needs a key, with the default nesting, document and
+  buffer limits.
+- Classic document comparison populates caches for fields it visits. Those
+  caches affect subsequent allocation accounting. The 320 captured allocation
+  fixtures check sorted output, owned copies and spill restoration. A second
+  native test sorts shared intermediates whose logical size exceeds `usize`
+  without expanding them.
+- The registered 6,163 live comparisons cover parsing and error precedence,
+  BSON types, numeric sort directions, paths, tied keys, missing values, sets,
+  optimizer behavior, writes, variable scopes, rewrites, concurrent cursors,
+  strict API use and resource boundaries. The 192 resource comparisons include
+  exact 16 MiB plus 16 KiB and 125 MiB conversion boundaries. Sorting ties use
+  the existing independent ordering implementation.
+- Native set results have unspecified member order. Tests preserve outer array
+  order and ordinary nested-array order, but compare membership for nested sets
+  with known provenance. A set of scalars sorted by a missing field has only
+  equal keys and is also checked by membership. Numeric ascending and descending
+  sorts of set results still require exact order. Failed earlier comparisons
+  remain preserved rather than being reported as passes.
+- A separate 260-case diagnostic exposed 41 unresolved planner depth differences.
+  Ordered command `let` bindings build deep constants without a deep wire AST.
+  With `$isArray` around a two-element `$sortArray`, MongoDB rejects constant
+  object depth 194 in an absorbed aggregate projection, 195 in a find
+  projection and 199 in native grouping. A dynamic array member shifts the
+  native boundary to 200. Classic grouping and folded control expressions
+  behave differently. These are planner serialization checks; the current
+  comparator depth guard does not implement them. The captured diagnostic is
+  excluded from passing coverage and this gap is explicit in the inventory.
+- The Node checks exposed an existing test defect: a small random cursor ID
+  could be promoted to a JavaScript number and sent as a double in raw
+  `getMore`. The test now retains BSON Long values. The new dotted-field sorting
+  scenario also needed an explicit `$literal` wrapper. Both failed runs remain
+  archived; neither required a production workaround.
+- The final candidate passes all 6,163 new comparisons and 13,029 regression
+  comparisons. All 155 library tests, 22 native integration tests and 34 Node
+  scenarios pass, with formatting and all-target Clippy. Supplemental allocation
+  fixtures passed on the unchanged production implementation. Source archives
+  preserve the failed candidates and test corrections. The final evidence file
+  records those changes separately from the production source.
+- The earlier full run on `196a5daea` completed and was audited: 709,590 Python
+  comparisons, 645 Rust tests and doctests, and 32 Node scenarios. That run
+  predates zip, delete staging and array sorting. A new full run will use a
+  private snapshot of this commit.
+- The registered suite expects 721,239 Python checks, 661 Rust tests and
+  doctests, and 34 Node scenarios. The expression inventory has 77 partial and
+  76 pending entries. General planner serialization checks are next, followed
+  by the remaining expression and command work. Collation, security,
+  transactions, distributed execution and the remaining semantic and resource
+  audits are still open. Complete support and inventory-audited status remain
+  false.

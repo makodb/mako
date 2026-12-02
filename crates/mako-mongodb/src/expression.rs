@@ -48,6 +48,8 @@ mod rounding;
 mod scope;
 #[path = "expression_sequence.rs"]
 mod sequence;
+#[path = "expression_sort_array.rs"]
+mod sort_array;
 #[path = "expression_zip.rs"]
 mod zip;
 use scope::Scope;
@@ -72,6 +74,7 @@ pub(crate) enum Expression {
     Let(Box<local::Function>),
     Iteration(Box<iteration::Function>),
     Zip(Box<zip::Function>),
+    SortArray(Box<sort_array::Function>),
     Array {
         values: Vec<Expression>,
         classic: bool,
@@ -169,6 +172,7 @@ impl Expression {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
             Self::Let(function) => function.parsed_classic_group(),
+            Self::SortArray(function) => function.input.parsed_classic_group(),
             Self::Inspect(_, value) => value.parsed_classic_group(),
             Self::Sequence(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::Conversion(function) => function.operand.parsed_classic_group(),
@@ -218,6 +222,7 @@ impl Expression {
             Self::Let(function) => function.optimize(classic)?,
             Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),
             Self::Zip(function) => Self::Zip(Box::new(function.optimize(classic)?)),
+            Self::SortArray(function) => Self::SortArray(Box::new(function.optimize(classic)?)),
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
@@ -290,6 +295,7 @@ impl Expression {
             | Self::Let(_)
             | Self::Iteration(_)
             | Self::Zip(_)
+            | Self::SortArray(_)
             | Self::MissingSearchMetadata
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
@@ -348,6 +354,9 @@ impl Expression {
                     match operator.as_str() {
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
                         "$zip" => Ok(Self::Zip(Box::new(zip::Function::parse(value, context)?))),
+                        "$sortArray" => Ok(Self::SortArray(Box::new(sort_array::Function::parse(
+                            value, context,
+                        )?))),
                         "$map" | "$filter" | "$reduce" => Ok(Self::Iteration(Box::new(
                             iteration::Function::parse(operator, value, context)?,
                         ))),
@@ -465,6 +474,7 @@ impl Expression {
             Self::Let(function) => function.evaluate(root)?,
             Self::Iteration(function) => function.evaluate(root)?,
             Self::Zip(function) => function.evaluate(root)?,
+            Self::SortArray(function) => function.evaluate(root)?,
             Self::Variable(id, path) => {
                 let value = root.variable(*id)?;
                 context::local_variable_path(value.as_ref(), path)

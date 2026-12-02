@@ -281,11 +281,15 @@ for (const address of addresses) {
       const points = client.db(stable ? 'node_points_stable' : 'node_points_plain');
       // insertOne replaces a null _id in this driver; retain the wire value here.
       assert.equal((await points.command({ insert: 'rows', documents: [{ _id: null, a: [1], b: [2] }] })).n, 1);
-      const pointCursor = (await points.command({ find: 'rows', filter: { _id: null }, batchSize: 1 })).cursor;
-      assert.notEqual(pointCursor.id.toString(), '0');
+      // Small random cursor IDs otherwise become JavaScript numbers and are
+      // sent back as doubles, which MongoDB correctly rejects for getMore.
+      const pointCursor = (await points.command({ find: 'rows', filter: { _id: null }, batchSize: 1 },
+        { promoteLongs: false })).cursor;
+      assert(pointCursor.id instanceof Long && !pointCursor.id.isZero());
       assert.equal(pointCursor.firstBatch.length, 1);
-      const pointEnd = (await points.command({ getMore: pointCursor.id, collection: 'rows', batchSize: 1 })).cursor;
-      assert.equal(pointEnd.id.toString(), '0');
+      const pointEnd = (await points.command({ getMore: pointCursor.id, collection: 'rows', batchSize: 1 },
+        { promoteLongs: false })).cursor;
+      assert(pointEnd.id instanceof Long && pointEnd.id.isZero());
       assert.deepEqual(pointEnd.nextBatch, []);
       await assert.rejects(points.collection('rows').find({ _id: null }).sort({ a: 1, b: 1 }).toArray(),
         error => error.code === 2);
