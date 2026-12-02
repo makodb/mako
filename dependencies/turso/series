@@ -52,3 +52,4 @@
 0051-preserve-unread-main-with-attachments.patch
 0052-check-logical-connection-before-sql.patch
 0053-private-logical-attachments.patch
+0054-check-logical-health-before-compilation.patch

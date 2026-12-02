@@ -556,9 +556,24 @@ probe. The final model run restores the original hook identity and injects
 between actual private pager completions; the corrected native fault targets
 the journal statement after preparation.
 
-Full compatibility is still open. Direct query, consume and batch compilation
-need the same failure check as prepare and step. Complete combined SQL gates,
-broader corpus, application APIs and distributed recovery remain required.
+Patch `0054-check-logical-health-before-compilation.patch` closes the direct
+compilation entry point gap. Query and consume returned statements after an
+unknown commit, and failed execute/batch PRAGMAs changed `query_only` and
+`defer_foreign_keys` during translation. Three native controls reproduce those
+failures. The private completion model also reproduces an unfenced query after
+a known main commit followed by a private pager failure.
+
+The common compiler now checks connection health before schema work and
+translation. It preserves the original uncertain identity after resolution,
+keeps settings unchanged on refusal and leaves cleanup on its established path.
+All 18 focused histories per engine, 170 models and strict SQL Clippy pass
+against 947 frozen inputs at prepared tree
+`ef9024d404ae3629789825db7b202f0585f64427`. The record is
+`/build/logs/sql-compile-health-qualified-01.json`; qualified native binaries are
+retained in `/build/artifacts/sql-compile-health-01`. This extends the preceding
+119-history checkpoint; it does not claim a repeat of the full combined gate.
+Full compatibility still requires combined SQL gates, broader corpus,
+application APIs and distributed recovery.
 
 Run these component gates inside the development container:
 

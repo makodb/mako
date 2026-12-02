@@ -157,8 +157,9 @@ Patches 0048 through 0052 add configured catalog preparation, persistent ATTACH,
 per-catalog schema refresh, lazy main capture and connection-wide failure checks.
 Patch 0053 adds private memory and empty-name attachments, including their schema,
 rollback and journal policy. Its focused qualification passes 119 native histories
-on each Mako engine, 170 logical models and strict SQL Clippy. Full composition
-and the direct compilation failure check remain in progress. See the
+on each Mako engine, 170 logical models and strict SQL Clippy. Patch 0054 checks direct compilation before translation can change connection
+settings; 18 focused native histories per engine and all 170 models pass. Full
+composition remains in progress. See the
 [catalog qualification](../../docs/testing/turso-sql/catalog-aliases.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the

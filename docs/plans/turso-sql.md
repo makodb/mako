@@ -24,7 +24,7 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch32 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch33 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -92,17 +92,25 @@ The checkpoint passes 119 focused histories per engine, 170 logical models and
 strict SQL Clippy against 946 frozen inputs. Its record is
 `sql-private-attachments-qualified-01.json`.
 
+Patch 0054 places the failure check at the common compilation entry point.
+Direct query, consume and batch APIs now reject failed connections before
+returning statements or applying compilation-time settings. Three native
+regressions reproduced returned statements and changed query/constraint settings
+after an unknown commit. A model reproduced the bypass after a private completion
+failure. The corrected source passes 18 focused histories per engine, 170 models
+and strict SQL Clippy against 947 frozen inputs. The preserved failures and final
+results are in `sql-compile-health-qualified-01.json`.
+
 The next checkpoints are:
 
-1. Close the remaining preparation entry point gap. Direct query, consume and
-   batch APIs reach compilation without the existing preparation check;
-   compilation-time PRAGMAs must not change settings on a failed connection.
-   Preserve the original uncertain transaction identity after resolution.
-2. Integrate the private attachment chain and finish full SQL composition on
-   both engines with current mainline and the qualified range cache.
-3. Run the broader Mako SQL corpus, including attached-catalog cases, and close
-   the remaining application API, recovery, sanitizer and performance/package
-   gates. Full SQLite compatibility remains incomplete.
+1. Integrate the private attachment and compilation-health chain and finish full
+   SQL composition on both engines with current mainline and the qualified range
+   cache. The earlier combined persistent-attachment run remains in progress.
+2. Run the broader Mako SQL corpus, beginning with attached-catalog cases. Give
+   the corpus runner a configurable listener range so its process cannot compete
+   with concurrent native replication gates.
+3. Close the remaining application API, recovery, sanitizer and
+   performance/package gates. Full SQLite compatibility remains incomplete.
 
 ## Architecture and ownership
 

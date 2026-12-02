@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "ef60e0753067451f8b0cd1ed8244f7c5a075f44a76c5f7b6464ea5c64459f1b2",
+  "source_sha256": "30ccd353b80cd4902e021de84ed19eee697b44cbef32337f700b668ac853faa0",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -145,13 +145,13 @@
       "path": "sql/mako-sql",
       "kind": "cargo",
       "source": 2444,
-      "tests": 11598,
+      "tests": 11683,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 47,
-      "lines": 14486,
-      "nloc": 14042,
+      "lines": 14574,
+      "nloc": 14127,
       "pub_hits": 33,
       "out": [
         "mako-kv",
@@ -3725,7 +3725,7 @@
     {"path": "sql/mako-sql/tests/support/attachments.rs", "component": "mako-sql", "category": "tests", "lines": 366, "nloc": 352, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/catalog_handles.rs", "component": "mako-sql", "category": "tests", "lines": 254, "nloc": 245, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/catalog_names.rs", "component": "mako-sql", "category": "tests", "lines": 142, "nloc": 140, "pub_hits": 0},
-    {"path": "sql/mako-sql/tests/support/connection_health.rs", "component": "mako-sql", "category": "tests", "lines": 126, "nloc": 117, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/support/connection_health.rs", "component": "mako-sql", "category": "tests", "lines": 214, "nloc": 202, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/constraint_codes.rs", "component": "mako-sql", "category": "tests", "lines": 105, "nloc": 102, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/distributed.rs", "component": "mako-sql", "category": "tests", "lines": 586, "nloc": 572, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/integrity.rs", "component": "mako-sql", "category": "tests", "lines": 124, "nloc": 119, "pub_hits": 0},

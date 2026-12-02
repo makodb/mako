@@ -124,3 +124,91 @@ fn sql_connection_health_preserves_lazy_catalogs_and_savepoints_in_delete_mode()
 fn sql_connection_health_preserves_lazy_catalogs_and_savepoints_in_wal_mode() {
     lazy_health(JournalPolicy::Wal);
 }
+
+#[test]
+fn sql_unknown_commit_rejects_query_and_consumed_statements() {
+    let (db, conn) = fixture();
+    assert!(conn.query("SELECT 1").unwrap().is_some());
+    assert!(conn.consume_stmt("SELECT 1; SELECT 2").unwrap().is_some());
+    conn.execute("BEGIN").unwrap();
+    let id = lose_commit(&conn);
+    for resolved in [false, true] {
+        if resolved {
+            assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        }
+        for sql in [
+            "SELECT 1",
+            "SELECT v FROM temp.scratch",
+            "PRAGMA temp.user_version",
+        ] {
+            assert!(conn.query(sql).is_err(), "unfenced query: {sql}");
+            assert_identity(&conn, id);
+            assert!(conn.consume_stmt(sql).is_err(), "unfenced consume: {sql}");
+            assert_identity(&conn, id);
+        }
+    }
+    drop(conn);
+    assert_eq!(
+        query(&db.connect().unwrap(), "SELECT v FROM t"),
+        vec![vec![json!(1)]]
+    );
+}
+
+#[test]
+fn sql_unknown_commit_pragmas_cannot_change_settings_before_rejection() {
+    let (db, conn) = fixture();
+    assert!(!conn.get_query_only());
+    assert!(!conn.defer_foreign_keys());
+    conn.execute("BEGIN").unwrap();
+    let id = lose_commit(&conn);
+    for resolved in [false, true] {
+        if resolved {
+            assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        }
+        for sql in ["PRAGMA query_only=ON", "PRAGMA defer_foreign_keys=ON"] {
+            assert!(conn.execute(sql).is_err(), "unfenced execute: {sql}");
+            assert!(
+                !conn.get_query_only(),
+                "failed SQL changed query_only: {sql}"
+            );
+            assert!(
+                !conn.defer_foreign_keys(),
+                "failed SQL changed defer_foreign_keys: {sql}"
+            );
+            assert_identity(&conn, id);
+        }
+    }
+    drop(conn);
+    assert_eq!(
+        query(&db.connect().unwrap(), "SELECT v FROM t"),
+        vec![vec![json!(1)]]
+    );
+}
+
+#[test]
+fn sql_unknown_commit_batch_pragmas_cannot_change_settings_before_rejection() {
+    let (db, conn) = fixture();
+    assert!(!conn.get_query_only());
+    assert!(!conn.defer_foreign_keys());
+    conn.execute("BEGIN").unwrap();
+    let id = lose_commit(&conn);
+    for resolved in [false, true] {
+        if resolved {
+            assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        }
+        assert!(conn
+            .prepare_execute_batch("PRAGMA defer_foreign_keys=ON; PRAGMA query_only=ON")
+            .is_err());
+        assert!(!conn.get_query_only(), "failed batch changed query_only");
+        assert!(
+            !conn.defer_foreign_keys(),
+            "failed batch changed defer_foreign_keys"
+        );
+        assert_identity(&conn, id);
+    }
+    drop(conn);
+    assert_eq!(
+        query(&db.connect().unwrap(), "SELECT v FROM t"),
+        vec![vec![json!(1)]]
+    );
+}
