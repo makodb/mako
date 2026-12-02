@@ -75,8 +75,14 @@ and the preceding 50 C observations match pinned SQLite. See the
 Thirty-three further observations cover idle replacement, reentrant refusal and
 explicit step after `SQLITE_DONE`, bringing the shared consumer to 108. See the
 [replacement evidence](../../docs/testing/turso-sql/c-api-function-replacement.md).
-Native Mako execution remains required. Scalar overloads, function flags and
-aggregate/window callbacks remain incomplete.
+Registrations now retain separate owners for each argument count. Exact counts
+precede variadic callbacks, and a removed exact count blocks that fallback.
+Forty-six further observations cover overloads, targeted removal and adding a
+new argument count during active execution. The shared consumer now has 154
+observations. See the
+[overload evidence](../../docs/testing/turso-sql/c-api-function-overloads.md).
+Native Mako execution remains required. Builtin overrides, text-encoding
+preferences, function flags and aggregate/window callbacks remain incomplete.
 
 Compatibility is incomplete. This first implementation accepts exact registered
 persistent names. URI/private opens, C-side

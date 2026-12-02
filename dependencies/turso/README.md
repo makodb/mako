@@ -219,6 +219,13 @@ randomized scenarios match pinned SQLite. The frontend tree is
 `5a2770e1417158c5019f99277ba5c6361196d81c`. Native Mako qualification remains
 required; see the
 [replacement evidence](../../docs/testing/turso-sql/c-api-function-replacement.md).
+Patch 0065 stores external functions by name and argument count, retaining
+deleted argument counts to block variadic fallback. C callback owners follow
+the same key. All 154 shared C observations and 64 randomized scenarios match
+pinned SQLite. Core 1,874, native extension 44, statement lifecycle 49 and
+logical-storage 175 cases pass, alongside the binding checks. The frontend tree is
+`43fe99bfa1763fd418c35ed9ed9f45be06fea026`. See the
+[overload evidence](../../docs/testing/turso-sql/c-api-function-overloads.md).
 The [experimental Mako adapter](../../sql/README.md) now
 uses this frontend; full SQLite compatibility remains open. See the
 [implementation plan](../../docs/plans/turso-sql.md) and

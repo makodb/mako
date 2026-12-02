@@ -22,6 +22,17 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+Patch 0065 adds independent external function registrations by argument count.
+Exact registrations take precedence over variadic callbacks; removing an exact
+registration blocks variadic fallback for that count, as SQLite does. All 154
+shared C observations pass. Default C 11, provider one, Mako ownership four,
+strict binding Clippy and 1,874 core tests pass, with nine existing ignores.
+All 44 native extension, 49 statement lifecycle and 175 logical-storage cases
+also pass, together with 64 randomized C oracle scenarios. Native Mako execution
+is queued separately. Builtin overrides, function flags and encoding preferences,
+aggregate/window callbacks and the wider C API remain open. See the
+[overload evidence](../testing/turso-sql/c-api-function-overloads.md).
+
 Patch 0064 releases retired C callback data during replacement, refuses
 replacement inside the first callback and restarts a statement on an explicit
 step after `SQLITE_DONE`. All 108 shared C observations and 64 randomized
@@ -40,7 +51,7 @@ serial native queue. Do not treat a diagnostic replay as a production fix.
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch43 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch44 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime

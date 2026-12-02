@@ -351,7 +351,7 @@ fn standalone_c_application_uses_the_production_shared_library() {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|value| value.get("pass").is_some())
         .collect();
-    assert_eq!(observations.len(), 108, "incomplete C consumer output");
+    assert_eq!(observations.len(), 154, "incomplete C consumer output");
     assert!(observations.iter().all(|value| {
         value["pass"].as_bool() == Some(true) || value["pass"].as_i64() == Some(1)
     }));

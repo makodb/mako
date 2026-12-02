@@ -1,0 +1,218 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index aa3c0ccff..8473f2280 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -219,7 +219,7 @@ struct sqlite3Inner {
+     live: Option<LiveConnection>,
+     /// Registration ownership is separate from references in old compiled
+     /// programs, which may remain alive until their next step or finalize.
+-    scalar_callbacks: std::collections::BTreeMap<String, Arc<ScalarCallback>>,
++    scalar_callbacks: std::collections::BTreeMap<(String, i32), Arc<ScalarCallback>>,
+     pub(crate) err_code: ffi::c_int,
+     pub(crate) err_mask: ffi::c_int,
+     pub(crate) malloc_failed: bool,
+@@ -3202,29 +3202,21 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+     let replacing = conn
+         .get_syms_functions()
+         .iter()
+-        .any(|(name, _, _, _)| name.eq_ignore_ascii_case(func_name));
++        .any(|(name, _, argc, _)| name.eq_ignore_ascii_case(func_name) && *argc == n_args);
+     if replacing && conn.has_active_root_statement() {
+         let mut inner = (*db).inner.lock().unwrap();
+         return set_db_err_code(&mut inner, SQLITE_BUSY);
+     }
+-    let key = func_name.to_ascii_lowercase();
+-    let api = conn._build_turso_ext();
++    let key = (func_name.to_ascii_lowercase(), n_args);
+     let Some(func) = func else {
+-        let rc = (api.unregister_function)(api.ctx, name);
+-        conn._free_extension_ctx(api);
+-        return if matches!(
+-            rc,
+-            turso_ext::ResultCode::OK | turso_ext::ResultCode::NotFound
+-        ) {
+-            let old = (*db).inner.lock().unwrap().scalar_callbacks.remove(&key);
+-            if let Some(old) = old {
+-                old.retire();
+-            }
+-            SQLITE_OK
+-        } else {
+-            SQLITE_ERROR
+-        };
++        conn.unregister_external_function(func_name, n_args);
++        let old = (*db).inner.lock().unwrap().scalar_callbacks.remove(&key);
++        if let Some(old) = old {
++            old.retire();
++        }
++        return SQLITE_OK;
+     };
++    let api = conn._build_turso_ext();
+     let callback = Arc::new(ScalarCallback {
+         owner: Mutex::new(Some(Arc::new(owner))),
+         x_func: std::mem::transmute(func),
+diff --git a/core/connection.rs b/core/connection.rs
+index c3e0d6a6d..e1f563ae9 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -4570,19 +4570,31 @@ impl Connection {
+         names
+     }
+ 
++    /// Remove one external function arity while retaining its reservation.
++    /// SQLite's deletion shadows a variadic registration of the same name.
++    pub fn unregister_external_function(&self, name: &str, argc: i32) {
++        let retired = self
++            .syms
++            .write()
++            .functions
++            .insert((crate::util::normalize_ident(name), argc), None);
++        self.bump_prepare_context_generation();
++        // Release user-owned contexts after releasing the symbol-table lock.
++        drop(retired);
++    }
++
+     /// Returns external (extension) functions: (name, is_aggregate, argc, deterministic)
+     pub fn get_syms_functions(&self) -> Vec<(String, bool, i32, bool)> {
+         self.syms
+             .read()
+             .functions
+-            .values()
+-            .flat_map(|f| {
+-                let is_agg = f.func.is_aggregate();
+-                f.func.arg_counts().into_iter().map(move |argc| {
++            .iter()
++            .filter_map(|((name, argc), function)| {
++                function.as_ref().map(|f| {
+                     (
+-                        f.name.clone(),
+-                        is_agg,
+-                        argc,
++                        name.clone(),
++                        f.func.is_aggregate(),
++                        *argc,
+                         function::Deterministic::is_deterministic(f.as_ref()),
+                     )
+                 })
+@@ -5345,7 +5357,8 @@ pub type StepResult = vdbe::StepResult;
+ 
+ #[derive(Default)]
+ pub struct SymbolTable {
+-    pub functions: HashMap<String, Arc<function::ExternalFunc>>,
++    /// A missing callback reserves a deleted arity and blocks its variadic fallback.
++    pub functions: HashMap<(String, i32), Option<Arc<function::ExternalFunc>>>,
+     /// Custom collations by normalized name.
+     pub collations: HashMap<String, Arc<function::ExternalCollation>>,
+     pub vtabs: HashMap<String, Arc<VirtualTable>>,
+@@ -5404,15 +5417,12 @@ impl SymbolTable {
+         name: &str,
+         arg_count: usize,
+     ) -> Option<Arc<function::ExternalFunc>> {
++        let name = crate::util::normalize_ident(name);
++        let argc = i32::try_from(arg_count).ok()?;
+         self.functions
+-            .get(name)
+-            .cloned()
+-            .or_else(|| {
+-                self.functions
+-                    .get(&crate::util::normalize_ident(name))
+-                    .cloned()
+-            })
+-            .filter(|func| func.func.matches_arg_count(arg_count))
++            .get(&(name.clone(), argc))
++            .or_else(|| self.functions.get(&(name, -1)))
++            .and_then(Clone::clone)
+     }
+ 
+     pub fn resolve_collation(&self, name: &str) -> Option<TextCollation> {
+diff --git a/core/ext/mod.rs b/core/ext/mod.rs
+index ef5226e2e..c396735c9 100644
+--- a/core/ext/mod.rs
++++ b/core/ext/mod.rs
+@@ -184,7 +184,7 @@ unsafe fn add_scalar_function(
+     unsafe {
+         (*ext_ctx.syms)
+             .functions
+-            .insert(name_str, Arc::new(function));
++            .insert((name_str, argc), Some(Arc::new(function)));
+         if !ext_ctx.prepare_context_generation.is_null() {
+             (*ext_ctx.prepare_context_generation).fetch_add(1, Ordering::Release);
+         }
+@@ -206,7 +206,11 @@ pub(crate) unsafe extern "C" fn unregister_function(
+     };
+     let ext_ctx = unsafe { &mut *(ctx as *mut ExtensionCtx) };
+     unsafe {
+-        if (*ext_ctx.syms).functions.remove(&name_str).is_none() {
++        let before = (*ext_ctx.syms).functions.len();
++        (*ext_ctx.syms)
++            .functions
++            .retain(|(registered, _), _| registered != &name_str);
++        if (*ext_ctx.syms).functions.len() == before {
+             return ResultCode::NotFound;
+         }
+         if !ext_ctx.prepare_context_generation.is_null() {
+@@ -252,7 +256,7 @@ pub(crate) unsafe extern "C" fn register_aggregate_function(
+     unsafe {
+         (*ext_ctx.syms)
+             .functions
+-            .insert(name_str, Arc::new(function));
++            .insert((name_str, args), Some(Arc::new(function)));
+         if !ext_ctx.prepare_context_generation.is_null() {
+             (*ext_ctx.prepare_context_generation).fetch_add(1, Ordering::Release);
+         }
+diff --git a/core/native_ext/mod.rs b/core/native_ext/mod.rs
+index e070ef5e6..565604d7c 100644
+--- a/core/native_ext/mod.rs
++++ b/core/native_ext/mod.rs
+@@ -85,8 +85,10 @@ impl NativeExtensions {
+     pub(crate) fn register(&self, db: &Database) -> Result<()> {
+         let mut syms = db.builtin_syms.write();
+         for function in &self.functions {
+-            syms.functions
+-                .insert(function.name.clone(), function.clone());
++            for argc in function.func.arg_counts() {
++                syms.functions
++                    .insert((function.name.clone(), argc), Some(function.clone()));
++            }
+         }
+         for (name, module) in &self.modules {
+             syms.vtab_modules.insert(name.clone(), module.clone());
+diff --git a/tests/integration/native_extension.rs b/tests/integration/native_extension.rs
+index 1b1c7e081..dfececf2a 100644
+--- a/tests/integration/native_extension.rs
++++ b/tests/integration/native_extension.rs
+@@ -3058,7 +3058,10 @@ fn declared_return_type_of_extension_functions_matches_what_they_return() {
+         .read()
+         .functions
+         .iter()
+-        .filter_map(|(name, func)| func.func.return_type().map(|t| (name.clone(), t)))
++        .filter_map(|((name, _), func)| {
++            func.as_ref()
++                .and_then(|f| f.func.return_type().map(|t| (name.clone(), t)))
++        })
+         .collect();
+     assert!(!declared.is_empty());
+ 
+diff --git a/tests/integration/statement_lifecycle.rs b/tests/integration/statement_lifecycle.rs
+index 513426070..94fca3c40 100644
+--- a/tests/integration/statement_lifecycle.rs
++++ b/tests/integration/statement_lifecycle.rs
+@@ -2490,8 +2490,8 @@ unsafe extern "C" fn keepalive_finalize(
+ 
+ fn register_keepalive_aggregate(conn: &Arc<Connection>) {
+     conn.syms.write().functions.insert(
+-        "keepalive_agg".to_string(),
+-        Arc::new(
++        ("keepalive_agg".to_string(), 1),
++        Some(Arc::new(
+             turso_core::function::ExternalFunc::new_aggregate(
+                 "keepalive_agg".to_string(),
+                 1,
+@@ -2502,7 +2502,7 @@ fn register_keepalive_aggregate(conn: &Arc<Connection>) {
+                 None,
+             )
+             .unwrap(),
+-        ),
++        )),
+     );
+     conn.bump_prepare_context_generation();
+ }
