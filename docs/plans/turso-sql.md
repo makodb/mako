@@ -22,9 +22,24 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The attachment corpus passes on both engines at `652878bd7`: 159 cases pass,
+with one existing materialized-view capability skip. Both runner tests, strict
+Clippy and the production dependency check also pass. The qualification freezes
+995 inputs and records the unchanged upstream selection in
+`sql-attachment-corpus-qualified-04.json`. The broader SQL corpus remains open.
+
+The combined gate now includes all 300 native, eight replication, eight
+distributed, 36 differential and 148 KV histories per engine, plus strict SQL
+Clippy. Its Masstree distributed result includes a retained failure and one
+passing diagnostic replay. A read after resolving a lost commit reply failed
+with a local participant deadline. The original history and executable are
+preserved; its cause is unresolved. `sql-combined-capacity-qualified-04.json`
+records the completed remaining checks and inherited evidence. This is not a
+failure-free run or a production fix for the deadline.
+
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch42 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch46 found no newer commits.
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
 proofs and 33 rejection controls also pass. Native composition passes 242 runtime
@@ -199,13 +214,12 @@ All eight replica histories and strict Clippy pass on both engines against 955
 frozen inputs. Production code is unchanged. See
 [the replica port evidence](../testing/turso-sql/replica-test-ports.md).
 
-Retain the completed RocksDB native subgate and both engines' replica results;
-only the separate replica fixture changed. Finish the remaining composition
-checks, including the full Masstree native suite. The combined totals remain
-300 native, eight replication, eight distributed, 36 differential and 148 KV
-histories per engine, followed by strict Clippy. Then repeat the 160-case
-attachment corpus and continue the broader Mako corpus, C API, recovery,
-sanitizer and performance/package gates. Full SQLite compatibility is incomplete.
+The continuation retains the completed RocksDB native and both replica results,
+runs the full Masstree native suite, and finishes the remaining composition
+checks. The separate attachment selection then passes on both engines. Keep the
+Masstree distributed deadline open despite its passing replay. Continue native
+C API qualification, the broader Mako corpus, recovery, sanitizer and
+performance/package gates. Full SQLite compatibility is incomplete.
 
 The initial capacity reference is retained in
 `/build/sql-main-page-limit-reference-01/reference.json`. Four histories cover

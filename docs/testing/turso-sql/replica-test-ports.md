@@ -35,8 +35,22 @@ Build-volume evidence:
 - `sql-replica-ports-qualified-01.json` records both engines' eight passing
   replica histories, strict Clippy, input hashes and executable archives.
 
-The remaining combined checks are still required. Retain the completed RocksDB
-native subgate, whose sources did not change, and the newly qualified replica
-suites. Run both engines' remaining distributed, differential and KV gates,
-the full Masstree native gate, and strict SQL Clippy before marking the combined
-composition qualified. The broader attachment corpus and C binding gates follow.
+The continuation retains the completed RocksDB native subgate and both replica
+suites, runs all 300 Masstree native histories, and finishes the distributed,
+differential, KV and strict SQL Clippy checks. The aggregate record is
+`sql-combined-capacity-qualified-04.json`.
+
+The Masstree distributed run first failed in
+`sql_multi_owner_lost_commit_resolves_once_and_keeps_connection_fenced`.
+After resolving the original Commit, a read returned Busy with
+`Transport: local participant deadline elapsed`. The original fixture and exact
+executable are preserved in `sql-distributed-deadline-preserved-01.json`.
+One unchanged diagnostic replay passed in 22.48 seconds, recorded in
+`sql-distributed-deadline-replay-01.json`. The cause remains unresolved; the
+aggregate includes this failure and replay rather than claiming a clean run.
+
+The subsequent attachment corpus passes 159 cases with one existing
+materialized-view capability skip on each engine. Both engines also pass two
+runner tests, strict Clippy and the production dependency check. Its 995 frozen
+inputs and exact binaries are recorded in `sql-attachment-corpus-qualified-04.json`.
+The native C binding and broader compatibility gates remain separate work.
