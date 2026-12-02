@@ -8,6 +8,9 @@ impl Dialect for Sqlite {
     fn application_functions_override_builtins(&self) -> bool {
         SqliteDialect.application_functions_override_builtins()
     }
+    fn eager_schema_refresh_on_prepare(&self) -> bool {
+        SqliteDialect.eager_schema_refresh_on_prepare()
+    }
     fn name(&self) -> &'static str {
         SqliteDialect.name()
     }

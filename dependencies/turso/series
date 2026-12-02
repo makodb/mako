@@ -68,3 +68,4 @@
 0067-c-api-function-resolution.patch
 0068-preserve-dialect-schema-and-cdc-commit.patch
 0069-match-sqlite-function-arity-fixture.patch
+0070-c-api-deterministic-schema-functions.patch

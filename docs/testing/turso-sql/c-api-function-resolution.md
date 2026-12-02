@@ -150,3 +150,123 @@ Function flags, encoding preferences, aggregate/window callback registration,
 private/URI opens, C attachment configuration and the wider SQLite application
 API remain incomplete. Full Mako SQL corpus and recovery qualification also
 remain open.
+
+## Deterministic callbacks and schema-cache timing
+
+Patch 0070 carries the C registration's `SQLITE_DETERMINISTIC` flag into the
+selected callback. Generated columns, expression indexes and partial indexes
+resolve functions through the connection's registration table. Structural
+schema parsing can retain an unavailable function, while a nondeterministic
+registration in a newly loaded generated/indexed schema reports corruption.
+Changing a registration does not force an already cached schema to reload.
+A schema change on another connection triggers validation when execution
+checks its cookie. Failed name lookup can refresh the cache during preparation.
+The current-time keywords also resolve application overrides, including their
+result type and nullability.
+
+A failed logical schema load remains marked until it succeeds. Later statements
+that use that catalog retry the load during preparation, including when its
+cookie has not changed. Successful reload retranslates the statement against
+the new schema. Constant queries still work. Registering the missing
+deterministic callback or dropping the invalid object on another connection
+repairs the schema. Detach clears the marker before its database ID is reused.
+
+The shared fixture adds 416 pinned SQLite 3.50.4 observations. It covers 19
+constant-evaluation and basic DDL checks, 90 schema-reopen steps, 102 cached-schema
+and failed-load repair steps, 192 DDL and row-result checks across eight callback
+names, and 13 foreign DDL lookup steps. The original 520 checks also pass.
+Native C modes run separately so their histories and outputs remain distinct.
+
+The final frontend gate passes all 936 C comparisons, 11 binding tests, one
+provider test, four Mako ownership tests, strict Clippy, 1,874 core cases with
+nine existing ignores, 44 extension cases, 49 lifecycle cases, 177 logical
+cases, 36 dialect cases, 82 CDC cases and 15 ALTER TABLE cases. The full native
+Turso SQL corpus passes 24,150 cases with 873 existing skips, and all 64
+randomized C oracle scenarios pass. These are frontend results, separate from
+native Mako storage qualification.
+
+Both RocksDB and Masstree pass all 11 fresh-process C cases, all 936 shared
+observations, four ownership tests, strict Clippy, C/C++ header checks and the
+production dependency audit. The final source tree is
+`49db1d39fa1257384435c4a05e53f7ea414517f9`, with 1,013 frozen source inputs.
+
+The preceding failures remain preserved:
+
+- The first broad regression run passes the original 520 C checks, binding and
+  ownership tests, 1,874 core tests, 44 extension tests and 49 lifecycle tests,
+  then exposes four logical-storage regressions. The repair restores page-size
+  failure checks, idle schema lookup refresh and main-catalog table functions.
+- The next run passes 176 logical cases and stops at an older assertion that
+  expected a dropped cached table to fail during preparation. Pinned SQLite
+  accepts preparation and fails at the first step. The corrected test checks
+  both phases, and the shared C lookup fixture preserves the reference behavior.
+- The first full corpus run passes 24,148 cases and retains two window-function
+  diagnostic failures, with 873 existing skips. A six-line validation-order
+  guard restores window-error precedence without changing either fixture.
+- Native run 03 fails on RocksDB after passing the basic and DDL modes. Following
+  a corrupt schema load, the next prepare incorrectly succeeds and fails only at
+  step. The failed-load marker and 12 additional observations address this
+  timing and both repair paths. Its exact executable, library, C consumer,
+  partial output and 52-file history remain archived. Masstree did not run.
+
+Evidence under `/build/logs`:
+
+- `sql-capi-function-determinism-candidate-qualified-03.json` records the first
+  372 matching schema/DDL comparisons.
+- `sql-function-determinism-fixture-qualified-03.json` records the expanded 416
+  shared C observations against SQLite and the preceding standalone frontend.
+- `sql-capi-function-determinism-regression-core-failed-01.json` and
+  `sql-capi-function-determinism-logical-failed-04.json` retain the logical
+  regressions and error-timing assertion with their exact executables.
+- `sql-function-schema-lookup-reference-02.json` records lookup, cookie-wrap
+  and deferred-error behavior. `sql-schema-failed-load-reference-01.json`
+  records the failed-load and repair cases.
+- `sql-capi-function-determinism-corpus-failed-02.json` retains the window
+  diagnostic failure. `sql-function-window-schema-baseline-01.json` records
+  both messages; `sql-capi-function-determinism-patch-02.json` records the fix.
+- `sql-capi-function-determinism-native-rocksdb-failed-03.json` and
+  `sql-capi-function-determinism-native-preserved-03.json` retain the native
+  schema-cache failure and original history.
+- `sql-capi-function-determinism-patch-03.json` identifies the final packaged
+  frontend tree. `sql-capi-function-determinism-final-inputs-04.json` freezes
+  the 1,013 inputs for final frontend and native checks.
+- `sql-capi-function-determinism-final-qualified-04.json` records the passing
+  frontend gate and exact source, library, binary and output identities.
+- `sql-capi-function-determinism-corpus-qualified-04.json` records the complete
+  unchanged corpus; `sql-capi-pinned-oracle-qualified-10.json` records the 64
+  randomized C scenarios.
+- `sql-capi-function-determinism-native-qualified-04.json` records both native
+  engines, their exact binaries, all C observations and the required preceding
+  qualifications.
+- `sql-capi-function-determinism-orchestration-failed-01.json` records a fixture
+  summary filename mistake that stopped qualification before corpus/native
+  execution. `sql-function-determinism-fixture-record-repair-01.json` records
+  the separately restored summaries. Original source, binaries and outputs
+  were retained.
+
+Access-policy flags, encoding preferences, aggregate/window callbacks, private
+and URI opens, C attachment configuration, the full Mako SQL corpus and the
+remaining recovery/packaging gates still require work.
+
+The next access-policy reference, `sql-function-access-origin-reference-01.json`,
+records 192 scenarios, 600 SQL observations and 192 direct-call controls. TEMP
+objects permit the tested callbacks even with DIRECTONLY or trusted_schema OFF.
+Main and attached schemas enforce those restrictions. DEFAULT definitions can
+be created before their evaluation is refused; generated columns, indexes and
+CHECK definitions reject disallowed callbacks during preparation. View checks
+also run when the caller selects a constant or uses WHERE 0. The standalone
+main/TEMP subset retains 111 differences in 400 SQL observations across 128
+scenarios in `sql-function-access-origin-comparison-02.json`. Attached cases
+are excluded because that C frontend rejects ATTACH setup. These records define
+remaining work, not qualified Mako support.
+
+`sql-schema-failed-load-queries-reference-01.json` and its candidate record
+check constant views, EXPLAIN, table_info and optimized-away row reads after a
+failed schema load. The standalone frontend matches all eight error-timing
+cases. Logical storage coverage remains required.
+
+`sql-trusted-schema-reference-01.json` adds 55 pragma parsing/qualification
+scenarios, 12 retained-program scenarios and 12 nested-view/trigger scenarios.
+Changing trusted_schema invalidates retained programs even when the value stays
+the same. Persistent views and triggers enforce access checks before WHERE 0 or
+WHEN 0 can remove their bodies. TEMP objects retain the reference exemption.

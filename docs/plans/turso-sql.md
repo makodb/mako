@@ -22,6 +22,24 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+Patch 0070 is qualified on `feature/turso-sql-capi-function-flags`.
+It carries `SQLITE_DETERMINISTIC` into callback registration, validates generated
+columns and indexes against each connection's functions, and follows SQLite's
+schema-cache error timing. Failed logical schema loads remain marked until a
+registration or schema repair permits a successful reload. The packaged build
+passes 936 shared C observations against SQLite 3.50.4 and the full frontend
+regression gate. The unchanged native Turso SQL corpus passes 24,150 cases with
+873 existing skips; all 64 randomized C scenarios pass. Both RocksDB and Masstree pass all 11
+fresh-process C cases, 936 observations and their component/audit checks. The final source tree is
+`49db1d39fa1257384435c4a05e53f7ea414517f9`, with 1,013 frozen inputs.
+
+The logical regression, window-diagnostic and first native schema-cache failures
+remain preserved with their exact binaries and histories. The next access-policy
+reference covers DIRECTONLY, INNOCUOUS and trusted_schema, including TEMP and
+persistent object origins. Its standalone main/TEMP comparison retains 111
+differences in 400 SQL observations. Logical coverage of schema users without
+row reads is also pending. Full compatibility remains open.
+
 Patches 0067 through 0069 and Mako's SQLite dialect delegate are qualified.
 They add 342 pinned SQLite observations for builtin overrides and registration
 arity rules, bringing the production C consumer to 520. Both engines pass all
@@ -38,9 +56,9 @@ and two corrected arity-fixture passes, with 873 existing skips and the original
 failed run preserved. Five native CDC transaction histories and strict SQL
 Clippy now pass on both engines against 1,007 source inputs. They cover busy
 commit/retry, deferred constraints, sibling writers, read-only completion and
-uncertain commit identity. The next implementation step is SQLite function
-flags, starting with deterministic callbacks and stored-schema reload behavior.
-The current flag comparison retains 18 differences across 58 observations.
+uncertain commit identity. The next implementation step after patch 0070 is SQLite function access
+policy. The earlier flag baseline retained 18 differences across 58 observations;
+the determinism cases now pass, while access-policy gaps remain.
 Full Mako corpus and application API closure remain open.
 See the [function-resolution evidence](../testing/turso-sql/c-api-function-resolution.md).
 
@@ -78,7 +96,7 @@ failure-free run or a production fix for the deadline.
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch49 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch51 found no newer commits.
 
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
