@@ -65,3 +65,6 @@
 0064-c-api-function-replacement.patch
 0065-c-api-function-overloads.patch
 0066-c-api-terminal-step-restart.patch
+0067-c-api-function-resolution.patch
+0068-preserve-dialect-schema-and-cdc-commit.patch
+0069-match-sqlite-function-arity-fixture.patch

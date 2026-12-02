@@ -5,6 +5,9 @@ use turso_sqlite::SqliteDialect;
 
 pub(crate) struct Sqlite;
 impl Dialect for Sqlite {
+    fn application_functions_override_builtins(&self) -> bool {
+        SqliteDialect.application_functions_override_builtins()
+    }
     fn name(&self) -> &'static str {
         SqliteDialect.name()
     }

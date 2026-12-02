@@ -22,6 +22,23 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+Patches 0067 through 0069 and Mako's SQLite dialect delegate are qualified.
+They add 342 pinned SQLite observations for builtin overrides and registration
+arity rules, bringing the production C consumer to 520. Both engines pass all
+six fresh-process C cases, four ownership tests, strict Clippy, C/C++ headers
+and the production dependency audit against 1,006 frozen source inputs.
+The first native run exposed the missing dialect delegate; its executable,
+C consumer, production library, partial output and history are preserved.
+The corrected run passes on both engines.
+
+A separate repair addresses earlier custom-dialect rename and CDC COMMIT
+regressions, including asynchronous completion. Frontend checks and the 64-case
+randomized C oracle pass. The native Turso corpus has 24,148 unchanged passes
+and two corrected arity-fixture passes, with 873 existing skips and the original
+failed run preserved. Five native CDC transaction histories are now in separate
+qualification. Full Mako corpus and application API closure remain open.
+See the [function-resolution evidence](../testing/turso-sql/c-api-function-resolution.md).
+
 The C binding through patch 0066 passes six fresh-process cases on each engine.
 The standalone application links the production shared library and matches all
 178 pinned SQLite observations. Four Mako ownership tests, strict Clippy,
@@ -36,8 +53,8 @@ extension tests, 49 lifecycle tests, 175 logical-storage cases and 64 randomized
 C oracle scenarios. See the [step-error evidence](../testing/turso-sql/c-api-step-errors.md),
 [overload evidence](../testing/turso-sql/c-api-function-overloads.md) and
 [replacement evidence](../testing/turso-sql/c-api-function-replacement.md).
-Builtin overrides, function flags, encoding preferences and aggregate/window
-callbacks remain open alongside the wider SQL and application API gates.
+Function flags, encoding preferences and aggregate/window callbacks remain open
+alongside the wider SQL and application API gates.
 
 The attachment corpus passes on both engines at `652878bd7`: 159 cases pass,
 with one existing materialized-view capability skip. Both runner tests, strict
@@ -56,7 +73,7 @@ failure-free run or a production fix for the deadline.
 
 The shared catalog alias, connection membership and retained-successor contracts
 are qualified on both storage engines and merged into `feature/turso-sql`.
-Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch46 found no newer commits.
+Mainline `ad12db5ee` is merged in `736ef5ce0`; fetch49 found no newer commits.
 
 The merged core passes 630 tests, 19 RocksDB facade models and strict Clippy.
 All 171 upper stages pass within the unchanged 300-second limit; dynamic Raft
