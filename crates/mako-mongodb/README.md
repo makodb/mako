@@ -157,6 +157,19 @@ no logical session timeout. This negotiation does not claim full API support.
   reference. Tests cover exponent extremes, values beside perfect squares,
   nested null bindings, group initialization, legacy BSON, cursors and atomic
   writes. Complete error payloads and the wider semantic/resource audit remain open.
+- `$convert` and the nine `$toBool`, `$toInt`, `$toLong`, `$toDouble`,
+  `$toDecimal`, `$toString`, `$toDate`, `$toObjectId` and `$toUUID` aliases support
+  the tested BSON conversion matrix. Target, input and format validation retain
+  their order; `onError` catches conversion failures and `onNull` handles nullish
+  inputs lazily. Numeric parsing preserves range checks, decimal truncation and
+  signed special values. Binary formats include Base64, Base64URL, hex, UTF-8
+  and UUID, including legacy binary payloads and reference byte validation.
+  Date parsing covers common calendar formats, weekday adjustments, offsets and
+  timezone abbreviations. Tests retain 17,954 BSON/error fixtures and 170 new
+  canonical forms. This increment passed 55,906 Python comparisons, 174 library
+  tests, 22 native integration tests and 44 Node scenarios. Remaining chained
+  and relative date grammar, full error payloads and the broader resource and
+  cross-command audit are recorded in the inventory.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
   Subtraction accepts a date followed by a number or date. Date differences,
   zero divisors, operand error order and leading-null simplification retain the

@@ -1,0 +1,14 @@
+{
+  "reference": "MongoDB Community Server 8.0.38",
+  "bson_fixtures": 17954,
+  "sources": {
+    "probe_expression_cast_v1.json": "5ef54771933bfdbcb2ccc16d820075ba16f91694f50ae705a70ff6b5658294ad",
+    "probe_expression_cast_v2.json": "30154f1c697fe9327ab95804e7ed54c02497ba3035c3b8d7de5406499e8bbbc4",
+    "probe_expression_cast_v3.json": "427877486f3c57ea139b8f19c3af242ecce77ff9007e96f86b8dc380dc8197eb",
+    "probe_expression_cast_v4.json": "d906c26688979e42f674a4e097a3349d0503a9221af58aa31223119587b905e8",
+    "probe_expression_cast_v5.json": "920abaada6e7d54163e131d4aef106094f396deb2c4799ca5f3fafaa214839e5",
+    "probe_expression_cast_v6.json": "4c4d42e987b478250c5d0ab022cf6a7ebda525ae5c82d961e8b370328cb055f4",
+    "expression_cast_canonical_v1.tsv": "2127bd702914664c05277ee39eb61996b27f536921100e6aa008dca418dbd6a2"
+  },
+  "canonical_forms": 170
+}

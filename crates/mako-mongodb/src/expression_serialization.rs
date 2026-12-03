@@ -105,6 +105,22 @@ impl Expression {
             Self::Lookup(function) => nary(function.name(), &function.operands)?,
             Self::UnaryMath(function) => unary(function.name(), &function.operand)?,
             Self::Conversion(function) => unary(function.name(), &function.operand)?,
+            Self::Cast(function) => {
+                let mut fields = vec![
+                    ("input", function.input.serialize_for_plan()?),
+                    ("to", function.target.serialize_for_plan()?),
+                ];
+                for (name, child) in [
+                    ("format", &function.format),
+                    ("onError", &function.on_error),
+                    ("onNull", &function.on_null),
+                ] {
+                    if let Some(child) = child {
+                        fields.push((name, child.serialize_for_plan()?));
+                    }
+                }
+                object([("$convert", object(fields))])
+            }
             Self::Measure(function) => unary(function.name(), &function.operand)?,
             Self::SortArray(function) => object([(
                 "$sortArray",

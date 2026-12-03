@@ -8,6 +8,7 @@ publish.workspace = true
 description = "MongoDB 8.0 client protocol and document operations over Mako"
 
 [dependencies]
+base64 = "=0.22.1"
 bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }
 crc32c = "0.6"
 num-bigint = "0.4"

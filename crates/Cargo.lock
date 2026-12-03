@@ -649,6 +649,7 @@ dependencies = [
 name = "mako-mongodb"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bson",
  "crc32c",
  "num-bigint",

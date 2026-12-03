@@ -14,6 +14,8 @@ mod binary_math;
 mod bitwise;
 #[path = "expression_n.rs"]
 mod bounded;
+#[path = "expression_cast.rs"]
+mod cast;
 #[path = "expression_compare.rs"]
 mod comparison;
 #[path = "expression_control.rs"]
@@ -127,6 +129,7 @@ pub(crate) enum Expression {
     Set(sets::Function),
     Lookup(lookup::Function),
     Conversion(conversion::Function),
+    Cast(Box<cast::Function>),
     FieldFunction(fields::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
@@ -198,6 +201,7 @@ impl Expression {
             | Self::Bitwise(_)
             | Self::Iteration(_)
             | Self::Zip(_)
+            | Self::Cast(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
             Self::Measure(function) => {
@@ -297,6 +301,7 @@ impl Expression {
             Self::Set(function) => Self::Set(function.optimize(classic)?),
             Self::Lookup(function) => function.optimize(classic)?,
             Self::Conversion(function) => Self::Conversion(function.optimize(classic)?),
+            Self::Cast(function) => Self::Cast(Box::new(function.optimize(classic)?)),
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -386,6 +391,7 @@ impl Expression {
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
+            Self::Cast(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -466,6 +472,10 @@ impl Expression {
                         "$objectToArray" | "$arrayToObject" => Ok(Self::Conversion(
                             conversion::Function::parse(operator, value, context)?,
                         )),
+                        "$convert" | "$toBool" | "$toInt" | "$toLong" | "$toDouble"
+                        | "$toDecimal" | "$toString" | "$toDate" | "$toObjectId" | "$toUUID" => Ok(
+                            Self::Cast(Box::new(cast::Function::parse(operator, value, context)?)),
+                        ),
                         "$allElementsTrue" | "$anyElementTrue" | "$indexOfArray" => Ok(
                             Self::Lookup(lookup::Function::parse(operator, value, context)?),
                         ),
@@ -586,6 +596,7 @@ impl Expression {
             Self::FieldFunction(function) => function.evaluate(root)?,
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
+            Self::Cast(function) => function.evaluate(root)?,
             Self::Rounding(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,

@@ -222,6 +222,20 @@ impl Expression {
                 }
             }
             Self::UnaryMath(function) => function.operand.visit_if(visitor),
+            Self::Cast(function) => {
+                function.input.visit_if(visitor);
+                function.target.visit_if(visitor);
+                for child in [
+                    &mut function.format,
+                    &mut function.on_error,
+                    &mut function.on_null,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    child.visit_if(visitor);
+                }
+            }
             Self::Replace(function) => {
                 for operand in &mut function.operands {
                     operand.visit_if(visitor);

@@ -116,7 +116,7 @@ fn double(value: f64) -> String {
     result
 }
 
-fn date(millis: i64, classic: bool) -> Result<String> {
+pub(super) fn date(millis: i64, classic: bool) -> Result<String> {
     let (year, month, day) = civil(millis.div_euclid(86400000));
     if !(0..=9999).contains(&year) {
         let message = format!("Could not convert date to string: date component was outside the supported range of 0-9999: {year}");

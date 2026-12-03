@@ -34,6 +34,10 @@ pub(crate) use unary::Unary;
 mod binary;
 pub(crate) use binary::Binary;
 
+pub(crate) fn cast_decimal(value: &Bson) -> Decimal128 {
+    Decimal::from_bson(value).encode()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arithmetic {
     Add,

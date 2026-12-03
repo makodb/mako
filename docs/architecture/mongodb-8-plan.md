@@ -3291,3 +3291,43 @@ and [native regex functions](https://github.com/mongodb/mongo/blob/r8.0.38/src/m
 Behavior was compared with MongoDB 8.0.38 and its
 [classic square-root expression](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp)
 and [native lowering](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/stage_builder/sbe/gen_expression.cpp).
+
+
+### Typed conversions and lazy fallbacks
+
+- Added `$convert` and all nine conversion aliases, including `$toUUID`. Parsing
+  retains argument order and marks the classic execution requirement before
+  optimization. Runtime evaluates target, input and format before validation;
+  only conversion failures reach `onError`, while nullish input uses `onNull`.
+  Missing fallback results remain missing in projections and updates.
+- Numeric conversions cover the captured BSON type matrix, integer bounds,
+  Decimal128 cohorts and special values, decimal string truncation, hexadecimal
+  floating-point syntax and NaN payloads. Binary formats retain subtype checks,
+  legacy subtype-2 embedded length bytes, Base64 padding behavior, uppercase hex
+  and the reference's permissive UTF-8 byte validation. Date parsing includes
+  calendar and textual formats, partial dates, ordinal/week forms, weekday
+  adjustment, offsets, timezone abbreviations and microsecond overflow/truncation.
+  The abbreviation table retains the upstream timelib MIT notice.
+- Validation passed 51,298 focused comparisons and 4,608 captured UTF-8 cases:
+  55,906 Python comparisons for the final production candidate. The focused suite
+  covers 17,954 captured BSON/error fixtures, parser phases, enclosing operators,
+  command and lexical variables, group initialization, cursor batches and update
+  rollback. The candidate also passed 174 library tests, 22 native integration
+  tests, 44 Node scenarios, formatting and Clippy. Another 170 captured canonical
+  forms passed the native planner test, bringing canonical coverage to 661.
+- Versioned failed and passing candidates, captures and source archives remain
+  available alongside `expression-cast-verified-evidence.json`. Complete error
+  payloads, general timelib chained/relative grammar, extreme calendar behavior,
+  allocation limits and the wider numeric, cancellation and cross-command audit
+  remain open. The inventory has 108 partial expressions and 45 pending; complete
+  support and inventory-audited status remain false.
+- The registered suite expects 1,146,373 Python checks, including the 24 separate
+  reference-crash safety checks, 680 Rust tests and doctests, and 44 Node scenarios.
+  The older full run and large-subject regex sweep retain their frozen candidates;
+  their pending results are excluded from this increment's passing totals.
+  Further work continues on conversion edge cases and the remaining API inventory.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[classic conversion implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
+[date conversion](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/datetime/date_time_support.cpp)
+and [timelib grammar](https://github.com/mongodb/mongo/blob/r8.0.38/src/third_party/timelib/dist/parse_date.re).
