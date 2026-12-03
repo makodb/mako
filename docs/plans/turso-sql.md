@@ -40,6 +40,13 @@ core tests with nine existing ignores. See the
 [window checkpoint](../testing/turso-sql/window-callbacks.md) for source
 identities, failures found during development and the passing records.
 
+The first full-Mako discovery was interrupted after 122 reported passes and
+no reported failures. Its runner could execute 61 cases before reporting the
+first failure even with one job. Patch 0075 bounds dispatch and passes 313
+runner tests with no new Clippy diagnostics against the pinned baseline.
+The interrupted run remains partial evidence. See the
+[runner checkpoint](../testing/turso-sql/runner-dispatch.md).
+
 The next checkpoint is the full applicable SQL corpus over actual Mako storage.
 Run all upstream directories and owned SQL regressions on RocksDB with the
 runner's fail-fast option, retain the first failing SQL and its native history,

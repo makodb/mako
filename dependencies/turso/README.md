@@ -291,3 +291,13 @@ passes 305 native SQL, eight replication, eight distributed and 36 differential
 cases after the transaction changes. A recursive
 destructor registration discrepancy remains open in the
 [window checkpoint](../../docs/testing/turso-sql/window-callbacks.md).
+
+Patch 0075 bounds corpus task dispatch by the configured job count. The runner
+reports each completion and checks fail-fast before starting a replacement.
+It uses the same collection path for a file and a loaded corpus, and cancels
+remaining dispatched tasks on failure. The frontend tree is
+`260cc9bbfc3312fe39d66c08610a268185d2e89d`. All 313 runner tests pass, including four
+execution-count and concurrency regressions. Clippy diagnostics match the
+unchanged upstream baseline; its existing `collapsible_if` and `cmp_owned`
+warnings are recorded. SQL processing and Mako storage code are unchanged.
+See the [runner evidence](../../docs/testing/turso-sql/runner-dispatch.md).

@@ -73,3 +73,4 @@
 0072-prune-unused-sqlite-subquery-results.patch
 0073-support-sqlite-aggregate-callbacks.patch
 0074-support-sqlite-window-callbacks.patch
+0075-bound-sql-corpus-task-dispatch.patch

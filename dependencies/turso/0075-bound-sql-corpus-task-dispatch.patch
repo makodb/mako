@@ -1,0 +1,498 @@
+diff --git a/testing/sqltest/src/runner/mod.rs b/testing/sqltest/src/runner/mod.rs
+index 1ff4c834a..a38397a0f 100644
+--- a/testing/sqltest/src/runner/mod.rs
++++ b/testing/sqltest/src/runner/mod.rs
+@@ -8,7 +8,7 @@ use crate::parser::ast::{
+ use crate::snapshot::{SnapshotInfo, SnapshotManager, SnapshotResult, SnapshotUpdateMode};
+ use async_trait::async_trait;
+ use futures::FutureExt;
+-use futures::stream::{FuturesUnordered, StreamExt};
++use futures::future::BoxFuture;
+ use std::borrow::Cow;
+ use std::collections::{HashMap, HashSet};
+ use std::panic::AssertUnwindSafe;
+@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ use std::time::{Duration, Instant};
+ use tokio::sync::Semaphore;
++use tokio::task::JoinSet;
+ 
+ // ============================================================================
+ // Runnable trait and RunOptions
+@@ -1085,18 +1086,22 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+     }
+ 
+     pub fn with_config(mut self, config: RunnerConfig) -> Self {
++        assert!(
++            config.max_jobs > 0,
++            "the test runner needs at least one job"
++        );
+         self.semaphore = Arc::new(Semaphore::new(config.max_jobs));
+         self.config = config;
+         self
+     }
+ 
+-    /// Spawn all test tasks for a parsed file, returning futures
+-    fn spawn_file_tests(
++    /// Prepare test futures without starting their database operations.
++    fn prepare_file_tests(
+         &self,
+         path: &Path,
+         test_file: &TestFile,
+-    ) -> FuturesUnordered<tokio::task::JoinHandle<TestResult>> {
+-        let futures = FuturesUnordered::new();
++    ) -> Vec<BoxFuture<'static, TestResult>> {
++        let mut futures = Vec::new();
+         let backend_type = self.backend.backend_type();
+         let backend_capabilities = self.backend.capabilities();
+ 
+@@ -1147,23 +1152,26 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+                         && self.backend.supports_materialized_view_verification(),
+                 };
+ 
+-                futures.push(tokio::spawn(async move {
+-                    let _permit = semaphore.acquire_owned().await.unwrap();
+-                    run_single(backend, test, options).await
+-                }));
++                futures.push(
++                    (async move {
++                        let _permit = semaphore.acquire_owned().await.unwrap();
++                        run_single(backend, test, options).await
++                    })
++                    .boxed(),
++                );
+             }
+         }
+ 
+         futures
+     }
+ 
+-    /// Spawn all snapshot test tasks for a parsed file, returning futures
+-    fn spawn_snapshot_tests(
++    /// Prepare snapshot futures without starting their database operations.
++    fn prepare_snapshot_tests(
+         &self,
+         path: &Path,
+         test_file: &TestFile,
+-    ) -> FuturesUnordered<tokio::task::JoinHandle<TestResult>> {
+-        let futures = FuturesUnordered::new();
++    ) -> Vec<BoxFuture<'static, TestResult>> {
++        let mut futures = Vec::new();
+ 
+         // Skip all snapshots if backend doesn't support them (e.g., sqlite3 CLI)
+         if !self.backend.supports_snapshots() {
+@@ -1219,25 +1227,28 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+                     verify_materialized_views: false,
+                 };
+ 
+-                futures.push(tokio::spawn(async move {
+-                    let _permit = semaphore.acquire_owned().await.unwrap();
+-                    run_single(backend, snapshot, options).await
+-                }));
++                futures.push(
++                    (async move {
++                        let _permit = semaphore.acquire_owned().await.unwrap();
++                        run_single(backend, snapshot, options).await
++                    })
++                    .boxed(),
++                );
+             }
+         }
+ 
+         futures
+     }
+ 
+-    /// Spawn all matrix expansions for a parsed file, returning futures.
++    /// Prepare matrix futures without starting their database operations.
+     /// Matrix cases run only on the Rust backend: the oracle comparison
+     /// renders both engines' values through that backend's formatting.
+-    fn spawn_matrix_tests(
++    fn prepare_matrix_tests(
+         &self,
+         path: &Path,
+         test_file: &TestFile,
+-    ) -> FuturesUnordered<tokio::task::JoinHandle<TestResult>> {
+-        let futures = FuturesUnordered::new();
++    ) -> Vec<BoxFuture<'static, TestResult>> {
++        let mut futures = Vec::new();
+         let backend_type = self.backend.backend_type();
+         if backend_type != Backend::Rust {
+             return futures;
+@@ -1278,10 +1289,13 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+                         verify_materialized_views: false,
+                     };
+ 
+-                    futures.push(tokio::spawn(async move {
+-                        let _permit = semaphore.acquire_owned().await.unwrap();
+-                        run_single(backend, case, options).await
+-                    }));
++                    futures.push(
++                        (async move {
++                            let _permit = semaphore.acquire_owned().await.unwrap();
++                            run_single(backend, case, options).await
++                        })
++                        .boxed(),
++                    );
+                 }
+             }
+         }
+@@ -1296,33 +1310,9 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+         test_file: &TestFile,
+     ) -> Result<FileResult, BackendError> {
+         let start = Instant::now();
+-        let futures = self.spawn_file_tests(path, test_file);
+-        for future in self.spawn_matrix_tests(path, test_file) {
+-            futures.push(future);
+-        }
+-        let mut futures = futures;
+-
+-        let mut results = Vec::new();
+-        while let Some(result) = futures.next().await {
+-            match result {
+-                Ok(test_result) => results.push(test_result),
+-                Err(e) => {
+-                    // JoinError - task panicked
+-                    results.push(TestResult {
+-                        name: "unknown".to_string(),
+-                        file: path.to_path_buf(),
+-                        database: DatabaseConfig {
+-                            location: crate::parser::ast::DatabaseLocation::Memory,
+-                            readonly: false,
+-                        },
+-                        outcome: TestOutcome::Error {
+-                            message: format!("task panicked: {e}"),
+-                        },
+-                        duration: Duration::ZERO,
+-                    });
+-                }
+-            }
+-        }
++        let mut tests = self.prepare_file_tests(path, test_file);
++        tests.extend(self.prepare_matrix_tests(path, test_file));
++        let results = self.run_tests(tests, |_| {}).await;
+ 
+         Ok(FileResult {
+             file: path.to_path_buf(),
+@@ -1373,76 +1363,20 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+             return Ok(loaded.errors);
+         }
+ 
+-        // Spawn ALL test tasks from ALL files at once into a single FuturesUnordered
+-        let mut all_futures: FuturesUnordered<tokio::task::JoinHandle<TestResult>> =
+-            FuturesUnordered::new();
+-
++        let mut tests = Vec::new();
+         for (path, test_file) in &loaded.files {
+-            // Spawn regular tests
+-            let file_futures = self.spawn_file_tests(path, test_file);
+-            for future in file_futures {
+-                all_futures.push(future);
+-            }
+-
+-            // Spawn snapshot tests
+-            let snapshot_futures = self.spawn_snapshot_tests(path, test_file);
+-            for future in snapshot_futures {
+-                all_futures.push(future);
+-            }
+-
+-            // Spawn matrix expansions
+-            let matrix_futures = self.spawn_matrix_tests(path, test_file);
+-            for future in matrix_futures {
+-                all_futures.push(future);
+-            }
++            tests.extend(self.prepare_file_tests(path, test_file));
++            tests.extend(self.prepare_snapshot_tests(path, test_file));
++            tests.extend(self.prepare_matrix_tests(path, test_file));
+         }
+ 
+-        // Collect results, grouped by file
+-        let mut results_by_file: std::collections::HashMap<PathBuf, Vec<TestResult>> =
+-            std::collections::HashMap::new();
+-
+-        while let Some(result) = all_futures.next().await {
+-            let test_result = match result {
+-                Ok(r) => r,
+-                Err(e) => {
+-                    // JoinError doesn't tell us which file, but this is rare
+-                    // Just report as an error without grouping
+-                    let result = TestResult {
+-                        name: "unknown".to_string(),
+-                        file: PathBuf::from("unknown"),
+-                        database: DatabaseConfig {
+-                            location: crate::parser::ast::DatabaseLocation::Memory,
+-                            readonly: false,
+-                        },
+-                        outcome: TestOutcome::Error {
+-                            message: format!("task panicked: {e}"),
+-                        },
+-                        duration: Duration::ZERO,
+-                    };
+-                    on_result(&result);
+-                    continue;
+-                }
+-            };
+-
+-            // Call the callback with each result as it completes
+-            on_result(&test_result);
+-
+-            let stop = self.config.fail_fast
+-                && (test_result.outcome.is_failed() || test_result.outcome.is_error());
+-
+-            // Use test_result.file for grouping
+-            let file_path = test_result.file.clone();
++        let results = self.run_tests(tests, on_result).await;
++        let mut results_by_file: HashMap<PathBuf, Vec<TestResult>> = HashMap::new();
++        for result in results {
+             results_by_file
+-                .entry(file_path)
++                .entry(result.file.clone())
+                 .or_default()
+-                .push(test_result);
+-
+-            if stop {
+-                for handle in all_futures.iter() {
+-                    handle.abort();
+-                }
+-                break;
+-            }
++                .push(result);
+         }
+ 
+         // Convert to FileResults
+@@ -1459,6 +1393,52 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+ 
+         Ok(all_results)
+     }
++
++    /// Report completed work before dispatching a replacement case. A semaphore
++    /// alone lets synchronous backends execute queued tasks before the collector
++    /// can observe a failure or publish progress.
++    async fn run_tests<F>(
++        &self,
++        tests: Vec<BoxFuture<'static, TestResult>>,
++        mut on_result: F,
++    ) -> Vec<TestResult>
++    where
++        F: FnMut(&TestResult),
++    {
++        let mut pending = tests.into_iter();
++        let mut running = JoinSet::new();
++        for test in pending.by_ref().take(self.config.max_jobs) {
++            running.spawn(test);
++        }
++
++        let mut results = Vec::new();
++        while let Some(result) = running.join_next().await {
++            let result = result.unwrap_or_else(|error| TestResult {
++                name: "unknown".to_string(),
++                file: PathBuf::from("unknown"),
++                database: DatabaseConfig {
++                    location: DatabaseLocation::Memory,
++                    readonly: false,
++                },
++                outcome: TestOutcome::Error {
++                    message: format!("task failed: {error}"),
++                },
++                duration: Duration::ZERO,
++            });
++            on_result(&result);
++            let stop =
++                self.config.fail_fast && (result.outcome.is_failed() || result.outcome.is_error());
++            results.push(result);
++            if stop {
++                running.shutdown().await;
++                break;
++            }
++            if let Some(test) = pending.next() {
++                running.spawn(test);
++            }
++        }
++        results
++    }
+ }
+ 
+ /// Upgrade :memory: databases to :temp: when a test has `@cross-check-integrity`
+@@ -1573,6 +1553,183 @@ pub fn summarize(start: Instant, results: &[FileResult]) -> RunSummary {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use std::sync::atomic::{AtomicUsize, Ordering};
++
++    #[tokio::test]
++    async fn bounded_dispatch_stops_execution_on_failure_or_error() {
++        for fail_create in [false, true] {
++            let counts = Arc::new(ExecutionCounts::default());
++            let runner = TestRunner::new(CountingBackend {
++                counts: Arc::clone(&counts),
++                fail_create,
++                yield_queries: false,
++            })
++            .with_config(
++                RunnerConfig::default()
++                    .with_max_jobs(1)
++                    .with_fail_fast(true),
++            );
++            let results = runner
++                .run_loaded_tests(counting_tests(128, true), |_| {})
++                .await
++                .unwrap();
++            let summary = summarize(Instant::now(), &results);
++            assert_eq!(summary.total, 1);
++            assert_eq!(summary.failed + summary.errors, 1);
++            assert_eq!(counts.created.load(Ordering::SeqCst), 1);
++            assert_eq!(counts.active.load(Ordering::SeqCst), 0);
++        }
++    }
++
++    #[tokio::test]
++    async fn bounded_dispatch_reports_before_starting_the_next_case() {
++        let counts = Arc::new(ExecutionCounts::default());
++        let runner = TestRunner::new(CountingBackend {
++            counts: Arc::clone(&counts),
++            fail_create: false,
++            yield_queries: false,
++        })
++        .with_config(RunnerConfig::default().with_max_jobs(1));
++        let mut reported = 0;
++        let results = runner
++            .run_loaded_tests(counting_tests(128, false), |_| {
++                reported += 1;
++                assert_eq!(counts.created.load(Ordering::SeqCst), reported);
++                assert_eq!(counts.active.load(Ordering::SeqCst), 0);
++            })
++            .await
++            .unwrap();
++        assert_eq!(summarize(Instant::now(), &results).passed, 128);
++        assert_eq!(reported, 128);
++    }
++
++    #[tokio::test]
++    async fn bounded_dispatch_applies_fail_fast_to_run_file() {
++        let counts = Arc::new(ExecutionCounts::default());
++        let runner = TestRunner::new(CountingBackend {
++            counts: Arc::clone(&counts),
++            fail_create: false,
++            yield_queries: false,
++        })
++        .with_config(
++            RunnerConfig::default()
++                .with_max_jobs(1)
++                .with_fail_fast(true),
++        );
++        let loaded = counting_tests(3, true);
++        let (path, file) = &loaded.files[0];
++        let result = runner.run_file(path, file).await.unwrap();
++        assert_eq!(result.results.len(), 1);
++        assert!(result.results[0].outcome.is_failed());
++        assert_eq!(counts.created.load(Ordering::SeqCst), 1);
++    }
++
++    #[tokio::test]
++    async fn bounded_dispatch_keeps_async_jobs_concurrent_and_limited() {
++        let counts = Arc::new(ExecutionCounts::default());
++        let runner = TestRunner::new(CountingBackend {
++            counts: Arc::clone(&counts),
++            fail_create: false,
++            yield_queries: true,
++        })
++        .with_config(RunnerConfig::default().with_max_jobs(2));
++        let results = runner
++            .run_loaded_tests(counting_tests(8, false), |_| {})
++            .await
++            .unwrap();
++        assert_eq!(summarize(Instant::now(), &results).passed, 8);
++        assert_eq!(counts.created.load(Ordering::SeqCst), 8);
++        assert_eq!(counts.peak.load(Ordering::SeqCst), 2);
++        assert_eq!(counts.active.load(Ordering::SeqCst), 0);
++    }
++
++    fn counting_tests(count: usize, fail_first: bool) -> LoadedTests {
++        let mut source = String::from("@database :memory:\n");
++        for i in 0..count {
++            let expected = if fail_first && i == 0 { 2 } else { 1 };
++            source.push_str(&format!(
++                "\ntest case-{i} {{\n SELECT 1;\n}}\nexpect {{\n {expected}\n}}\n"
++            ));
++        }
++        LoadedTests {
++            files: vec![(
++                PathBuf::from("counting.sqltest"),
++                crate::parse(&source).unwrap(),
++            )],
++            errors: vec![],
++        }
++    }
++
++    #[derive(Default)]
++    struct ExecutionCounts {
++        created: AtomicUsize,
++        active: AtomicUsize,
++        peak: AtomicUsize,
++    }
++
++    struct CountingBackend {
++        counts: Arc<ExecutionCounts>,
++        fail_create: bool,
++        yield_queries: bool,
++    }
++
++    #[async_trait]
++    impl SqlBackend for CountingBackend {
++        fn name(&self) -> &str {
++            "counting"
++        }
++
++        fn backend_type(&self) -> Backend {
++            Backend::Rust
++        }
++
++        fn capabilities(&self) -> HashSet<Capability> {
++            HashSet::new()
++        }
++
++        async fn create_database(
++            &self,
++            _: &DatabaseConfig,
++        ) -> Result<Box<dyn crate::backends::DatabaseInstance>, BackendError> {
++            self.counts.created.fetch_add(1, Ordering::SeqCst);
++            if self.fail_create {
++                return Err(BackendError::CreateDatabase("test failure".to_string()));
++            }
++            let active = self.counts.active.fetch_add(1, Ordering::SeqCst) + 1;
++            self.counts.peak.fetch_max(active, Ordering::SeqCst);
++            Ok(Box::new(CountingDatabase {
++                counts: Arc::clone(&self.counts),
++                yield_queries: self.yield_queries,
++            }))
++        }
++    }
++
++    struct CountingDatabase {
++        counts: Arc<ExecutionCounts>,
++        yield_queries: bool,
++    }
++
++    #[async_trait]
++    impl crate::backends::DatabaseInstance for CountingDatabase {
++        async fn execute(&mut self, _: &str) -> Result<QueryResult, BackendError> {
++            if self.yield_queries {
++                tokio::task::yield_now().await;
++            }
++            Ok(QueryResult::success(vec![vec!["1".to_string()]]))
++        }
++
++        async fn close(
++            self: Box<Self>,
++        ) -> Result<crate::backends::DatabaseFileHandle, BackendError> {
++            Ok(crate::backends::DatabaseFileHandle::none())
++        }
++    }
++
++    impl Drop for CountingDatabase {
++        fn drop(&mut self) {
++            self.counts.active.fetch_sub(1, Ordering::SeqCst);
++        }
++    }
+ 
+     #[test]
+     fn test_matches_filter_exact() {
