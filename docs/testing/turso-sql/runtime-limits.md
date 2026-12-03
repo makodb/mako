@@ -288,14 +288,50 @@ The focused build precedes a formatting-only reflow of two parser lines;
 `sql-cast-collate-format-01.json` verifies that exact delta. Native, core,
 stack, model and corpus qualification use the final formatted source.
 
-The next VALUES change must preserve SQLite's parse-time choice between a
-coroutine and UNION ALL, including first-row affinity, partial fallback,
-function flags, WITH clauses and schema parsing. A follow-up segment probe
-retains 143 differences across 2,327 observations. All its cached-view and WITH
-cases match; direct, FROM and CREATE VIEW cases remain open. Enclosing stored
-views need the caller's resolution budget; adding a constant view-depth offset
-is not sufficient. These checks do not close the full Mako corpus or
-compatibility gates.
+The VALUES checkpoint now retains SQLite's coroutine row ranges in the parsed
+AST. A nonconstant row can end one range, and later constant rows can start
+another. Starting a range requires a first row without affinity and checks that
+row's resolution depth immediately. WITH clauses and stored-schema parsing
+disable new ranges. The parser uses function flags available at parse time;
+changing a registration later does not rewrite cached metadata. SQL execution
+still receives the original rows.
+
+A syntax error on the lookahead that completes a coroutine takes precedence
+over its first-row depth error. Two new parser tests fail before their fixes.
+All 2,327 expanded segment, 1,027 raw VALUES, 1,417 earlier VALUES and 252
+function-flag observations match SQLite. The 4,284-observation row-value suite
+now differs only in its 76 enclosing-view observations. The wider 92-observation
+syntax probe retains 13 preexisting ORDER BY, LIMIT and lexer differences.
+The 34 enclosing-view CAST/COLLATE and ten row-arity diagnostic differences
+remain. Earlier implemented runtime-limit and SQL-length checks still pass;
+the pending groups are instruction count, value length, cold/primed view
+windows, DDL diagnostics and enclosing row-value views.
+
+Both native engines pass 19 selected checks and 6,888 observations each.
+Production, fixture and test builds and strict owned SQL/C API Clippy pass.
+The inventory contains 250 tests: 249 modes across 45 suites and one manifest
+check. The new syntax suite is registered but remains an open failure.
+The production source passes 50 parser tests, PostgreSQL compilation,
+strict AST/parser/C-binding library Clippy, 1,884 core tests with nine existing
+ignores, 17 stack tests, 184 logical models and 24,215 frontend SQL cases
+with 873 existing skips.
+Core Clippy retains its 104 errors and one warning, with no diagnostic changes.
+
+The fuzzer build initially fails at 13 callers of the earlier fallible text API.
+That failed record remains retained. A separate five-file tooling change fixes
+schema/diagnostic conversions and preserves raw TEXT bytes in both result
+comparators. All ten shared-oracle tests, 52 fuzzer tests, the build across all
+fuzzer targets and strict shared-oracle Clippy pass afterward. The new byte test
+is included in that full fuzzer run. Its initial test build failed to compile;
+it did not execute the runtime assertion. The source record verifies that this
+delta changes no frontend or provider production code. The SQL corpus and core
+lint audit use the final tree.
+
+Enclosing stored views need the caller's resolution budget. A follow-up probe
+covers 2,470 observations across scalar, IN, EXISTS, CTE, FROM, WHERE, ORDER BY
+and chained-view contexts; 195 differ. Its direct-view cases pass. This is
+expanded coverage of the next known issue, not a regression from the VALUES
+change. These results do not close the full Mako corpus or compatibility gates.
 
 ## Source and records
 
@@ -453,3 +489,31 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-mainline-10.json` | Checkpoint fetch; mainline already included |
 | `sql-expression-values-segments-before-01.json` | Expanded partial-coroutine and affinity probe; 143 differences across 2,327 observations |
 | `sql-runtime-limits-checkpoint-08.json` | Complete current patch, provider files, qualification identities and known gaps |
+| `sql-values-ranges-parser-before-01.json` | New mixed-row coroutine regression fails before the fix |
+| `sql-values-ranges-edit-01.json` | Parse-time row ranges and schema/WITH/function context, with original source backups |
+| `sql-values-depth-adjust-01.json` | VALUES shares one resolution scope; invalid metadata falls back to original rows |
+| `sql-values-ranges-after-01.json` | Initial focused qualification; expanded and earlier VALUES cases pass |
+| `sql-expression-values-raw-before-01.json` | Raw-VALUES baseline across 1,027 observations |
+| `sql-values-raw-after-01.json` | First raw run retains one syntax-priority mismatch |
+| `sql-values-syntax-before-01.json` | Expanded syntax probe retains 26 differences after the initial VALUES change |
+| `sql-values-syntax-pre-values-01.json` | Immutable earlier library retains 21 syntax differences |
+| `sql-values-syntax-parser-before-01.json` | New same-lookahead syntax-priority test fails before its fix |
+| `sql-values-syntax-edit-01.json` | Syntax precedence fix and native fixture registration |
+| `sql-values-function-flags-before-01.json` | Function re-registration baseline retains 24 of 252 differences |
+| `sql-values-flags-register-01.json` | Permanent function-flag fixture and native registration |
+| `sql-values-ranges-after-02.json` | Final focused run passes all VALUES and function-flag cases; 13 preexisting syntax differences retained |
+| `sql-values-review-01.json` | Review patch from checkpoint08 to the final VALUES source |
+| `sql-runtime-limits-draft-result-18.json` | Earlier implemented checks pass; six pending groups remain |
+| `sql-runtime-limits-cache-cleanup-11.json` | Obsolete compiler caches removed after focused qualification; executable artifacts and histories retained |
+| `sql-limits-values-native-result-01.json` | Both engines pass 19 selected checks and 6,888 observations, builds and strict owned Clippy |
+| `sql-limits-frontend-result-07.json` | Core, stack, logical models and strict AST/parser lint pass; original 13-error fuzzer build retained |
+| `sql-fuzzer-text-before-01.json` | New raw-TEXT regression build fails at the existing callers before execution |
+| `sql-fuzzer-text-edit-01.json` | Exact five-file tooling delta; production source unchanged |
+| `sql-fuzzer-text-after-01.json` | Ten shared-oracle and 52 fuzzer tests, all-target compilation and strict shared-oracle lint pass |
+| `sql-values-review-02.json` | Final review patch including the tooling fix; diff check passes |
+| `sql-limits-corpus-result-08.json` | Final source passes all 24,215 frontend SQL cases with 873 existing skips |
+| `sql-limits-core-clippy-audit-08.json` | Core diagnostic baseline unchanged; not a strict pass |
+| `sql-limits-mainline-11.json` | Checkpoint mainline fetch and ancestry result |
+| `sql-expression-view-budget-before-01.json` | Expanded enclosing-view budget probe: 195 differences across 2,470 observations |
+| `sql-expression-view-budget-pre-values-01.json` | Earlier immutable library gives identical results for all 2,470 enclosing-view observations |
+| `sql-runtime-limits-checkpoint-09.json` | Complete draft patch, provider files, source identities and open failures |

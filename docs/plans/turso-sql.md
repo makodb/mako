@@ -265,8 +265,28 @@ tests, 17 stack tests, 184 logical-storage tests and all 24,215 SQL cases with
 and the two-line formatting delta between focused and broader qualification.
 The runtime-limit draft remains outside the integrated frontend patch series.
 
+The VALUES checkpoint preserves SQLite's parse-time coroutine choices, including
+mixed constant and nonconstant rows, first-row affinity, WITH clauses, schema
+parsing and function registration changes. Two parser regressions fail before
+their fixes. All 2,327 segment, 1,027 raw VALUES, 1,417 earlier VALUES and 252
+function-flag observations now match SQLite. The older row-value suite clears
+its direct, FROM and CREATE VIEW differences; 76 enclosing-view differences
+remain. A wider syntax probe retains 13 differences that predate this change.
+Both native engines pass 19 selected checks and 6,888 observations per engine,
+production and fixture builds, and strict owned SQL/C API Clippy. The production
+source passes 50 parser tests, PostgreSQL compilation,
+strict AST/parser/C-binding library Clippy, 1,884 core tests, 17 stack tests,
+184 logical models and all 24,215 frontend SQL cases with 873 existing skips.
+The broader build exposed 13 stale text-value callers in the fuzzer. A separate
+fix in five tooling files preserves raw TEXT bytes in comparisons and passes
+10 shared-oracle tests, 52 fuzzer tests, compilation across all targets and
+strict shared-oracle Clippy. Production source is unchanged by that fix.
+Core's diagnostic baseline remains unchanged. The complete draft and provider
+files are retained in `sql-runtime-limits-checkpoint-09.json`; the runtime-limit
+patch remains outside the integrated series.
+
 The next expression work covers enclosing queries over views, cold schema
-loading, explicit multi-row VALUES, invalid-row/schema diagnostics and window
+loading, VALUES syntax, invalid-row/schema diagnostics and window
 compilation. Broader window cases show that a constant view-depth adjustment is
 insufficient. The default scalar boundary matches the tested levels through
 99; deeper input still reaches Turso's earlier stack guard.
