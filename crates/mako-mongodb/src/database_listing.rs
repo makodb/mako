@@ -87,6 +87,9 @@ impl Request {
                 "Command does not support writeConcern",
             ));
         }
+        // Expressions inside a catalog filter reach the same interrupt points
+        // as ordinary reads, so their work must share the command deadline.
+        crate::operation::set_deadline(deadline);
         let empty = Document::new();
         let filter = Query::parse_catalog(predicate.unwrap_or(&empty), context)?;
         Ok(Self {

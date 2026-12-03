@@ -104,6 +104,7 @@ struct Cursor {
     source: CursorSource,
     remaining: Option<usize>,
     skip: usize,
+    remaining_time: Option<Duration>,
     touched: Instant,
 }
 
@@ -112,7 +113,6 @@ enum CursorSource {
     Operations {
         pipeline: Box<crate::aggregate::Pipeline>,
         source: crate::operation_source::Source,
-        remaining_time: Option<std::time::Duration>,
     },
     Secondary(Box<crate::secondary_scan::Cursor>),
     Trial(Box<crate::plan_trial::Executor>),
@@ -846,6 +846,8 @@ impl Context {
     }
 
     fn distinct(&mut self, command: &Document) -> Result<Document> {
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
+        crate::session_cache::check_interrupt()?;
         let target = crate::distinct::target(command)?;
         let database = string(command, "$db")?;
         let context = self.engine.store.expression_context().for_query();
@@ -871,6 +873,8 @@ impl Context {
     }
 
     fn count(&mut self, command: &Document) -> Result<Document> {
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
+        crate::session_cache::check_interrupt()?;
         let target = crate::count::target(command)?;
         let database = string(command, "$db")?;
         let context = self
@@ -1031,6 +1035,7 @@ impl Context {
             source: CursorSource::Catalog { snapshot },
             remaining: None,
             skip: 0,
+            remaining_time: None,
             touched: Instant::now(),
         };
         let (batch, more) = self.page(&mut cursor, batch_size)?;
@@ -1054,6 +1059,7 @@ impl Context {
             source: CursorSource::Catalog { snapshot },
             remaining: None,
             skip: 0,
+            remaining_time: None,
             touched: Instant::now(),
         };
         let (batch, more) = self.page(&mut cursor, request.batch_size)?;
@@ -1415,18 +1421,12 @@ impl Context {
         let mut hint = Hint::None;
         let mut variables = &empty;
         let mut collation = None;
-        let mut deadline = None;
         // IDL checks each supplied field before validating the collation
         // contents or parsing pipeline stages. Preserve request field order.
         for (field, value) in command {
             match field.as_str() {
                 "maxTimeMS" => {
-                    if let Some(count) = crate::key::numeric_integer(value)? {
-                        if count < 0 {
-                            return Err(Error::new(2,"BadValue",format!("BSON field 'maxTimeMS' value must be >= 0, actual value '{count}'")));
-                        }
-                    }
-                    deadline = crate::read_metadata::deadline(command)?;
+                    crate::read_deadline::idl("aggregate", value)?;
                 }
                 "pipeline" => {
                     let stages = value.as_array().ok_or_else(|| type_error(field, "array"))?;
@@ -1467,6 +1467,7 @@ impl Context {
         }
         let values =
             values.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?;
+        let deadline = crate::read_metadata::deadline(command)?;
         crate::session::validate(command)?;
         let operation_source = values.iter().any(|stage| {
             stage
@@ -1478,7 +1479,7 @@ impl Context {
                 doc! {"help":"help for: aggregate Runs the aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.","ok":1.0},
             );
         }
-        for key in ["readConcern", "writeConcern", "maxTimeMS", "help"] {
+        for key in ["readConcern", "writeConcern", "help"] {
             if command.contains_key(key) && !operation_source {
                 return Err(Error::unsupported(format!(
                     "aggregate option {key} is not implemented"
@@ -1580,9 +1581,9 @@ impl Context {
                 }
                 error
             })?;
-            crate::operation::set_deadline(deadline);
-            crate::session_cache::check_interrupt()?;
         }
+        crate::operation::set_deadline(deadline);
+        crate::session_cache::check_interrupt()?;
         let context = self
             .engine
             .store
@@ -1609,10 +1610,10 @@ impl Context {
                         crate::operation::registry()?,
                         &self.engine,
                     ),
-                    remaining_time: None,
                 },
                 remaining: None,
                 skip: 0,
+                remaining_time: None,
                 touched: Instant::now(),
             };
             let (batch, more) = self.page(&mut cursor, batch_size)?;
@@ -1642,6 +1643,7 @@ impl Context {
             source: CursorSource::Aggregate(Box::new(pipeline)),
             remaining: None,
             skip: 0,
+            remaining_time: None,
             touched: Instant::now(),
         };
         let (batch, more) = self
@@ -1686,22 +1688,11 @@ impl Context {
             "singleBatch",
             "let",
             "collation",
+            "maxTimeMS",
         ];
         let mut unsupported = None;
         for (key, value) in command {
-            if matches!(
-                key.as_str(),
-                "readConcern" | "writeConcern" | "maxTimeMS" | "help"
-            ) {
-                if key == "maxTimeMS" {
-                    if let Some(count) = crate::key::numeric_i64(value)? {
-                        if count < 0 {
-                            return Err(Error::bad_value(format!(
-                                "BSON field 'maxTimeMS' value must be >= 0, actual value '{count}'"
-                            )));
-                        }
-                    }
-                }
+            if matches!(key.as_str(), "readConcern" | "writeConcern" | "help") {
                 unsupported.get_or_insert_with(|| {
                     Error::new(
                         40415,
@@ -1709,6 +1700,8 @@ impl Context {
                         format!("unsupported field '{key}'"),
                     )
                 });
+            } else if key == "maxTimeMS" {
+                crate::read_deadline::idl("find", value)?;
             } else {
                 crate::ddl_request::field("FindCommandRequest", key, allowed)?;
             }
@@ -1764,6 +1757,7 @@ impl Context {
                 _ => (),
             }
         }
+        let deadline = crate::read_metadata::deadline(command)?;
         crate::session::validate(command)?;
         if let Some(error) = unsupported {
             return Err(error);
@@ -1771,6 +1765,8 @@ impl Context {
         if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
             crate::collation::binary(spec)?;
         }
+        crate::operation::set_deadline(deadline);
+        crate::session_cache::check_interrupt()?;
         // Envelope validation precedes binding; binding precedes parsing the
         // sort, filter and projection expressions, even for an empty source.
         let context = self
@@ -1937,6 +1933,7 @@ impl Context {
             },
             remaining: (limit > 0).then_some(limit),
             skip,
+            remaining_time: None,
             touched: Instant::now(),
         };
         let (batch, more) = self
@@ -2024,9 +2021,6 @@ impl Context {
         more: bool,
     ) -> Result<Document> {
         cursor.diagnostic.returned(batch.len());
-        if let CursorSource::Operations { remaining_time, .. } = &mut cursor.source {
-            *remaining_time = crate::operation::remaining_time();
-        }
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
         let id = if more {
@@ -2051,6 +2045,7 @@ impl Context {
                 }
             };
             crate::session_cache::check_interrupt()?;
+            cursor.remaining_time = crate::operation::remaining_time();
             cursors.active.insert(id, cursor);
             id
         } else {
@@ -2067,21 +2062,18 @@ impl Context {
 
     fn page(&mut self, cursor: &mut Cursor, batch_size: usize) -> Result<(Vec<Document>, bool)> {
         cursor.touched = Instant::now();
-        if let CursorSource::Operations {
-            pipeline,
-            source,
-            remaining_time,
-        } = &mut cursor.source
-        {
-            if !cursor.diagnostic.is_new() {
-                crate::operation::set_deadline(
-                    remaining_time.and_then(|remaining| Instant::now().checked_add(remaining)),
-                );
-                // Expiration before entering the executor has no executor
-                // context. Idle time between batches does not consume budget.
-                crate::session_cache::check_interrupt()?;
-            }
-            let result = pipeline
+        if !cursor.diagnostic.is_new() {
+            crate::operation::set_deadline(
+                cursor
+                    .remaining_time
+                    .and_then(|remaining| Instant::now().checked_add(remaining)),
+            );
+            // Idle time between requests does not consume the cursor's budget.
+            // Expiration before entering the executor has no executor context.
+            crate::session_cache::check_interrupt()?;
+        }
+        if let CursorSource::Operations { pipeline, source } = &mut cursor.source {
+            return pipeline
                 .page_external(batch_size, || source.next())
                 .map_err(|error| {
                     error.with_executor_context(if cursor.diagnostic.is_new() {
@@ -2090,8 +2082,6 @@ impl Context {
                         "Executor error during getMore"
                     })
                 });
-            *remaining_time = crate::operation::remaining_time();
-            return result;
         }
         if let CursorSource::Catalog { snapshot } = &mut cursor.source {
             return snapshot.page(batch_size);
@@ -2102,7 +2092,16 @@ impl Context {
     }
 
     fn get_more(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(command, &["getMore", "collection", "batchSize"])?;
+        validate_fields(
+            command,
+            &["getMore", "collection", "batchSize", "maxTimeMS"],
+        )?;
+        if let Some(value) = command.get("maxTimeMS") {
+            crate::read_deadline::idl("getMore", value)?;
+        }
+        // getMore's own maxTimeMS is an awaitData wait limit. Ordinary cursors
+        // inherit the processing budget from their originating read command.
+        let _ = crate::read_metadata::deadline(command)?;
         let database = string(command, "$db")?;
         let collection = string(command, "collection")?;
         let batch_size = match find_count(command, "batchSize", 0)? {
@@ -2154,6 +2153,11 @@ impl Context {
                 "getMore namespace does not match the cursor namespace",
             ));
         }
+        if command.contains_key("maxTimeMS") {
+            return Err(Error::bad_value(
+                "cannot set maxTimeMS on getMore command for a non-awaitData cursor",
+            ));
+        }
         // A rejected continuation must neither advance nor destroy the cursor.
         cursor.api.validate_continuation(command)?;
         let interrupted = crate::session_cache::current_token()?;
@@ -2183,6 +2187,8 @@ impl Context {
             .expect("pinned cursor")
             .diagnostic
             .returned(batch.len());
+        pin.cursor.as_mut().expect("pinned cursor").remaining_time =
+            crate::operation::remaining_time();
         pin.finish(more)?;
         Ok(cursor_response(
             database,
@@ -2381,3 +2387,7 @@ fn cursor_response(
 #[cfg(test)]
 #[path = "session_maintenance_tests.rs"]
 mod session_maintenance_tests;
+
+#[cfg(test)]
+#[path = "read_deadline_tests.rs"]
+mod read_deadline_tests;

@@ -5262,3 +5262,74 @@ These are expectations, not a complete-suite pass. The frozen operation run on
 `e561d895d` remains separate from this fix. A new frozen run must validate this
 checkpoint. Command statuses remain 36 partial and 124 pending, with completion
 and inventory-audit flags false.
+
+
+### Full regression follow-up: database-listing deadline assertion
+
+The frozen operation run on `e561d895d` ended with status 1 after 86 completed
+checks. Its 1,769 frozen inputs remain unchanged. The stopped reference and Mako
+databases are preserved with 344 file hashes. `database_listing_envelope` case
+47 supplied Decimal128 `1.5` as `maxTimeMS`, which becomes one millisecond.
+Mako expired while MongoDB returned database names. An exact-success assertion
+with that budget depends on engine speed and accumulated catalog size. The
+parser case now uses Decimal128 `60001.5`; expiration has separate stress tests.
+The original frozen run and its failure remain unchanged.
+
+A host-only verification first failed because the frozen virtual environment's
+absolute interpreter symlink resolved to a different Python executable. Repeating
+verification inside the matching container verified all inputs. This was a
+verification-environment difference, not source mutation. The next frozen runner
+copies the interpreter executable and pins the container image ID. See
+`full-operation-failure-v2.json` for the terminal failure and database manifests.
+
+A separate expensive database-list filter exposed a product bug. With a 100 ms
+budget, the reference expired in 0.183 seconds. The previous Mako executable
+needed killOp after three seconds and returned Interrupted after 4.608 seconds.
+The bounded runner treats rescue as failure and preserves both captures. The
+filter now shares the operation deadline, and the final candidate expires with
+code 50 without rescue.
+
+### Checkpoint: ordinary read deadlines
+
+Find, ordinary aggregation and count now accept positive `maxTimeMS`. Distinct
+and database-list filter expressions share the operation deadline, allowing
+individual expensive expressions to interrupt. Typed read requests preserve the
+reference IDL type and negative-value errors before the generic numeric parser.
+Legacy count and distinct follow safeNumberLong conversion. Decimal fractions
+truncate and Decimal NaN becomes zero; the nonintegral rejection applies to
+Double values. The reference capture contains 750 cases, and 222 exact command
+and reply BSON pairs run in Rust tests.
+
+A cursor stores its remaining processing time after each returned batch and
+restores that budget for its next request. Time spent idle does not count.
+Expiration while executing getMore destroys only that cursor. The same mechanism
+now covers ordinary and $currentOp cursors. getMore's own `maxTimeMS` is an
+awaitData wait limit. Any supplied value on a valid ordinary cursor, including
+zero, is rejected before pinning or advancing it. Invalid values and unknown
+cursors retain the captured parser and lookup errors.
+
+Validation passes 265 adapter Rust tests, formatting, strict Clippy and the
+build. The final candidate passes 20,184 targeted Python comparisons
+and all 10,204 registered session checks. Their 987 operation-validation cases
+and four operation-deadline cases overlap, giving 29,397 distinct comparisons.
+All 65 Node scenarios across 62 files pass. The 870 new registered cases comprise
+750 typed argument cases, 12 execution cases, eight batch/idle cases, 98 rejected
+continuations and two database-listing cases. Earlier runtime-only and Node runs
+also pass, but the reported checkpoint totals use the final executable.
+
+Failed intermediate attempts remain archived. Native V1 missed a bulk-write
+cursor initializer; V2 used the wrong database in a $currentOp test. V3 passed
+native tests but the parser differential run found nine distinct Decimal
+mismatches. V4 fixed those conversions. V5 also connects the database-list filter
+to the operation deadline. None of those earlier failures is counted as a pass.
+Evidence is indexed in `tests/mongodb/read_deadline_observations_provenance.json`.
+
+Registered full-suite expectations become 1,206,112 Python checks including
+24 safety checks and 65 Node scenarios. These are expected totals, not a full
+pass. The frozen record-sequence run on `578dbc84c` remains separate and uses
+the older one-millisecond listing assertion. This checkpoint needs its own
+frozen full run. Command statuses stay 36 partial and 124 pending; completion
+and inventory-audit flags stay false. Default read deadlines, tailable/awaitData
+behavior and complete validation-order/cancellation/resource audits remain open,
+along with authentication, retryable writes, replicated transactions, distributed
+execution and the other command and operator gaps.

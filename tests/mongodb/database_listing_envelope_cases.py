@@ -25,7 +25,9 @@ def database_listing_envelope(addresses, client):
             {'mode': 'nearest', 'hedge': {'enabled': False}},
             {'mode': 'primary', 'hedge': {'comment': 1}}, {'mode': 'primary', 'hedge': {'enabled': 1}}],
         'maxTimeMS': [float('nan'), float('inf'), -float('inf'), Decimal128('NaN'),
-            Decimal128('Infinity'), Decimal128('1.5'), -0.5, Int64(9223372036854775807)],
+            # Keep successful parsing independent of catalog scan duration.
+            # Dedicated runtime cases test expiration inside an expensive filter.
+            Decimal128('Infinity'), Decimal128('60001.5'), -0.5, Int64(9223372036854775807)],
         'nameOnly': [float('nan'), float('inf'), Decimal128('NaN')],
         'comment': [None, 1, {'note': 'x'}, []],
     }

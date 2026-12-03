@@ -55,6 +55,7 @@ mod predicate;
 mod projection;
 mod quantile;
 mod query;
+mod read_deadline;
 mod read_metadata;
 mod record_set;
 mod regex;

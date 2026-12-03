@@ -132,16 +132,7 @@ impl<'a> Request<'a> {
                     return Err(Error::new(14, "TypeMismatch", "mirrored must be boolean"));
                 }
                 "maxTimeMS" => {
-                    let count = crate::key::numeric_i64(value)?
-                        .ok_or_else(|| Error::bad_value("maxTimeMS must be numeric"))?;
-                    if !(0..=i64::from(i32::MAX)).contains(&count)
-                        || matches!(value, Bson::Double(number) if !number.is_finite() || number.fract() != 0.0)
-                    {
-                        return Err(Error::bad_value("invalid maxTimeMS"));
-                    }
-                    if count != 0 {
-                        return Err(Error::unsupported("command deadlines are not implemented"));
-                    }
+                    let _ = crate::read_metadata::deadline(command)?;
                 }
                 "writeConcern" => {
                     return Err(Error::new(

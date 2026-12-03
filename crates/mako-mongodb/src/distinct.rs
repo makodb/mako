@@ -341,7 +341,7 @@ fn max_time(value: &Bson) -> Result<u64> {
             "{count} value for maxTimeMS is out of range [0, 2147483647]"
         )));
     }
-    if crate::key::numeric_integer(value)? != Some(count) {
+    if matches!(value, Bson::Double(_)) && crate::key::numeric_integer(value)? != Some(count) {
         return Err(Error::bad_value("maxTimeMS has non-integral value"));
     }
     Ok(count as u64)

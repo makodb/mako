@@ -160,6 +160,7 @@ impl Context {
             remaining: None,
             skip: 0,
             touched: Instant::now(),
+            remaining_time: None,
         };
         let (batch, more) = self.page(&mut cursor, request.batch_size)?;
         let mut response = self.first_batch(cursor, batch, more)?;

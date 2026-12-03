@@ -196,7 +196,14 @@
         "tests/mongodb/operation_runtime_cases.py",
         "tests/mongodb/operation_cursor_cases.py",
         "tests/mongodb/operation_driver.mjs",
-        "tests/mongodb/operation_observations_provenance.json"
+        "tests/mongodb/operation_observations_provenance.json",
+        "crates/mako-mongodb/src/read_deadline.rs",
+        "crates/mako-mongodb/src/read_deadline_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_deadline.tsv",
+        "tests/mongodb/read_deadline_cases.py",
+        "tests/mongodb/read_deadline_runtime_cases.py",
+        "tests/mongodb/read_deadline_driver.mjs",
+        "tests/mongodb/read_deadline_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -449,7 +456,7 @@
       "gaps": [
         "remaining query/expression and index-family compatibility, automatic secondary index selection and covered key filters",
         "general OR/intersection plans, full index-tightness, plan caching and candidate/resource/concurrency audits",
-        "positive maxTimeMS cancellation, causal read concerns, nonbinary collation, sessions, transactions, authorization and distributed counts",
+        "causal read concerns, nonbinary collation, sessions, transactions, authorization and distributed counts",
         "queryable encryption and query-analysis sampling options",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open"
@@ -482,7 +489,14 @@
         "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/read_deadline.rs",
+        "crates/mako-mongodb/src/read_deadline_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_deadline.tsv",
+        "tests/mongodb/read_deadline_cases.py",
+        "tests/mongodb/read_deadline_runtime_cases.py",
+        "tests/mongodb/read_deadline_driver.mjs",
+        "tests/mongodb/read_deadline_observations_provenance.json"
       ]
     },
     "create": {
@@ -746,7 +760,14 @@
         "tests/mongodb/distinct_query_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/read_deadline.rs",
+        "crates/mako-mongodb/src/read_deadline_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_deadline.tsv",
+        "tests/mongodb/read_deadline_cases.py",
+        "tests/mongodb/read_deadline_runtime_cases.py",
+        "tests/mongodb/read_deadline_driver.mjs",
+        "tests/mongodb/read_deadline_observations_provenance.json"
       ]
     },
     "drop": {
@@ -923,7 +944,7 @@
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "maxTimeMS read deadlines"
+        "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -1053,7 +1074,14 @@
         "crates/mako-mongodb/src/storage/record_sequence.rs",
         "crates/mako-mongodb/tests/record_order.rs",
         "tests/mongodb/record_order_cases.py",
-        "tests/mongodb/record_sequence_observations_provenance.json"
+        "tests/mongodb/record_sequence_observations_provenance.json",
+        "crates/mako-mongodb/src/read_deadline.rs",
+        "crates/mako-mongodb/src/read_deadline_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_deadline.tsv",
+        "tests/mongodb/read_deadline_cases.py",
+        "tests/mongodb/read_deadline_runtime_cases.py",
+        "tests/mongodb/read_deadline_driver.mjs",
+        "tests/mongodb/read_deadline_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -1372,7 +1400,14 @@
         "tests/mongodb/database_listing_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/read_deadline.rs",
+        "crates/mako-mongodb/src/read_deadline_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_deadline.tsv",
+        "tests/mongodb/read_deadline_cases.py",
+        "tests/mongodb/read_deadline_runtime_cases.py",
+        "tests/mongodb/read_deadline_driver.mjs",
+        "tests/mongodb/read_deadline_observations_provenance.json"
       ]
     },
     "listIndexes": {
@@ -1875,8 +1910,8 @@
       "gaps": [
         "awaitData",
         "tailable cursors",
-        "session ownership",
-        "deadline and cancellation",
+        "replicated transaction cursor ownership and complete session-ownership audit",
+        "awaitData wait limits, remaining validation order and full cancellation/resource/concurrency audit",
         "remaining command fields and parser validation"
       ],
       "evidence": [
@@ -1947,7 +1982,14 @@
         "tests/mongodb/session_kill_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/read_deadline.rs",
+        "crates/mako-mongodb/src/read_deadline_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_deadline.tsv",
+        "tests/mongodb/read_deadline_cases.py",
+        "tests/mongodb/read_deadline_runtime_cases.py",
+        "tests/mongodb/read_deadline_driver.mjs",
+        "tests/mongodb/read_deadline_observations_provenance.json"
       ]
     }
   },

@@ -191,8 +191,9 @@ not claim full API support.
   compare encoded keys without BSON key decoding; multikey entries count each
   document once. Filtered scans preserve predicate failures, and eligible cold
   trials run before the command's skip and limit. Unfiltered counts traverse
-  index nodes without fetching documents. Positive deadlines, automatic secondary
-  planning and remaining count options are still pending. Driver `countDocuments`
+  index nodes without fetching documents. Positive `maxTimeMS` deadlines cover
+  scan and expression execution. Automatic secondary planning and remaining
+  count options are still pending. Driver `countDocuments`
   uses the general aggregation `$group` implementation, including supported
   predicates, hints, skip and limit.
 - Ascending and descending sorts use exact BSON comparisons, compound keys,
@@ -1129,6 +1130,39 @@ The operation checkpoint passes 254 Rust tests, 10,204 registered session and
 diagnostic checks, 3,448 aggregation checks, 7,214 group/sort checks and 64 Node
 scenarios. Formatting, Clippy and the build pass. Captures and executable/source
 hashes are indexed in `tests/mongodb/operation_observations_provenance.json`.
-The earlier full run on `dda2ef38a` failed a descending-index partial-write case;
-its 1,755 inputs were verified unchanged. Isolated reproductions pass, so that
-failure remains open and complete-suite compatibility is not established.
+A subsequent ObjectId counter-boundary reproduction matches the earlier full
+run's descending-index partial-write difference. Durable record sequencing now
+prevents that reproduction; the original run did not capture its identity tokens.
+The later full operation run failed a database-listing assertion that required
+success within a one-millisecond processing budget. That parser test now has a
+generous budget, and separate stress cases assert expiration. A complete-suite
+pass is still required.
+
+
+## Read processing deadlines
+
+`find`, ordinary `aggregate`, `count` and `distinct` accept positive `maxTimeMS`
+and interrupt scan and expression execution with `MaxTimeMSExpired`. A live
+cursor carries its remaining processing budget across batches. Idle time between
+requests does not consume the budget, and successful batches deduct elapsed
+processing time. Expiration during getMore disposes of that cursor.
+
+On an ordinary cursor, getMore rejects its own `maxTimeMS`, including zero,
+without advancing or closing the cursor. That field is an awaitData wait limit;
+tailable and awaitData cursors remain unsupported. Typed find, aggregate and
+getMore diagnostics follow the captured BSON conversions. Legacy count and
+distinct use the shared numeric rules, including Decimal128 truncation and NaN
+conversion. Database-list filter expressions share the command deadline too.
+
+This checkpoint passes 265 Rust tests, formatting, strict Clippy, the build,
+29,397 distinct Python comparisons and all 65 Node scenarios across 62 driver
+files. The 870 new Python cases cover typed arguments, runtime expiration,
+deferred cursors, idle intervals, rejected continuations and database filters.
+The Rust cursor tests force an exhausted budget and check cumulative deduction.
+Evidence is indexed in `tests/mongodb/read_deadline_observations_provenance.json`.
+
+Default read deadlines, tailable/awaitData behavior, remaining validation-order
+combinations and complete cancellation/resource/concurrency audits remain open.
+The command inventory remains 36 partial and 124 pending. Authentication,
+retryable writes, replicated transactions and distributed execution remain
+required for the overall compatibility goal.
