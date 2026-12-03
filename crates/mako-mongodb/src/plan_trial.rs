@@ -2,7 +2,7 @@
 //! round and owns its projected results before the cursor becomes visible.
 use crate::{
     cursor_batch::Budget,
-    error::Result,
+    error::{Error, Result},
     expression_value::storage::{Row, Rows},
     expression_value::Value,
     index_branches::{Cursor, Order},
@@ -257,6 +257,16 @@ impl Executor {
         database: &str,
         collection: &str,
     ) -> Result<()> {
+        self.prepare_inner(tx, database, collection)
+            .map_err(Error::before_execution)
+    }
+
+    fn prepare_inner(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
         if self.prepared {
             return Ok(());
         }
@@ -295,7 +305,10 @@ impl Executor {
         let best = if let Some(index) = selected {
             index
         } else {
-            self.work_candidates(tx, database, collection)?;
+            self.work_candidates(tx, database, collection)
+                .map_err(|error| {
+                    error.with_context("error while multiplanner was selecting best plan")
+                })?;
             let index = self.best_candidate();
             if let (Some(namespace), Some(key)) = (namespace, &self.cache_key) {
                 tx.plan_cache()?.record(

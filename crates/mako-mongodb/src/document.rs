@@ -85,7 +85,7 @@ impl Cursor {
                     batch_size,
                 )
                 .map_err(|error| {
-                    error.with_context(if first {
+                    error.with_executor_context(if first {
                         "PlanExecutor error during aggregation"
                     } else {
                         "Executor error during getMore"
@@ -102,6 +102,24 @@ impl Cursor {
         if self.generation.is_none() {
             return Ok((Vec::new(), false));
         }
+        self.find_page(tx, batch_size, first).map_err(|error| {
+            if first {
+                error.with_executor_context(&format!(
+                    "Executor error during find command: {}.{}",
+                    self.database, self.collection
+                ))
+            } else {
+                error.with_executor_context("Executor error during getMore")
+            }
+        })
+    }
+
+    fn find_page(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        batch_size: usize,
+        first: bool,
+    ) -> Result<(Vec<Document>, bool)> {
         if let CursorSource::Secondary(source) = &mut self.source {
             return source.page(
                 tx,
@@ -129,7 +147,8 @@ impl Cursor {
             sort: Some(sort), ..
         } = &self.source
         {
-            sort.validate_collection()?;
+            sort.validate_collection()
+                .map_err(Error::before_execution)?;
         }
         let size = self
             .remaining

@@ -15,7 +15,9 @@ impl Query {
         &self,
         index: &Index,
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
-        self.secondary_trial_plans_inner(index, false)
+        // Computed residuals run on fetched documents during candidate trials,
+        // including errors raised before an initial batch of size zero.
+        self.secondary_trial_plans_inner(index, true)
     }
 
     pub(crate) fn count_secondary_trials(

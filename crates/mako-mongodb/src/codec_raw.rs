@@ -66,8 +66,18 @@ fn values_from_array(bytes: &[u8], depth: usize) -> Result<Vec<Bson>> {
 }
 
 pub(super) fn encode(document: &Document) -> Result<Vec<u8>> {
+    encode_with_limit(document, 200)
+}
+
+pub(super) fn encode_reply(document: &Document) -> Result<Vec<u8>> {
+    // A cursor reply adds cursor, batch array and row containers around a
+    // separately validated user document. They do not consume its depth limit.
+    encode_with_limit(document, 203)
+}
+
+fn encode_with_limit(document: &Document, limit: usize) -> Result<Vec<u8>> {
     let mut output = Vec::new();
-    write_document(document, &mut output, 0)?;
+    write_document(document, &mut output, 0, limit)?;
     Ok(output)
 }
 
@@ -75,7 +85,7 @@ pub(super) fn encode_array(key: &str, values: &[Bson]) -> Result<Vec<u8>> {
     let mut output = vec![0; 4];
     output.push(ElementType::Array as u8);
     cstring(key, &mut output)?;
-    write_array(values, &mut output, 1)?;
+    write_array(values, &mut output, 1, 200)?;
     output.push(0);
     finish(&mut output, 0)?;
     Ok(output)
@@ -83,7 +93,7 @@ pub(super) fn encode_array(key: &str, values: &[Bson]) -> Result<Vec<u8>> {
 
 pub(super) fn value_size(value: &Bson) -> Result<usize> {
     let mut output = Vec::new();
-    write_value(value, &mut output, 0)?;
+    write_value(value, &mut output, 0, 200)?;
     Ok(output.len())
 }
 fn cstring(value: &str, out: &mut Vec<u8>) -> Result<()> {
@@ -110,50 +120,61 @@ fn finish(out: &mut [u8], start: usize) -> Result<()> {
     out[start..start + 4].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }
-fn write_document(document: &Document, out: &mut Vec<u8>, depth: usize) -> Result<()> {
-    if depth > 200 {
-        return Err("BSON depth exceeds 200".into());
+fn write_document(
+    document: &Document,
+    out: &mut Vec<u8>,
+    depth: usize,
+    limit: usize,
+) -> Result<()> {
+    if depth > limit {
+        return Err(format!("BSON depth exceeds {limit}"));
     }
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
     for (key, value) in document {
-        write_element(key, value, out, depth)?;
+        write_element(key, value, out, depth, limit)?;
     }
     out.push(0);
     finish(out, start)
 }
-fn write_element(key: &str, value: &Bson, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+fn write_element(
+    key: &str,
+    value: &Bson,
+    out: &mut Vec<u8>,
+    depth: usize,
+    limit: usize,
+) -> Result<()> {
     out.push(value.element_type() as u8);
     cstring(key, out)?;
-    write_value(value, out, depth)
+    write_value(value, out, depth, limit)
 }
 
-fn write_array(values: &[Bson], out: &mut Vec<u8>, depth: usize) -> Result<()> {
-    if depth > 200 {
-        return Err("BSON depth exceeds 200".into());
+fn write_array(values: &[Bson], out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<()> {
+    if depth > limit {
+        return Err(format!("BSON depth exceeds {limit}"));
     }
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
     for (index, value) in values.iter().enumerate() {
-        write_element(&index.to_string(), value, out, depth)?;
+        write_element(&index.to_string(), value, out, depth, limit)?;
     }
     out.push(0);
     finish(out, start)
 }
 
-fn write_value(value: &Bson, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+fn write_value(value: &Bson, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<()> {
     match value {
         Bson::String(value) | Bson::Symbol(value) | Bson::JavaScriptCode(value) => {
             string(value.as_bytes(), out)?
         }
         Bson::RawString(value) => string(value, out)?,
-        Bson::Document(doc) => write_document(doc, out, depth + 1)?,
-        Bson::Array(values) => write_array(values, out, depth + 1)?,
+        Bson::Document(doc) => write_document(doc, out, depth + 1, limit)?,
+        Bson::Array(values) => write_array(values, out, depth + 1, limit)?,
         Bson::JavaScriptCodeWithScope(code) => {
             let start = out.len();
             out.extend_from_slice(&[0; 4]);
             string(code.code.as_bytes(), out)?;
-            write_document(&code.scope, out, depth + 2)?;
+            write_document(&code.scope, out, depth + 2, limit)?;
             finish(out, start)?;
         }
         Bson::RegularExpression(regex) => {

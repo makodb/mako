@@ -183,6 +183,14 @@ no logical session timeout. This negotiation does not claim full API support.
   operators. Tests cover exact byte boundaries, partial writes, high-level driver
   errors and unacknowledged ordering. Other diagnostic and protocol cases remain
   under audit.
+- Find and aggregation distinguish execution errors from plan preparation errors.
+  Initial find errors include the namespace; continuations use the `getMore`
+  context. Cold plan selection adds its own prefix, while active cached-plan
+  failures retain their original messages. Computed filters participate in hinted
+  multikey plan trials and can fail before an empty initial batch. The byte codec
+  permits the cursor reply envelope around documents at the nesting limit.
+  Automatic secondary sorting still has known error-timing differences, retained
+  in `find_error_auto_sort` for the pending planner work.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
   Subtraction accepts a date followed by a number or date. Date differences,
   zero divisors, operand error order and leading-null simplification retain the

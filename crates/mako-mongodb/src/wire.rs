@@ -200,7 +200,8 @@ pub fn write_response(
     if request.more_to_come {
         return Ok(());
     }
-    let mut document = crate::codec::encode(body).map_err(|error| invalid(error.to_string()))?;
+    let mut document =
+        crate::codec::encode_reply(body).map_err(|error| invalid(error.to_string()))?;
     // Replies have a separate size allowance around the user-document limit.
     // Report a command error while retaining the connection and framing IDs.
     let extra = if request.reply == ReplyKind::Legacy {

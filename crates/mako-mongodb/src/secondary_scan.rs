@@ -2,7 +2,7 @@
 //! multikey deduplication decision made when the query was planned.
 use crate::{
     cursor_batch::Budget,
-    error::Result,
+    error::{Error, Result},
     hint::Hint,
     index_key::MultikeyPaths,
     index_scan::Step,
@@ -148,12 +148,14 @@ impl Cursor {
         remaining: &mut Option<usize>,
     ) -> Result<(Vec<Document>, bool)> {
         let index = self.index.as_ref().expect("resolved existing collection");
-        tx.validate_secondary_cursor(database, collection, &index.id)?;
+        tx.validate_secondary_cursor(database, collection, &index.id)
+            .map_err(Error::before_execution)?;
         if self.plan_eof {
             return Ok((Vec::new(), false));
         }
         if let Some(sort) = &self.sort {
-            sort.validate_collection()?;
+            sort.validate_collection()
+                .map_err(Error::before_execution)?;
         }
         let size = remaining.map_or(batch_size, |remaining| remaining.min(batch_size));
         if let Some(trial) = &mut self.trial {

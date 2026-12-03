@@ -3402,3 +3402,47 @@ Behavior was compared with MongoDB 8.0.38 and its
 [write error generation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/ops/write_ops_exec.cpp),
 [message size check](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/rpc/op_msg.cpp)
 and [predicate optimization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression.cpp).
+
+### Cursor diagnostics, computed trial filters and reply nesting
+
+- Find execution errors now include the namespace; continuation failures use
+  the `getMore` context. Plan preparation has an explicit internal error phase.
+  Cold plan selection retains its own diagnostic prefix, and active cached-plan
+  failures retain their original messages. Aggregate cursors share these phase
+  distinctions without adding an execution prefix to planning failures.
+- Computed filters now participate in eligible hinted multikey plan trials.
+  Their errors can occur before a requested empty initial batch. Tests also
+  mutate documents after cursor creation to check that buffered trial results
+  preserve their earlier values while later reads observe committed updates.
+- The full run on commit `973acf618639412301b3e20fe9ffec33aa7246f6` passed
+  681 Rust tests and doctests, then failed while reading an accepted deeply
+  nested JavaScript-with-scope value. The raw BSON encoder counted the cursor
+  wrapper against the document depth limit and closed the connection. Reply
+  encoding now allows the three enclosing cursor containers. Request decoding
+  and ordinary document encoding retain their existing limits.
+- The current candidate passed 780 focused diagnostic and computed-filter
+  checks, 10,537 query, variable, cursor and conversion checks, plus 10,269 depth
+  and raw-BSON checks. The latter includes 24 separate
+  reference-crash safety cases. It also passed 174 library tests, 24 native
+  integration tests, 46 Node scenarios, formatting and Clippy. All 7,860
+  additional plan-trial regression checks passed, bringing this candidate's
+  Python validation total to 29,446 checks.
+- The suite registers 780 new diagnostic and computed-filter checks. Its full
+  expected counts are 1,147,739 Python checks, including 24 separate safety
+  cases, 682 Rust tests and doctests, and 46 Node scenarios. A new full run will
+  follow the verified commit; the failed run and earlier candidates remain
+  preserved as separate evidence.
+- Automatic secondary sorting remains incomplete. The separate
+  `find_error_auto_sort` function retains six reference comparisons, including
+  four known mismatches on the current candidate. MongoDB can stream an indexed
+  sort and delay an expression error until `getMore`; Mako currently drains a
+  blocking sort first. These checks are excluded from passing totals and remain
+  required planner work. General chained/relative dates, the remaining command
+  and operator inventory, and operational support remain open. Complete support
+  and inventory-audited status stay false.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[find executor](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/find_cmd.cpp),
+[cursor continuation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/getmore_cmd.cpp),
+[cold plan selection](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/multi_plan.cpp)
+and [cached-plan execution](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/cached_plan.cpp).

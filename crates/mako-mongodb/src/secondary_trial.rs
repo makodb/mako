@@ -183,10 +183,27 @@ impl Executor {
         skip: usize,
         limit: Option<usize>,
     ) -> Result<()> {
+        self.prepare_inner(tx, index, database, collection, skip, limit)
+            .map_err(Error::before_execution)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_inner(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        index: &Index,
+        database: &str,
+        collection: &str,
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<()> {
         if self.prepared {
             return Ok(());
         }
-        self.run_trials(tx, index, database, collection, skip, limit)?;
+        self.run_trials(tx, index, database, collection, skip, limit)
+            .map_err(|error| {
+                error.with_context("error while multiplanner was selecting best plan")
+            })?;
         let best = self.best_candidate();
         // Slots retain original candidate identities even after ranking.
         for i in 0..self.candidates.len() {

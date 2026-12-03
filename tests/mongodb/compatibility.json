@@ -121,7 +121,12 @@
         "tests/mongodb/write_reply_cases.py",
         "tests/mongodb/write_reply_driver.mjs",
         "tests/mongodb/write_reply_observations_provenance.json",
-        "crates/mako-mongodb/tests/wire.rs"
+        "crates/mako-mongodb/tests/wire.rs",
+        "tests/mongodb/find_error_cases.py",
+        "tests/mongodb/find_error_plan_bounds_cases.py",
+        "tests/mongodb/secondary_expression_trial_cases.py",
+        "tests/mongodb/find_error_driver.mjs",
+        "tests/mongodb/find_error_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -471,7 +476,8 @@
         "secondary cold trials cover eligible nonblocking FETCH/IXSCAN families; key filters, intersections, blocking-sort and merge candidates, ambiguous numeric endpoint provenance, broader canonicalization and automatic/covered plans remain incomplete; general compound OR and legacy indexes with unknown multikey history remain incomplete",
         "complete compound-bound resource audit, including transient encoding allocations and spill I/O failures",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
-        "runtime find diagnostic contexts and exact error reply boundaries; query optimizer context depth has focused coverage"
+        "automatic secondary sorted plans remain incomplete; find_error_auto_sort retains six conformance checks, with four known timing mismatches when an indexed sort should stream errors through getMore",
+        "remaining diagnostic payload and phase audit beyond tested scans, explicit index plans, cold/cached trials and cursor continuations"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -561,7 +567,13 @@
         "tests/mongodb/write_reply_cases.py",
         "tests/mongodb/write_reply_driver.mjs",
         "tests/mongodb/write_reply_observations_provenance.json",
-        "crates/mako-mongodb/tests/wire.rs"
+        "crates/mako-mongodb/tests/wire.rs",
+        "tests/mongodb/find_error_cases.py",
+        "tests/mongodb/find_error_plan_bounds_cases.py",
+        "tests/mongodb/secondary_expression_trial_cases.py",
+        "tests/mongodb/find_error_driver.mjs",
+        "tests/mongodb/wire_depth_cases.py",
+        "tests/mongodb/find_error_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -1159,7 +1171,14 @@
         "tests/mongodb/secondary_aggregate_cases.py",
         "crates/mako-mongodb/src/aggregate_secondary.rs",
         "tests/mongodb/secondary_aggregate_driver.mjs",
-        "crates/mako-mongodb/src/aggregate_sort.rs"
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "tests/mongodb/find_error_cases.py",
+        "tests/mongodb/find_error_plan_bounds_cases.py",
+        "tests/mongodb/secondary_expression_trial_cases.py",
+        "tests/mongodb/find_error_driver.mjs",
+        "crates/mako-mongodb/tests/wire.rs",
+        "tests/mongodb/wire_depth_cases.py",
+        "tests/mongodb/find_error_observations_provenance.json"
       ]
     }
   },
@@ -1282,7 +1301,12 @@
         "tests/mongodb/write_reply_cases.py",
         "tests/mongodb/write_reply_driver.mjs",
         "tests/mongodb/write_reply_observations_provenance.json",
-        "crates/mako-mongodb/tests/wire.rs"
+        "crates/mako-mongodb/tests/wire.rs",
+        "tests/mongodb/find_error_cases.py",
+        "tests/mongodb/find_error_plan_bounds_cases.py",
+        "tests/mongodb/secondary_expression_trial_cases.py",
+        "tests/mongodb/find_error_driver.mjs",
+        "tests/mongodb/find_error_observations_provenance.json"
       ]
     },
     "$geoIntersects": {

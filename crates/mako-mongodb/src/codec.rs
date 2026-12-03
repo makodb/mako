@@ -17,6 +17,10 @@ pub(crate) fn encode(document: &Document) -> Result<Vec<u8>> {
     raw::encode(document).map_err(Error::bad_value)
 }
 
+pub(crate) fn encode_reply(document: &Document) -> Result<Vec<u8>> {
+    raw::encode_reply(document).map_err(Error::bad_value)
+}
+
 pub(crate) fn encode_array(key: &str, values: &[Bson]) -> Result<Vec<u8>> {
     raw::encode_array(key, values).map_err(Error::bad_value)
 }

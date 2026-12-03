@@ -2,11 +2,18 @@ use bson::{doc, Document};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Execution,
+    Preparation,
+}
+
 #[derive(Debug, Clone)]
 pub struct Error {
     pub code: i32,
     pub name: &'static str,
     pub message: String,
+    phase: Phase,
 }
 
 impl Error {
@@ -15,6 +22,7 @@ impl Error {
             code,
             name,
             message: message.into(),
+            phase: Phase::Execution,
         }
     }
 
@@ -29,6 +37,21 @@ impl Error {
     pub(crate) fn with_context(mut self, context: &str) -> Self {
         self.message = format!("{context} :: caused by :: {}", self.message);
         self
+    }
+
+    pub(crate) fn before_execution(mut self) -> Self {
+        self.phase = Phase::Preparation;
+        self
+    }
+
+    pub(crate) fn with_executor_context(self, context: &str) -> Self {
+        // Plan selection and cursor restoration precede the command's executor
+        // wrapper, even when a shared page method performs both phases.
+        if self.phase == Phase::Preparation {
+            self
+        } else {
+            self.with_context(context)
+        }
     }
 
     pub fn response(&self) -> Document {

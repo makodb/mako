@@ -226,3 +226,28 @@ fn oversized_reply_reports_a_command_error_and_keeps_frame_boundaries() {
         );
     }
 }
+
+#[test]
+fn cursor_envelopes_preserve_maximum_depth_documents() {
+    use bson::{Bson, JavaScriptCodeWithScope};
+    let request = wire::decode(&message(doc! { "ping": 1 }, 0)).unwrap();
+    for kind in ["object", "array", "scope"] {
+        let mut value = Bson::String("leaf".into());
+        for _ in 0..if kind == "scope" { 100 } else { 200 } {
+            value = match kind {
+                "object" => Bson::Document(doc! { "x": value }),
+                "array" => Bson::Array(vec![value]),
+                _ => Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
+                    code: "x".into(),
+                    scope: doc! { "x": value },
+                }),
+            };
+        }
+        let body = doc! { "ok": 1.0, "cursor": {
+            "id": 0i64, "ns": "depth.rows", "firstBatch": [{ "a": value }]
+        }};
+        let mut bytes = Vec::new();
+        wire::write_response(&mut bytes, &request, 75, &body).unwrap();
+        assert_eq!(&bytes[21..], bson::to_vec(&body).unwrap());
+    }
+}
