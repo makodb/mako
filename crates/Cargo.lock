@@ -1235,6 +1235,7 @@ version = "0.1.0"
 dependencies = [
  "mrx-core",
  "mrx-rocks",
+ "rustix",
  "sha2",
  "sto-core",
  "tempfile",

@@ -4184,3 +4184,53 @@ is 23 partial and 137 pending, with both completion/audit flags false.
 `listDatabases` still needs authorization, sessions, replicated/sharded discovery,
 server-owned metadata databases, remaining generic/internal options, exact
 oversized-reply diagnostics and the complete concurrency/resource audit.
+
+
+### Local database statistics
+
+Added `dbStats` and its `dbstats` alias over active catalog generations. The
+command streams stored BSON to compute exact logical sizes and object counts,
+counts collections and indexes, and samples native document/index SST ranges.
+`scale`, `freeStorage`, help, local read options, deadlines and Stable API
+strict rejection match the registered MongoDB 8.0.38 cases. Read-option and
+deadline parsing now lives in `read_metadata.rs` and is shared with discovery.
+
+Physical sizes include the corresponding record/index support metadata and STO
+versions. Shared catalog records, WAL and unflushed memtables are excluded.
+Immutable SST files reserve no reusable free space to individual collections or
+indexes, so optional per-database free-storage fields are zero. Compaction
+returns obsolete files to the shared filesystem. The filesystem measurements
+use rustix 1.1.5's safe `statvfs` wrapper at the actual database root. This adds
+no unsafe code or new native ABI definitions. Missing databases report zero
+filesystem sizes; opened empty databases retain filesystem measurements until
+`dropDatabase` or restart.
+
+Independent reference probes exposed Decimal128 ties-to-even scale conversion
+and the existing-database double conversion of `scaleFactor`, including Int64
+rounding/overflow boundaries. The initial baseline differed on 384 of 388
+comparisons; the four unchanged-catalog checks already passed. All reference
+replies, baseline failures and the corrected baseline test assertion are
+preserved. Numeric document sizes, averages, counts, field types and errors are
+compared exactly; physical measurements are validated independently and retain
+raw values before normalization.
+
+The frozen V1 executable SHA-256 is
+`96a989dad08496c59a24b8eedd64c675057947b14993ace74712e0d36c67b9d6`.
+Container validation passed 862 Python checks: 500 new statistics comparisons,
+356 database-discovery regressions and six independent filesystem observations
+against `os.statvfs`. It also passed 210 adapter Rust tests, 20 STO tests with
+all features, the native RocksDB physical-range check, and 58 Node scenarios
+across 55 driver files. The Node checks include `Db.stats`. Formatting, Clippy
+and the executable build passed. Native tests cover rollback, read-only storage
+positions, deadlines, flush/reopen, database epochs and empty runtime databases.
+See `tests/mongodb/database_stats_observations_provenance.json` and the external
+`database-stats-verified-evidence-v1.json` receipt.
+
+The registered suite now expects 1,188,388 Python checks including 24 safety
+checks, 694 Rust tests/doctests and 58 Node scenarios. These are expected totals,
+not a new full-suite pass. The older frozen full run at
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` is still active. The inventory has
+24 partial and 136 pending commands, with completion and audit flags false.
+Remaining statistics work includes authorization, sessions, distributed state,
+views/specialized collections, server-owned metadata, remaining read options and
+raw names, validation-order coverage and the full resource/concurrency audit.

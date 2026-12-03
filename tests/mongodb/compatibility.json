@@ -428,8 +428,27 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbhash/"
     },
     "dbStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbstats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbstats/",
+      "gaps": [
+        "authorization, sessions, replication/sharding state and distributed statistics",
+        "views, specialized collections and server-owned metadata databases",
+        "remaining generic/internal read options, raw BSON database names and complete validation-order audit",
+        "complete concurrency, interruption, large-catalog and resource audit",
+        "storageSize/indexSize are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables are excluded",
+        "SST files have no reusable allocation reserved to individual collections/indexes, so freeStorage fields are zero; compaction returns obsolete space to the shared filesystem"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/database_stats.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/storage/database_stats.rs",
+        "crates/sto-rocksdb/src/disk_usage.rs",
+        "tests/mongodb/database_stats_cases.py",
+        "tests/mongodb/database_stats_phase_cases.py",
+        "tests/mongodb/database_stats_lifecycle_cases.py",
+        "tests/mongodb/database_stats_driver.mjs",
+        "tests/mongodb/database_stats_observations_provenance.json"
+      ]
     },
     "delete": {
       "status": "partial",
@@ -991,7 +1010,7 @@
       ],
       "evidence": [
         "crates/mako-mongodb/src/database_listing.rs",
-        "crates/mako-mongodb/src/database_listing_envelope.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
         "crates/mako-mongodb/src/storage/database_list.rs",
         "crates/sto-rocksdb/src/disk_usage.rs",
         "crates/mrx-rocks/src/lib.rs",

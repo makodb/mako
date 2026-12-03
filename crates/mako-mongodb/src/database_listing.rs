@@ -1,15 +1,12 @@
 //! Local database discovery over catalog metadata and native disk measurements.
 use crate::{
-    command,
     ddl_request::{field, wrong_type},
     error::{Error, Result},
     query::Query,
+    read_metadata as envelope,
 };
 use bson::{doc, Bson, Document};
-use std::time::{Duration, Instant};
-
-#[path = "database_listing_envelope.rs"]
-mod envelope;
+use std::time::Instant;
 
 pub(crate) struct Request {
     pub name_only: bool,
@@ -20,19 +17,7 @@ pub(crate) struct Request {
 
 impl Request {
     pub fn parse(command: &Document, context: &crate::expression::Context) -> Result<Self> {
-        if let Some(value) = command.get("$readPreference") {
-            envelope::read_preference(value)?;
-        }
-        if let Some(value) = command.get("readConcern") {
-            if !matches!(value, Bson::Null | Bson::Undefined | Bson::Document(_)) {
-                return Err(wrong_type("request.readConcern", value, "object"));
-            }
-        }
-        let mut database_envelope = Document::new();
-        if let Some(value) = command.get("$db") {
-            database_envelope.insert("$db", value.clone());
-        }
-        command::validate_generic_fields(&database_envelope)?;
+        envelope::generic(command)?;
         let mut name_only = false;
         let mut predicate = None;
         for (key, value) in command {
@@ -92,24 +77,8 @@ impl Request {
                 "listDatabases may only be run against the admin database.",
             ));
         }
-        let deadline = if let Some(value) = command.get("maxTimeMS") {
-            let count = crate::key::numeric_i64(value)?
-                .ok_or_else(|| Error::bad_value("maxTimeMS must be a number"))?;
-            if !(0..=i64::from(i32::MAX)).contains(&count) {
-                return Err(Error::bad_value(format!(
-                    "{count} value for maxTimeMS is out of range [0, 2147483647]"
-                )));
-            }
-            if matches!(value, Bson::Double(_))
-                && crate::key::numeric_integer(value)? != Some(count)
-            {
-                return Err(Error::bad_value("maxTimeMS has non-integral value"));
-            }
-            (count != 0).then(|| Instant::now() + Duration::from_millis(count as u64))
-        } else {
-            None
-        };
-        envelope::read_concern(command)?;
+        let deadline = envelope::deadline(command)?;
+        envelope::read_concern(command, "listDatabases")?;
         if command.contains_key("writeConcern") {
             return Err(Error::new(
                 72,
@@ -128,17 +97,7 @@ impl Request {
     }
 
     pub fn check_deadline(&self) -> Result<()> {
-        if self
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(Error::new(
-                50,
-                "MaxTimeMSExpired",
-                "operation exceeded time limit",
-            ));
-        }
-        Ok(())
+        envelope::check_deadline(self.deadline)
     }
 }
 

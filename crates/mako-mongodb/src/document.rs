@@ -420,6 +420,14 @@ impl Context {
                     self.engine.store.list_databases(&mut self.worker, &request)
                 }
             }
+            "dbStats" | "dbstats" => {
+                let request = crate::database_stats::Request::parse(command)?;
+                if request.help {
+                    Ok(crate::database_stats::help())
+                } else {
+                    self.engine.store.database_stats(&mut self.worker, &request)
+                }
+            }
             "listIndexes" => self.list_indexes(command),
             "createIndexes" => {
                 let request = crate::index_command::Create::parse(command)?;

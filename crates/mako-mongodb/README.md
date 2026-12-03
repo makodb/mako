@@ -648,6 +648,27 @@ than snapshot-isolated values. `totalSize` sums matched database rows, and
 `totalSizeMb` truncates that sum to MiB; all three size fields use BSON Int64.
 Physical byte counts naturally differ from MongoDB's storage engine.
 
+`dbStats` and its `dbstats` alias stream active collections and stored BSON to
+report collection, object and index counts, exact logical data size and average
+object size. They support scaling, free-storage output, local read options,
+help and deadlines. MongoDB 8.0 excludes this command from Stable API strict
+mode; the adapter returns that error for both names. Decimal128 scale values
+use the reference's ties-to-even conversion, while doubles truncate. Existing
+databases also reproduce the reference's double conversion of `scaleFactor` at
+large integer boundaries.
+
+Database statistics split current SST estimates between document records and
+index trees, including their support records and STO versions. Shared catalog
+records, WAL files and unflushed memtables are excluded. Immutable SST files do
+not reserve reusable free space for individual collections or indexes, so the
+optional free-storage fields are zero. Compaction releases obsolete SST files
+to the filesystem. Filesystem capacity and unavailable bytes come from `statvfs`
+at the actual database root. A missing database reports zero filesystem sizes;
+an opened database whose last collection was dropped retains filesystem sizes
+until `dropDatabase` or restart. These are local storage semantics; replicated,
+sharded, authorized and specialized-collection statistics remain pending.
+
+
 
 Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original

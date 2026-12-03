@@ -1,4 +1,4 @@
-//! Read routing and consistency validation for local database discovery.
+//! Read routing, consistency and deadlines shared by metadata commands.
 use crate::{
     command::bson_type_name,
     ddl_request::{missing, wrong_type},
@@ -29,7 +29,7 @@ fn enumeration<'a>(path: &str, value: &'a Bson, allowed: &[&str]) -> Result<Opti
     }
 }
 
-pub(super) fn read_preference(value: &Bson) -> Result<()> {
+pub(crate) fn read_preference(value: &Bson) -> Result<()> {
     let preference = value.as_document().ok_or_else(|| {
         Error::new(
             14,
@@ -143,7 +143,7 @@ pub(super) fn read_preference(value: &Bson) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn read_concern(command: &Document) -> Result<()> {
+pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
     let Ok(concern) = command.get_document("readConcern") else {
         return Ok(());
     };
@@ -271,7 +271,7 @@ pub(super) fn read_concern(command: &Document) -> Result<()> {
             parsed.insert("atClusterTime", value);
         }
         parsed.insert("provenance", provenance.unwrap_or("clientSupplied"));
-        let mut message = b"Command listDatabases does not support ".to_vec();
+        let mut message = format!("Command {name} does not support ").into_bytes();
         crate::bson_diagnostic::document(&mut message, &doc! {"readConcern": parsed})?;
         message.extend_from_slice(b" :: caused by :: read concern not supported");
         return Err(Error::from_bytes(72, "InvalidOptions", message));
@@ -288,6 +288,54 @@ pub(super) fn read_concern(command: &Document) -> Result<()> {
             123,
             "NotAReplicaSet",
             "node needs to be a replica set member to use read concern",
+        ));
+    }
+    Ok(())
+}
+
+use std::time::{Duration, Instant};
+
+pub(crate) fn generic(command: &Document) -> Result<()> {
+    if let Some(value) = command.get("$readPreference") {
+        read_preference(value)?;
+    }
+    if let Some(value) = command.get("readConcern") {
+        if !matches!(value, Bson::Null | Bson::Undefined | Bson::Document(_)) {
+            return Err(wrong_type("request.readConcern", value, "object"));
+        }
+    }
+    let mut database_envelope = Document::new();
+    if let Some(value) = command.get("$db") {
+        database_envelope.insert("$db", value.clone());
+    }
+    crate::command::validate_generic_fields(&database_envelope)?;
+    Ok(())
+}
+
+pub(crate) fn deadline(command: &Document) -> Result<Option<Instant>> {
+    Ok(if let Some(value) = command.get("maxTimeMS") {
+        let count = crate::key::numeric_i64(value)?
+            .ok_or_else(|| Error::bad_value("maxTimeMS must be a number"))?;
+        if !(0..=i64::from(i32::MAX)).contains(&count) {
+            return Err(Error::bad_value(format!(
+                "{count} value for maxTimeMS is out of range [0, 2147483647]"
+            )));
+        }
+        if matches!(value, Bson::Double(_)) && crate::key::numeric_integer(value)? != Some(count) {
+            return Err(Error::bad_value("maxTimeMS has non-integral value"));
+        }
+        (count != 0).then(|| Instant::now() + Duration::from_millis(count as u64))
+    } else {
+        None
+    })
+}
+
+pub(crate) fn check_deadline(deadline: Option<Instant>) -> Result<()> {
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        return Err(Error::new(
+            50,
+            "MaxTimeMSExpired",
+            "operation exceeded time limit",
         ));
     }
     Ok(())

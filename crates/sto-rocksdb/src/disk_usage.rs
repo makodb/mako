@@ -11,7 +11,29 @@ pub struct DiskUsage {
     table: u64,
 }
 
+/// Capacity and unavailable bytes on the filesystem containing the database.
+pub struct FileSystemUsage {
+    pub total: u64,
+    pub used: u64,
+}
+
 impl Database {
+    pub fn filesystem_usage(&self) -> Result<FileSystemUsage> {
+        let stat = rustix::fs::statvfs(&self.root).map_err(std::io::Error::from)?;
+        let total = stat
+            .f_blocks
+            .checked_mul(stat.f_frsize)
+            .ok_or(Error::TooLarge)?;
+        let available = stat
+            .f_bavail
+            .checked_mul(stat.f_frsize)
+            .ok_or(Error::TooLarge)?;
+        let used = total
+            .checked_sub(available)
+            .ok_or_else(|| Error::Corruption("filesystem availability exceeds capacity".into()))?;
+        Ok(FileSystemUsage { total, used })
+    }
+
     /// Lease physical-size estimates for one table. These are current SST
     /// estimates, not MVCC values; flushes and compaction can change them.
     pub fn disk_usage(&self, table: u64) -> Result<DiskUsage> {
