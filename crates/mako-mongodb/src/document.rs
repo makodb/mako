@@ -1267,9 +1267,13 @@ impl Context {
                     ..
                 } = &cursor.source
                 {
-                    if let Some(index) =
-                        tx.automatic_sort_index(database, collection, query, sort)?
-                    {
+                    if let Some(index) = tx.automatic_sort_index(
+                        database,
+                        collection,
+                        query,
+                        sort,
+                        command.get_bool("apiStrict").unwrap_or(false),
+                    )? {
                         let mut source = crate::secondary_scan::Cursor::new(
                             query.clone(),
                             (**projection).clone(),
@@ -1284,7 +1288,13 @@ impl Context {
             }
             if let CursorSource::Secondary(source) = &mut cursor.source {
                 if secondary {
-                    source.resolve(tx, database, collection, &hint)?;
+                    source.resolve(
+                        tx,
+                        database,
+                        collection,
+                        &hint,
+                        command.get_bool("apiStrict").unwrap_or(false),
+                    )?;
                 }
             } else {
                 hint.validate_collection(cursor.generation.is_some())?;

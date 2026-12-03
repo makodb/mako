@@ -44,8 +44,8 @@
         "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN, maxN, top, bottom, topN, bottomN, median and percentile; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete",
         "command let supports sequential constants, CURRENT rebinding and dotted traversal; full expression availability, error payload, resource and cross-command variable audit remains open",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
-        "automatic sorted scans support a single eligible ordinary index and suffix merges; competing identifier, multikey and multiple-index trials, sparse eligibility and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 164 current mismatches, excluded from passing coverage",
-        "automatic_sort_hint_errors_pending retains six exact invalid-hint diagnostics; catalog selection checks currently compare their error code and name"
+        "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
+        "automatic_sort_hint_errors_pending retains six exact invalid-hint diagnostics; catalog and strict API sparse-hint selection checks currently compare error code and name"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -131,7 +131,11 @@
         "tests/mongodb/find_error_observations_provenance.json",
         "tests/mongodb/automatic_sort_cases.py",
         "tests/mongodb/automatic_sort_driver.mjs",
-        "tests/mongodb/automatic_sort_observations_provenance.json"
+        "tests/mongodb/automatic_sort_observations_provenance.json",
+        "tests/mongodb/automatic_sparse_cases.py",
+        "tests/mongodb/automatic_sparse_api_cases.py",
+        "tests/mongodb/automatic_sparse_driver.mjs",
+        "tests/mongodb/automatic_sparse_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -267,7 +271,11 @@
         "tests/mongodb/count_cases.py",
         "tests/mongodb/count_driver.mjs",
         "tests/mongodb/group_cases.py",
-        "tests/mongodb/group_driver.mjs"
+        "tests/mongodb/group_driver.mjs",
+        "tests/mongodb/automatic_sparse_cases.py",
+        "tests/mongodb/automatic_sparse_api_cases.py",
+        "tests/mongodb/automatic_sparse_driver.mjs",
+        "tests/mongodb/automatic_sparse_observations_provenance.json"
       ]
     },
     "create": {
@@ -306,7 +314,11 @@
         "crates/mako-mongodb/src/identifier_index.rs",
         "tests/mongodb/create_index_cases.py",
         "tests/mongodb/create_index_driver.mjs",
-        "tests/mongodb/secondary_depth_cases.py"
+        "tests/mongodb/secondary_depth_cases.py",
+        "tests/mongodb/automatic_sparse_cases.py",
+        "tests/mongodb/automatic_sparse_api_cases.py",
+        "tests/mongodb/automatic_sparse_driver.mjs",
+        "tests/mongodb/automatic_sparse_observations_provenance.json"
       ]
     },
     "createRole": {
@@ -488,8 +500,8 @@
         "complete compound-bound resource audit, including transient encoding allocations and spill I/O failures",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
         "remaining diagnostic payload and phase audit beyond tested scans, explicit index plans, cold/cached trials and cursor continuations",
-        "automatic sorted scans support a single eligible ordinary index and suffix merges; competing identifier, multikey and multiple-index trials, sparse eligibility and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 164 current mismatches, excluded from passing coverage",
-        "automatic_sort_hint_errors_pending retains six exact invalid-hint diagnostics; catalog selection checks currently compare their error code and name"
+        "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
+        "automatic_sort_hint_errors_pending retains six exact invalid-hint diagnostics; catalog and strict API sparse-hint selection checks currently compare error code and name"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -588,7 +600,11 @@
         "tests/mongodb/find_error_observations_provenance.json",
         "tests/mongodb/automatic_sort_cases.py",
         "tests/mongodb/automatic_sort_driver.mjs",
-        "tests/mongodb/automatic_sort_observations_provenance.json"
+        "tests/mongodb/automatic_sort_observations_provenance.json",
+        "tests/mongodb/automatic_sparse_cases.py",
+        "tests/mongodb/automatic_sparse_api_cases.py",
+        "tests/mongodb/automatic_sparse_driver.mjs",
+        "tests/mongodb/automatic_sparse_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -2756,12 +2772,13 @@
         "tests/mongodb/expression_regex_context_cases.py",
         "tests/mongodb/expression_regex_nested_cases.py",
         "tests/mongodb/expression_regex_driver.mjs",
-        "tests/mongodb/expression_regex_observations_provenance.json"
+        "tests/mongodb/expression_regex_observations_provenance.json",
+        "tests/mongodb/expression_regex_large_sweep_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
         "complete error payloads, malformed legacy pattern text and field/variable names, configurable limits, wider optimizer and cross-command audit",
-        "large-subject resource sweep remains in progress; exact 125 MiB capture-allocation boundaries have focused coverage"
+        "the separate 60-case large-subject sweep passed on its older frozen regex V2 candidate; current-candidate and full resource coverage remain under audit, with focused exact 125 MiB capture-allocation boundary checks"
       ]
     },
     "$regexFindAll": {
@@ -2778,12 +2795,13 @@
         "tests/mongodb/expression_regex_context_cases.py",
         "tests/mongodb/expression_regex_nested_cases.py",
         "tests/mongodb/expression_regex_driver.mjs",
-        "tests/mongodb/expression_regex_observations_provenance.json"
+        "tests/mongodb/expression_regex_observations_provenance.json",
+        "tests/mongodb/expression_regex_large_sweep_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
         "complete error payloads, malformed legacy pattern text and field/variable names, configurable limits, wider optimizer and cross-command audit",
-        "large-subject resource sweep remains in progress; exact 125 MiB capture-allocation boundaries have focused coverage"
+        "the separate 60-case large-subject sweep passed on its older frozen regex V2 candidate; current-candidate and full resource coverage remain under audit, with focused exact 125 MiB capture-allocation boundary checks"
       ]
     },
     "$regexMatch": {
@@ -2800,12 +2818,13 @@
         "tests/mongodb/expression_regex_context_cases.py",
         "tests/mongodb/expression_regex_nested_cases.py",
         "tests/mongodb/expression_regex_driver.mjs",
-        "tests/mongodb/expression_regex_observations_provenance.json"
+        "tests/mongodb/expression_regex_observations_provenance.json",
+        "tests/mongodb/expression_regex_large_sweep_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
         "complete error payloads, malformed legacy pattern text and field/variable names, configurable limits, wider optimizer and cross-command audit",
-        "large-subject resource sweep remains in progress; exact 125 MiB capture-allocation boundaries have focused coverage"
+        "the separate 60-case large-subject sweep passed on its older frozen regex V2 candidate; current-candidate and full resource coverage remain under audit, with focused exact 125 MiB capture-allocation boundary checks"
       ]
     },
     "$replaceAll": {

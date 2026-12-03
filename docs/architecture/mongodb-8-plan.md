@@ -3491,3 +3491,73 @@ guide this increment. General automatic trials, cache promotion/replanning,
 covered/intersection plans, remaining commands/operators and operational support
 remain part of the complete compatibility goal. Complete and inventory-audited
 status remain false.
+
+
+### Completion of the earlier large-subject regex sweep
+
+The separate frozen regex V2 sweep finished successfully: 864 scope comparisons,
+300 update comparisons and all 60 large-subject resource comparisons passed.
+Its binary SHA256 is
+`0028d1a53197d561f60ec8d32e85131dd8bc570080e48f4c95f155d8082ed8fd`.
+The 455 captured source inputs and their archive were verified, and the results
+are recorded in `expression_regex_large_sweep_provenance.json`. This closes that
+previously pending run. It remains evidence for the older experimental candidate;
+it does not establish a pass for the current binary or complete resource support.
+
+### Sparse sorted scans and Stable API index visibility
+
+The sparse-index increment extends the single-index sorted planner and fixes
+bounds used by explicit hints and count. Sparse eligibility is evaluated per
+predicate: null equality, inclusive null ranges and membership containing null
+stay on FETCH except within value `$elemMatch`. Object `$elemMatch` retains
+missing-child semantics. Null-only negated membership is treated like `$ne:null`,
+including repeated null members; existing multikey restrictions still apply.
+Sparse indexes require a compatible leading predicate and do not provide an
+unbounded whole-index sort fallback. Ineligible sparse duplicates are discarded
+before counting competing access paths.
+
+Strict Stable API requests exclude sparse indexes before automatic selection or
+hint resolution, including count and key-pattern hints with ordinary/sparse
+duplicates. Direct probes of MongoDB Community 8.0.38 show that strict mode still
+accepts sparse and background creation options, including when deprecation
+errors are enabled. Creation now follows ordinary option validation. The wider
+index option and exact error-payload audit remains open; the captured bucketSize
+and storageEngine probes do not establish complete support for those options.
+
+Validation for the immutable V3 binary currently includes:
+
+- 2,080 sparse comparisons: selection 768, predicate scopes 1,216 and duplicate
+  catalogs 96. These cover initial batch sizes, later updates, null/missing
+  values, scalar and multikey paths, dotted/object/value scopes, negation,
+  membership and compound index prefixes.
+- 424 Stable API comparisons: 240 cursor traces, 120 counts and 64 creation
+  requests with catalog byte comparisons. Hint errors compare code/name; their
+  full planner diagnostics remain in the explicit pending audit.
+- 12,112 count, 1,414 automatic-sort and 466 index-creation regressions pass.
+  The broader 34,338 sort/secondary regressions also pass, bringing this
+  candidate to 50,834 passing Python comparisons.
+- Formatting, Clippy and 199 Rust tests (174 library and 25 native integration)
+  pass. All 48 Node scenarios pass, including strict/non-strict sparse reads,
+  counts, creation and duplicate-pattern hints. The first Node fixture expected
+  streaming values from a multikey null-bound sort; both servers returned the
+  buffered values. Its reference failure and corrected final assertion are
+  preserved separately from production fixes.
+- The retained general planner matrix now has 144 differences in 288 cases.
+  All 72 sparse cases pass, fixing its former 20 sparse differences. Those 72
+  remain in the unregistered matrix and are excluded from passing totals.
+  Identifier competition, multikey alternatives and multiple-index trials
+  remain unfinished. The six exact hint diagnostics and sixteen index-hiding
+  cases also remain pending.
+
+The regular suite adds 2,504 Python comparisons and one Node scenario. Expected
+full counts are 1,151,657 Python checks including 24 separate safety cases,
+683 Rust tests/doctests and 48 Node scenarios. These are registered counts, not a
+new full-run result. The ongoing full run remains frozen at commit
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`, before this increment.
+`automatic_sparse_observations_provenance.json` records the baselines, reference
+captures, driver fixture correction and remaining planner differences.
+
+Reference planning rules were checked against
+`r8.0.38/src/mongo/db/query/planner_ixselect.cpp` and the pinned server. Full
+compatibility, general automatic planning, caches, covered/intersection plans,
+other index families and the remaining command/operational audits are still open.

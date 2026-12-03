@@ -18,6 +18,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         query: &crate::query::Query,
         sort: &crate::sort::Sort,
+        api_strict: bool,
     ) -> Result<Option<crate::secondary_scan::Index>> {
         if sort.sorts_identifier() || query.identifier_bounds()?.is_some() {
             return Ok(None);
@@ -28,7 +29,10 @@ impl DocumentTransaction<'_> {
         let mut selected = None;
         let mut candidates = 0;
         for entry in metadata.indexes {
-            if entry.build.is_some() || entry.spec.get_bool("hidden").unwrap_or(false) {
+            if entry.build.is_some()
+                || entry.spec.get_bool("hidden").unwrap_or(false)
+                || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
+            {
                 continue;
             }
             let mut tree =
@@ -41,17 +45,12 @@ impl DocumentTransaction<'_> {
                 spec: entry.spec,
                 paths: tree.multikey_paths()?,
             };
-            let leading = index
-                .spec
-                .get_document("key")
-                .expect("normalized index")
-                .keys()
-                .next()
-                .expect("nonempty index");
-            let bounded = query
-                .secondary_scoped_bounds(leading, index.paths.as_ref().map(|paths| &paths[0]))?
-                .bounds
-                .is_some();
+            let bounded = query.secondary_index_bounds(&index, 0)?.bounds.is_some();
+            // Sparse indexes enter planning through a compatible leading
+            // predicate. They do not supply a whole-index sort fallback.
+            if index.spec.get_bool("sparse").unwrap_or(false) && !bounded {
+                continue;
+            }
             if query.secondary_trial_plans(&index)?.is_some() {
                 // Automatic alternatives also need cache promotion and trials
                 // against other access paths. The hinted trial is not a
@@ -59,9 +58,8 @@ impl DocumentTransaction<'_> {
                 return Ok(None);
             }
             let plan = crate::secondary_bounds::Plan::new(&index, query)?;
-            let ordered = !index.spec.get_bool("sparse").unwrap_or(false)
-                && (crate::secondary_scan::index_order(&index, sort, &plan)?.is_some()
-                    || crate::secondary_merge::Merge::plan(&index, &plan, sort).is_some());
+            let ordered = crate::secondary_scan::index_order(&index, sort, &plan)?.is_some()
+                || crate::secondary_merge::Merge::plan(&index, &plan, sort).is_some();
             if bounded || ordered {
                 candidates += 1;
                 if candidates > 1 {
@@ -111,13 +109,17 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
         value: &Bson,
+        api_strict: bool,
     ) -> Result<Option<crate::secondary_scan::Index>> {
         let Some(metadata) = self.lookup_collection(database, collection)? else {
             return Ok(None);
         };
         let mut matching = Vec::new();
         for index in metadata.indexes {
-            if index.build.is_some() || index.spec.get_bool("hidden").unwrap_or(false) {
+            if index.build.is_some()
+                || index.spec.get_bool("hidden").unwrap_or(false)
+                || api_strict && index.spec.get_bool("sparse").unwrap_or(false)
+            {
                 continue;
             }
             let matches = match value {

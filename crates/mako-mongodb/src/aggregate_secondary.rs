@@ -300,7 +300,7 @@ impl Pipeline {
             let Hint::Index(value) = hint else {
                 unreachable!()
             };
-            tx.resolve_secondary_hint(database, collection, value)?
+            tx.resolve_secondary_hint(database, collection, value, self.api_strict)?
         } else if exists
             && !hint.explicit()
             && !self.point_sort_elided()
@@ -308,7 +308,9 @@ impl Pipeline {
             && !query.trivially_false()
         {
             match sort {
-                Some(sort) => tx.automatic_sort_index(database, collection, &query, sort)?,
+                Some(sort) => {
+                    tx.automatic_sort_index(database, collection, &query, sort, self.api_strict)?
+                }
                 None => None,
             }
         } else {

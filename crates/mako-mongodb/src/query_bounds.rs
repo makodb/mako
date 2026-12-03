@@ -302,6 +302,72 @@ pub(super) fn secondary_condition(value: &Condition, multikey: bool) -> Result<O
         .transpose()
 }
 
+/// A sparse index omits absent paths. Predicates admitting missing values stay
+/// on FETCH; other conjuncts can still supply its bounds. Value elemMatch
+/// compares actual array elements, so its null equalities remain indexable.
+pub(super) fn secondary_index_condition(
+    value: &Condition,
+    multikey: bool,
+    sparse: bool,
+) -> Result<Option<Bounds>> {
+    if !sparse {
+        return secondary_condition(value, multikey);
+    }
+    fn null_equality(value: &Condition) -> bool {
+        match single(value) {
+            Condition::Compare(Comparison::Eq, Bson::Null) => true,
+            Condition::In(children) => {
+                !children.is_empty()
+                    && children.iter().all(|child| {
+                        matches!(
+                            single(child),
+                            Condition::Compare(Comparison::Eq, Bson::Null)
+                        )
+                    })
+            }
+            _ => false,
+        }
+    }
+    fn sparse_bounds(value: &Condition, multikey: bool, element: bool) -> Result<Option<Bounds>> {
+        match single(value) {
+            Condition::And(children) => secondary_conjunction(
+                children
+                    .iter()
+                    .map(|child| sparse_bounds(child, multikey, element)),
+                multikey,
+            ),
+            Condition::ElemValue(child) => {
+                if value_indexable(child)? {
+                    sparse_bounds(child, false, true)
+                } else {
+                    Ok(None)
+                }
+            }
+            Condition::Compare(Comparison::Eq | Comparison::Gte | Comparison::Lte, Bson::Null)
+                if !element =>
+            {
+                Ok(None)
+            }
+            Condition::In(children)
+                if !element
+                    && children.iter().any(|child| {
+                        matches!(
+                            single(child),
+                            Condition::Compare(Comparison::Eq, Bson::Null)
+                        )
+                    }) =>
+            {
+                Ok(None)
+            }
+            Condition::Not(child) if !null_equality(child) => Ok(None),
+            value => secondary_condition_inner(value, multikey),
+        }
+    }
+    sparse_bounds(value, multikey, false)?
+        .map(crate::secondary_type_bounds::normalize)
+        .transpose()
+}
+
 fn secondary_condition_inner(value: &Condition, multikey: bool) -> Result<Option<Bounds>> {
     match single(value) {
         Condition::Types(types) if !types.matches_code(4) => {

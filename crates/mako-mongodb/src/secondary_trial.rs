@@ -484,7 +484,7 @@ mod tests {
             store
                 .transaction(&mut worker, |tx| {
                     let index = tx
-                        .resolve_secondary_hint("trials", &collection, &"candidate".into())?
+                        .resolve_secondary_hint("trials", &collection, &"candidate".into(), false)?
                         .unwrap();
                     let query = Query::parse(case.get_document("query").unwrap())?;
                     let plans = query

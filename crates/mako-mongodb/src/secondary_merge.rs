@@ -236,6 +236,7 @@ mod tests {
                                 "spilled_merge",
                                 "rows",
                                 &Bson::String("candidate".into()),
+                                false,
                             )?
                             .unwrap();
                         let query = Query::parse(&doc! {"a":{"$in":[0,1,2,3]}})?;

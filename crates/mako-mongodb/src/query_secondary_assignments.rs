@@ -29,6 +29,7 @@ impl Assignment {
 struct Collector<'a> {
     names: Vec<&'a str>,
     paths: &'a [BTreeSet<usize>],
+    sparse: bool,
     leaves: Vec<Leaf>,
     seen: BTreeSet<(usize, Option<Vec<usize>>, Vec<u8>)>,
 }
@@ -58,6 +59,7 @@ impl Query {
         let mut collector = Collector {
             names: key.keys().map(String::as_str).collect(),
             paths,
+            sparse: index.spec.get_bool("sparse").unwrap_or(false),
             leaves: Vec::new(),
             seen: BTreeSet::new(),
         };
@@ -247,7 +249,9 @@ impl Collector<'_> {
                 let multikey = self.paths[field]
                     .iter()
                     .any(|p| scope.as_ref().is_none_or(|scope| *p >= scope.length));
-                if let Some(bounds) = super::bounds::secondary_condition(value, multikey)? {
+                if let Some(bounds) =
+                    super::bounds::secondary_index_condition(value, multikey, self.sparse)?
+                {
                     if let Some(identity) = predicate_identity(value)? {
                         if !self.seen.insert((
                             field,
@@ -463,6 +467,7 @@ mod tests {
                             "assignments",
                             &collection,
                             &Bson::String("candidate".into()),
+                            false,
                         )?
                         .unwrap();
                     let query = Query::parse(case.get_document("query").unwrap())?;

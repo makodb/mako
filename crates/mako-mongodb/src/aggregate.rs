@@ -44,6 +44,7 @@ pub(crate) struct Pipeline {
     source_trial: Option<Box<crate::plan_trial::Executor>>,
     secondary: Option<secondary::Secondary>,
     secondary_hint: bool,
+    api_strict: bool,
     secondary_sorted: bool,
     source_match_in_branches: bool,
     hinted: bool,
@@ -247,6 +248,7 @@ impl Batch {
 
 impl Pipeline {
     pub fn set_api_strict(&mut self, strict: bool) {
+        self.api_strict = strict;
         if let Some(trial) = &mut self.source_trial {
             trial.set_api_strict(strict);
         }
@@ -608,6 +610,7 @@ impl Pipeline {
             source_trial,
             secondary: None,
             secondary_hint,
+            api_strict: false,
             secondary_sorted: false,
             hinted: hint.explicit(),
             natural_hint,

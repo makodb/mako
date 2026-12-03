@@ -38,6 +38,7 @@ pub(crate) struct Request {
     hint: Hint,
     skip: u64,
     limit: Option<u64>,
+    api_strict: bool,
 }
 
 fn object<'a>(value: &'a Bson, field: &str) -> Result<Option<&'a Document>> {
@@ -166,6 +167,7 @@ impl Request {
             hint,
             skip,
             limit,
+            api_strict: command.get_bool("apiStrict").unwrap_or(false),
         })
     }
 
@@ -192,7 +194,9 @@ impl Request {
             let Hint::Index(value) = &self.hint else {
                 unreachable!()
             };
-            let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
+            let Some(index) =
+                tx.resolve_secondary_hint(database, collection, value, self.api_strict)?
+            else {
                 return Ok(0);
             };
             let mut query = self.query.clone();

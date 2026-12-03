@@ -1643,7 +1643,12 @@ mod tests {
         let (index, record) = store
             .transaction(&mut worker, |tx| {
                 let index = tx
-                    .resolve_secondary_hint("count", "rows", &Bson::String("candidate".into()))?
+                    .resolve_secondary_hint(
+                        "count",
+                        "rows",
+                        &Bson::String("candidate".into()),
+                        false,
+                    )?
                     .unwrap();
                 let namespace = tx.collection("count", "rows", false)?.unwrap();
                 let (key, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(1))?)?;

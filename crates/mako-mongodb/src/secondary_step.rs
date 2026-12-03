@@ -177,6 +177,7 @@ mod tests {
                             "secondary_work",
                             &collection,
                             &Bson::String("candidate".into()),
+                            false,
                         )?
                         .unwrap();
                     let plan = Plan::new(&index, &query)?;

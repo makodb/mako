@@ -80,14 +80,8 @@ impl Query {
                 _ => false,
             })
         }
-        if let Some(first) = plan.components.first() {
-            if self
-                .secondary_scoped_bounds(&first.name, index.paths.as_ref().map(|paths| &paths[0]))?
-                .bounds
-                .is_none()
-            {
-                return Ok(self.match_all());
-            }
+        if !plan.components.is_empty() && self.secondary_index_bounds(index, 0)?.bounds.is_none() {
+            return Ok(self.match_all());
         }
         exact(&self.root, plan, index)
     }
@@ -150,14 +144,21 @@ impl Query {
         })
     }
 
-    pub(crate) fn secondary_scoped_bounds(
+    pub(crate) fn secondary_index_bounds(
         &self,
-        field: &str,
-        multikey: Option<&BTreeSet<usize>>,
+        index: &crate::secondary_scan::Index,
+        position: usize,
     ) -> Result<FieldBounds> {
         let context = Context {
-            field,
-            arrays: multikey,
+            field: index
+                .spec
+                .get_document("key")
+                .expect("normalized index")
+                .keys()
+                .nth(position)
+                .expect("index component"),
+            arrays: index.paths.as_ref().map(|paths| &paths[position]),
+            sparse: index.spec.get_bool("sparse").unwrap_or(false),
         };
         context.expression(&self.root, "", &None, &mut Vec::new())
     }
@@ -166,6 +167,7 @@ impl Query {
 struct Context<'a> {
     field: &'a str,
     arrays: Option<&'a BTreeSet<usize>>,
+    sparse: bool,
 }
 
 impl Context<'_> {
@@ -239,7 +241,11 @@ impl Context<'_> {
             }
             _ if path != self.field => Ok(FieldBounds::default()),
             Condition::ElemValue(child) => Ok(FieldBounds {
-                bounds: super::bounds::secondary_condition(child, false)?,
+                bounds: if self.sparse {
+                    super::bounds::secondary_index_condition(value, false, true)?
+                } else {
+                    super::bounds::secondary_condition(child, false)?
+                },
                 scope: scope.clone(),
             }),
             _ => {
@@ -249,7 +255,7 @@ impl Context<'_> {
                         .any(|offset| scope.as_ref().is_none_or(|scope| *offset >= scope.length))
                 });
                 Ok(FieldBounds {
-                    bounds: super::bounds::secondary_condition(value, multikey)?,
+                    bounds: super::bounds::secondary_index_condition(value, multikey, self.sparse)?,
                     scope: scope.clone(),
                 })
             }

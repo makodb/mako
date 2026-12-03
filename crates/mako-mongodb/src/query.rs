@@ -317,17 +317,7 @@ impl Query {
         index: &crate::secondary_scan::Index,
     ) -> Result<()> {
         if self.uses_expression() {
-            let first = index
-                .spec
-                .get_document("key")
-                .expect("normalized index")
-                .keys()
-                .next()
-                .expect("nonempty index");
-            let bounded = self
-                .secondary_scoped_bounds(first, index.paths.as_ref().map(|paths| &paths[0]))?
-                .bounds
-                .is_some();
+            let bounded = self.secondary_index_bounds(index, 0)?.bounds.is_some();
             self.prepare_expression_constants(bounded);
         }
         Ok(())

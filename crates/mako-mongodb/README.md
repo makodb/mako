@@ -189,11 +189,16 @@ no logical session timeout. This negotiation does not claim full API support.
   failures retain their original messages. Computed filters participate in hinted
   multikey plan trials and can fail before an empty initial batch. The byte codec
   permits the cursor reply envelope around documents at the nesting limit.
-  Find and aggregation automatically select a single eligible ordinary index
-  for sorted scans, including equality prefixes and merged suffix ranges.
+  Find and aggregation automatically select a single eligible ordinary or sparse
+  index for sorted scans, including equality prefixes and merged suffix ranges.
   Cursors retain index identity and the multikey state established at planning.
-  The original `find_error_auto_sort` timing checks now pass. Competing access
-  paths, automatic sparse-index eligibility and plan caching remain incomplete;
+  Sparse bounds distinguish missing fields, nulls, negation and value/object
+  `$elemMatch` scopes. Compatible leading predicates permit sparse sorted scans;
+  other predicates remain on FETCH. Strict Stable API reads exclude sparse
+  indexes from automatic selection and hint resolution, including count. As in
+  the tested MongoDB 8.0.38 server, strict mode still accepts ordinary sparse and
+  background index creation options. Competing access paths and plan caching
+  remain incomplete;
   a separate 288-case test retains those remaining planner differences.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
   Subtraction accepts a date followed by a number or date. Date differences,

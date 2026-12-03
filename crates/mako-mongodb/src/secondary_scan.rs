@@ -74,11 +74,13 @@ impl Cursor {
         database: &str,
         collection: &str,
         hint: &Hint,
+        api_strict: bool,
     ) -> Result<()> {
         let Hint::Index(value) = hint else {
             unreachable!("secondary hint required")
         };
-        let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
+        let Some(index) = tx.resolve_secondary_hint(database, collection, value, api_strict)?
+        else {
             return Ok(());
         };
         self.resolve_index(index)
@@ -415,6 +417,7 @@ mod tests {
                     "compound",
                     "rows",
                     &Hint::Index(Bson::String("elements".into())),
+                    false,
                 )?;
                 let (rows, more) =
                     scoped.page(tx, "compound", "rows", 10, true, &mut 0, &mut None)?;
@@ -437,6 +440,7 @@ mod tests {
                     "compound",
                     "rows",
                     &Hint::Index(Bson::String("merge".into())),
+                    false,
                 )?;
                 assert!(merged.merge.is_some());
                 let (rows, more) =
@@ -514,7 +518,7 @@ mod tests {
             let mut remaining = None;
             store
                 .transaction(&mut worker, |tx| {
-                    cursor.resolve(tx, "ranges", "rows", &hint)
+                    cursor.resolve(tx, "ranges", "rows", &hint, false)
                 })
                 .unwrap();
             let mut ids = Vec::new();
@@ -570,7 +574,7 @@ mod tests {
         let mut skip = 0;
         store
             .transaction(&mut worker, |tx| {
-                cursor.resolve(tx, "secondary", "rows", &hint)?;
+                cursor.resolve(tx, "secondary", "rows", &hint, false)?;
                 let (rows, more) =
                     cursor.page(tx, "secondary", "rows", 2, true, &mut skip, &mut remaining)?;
                 assert_eq!(rows, vec![doc! {"_id":1}, doc! {"_id":2}]);
@@ -596,7 +600,7 @@ mod tests {
         );
         store
             .transaction(&mut worker, |tx| {
-                active.resolve(tx, "secondary", "rows", &hint)
+                active.resolve(tx, "secondary", "rows", &hint, false)
             })
             .unwrap();
         store

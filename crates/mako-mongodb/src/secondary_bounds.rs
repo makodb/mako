@@ -45,9 +45,7 @@ impl Plan {
         let mut candidates = names
             .iter()
             .enumerate()
-            .map(|(i, name)| {
-                query.secondary_scoped_bounds(name, index.paths.as_ref().map(|paths| &paths[i]))
-            })
+            .map(|(i, _)| query.secondary_index_bounds(index, i))
             .collect::<Result<Vec<_>>>()?;
         // A hint with no usable leading predicate selects a whole-index scan.
         // Trailing predicates remain FETCH filters in that fallback plan.

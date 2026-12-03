@@ -198,17 +198,6 @@ impl Create {
         }
         let mut specs = Vec::new();
         for spec in indexes {
-            if command.get_bool("apiStrict") == Ok(true)
-                && ["background", "bucketSize", "sparse", "storageEngine"]
-                    .iter()
-                    .any(|field| spec.contains_key(field))
-            {
-                return Err(Error::new(
-                    323,
-                    "APIStrictError",
-                    "index option is not in API Version 1",
-                ));
-            }
             specs.push(crate::index_spec::normalize(spec)?);
         }
         Ok(Self { collection, specs })
