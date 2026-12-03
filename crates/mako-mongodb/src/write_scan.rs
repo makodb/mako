@@ -189,6 +189,18 @@ impl Cursor {
         self.updated.insert(record.dedup_key()).map(|_| ())
     }
 
+    /// Retry a changed candidate without consuming another scan position.
+    pub fn refetch(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        record: &RecordRef,
+    ) -> Result<Option<Document>> {
+        let Some(document) = tx.fetch_reference(record)? else {
+            return Ok(None);
+        };
+        Ok(self.query.matches(&document)?.then_some(document))
+    }
+
     pub fn work(
         &mut self,
         tx: &mut DocumentTransaction<'_>,

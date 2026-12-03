@@ -5,35 +5,100 @@ use crate::{
     secondary_scan::Index,
     storage::{DocumentTransaction, Scan},
 };
+use sto_rocksdb::Worker;
 
 impl Prepared<'_> {
-    pub fn execute(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Applied> {
-        self.execute_with_context(tx, "Plan executor error during findAndModify")
+    pub fn execute(&mut self, store: &Store, worker: &mut Worker) -> Result<Applied> {
+        self.execute_with_context(store, worker, "Plan executor error during findAndModify")
     }
 
     pub fn execute_with_context(
         &mut self,
-        tx: &mut DocumentTransaction<'_>,
+        store: &Store,
+        worker: &mut Worker,
         context: &str,
     ) -> Result<Applied> {
-        self.execute_write(tx)
+        self.execute_write(store, worker)
             .map_err(|error| error.with_executor_context(context))
     }
 
     /// Ordinary write commands return the underlying execution error directly.
-    pub fn execute_write(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Applied> {
-        self.check_deadline()?;
-        let selected = self.select(tx)?;
-        self.check_deadline()?;
-        tx.find_modify_selected(
-            self.request.database,
-            self.request.collection,
-            selected,
-            &self.query,
-            self.update.as_ref(),
-            self.request.upsert,
-            self.request.new,
-        )
+    pub fn execute_write(&mut self, store: &Store, worker: &mut Worker) -> Result<Applied> {
+        loop {
+            self.check_deadline()?;
+            let (selected, guard, change) = store.read_transaction(worker, |tx| {
+                let selected = self.select(tx)?;
+                let guard = tx.write_guard(
+                    self.request.database,
+                    self.request.collection,
+                    selected.as_ref(),
+                    None,
+                )?;
+                let change = self.prepare_change(tx, selected.as_ref(), self.request.upsert)?;
+                Ok((selected, guard, change))
+            })?;
+            self.check_deadline()?;
+            if selected.is_none() && !self.request.upsert {
+                return Ok(Applied {
+                    image: None,
+                    matched: false,
+                    inserted: None,
+                    modified: false,
+                });
+            }
+            let result = store.transaction(worker, |tx| {
+                self.check_deadline()?;
+                for index in &self.selection_indexes {
+                    tx.validate_secondary_cursor(
+                        self.request.database,
+                        self.request.collection,
+                        index,
+                    )?;
+                }
+                if !tx.matches_write_guard(
+                    self.request.database,
+                    self.request.collection,
+                    &guard,
+                )? {
+                    return Ok(None);
+                }
+                tx.find_modify_selected(
+                    self.request.database,
+                    self.request.collection,
+                    selected,
+                    change,
+                    self.request.upsert,
+                    self.request.new,
+                )
+                .map(Some)
+            })?;
+            if let Some(applied) = result {
+                return Ok(applied);
+            }
+            // Only immutable selection results are retried. No write has
+            // committed, and this selector owns no persistent scan progress.
+        }
+    }
+
+    fn prepare_change(
+        &self,
+        tx: &DocumentTransaction<'_>,
+        selected: Option<&Document>,
+        upsert: bool,
+    ) -> Result<Option<crate::update::Applied>> {
+        let Some(update) = &self.update else {
+            return Ok(None);
+        };
+        if let Some(old) = selected {
+            tx.evaluate_update(old, &self.query, update, false, self.request.upsert)
+                .map(Some)
+        } else if upsert {
+            let seed = update.seed(&self.query)?;
+            tx.evaluate_update(&seed, &self.query, update, true, true)
+                .map(Some)
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn write_cursor(
@@ -54,51 +119,118 @@ impl Prepared<'_> {
 
     pub fn update_multi(
         &mut self,
-        tx: &mut DocumentTransaction<'_>,
+        store: &Store,
+        worker: &mut Worker,
         cursor: &mut crate::write_scan::Cursor,
         upsert: bool,
     ) -> Result<Option<Applied>> {
-        cursor.validate(tx, self.request.database, self.request.collection)?;
         loop {
             self.check_deadline()?;
-            match cursor.work(tx, self.request.database, self.request.collection)? {
-                Step::Advanced((record, document)) => {
-                    // FETCH and its predicate run before the update-stage
-                    // duplicate check, including when an earlier key moved.
-                    if cursor.already_updated(&record)? {
-                        continue;
+            let selected = store.read_transaction(worker, |tx| {
+                cursor.validate(tx, self.request.database, self.request.collection)?;
+                loop {
+                    self.check_deadline()?;
+                    match cursor.work(tx, self.request.database, self.request.collection)? {
+                        Step::Advanced((record, document)) => {
+                            if cursor.already_updated(&record)? {
+                                continue;
+                            }
+                            let guard = tx.write_guard(
+                                self.request.database,
+                                self.request.collection,
+                                Some(&document),
+                                Some(record.clone()),
+                            )?;
+                            let change = self
+                                .prepare_change(tx, Some(&document), false)?
+                                .expect("update");
+                            return Ok(Some((Some((record, document)), guard, change)));
+                        }
+                        Step::NeedTime => (),
+                        Step::Eof if !upsert => return Ok(None),
+                        Step::Eof => {
+                            let guard = tx.write_guard(
+                                self.request.database,
+                                self.request.collection,
+                                None,
+                                None,
+                            )?;
+                            let change = self.prepare_change(tx, None, true)?.expect("upsert");
+                            return Ok(Some((None, guard, change)));
+                        }
                     }
-                    let (applied, indexes_affected) = tx.update_scanned(
+                }
+            })?;
+            let Some((mut selected, mut guard, mut change)) = selected else {
+                return Ok(None);
+            };
+            loop {
+                let retry_record = selected.as_ref().map(|(record, _)| record.clone());
+                let result = store.transaction(worker, |tx| {
+                    self.check_deadline()?;
+                    cursor.validate(tx, self.request.database, self.request.collection)?;
+                    if !tx.matches_write_guard(
                         self.request.database,
                         self.request.collection,
-                        &record,
-                        document,
-                        &self.query,
-                        self.update.as_ref().expect("update"),
-                        self.request.upsert,
-                    )?;
-                    if indexes_affected {
-                        cursor.remember_update(&record)?;
-                    }
-                    return Ok(Some(applied));
-                }
-                Step::NeedTime => (),
-                Step::Eof => {
-                    if !upsert {
+                        &guard,
+                    )? {
                         return Ok(None);
                     }
-                    return tx
-                        .find_modify_selected(
+                    if let Some((record, document)) = selected {
+                        let (applied, indexes_affected) = tx.update_scanned(
+                            self.request.database,
+                            self.request.collection,
+                            &record,
+                            document,
+                            change,
+                        )?;
+                        if indexes_affected {
+                            cursor.remember_update(&record)?;
+                        }
+                        Ok(Some(applied))
+                    } else {
+                        tx.find_modify_selected(
                             self.request.database,
                             self.request.collection,
                             None,
-                            &self.query,
-                            self.update.as_ref(),
+                            Some(change),
                             true,
                             false,
                         )
-                        .map(Some);
+                        .map(Some)
+                    }
+                })?;
+                if let Some(applied) = result {
+                    return Ok(Some(applied));
                 }
+                let Some(record) = retry_record else {
+                    // EOF before an upsert must be rechecked if a concurrent
+                    // commit could have inserted a match. No row was updated.
+                    *cursor = store.read_transaction(worker, |tx| self.write_cursor(tx))?;
+                    break;
+                };
+                let refreshed = store.read_transaction(worker, |tx| {
+                    cursor.validate(tx, self.request.database, self.request.collection)?;
+                    let Some(document) = cursor.refetch(tx, &record)? else {
+                        return Ok(None);
+                    };
+                    let guard = tx.write_guard(
+                        self.request.database,
+                        self.request.collection,
+                        Some(&document),
+                        Some(record.clone()),
+                    )?;
+                    let change = self
+                        .prepare_change(tx, Some(&document), false)?
+                        .expect("update");
+                    Ok(Some((document, guard, change)))
+                })?;
+                let Some((document, next_guard, next_change)) = refreshed else {
+                    break;
+                };
+                selected = Some((record, document));
+                guard = next_guard;
+                change = next_change;
             }
         }
     }
@@ -114,6 +246,7 @@ impl Prepared<'_> {
     }
 
     fn select(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {
+        self.selection_indexes.clear();
         let database = self.request.database;
         let collection = self.request.collection;
         if tx.collection_generation(database, collection)?.is_none() {
@@ -178,6 +311,7 @@ impl Prepared<'_> {
             }
         }
         let identity = Projection::parse(&Document::new())?;
+        self.selection_indexes = indexes.iter().map(|index| index.id).collect();
         let mut sorter = self
             .sort
             .as_ref()

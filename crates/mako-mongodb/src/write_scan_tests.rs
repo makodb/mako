@@ -145,11 +145,8 @@ fn indexed_multi_updates_remember_moved_records_across_external_changes() {
         .transaction(&mut fixture.worker, |tx| prepared.write_cursor(tx))
         .unwrap();
     let mut count = 0;
-    while let Some(applied) = fixture
-        .store
-        .transaction(&mut fixture.worker, |tx| {
-            prepared.update_multi(tx, &mut cursor, false)
-        })
+    while let Some(applied) = prepared
+        .update_multi(&fixture.store, &mut fixture.worker, &mut cursor, false)
         .unwrap()
     {
         assert!(applied.matched && applied.modified);

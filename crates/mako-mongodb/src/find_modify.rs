@@ -49,6 +49,7 @@ pub(crate) struct Prepared<'a> {
     projection: Option<Projection>,
     context: crate::expression::Context,
     sort: Option<Sort>,
+    selection_indexes: Vec<[u8; 12]>,
 }
 
 pub(crate) struct Applied {
@@ -450,6 +451,7 @@ impl<'a> Request<'a> {
             projection: None,
             context,
             sort,
+            selection_indexes: Vec::new(),
         })
     }
 }
@@ -538,6 +540,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_multi_updates_retry_each_candidate_without_skipping_or_double_counting() {
+        use crate::document::{Context, Engine};
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 0..8 {
+                    tx.insert("atomic", "rows", &doc! {"_id": id, "n": 0})?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let engine = Engine::new(store.clone());
+        let threads: Vec<_> = (0..4).map(|_| {
+            let engine = engine.clone();
+            std::thread::spawn(move || {
+                let mut context = Context::new(engine).unwrap();
+                for _ in 0..4 {
+                    let result = context.execute(&doc! {"update": "rows", "updates": [{"q": {}, "u": {"$inc": {"n": 1}}, "multi": true}], "$db": "atomic"}, 1);
+                    assert_eq!(result.get_i32("n"), Ok(8), "{result:?}");
+                    assert_eq!(result.get_i32("nModified"), Ok(8), "{result:?}");
+                    assert!(!result.contains_key("writeErrors"), "{result:?}");
+                }
+            })
+        }).collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        store
+            .read_transaction(&mut worker, |tx| {
+                for id in 0..8 {
+                    assert_eq!(
+                        tx.get("atomic", "rows", &id.into())?.unwrap().get_i32("n"),
+                        Ok(16)
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn concurrent_upserts_recheck_empty_selection_and_insert_once() {
+        use crate::document::{Context, Engine};
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let engine = Engine::new(store.clone());
+        let threads: Vec<_> = (0..4).map(|_| {
+            let engine = engine.clone();
+            std::thread::spawn(move || {
+                let mut context = Context::new(engine).unwrap();
+                let mut inserted = 0;
+                for _ in 0..8 {
+                    let result = context.execute(&doc! {"update": "rows", "updates": [{"q": {"_id": 1}, "u": {"$inc": {"n": 1}}, "upsert": true}], "$db": "atomic"}, 1);
+                    assert_eq!(result.get_i32("n"), Ok(1), "{result:?}");
+                    assert!(!result.contains_key("writeErrors"), "{result:?}");
+                    inserted += usize::from(result.contains_key("upserted"));
+                }
+                inserted
+            })
+        }).collect();
+        assert_eq!(
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .sum::<usize>(),
+            1
+        );
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.get("atomic", "rows", &1.into())?.unwrap().get_i32("n"),
+                    Ok(32)
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn concurrent_commands_return_their_own_committed_images() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
@@ -554,7 +638,7 @@ mod tests {
                 (0..16).map(|_| {
                     let command = doc! {"findAndModify": "rows", "query": {"_id": 1}, "update": {"$inc": {"n": 1}}, "new": true, "$db": "atomic"};
                     let mut prepared = Request::parse(&command).unwrap().prepare(&store).unwrap();
-                    let applied = store.transaction(&mut worker, |tx| prepared.execute(tx)).unwrap();
+                    let applied = prepared.execute(&store, &mut worker).unwrap();
                     prepared.finish(applied).unwrap().get_document("value").unwrap().get_i32("n").unwrap()
                 }).collect::<Vec<_>>()
             })

@@ -584,8 +584,14 @@ reject mutations, certify database health and checkpoint-install epochs, and
 complete at their original applied position without advancing the log. Concurrent
 writes cannot change that snapshot or cause ordinary read-validation conflicts.
 Old readers cannot repopulate an invalidated plan cache or restore database
-presence after a concurrent drop. Write-side scans still hold the gate and can
-delay other operations, including session persistence.
+presence after a concurrent drop. Update, delete, findAndModify and bulk-write
+selection evaluate queries and update expressions outside the gate. Their commit
+transactions recheck the collection generation, record incarnation and stored
+BSON before mutating documents and indexes. Changed candidates are refetched;
+multi-write cursors retain their progress. Empty upsert selections are rescanned
+after an intervening commit. Delete batches validate every candidate before
+applying any removal. Index maintenance and native write certification still
+hold the gate. Full yield, DDL and storage-failure concurrency audits remain open.
 
 The MongoDB store uses 1 KiB target RocksDB blocks with early boundaries,
 indexes containing each block's full first and last keys, and whole-key Bloom
@@ -1034,8 +1040,10 @@ flush removes its persisted record and interrupts an executing cursor with
 interrupts its current operations with `Interrupted` and closes its cursors.
 Both commands permit later reuse of the session ID.
 
-`logicalSessionTimeoutMinutes` remains absent from the handshake. Long write-side
-scans still delay cache refresh. Authenticated identity binding, retryable writes,
+`logicalSessionTimeoutMinutes` remains absent from the handshake. Long query and
+update-expression evaluation now permits concurrent cache refresh and unrelated
+writes. The initial background refresh still waits for its interval; MongoDB
+starts it immediately. Authenticated identity binding, retryable writes,
 causal consistency, transactions, distributed execution and complete validation,
 cancellation, failure and concurrency audits remain required. See
 `session_*_cases.py` and the latest plan checkpoint.

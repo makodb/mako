@@ -272,9 +272,8 @@ impl Context {
             "Plan executor error during delete"
         };
         if !operation.multi {
-            let applied = self.engine.store.transaction(&mut self.worker, |tx| {
-                prepared.execute_with_context(tx, executor)
-            })?;
+            let applied =
+                prepared.execute_with_context(&self.engine.store, &mut self.worker, executor)?;
             return Ok(Outcome {
                 count: i64::from(applied.matched || applied.inserted.is_some()),
                 modified: i64::from(applied.modified),
@@ -284,7 +283,7 @@ impl Context {
         let mut cursor = self
             .engine
             .store
-            .transaction(&mut self.worker, |tx| prepared.write_cursor(tx))
+            .read_transaction(&mut self.worker, |tx| prepared.write_cursor(tx))
             .map_err(|error| error.with_executor_context(executor))?;
         if operation.kind == "update" {
             let mut outcome = Outcome {
@@ -293,16 +292,13 @@ impl Context {
                 inserted: None,
             };
             loop {
-                let step = self
-                    .engine
-                    .store
-                    .transaction(&mut self.worker, |tx| {
-                        prepared.update_multi(
-                            tx,
-                            &mut cursor,
-                            operation.upsert && outcome.count == 0,
-                        )
-                    })
+                let step = prepared
+                    .update_multi(
+                        &self.engine.store,
+                        &mut self.worker,
+                        &mut cursor,
+                        operation.upsert && outcome.count == 0,
+                    )
                     .map_err(|error| error.with_executor_context(executor))?;
                 let Some(step) = step else {
                     break;
@@ -319,12 +315,8 @@ impl Context {
             let mut cursor = prepared.delete_cursor(cursor, false)?;
             let mut deleted = 0;
             loop {
-                let progress = self
-                    .engine
-                    .store
-                    .transaction(&mut self.worker, |tx| {
-                        cursor.advance(tx, database, collection)
-                    })
+                let progress = cursor
+                    .advance(&self.engine.store, &mut self.worker, database, collection)
                     .map_err(|error| error.with_executor_context(executor))?;
                 deleted += progress.deleted as i64;
                 if progress.done {

@@ -8,6 +8,17 @@ struct Staged {
     snapshot: u64,
 }
 
+struct Removal {
+    record: RecordRef,
+    document: Document,
+    guard: super::find_modify::WriteGuard,
+}
+
+struct Batch {
+    removals: Vec<Removal>,
+    exhausted: bool,
+}
+
 pub(crate) struct DeleteCursor {
     original: Query,
     query: Query,
@@ -59,19 +70,77 @@ impl DeleteCursor {
         Ok(cursor)
     }
 
-    /// Each call must run in a fresh store transaction. Returning without a
-    /// completed batch releases its snapshot and the store gate; staged rows
-    /// then need refetching and the original predicate on the next call.
-    /// Discard the cursor after any transaction error: its in-memory progress
-    /// is not rolled back along with the storage writes.
+    /// Stage and recheck predicates on a read snapshot. The write transaction
+    /// validates every selected record before deleting any of them. A changed
+    /// batch is refetched without consuming the scan again. Discard this cursor
+    /// after an error; its memory and spill progress are not transaction state.
     pub fn advance(
         &mut self,
-        tx: &mut DocumentTransaction<'_>,
+        store: &Store,
+        worker: &mut Worker,
         database: &str,
         collection: &str,
     ) -> Result<DeleteProgress> {
-        let started = Instant::now();
-        self.snapshot = self.snapshot.wrapping_add(1);
+        let mut batch =
+            store.read_transaction(worker, |tx| self.prepare(tx, database, collection))?;
+        loop {
+            if batch.removals.is_empty() {
+                return Ok(DeleteProgress {
+                    deleted: 0,
+                    done: batch.exhausted,
+                });
+            }
+            if let Some(deleted) =
+                store.transaction(worker, |tx| self.apply(tx, database, collection, &batch))?
+            {
+                return Ok(DeleteProgress {
+                    deleted,
+                    done: (self.one && deleted != 0) || batch.exhausted,
+                });
+            }
+            batch.removals = store.read_transaction(worker, |tx| {
+                self.refetch_batch(tx, database, collection, &batch)
+            })?;
+        }
+    }
+
+    fn refetch_batch(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        batch: &Batch,
+    ) -> Result<Vec<Removal>> {
+        self.validate(tx, database, collection)?;
+        let mut removals = Vec::new();
+        for previous in &batch.removals {
+            let Some(document) = tx.refetch_for_deletion(&previous.record)? else {
+                continue;
+            };
+            if !self.original.matches(&document)? {
+                continue;
+            }
+            let guard = tx.write_guard(
+                database,
+                collection,
+                Some(&document),
+                Some(previous.record.clone()),
+            )?;
+            removals.push(Removal {
+                record: previous.record.clone(),
+                document,
+                guard,
+            });
+        }
+        Ok(removals)
+    }
+
+    fn validate(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<Collection>> {
         if let Some(plan) = &self.planned {
             plan.validate(tx, database, collection)?;
         }
@@ -83,10 +152,63 @@ impl DeleteCursor {
                 "collection was dropped or renamed",
             ));
         }
+        Ok(metadata)
+    }
+
+    fn apply(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        batch: &Batch,
+    ) -> Result<Option<usize>> {
+        let metadata = self
+            .validate(tx, database, collection)?
+            .expect("selected collection");
+        for removal in &batch.removals {
+            if !tx.matches_write_guard(database, collection, &removal.guard)? {
+                return Ok(None);
+            }
+        }
+        for removal in &batch.removals {
+            tx.erase_record(&metadata, &removal.document, &removal.record.key)?;
+        }
+        Ok(Some(batch.removals.len()))
+    }
+
+    #[cfg(test)]
+    fn advance_in_transaction(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<DeleteProgress> {
+        let batch = self.prepare(tx, database, collection)?;
+        let deleted = if batch.removals.is_empty() {
+            0
+        } else {
+            self.apply(tx, database, collection, &batch)?
+                .expect("unchanged transaction")
+        };
+        Ok(DeleteProgress {
+            deleted,
+            done: (self.one && deleted != 0) || batch.exhausted,
+        })
+    }
+
+    fn prepare(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Batch> {
+        let started = Instant::now();
+        self.snapshot = self.snapshot.wrapping_add(1);
+        let metadata = self.validate(tx, database, collection)?;
         let Some(metadata) = metadata else {
-            return Ok(DeleteProgress {
-                deleted: 0,
-                done: true,
+            return Ok(Batch {
+                removals: Vec::new(),
+                exhausted: true,
             });
         };
         loop {
@@ -114,23 +236,23 @@ impl DeleteCursor {
             // A stage which reaches a batch cap or EOF drains immediately.
             // Otherwise the executor can yield between staging and deleting.
             if self.draining {
-                let deleted = self.drain(tx, &metadata)?;
+                let removals = self.drain(tx, database, collection)?;
                 self.draining = !self.staged.is_empty();
                 if !self.draining {
                     self.staged_bytes = 0;
                 }
-                return Ok(DeleteProgress {
-                    deleted,
-                    done: (self.one && deleted != 0) || self.exhausted && self.staged.is_empty(),
+                return Ok(Batch {
+                    removals,
+                    exhausted: self.exhausted && self.staged.is_empty(),
                 });
             }
             if self
                 .yield_period
                 .is_some_and(|limit| started.elapsed() >= limit)
             {
-                return Ok(DeleteProgress {
-                    deleted: 0,
-                    done: false,
+                return Ok(Batch {
+                    removals: Vec::new(),
+                    exhausted: false,
                 });
             }
         }
@@ -166,9 +288,14 @@ impl DeleteCursor {
         Ok(())
     }
 
-    fn drain(&mut self, tx: &mut DocumentTransaction<'_>, metadata: &Collection) -> Result<usize> {
+    fn drain(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Vec<Removal>> {
         let started = Instant::now();
-        let mut deleted = 0;
+        let mut removals = Vec::new();
         let mut processed = 0;
         let mut oplog_bytes = 256usize;
         // Drain the most recently staged records first, as the reference does.
@@ -196,10 +323,19 @@ impl DeleteCursor {
             if oplog_bytes > MAX_BSON_BYTES && processed != 0 {
                 break;
             }
-            tx.erase_record(metadata, document, &staged.record.key)?;
+            let guard = tx.write_guard(
+                database,
+                collection,
+                Some(document),
+                Some(staged.record.clone()),
+            )?;
+            removals.push(Removal {
+                record: staged.record.clone(),
+                document: document.clone(),
+                guard,
+            });
             self.staged.pop();
             processed += 1;
-            deleted += 1;
             if self
                 .batch_period
                 .is_some_and(|limit| started.elapsed() >= limit)
@@ -207,7 +343,7 @@ impl DeleteCursor {
                 break;
             }
         }
-        Ok(deleted)
+        Ok(removals)
     }
 }
 
@@ -251,7 +387,7 @@ impl DocumentTransaction<'_> {
         let mut cursor = DeleteCursor::new(query.clone(), generation, true)?;
         cursor.after = after.map(Vec::from);
         cursor.yield_period = None;
-        let progress = cursor.advance(self, database, collection)?;
+        let progress = cursor.advance_in_transaction(self, database, collection)?;
         Ok((progress.deleted != 0).then_some(cursor.after).flatten())
     }
 
@@ -269,7 +405,7 @@ impl DocumentTransaction<'_> {
         cursor.after = after.map(Vec::from);
         cursor.yield_period = None;
         cursor.batch_period = None;
-        let progress = cursor.advance(self, database, collection)?;
+        let progress = cursor.advance_in_transaction(self, database, collection)?;
         Ok(DeletedBatch {
             after: cursor.after,
             count: progress.deleted,
@@ -281,6 +417,94 @@ impl DocumentTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_delete_batch_retries_changed_rows_without_partial_deletion() {
+        let mut fixture = Fixture::new((0..3).map(|id| doc! {"_id": id, "a": 1}));
+        let mut cursor = fixture.cursor(doc! {"a": 1}, false);
+        cursor.yield_period = None;
+        let mut batch = fixture
+            .store
+            .read_transaction(&mut fixture.worker, |tx| cursor.prepare(tx, "test", "rows"))
+            .unwrap();
+        assert_eq!(batch.removals.len(), 3);
+        fixture.update(0, doc! {"a": 0});
+        fixture
+            .store
+            .transaction(&mut fixture.worker, |tx| {
+                tx.delete("test", "rows", &1.into())?;
+                tx.insert("test", "rows", &doc! {"_id": 1, "a": 1, "new": true})?;
+                Ok(())
+            })
+            .unwrap();
+        let before = fixture.position();
+        assert_eq!(
+            fixture
+                .store
+                .transaction(&mut fixture.worker, |tx| cursor
+                    .apply(tx, "test", "rows", &batch))
+                .unwrap(),
+            None
+        );
+        assert_eq!(fixture.position(), before);
+        assert_eq!(
+            fixture.rows().len(),
+            3,
+            "no deletion before all guards validate"
+        );
+        batch.removals = fixture
+            .store
+            .read_transaction(&mut fixture.worker, |tx| {
+                cursor.refetch_batch(tx, "test", "rows", &batch)
+            })
+            .unwrap();
+        assert_eq!(batch.removals.len(), 1);
+        assert_eq!(
+            fixture
+                .store
+                .transaction(&mut fixture.worker, |tx| cursor
+                    .apply(tx, "test", "rows", &batch))
+                .unwrap(),
+            Some(1)
+        );
+        assert!(batch.exhausted);
+        assert_eq!(
+            fixture.rows(),
+            vec![
+                doc! {"_id": 0, "a": 0},
+                doc! {"_id": 1, "a": 1, "new": true}
+            ]
+        );
+    }
+
+    #[test]
+    fn changed_delete_batch_predicate_failure_preserves_every_row() {
+        let mut fixture = Fixture::new((0..3).map(|id| doc! {"_id": id, "a": 1}));
+        let mut cursor =
+            fixture.cursor(doc! {"$expr": {"$eq": [{"$divide": [1, "$a"]}, 1]}}, false);
+        cursor.yield_period = None;
+        let batch = fixture
+            .store
+            .read_transaction(&mut fixture.worker, |tx| cursor.prepare(tx, "test", "rows"))
+            .unwrap();
+        fixture.update(0, doc! {"a": 0});
+        assert_eq!(
+            fixture
+                .store
+                .transaction(&mut fixture.worker, |tx| cursor
+                    .apply(tx, "test", "rows", &batch))
+                .unwrap(),
+            None
+        );
+        let before = fixture.position();
+        assert!(fixture
+            .store
+            .read_transaction(&mut fixture.worker, |tx| cursor
+                .refetch_batch(tx, "test", "rows", &batch))
+            .is_err());
+        assert_eq!(fixture.position(), before);
+        assert_eq!(fixture.rows().len(), 3);
+    }
 
     struct Fixture {
         worker: Worker,
@@ -327,8 +551,7 @@ mod tests {
         }
 
         fn advance(&mut self, cursor: &mut DeleteCursor) -> Result<DeleteProgress> {
-            self.store
-                .transaction(&mut self.worker, |tx| cursor.advance(tx, "test", "rows"))
+            cursor.advance(&self.store, &mut self.worker, "test", "rows")
         }
 
         fn update(&mut self, id: i32, fields: Document) {

@@ -245,7 +245,9 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ]
     },
     "checkMetadataConsistency": {
@@ -586,7 +588,9 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ]
     },
     "distinct": {
@@ -747,13 +751,15 @@
         "tests/mongodb/session_cache_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
         "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "snapshot reads permit concurrent cache refresh and ended-cursor interruption; long write-side scans still delay session persistence, and complete yield/DDL/failure concurrency auditing remains open"
+        "read snapshots and prepared write selection permit concurrent cache refresh; initial background refresh still waits for its interval, and complete yield/DDL/failure concurrency auditing remains open"
       ]
     },
     "explain": {
@@ -939,7 +945,9 @@
         "tests/mongodb/concern_provenance_cases.py",
         "tests/mongodb/shared_concern_order_cases.py",
         "tests/mongodb/shared_concern_driver.mjs",
-        "tests/mongodb/shared_concern_observations_provenance.json"
+        "tests/mongodb/shared_concern_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ]
     },
     "flushRouterConfig": {
@@ -1120,7 +1128,9 @@
         "tests/mongodb/session_kill_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ],
       "gaps": [
         "authenticated identity binding, distributed kills and complete validation audit",
@@ -1336,13 +1346,15 @@
         "tests/mongodb/session_cache_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
         "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "snapshot reads permit concurrent cache refresh and ended-cursor interruption; long write-side scans still delay session persistence, and complete yield/DDL/failure concurrency auditing remains open"
+        "read snapshots and prepared write selection permit concurrent cache refresh; initial background refresh still waits for its interval, and complete yield/DDL/failure concurrency auditing remains open"
       ]
     },
     "reIndex": {
@@ -1527,13 +1539,15 @@
         "tests/mongodb/session_cache_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
         "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "snapshot reads permit concurrent cache refresh and ended-cursor interruption; long write-side scans still delay session persistence, and complete yield/DDL/failure concurrency auditing remains open"
+        "read snapshots and prepared write selection permit concurrent cache refresh; initial background refresh still waits for its interval, and complete yield/DDL/failure concurrency auditing remains open"
       ]
     },
     "top": {
@@ -1627,7 +1641,9 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "tests/mongodb/session_write_concurrency_cases.py",
+        "tests/mongodb/write_concurrency_observations_provenance.json"
       ]
     },
     "updateRole": {

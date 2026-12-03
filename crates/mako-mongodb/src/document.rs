@@ -1030,10 +1030,7 @@ impl Context {
             })?;
         }
         let mut prepared = request.prepare(&self.engine.store)?;
-        let applied = self
-            .engine
-            .store
-            .transaction(&mut self.worker, |tx| prepared.execute(tx))?;
+        let applied = prepared.execute(&self.engine.store, &mut self.worker)?;
         prepared.finish(applied)
     }
 
@@ -1105,10 +1102,7 @@ impl Context {
                 }
                 .prepare(&self.engine.store, &context)?;
                 if !multi {
-                    let applied = self
-                        .engine
-                        .store
-                        .transaction(&mut self.worker, |tx| prepared.execute_write(tx))?;
+                    let applied = prepared.execute_write(&self.engine.store, &mut self.worker)?;
                     return Ok((
                         i64::from(applied.matched || applied.inserted.is_some()),
                         i64::from(applied.modified),
@@ -1118,13 +1112,16 @@ impl Context {
                 let mut cursor = self
                     .engine
                     .store
-                    .transaction(&mut self.worker, |tx| prepared.write_cursor(tx))?;
+                    .read_transaction(&mut self.worker, |tx| prepared.write_cursor(tx))?;
                 let mut matched = 0i64;
                 let mut changed = 0i64;
                 loop {
-                    let step = self.engine.store.transaction(&mut self.worker, |tx| {
-                        prepared.update_multi(tx, &mut cursor, upsert && matched == 0)
-                    })?;
+                    let step = prepared.update_multi(
+                        &self.engine.store,
+                        &mut self.worker,
+                        &mut cursor,
+                        upsert && matched == 0,
+                    )?;
                     let Some(step) = step else {
                         break;
                     };
@@ -1220,13 +1217,16 @@ impl Context {
                 let plan = self
                     .engine
                     .store
-                    .transaction(&mut self.worker, |tx| prepared.write_cursor(tx))?;
+                    .read_transaction(&mut self.worker, |tx| prepared.write_cursor(tx))?;
                 let mut cursor = prepared.delete_cursor(plan, !deletion.multi)?;
                 let mut count = 0;
                 loop {
-                    let progress = self.engine.store.transaction(&mut self.worker, |tx| {
-                        cursor.advance(tx, database, collection)
-                    })?;
+                    let progress = cursor.advance(
+                        &self.engine.store,
+                        &mut self.worker,
+                        database,
+                        collection,
+                    )?;
                     count += progress.deleted as i64;
                     if progress.done {
                         break;

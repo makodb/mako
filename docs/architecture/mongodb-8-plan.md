@@ -4716,3 +4716,115 @@ validation/resource/failure audits remain incomplete. Registered Python coverage
 increases by ten to 1,196,271 checks including 24 safety checks; command inventory
 remains 30 partial and 130 pending, with both completion and inventory-audit flags
 false.
+
+### Checkpoint: write selection permits concurrent session persistence
+
+The write-side session-refresh mismatch captured after `695e24c2a` is fixed for
+update, delete, findAndModify and bulkWrite selection and update-expression
+execution. These operations prepare their changes using immutable native read
+snapshots outside the storage gate. Their write transactions retain the gate
+across mutation, index maintenance and native prepare/certify/apply. Snapshot
+transactions still reject writes, and the default native certification contract
+is unchanged.
+
+A prepared write records the collection generation, physical record and insertion
+incarnation, exact stored BSON and snapshot position. Commit checks the generation,
+incarnation and bytes before applying a selected document's change. An unrelated
+write does not invalidate that selected document. Empty upsert selection requires
+an unchanged native applied position, so an intervening insert cannot be missed.
+This check conservatively retries after unrelated commits too. Selected secondary
+indexes must still exist before mutation.
+
+Single-document writes rerun immutable selection after a failed value check.
+Multi-updates retain the selected record and refetch it, re-evaluate the original
+predicate and recompute the update without advancing their scan again. Deleted,
+recreated or nonmatching records are skipped. Existing deduplication for records
+whose indexed values move remains in place. An empty multi-upsert rescans after
+an intervening commit. Stateful cursor, deduplication and spill progress are not
+replayed as transaction closures.
+
+Delete selection retains staged batches and their existing document/byte limits,
+reverse drain order and query rechecks. Commit validates every candidate before
+removing any document. If a value changed, it refetches that batch's retained
+record identities and re-evaluates their original predicates outside the gate.
+A predicate error commits none of the batch. Previously committed batches stay
+committed. Collection replacement and selected-index invalidation still fail
+rather than applying changes to a replacement namespace.
+
+Five new adapter Rust tests cover value/incarnation guards, unrelated writes and
+empty-selection invalidation, concurrent multi-update counts, concurrent upsert
+insertion, complete delete-batch validation and recheck-error rollback. Existing
+concurrent findAndModify image, write-scan deduplication and delete-resource tests
+now exercise the new orchestration. All 237 adapter Rust tests and 25 native
+engine tests passed. Formatting and adapter Clippy passed. All 60 Node scenarios
+across 57 driver files passed.
+
+Sixteen new live scenarios compare against MongoDB 8.0.38. They exercise expensive
+predicates in single/multi updates and deletes, corresponding bulk writes,
+findAndModify update/remove, and expensive update pipelines including upserts.
+Each command remains active while endSessions, cache persistence and an unrelated
+write complete. A subsequent killSessions must return the reference's complete
+Interrupted 11601 reply, including executor context. Stored BSON must remain
+unchanged after cancellation. The reference's currentOp confirms execution;
+Mako's pending response and required interruption establish its active state.
+The scenarios are registered in the isolated session suite, which passed all
+1,350 checks. The focused sixteen-case rerun is already included in that count.
+
+The frozen executable is `mako-mongodb-write-concurrency-v2`, SHA-256
+`5752aa34b8c671c40f167b4caa0bb7edf65453ba3be7942f7fa99097b3f0be49`.
+The update/findAndModify regression matrix passed 18,744 checks; delete batching
+and failure regressions passed 208 checks. The corrected bulk matrix passed
+3,596 checks, including oversized replies and result limits. Together with the
+registered session suite, this is 23,898 unique Python checks. Build archives
+preserve 420 paths;
+compiled sources, fixtures and package inputs remain unchanged. Only the README
+was revised after the build.
+
+The first broad runner repeated child fixture helpers after their parent checks,
+ran the cold-clock case after timestamp use, and assumed every capture callback
+accepted two arguments. Those mistakes caused fixture duplicates, an invalid
+cold-clock precondition and callback errors. The corrected runner calls the
+parent suites once, runs the cold-clock case first and accepts the actual callback
+arguments. Test assertions and expected results are unchanged. Failed runs and
+captures remain preserved and do not contribute to final totals. An initial
+sixteen-case reference-only probe likewise contributes no candidate coverage.
+
+A supplemental upsert probe checked initially absent namespaces with another
+insert committing during update evaluation. Single and multi upserts completed
+on both engines with the same replies and final documents. Command setup creates
+the collection before selection, so the suspected absent-collection generation
+race did not occur. These two observations are retained separately from registered
+case counts.
+
+A startup probe found the next session mismatch. With defaults, MongoDB had
+`config.system.sessions` at the first post-ready sample. Mako did not create it
+through two seconds because its first refresh waits for the five-minute interval.
+With periodic refresh disabled, both kept the collection absent. The successful
+probe exit records an observed mismatch, not passing conformance. Its samples,
+raw replies and logs are preserved. Fix initial scheduling and verify default,
+disabled and periodic refresh before enabling driver session negotiation.
+
+The pinned [periodic runner source](https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/util/periodic_runner_impl.cpp)
+runs the first job immediately and calculates the next deadline from that run's
+start. Mako currently waits both before its first run and for a full interval
+after each completion. The source is preserved with its URL and hash in
+`session_startup_reference_sources_v1.json`; the scheduling fix should cover both
+differences.
+
+`logicalSessionTimeoutMinutes` remains absent from the handshake. Full yield/DDL
+invalidation, cancellation, storage-failure, plan-cache, validation and resource
+audits remain open. Index maintenance still holds the write gate. Authentication,
+retryable writes, causal consistency, transactions and distributed execution
+remain incomplete. Registered Python expectations increase by sixteen to
+1,196,287 checks including 24 safety checks. Inventory remains 30 partial and
+130 pending commands, with completion and inventory-audit flags false. No new
+full-suite run was launched; the previously recorded full-run failure remains
+preserved. Evidence for this checkpoint is indexed in
+`tests/mongodb/write_concurrency_observations_provenance.json`.
+
+Twenty closed earlier executables were moved byte-for-byte to
+`/home/users/shuai/mako-archive/mongodb8-evidence-20261203` when the local artifact
+disk ran low. Their original paths remain symlinks, and the container wrapper
+mounts the archive read-only. Hashes were verified before copying, after copying
+and after replacement. Current test binaries and captures were not moved. The
+relocation manifest and script are retained with the checkpoint evidence.
