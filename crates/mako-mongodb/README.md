@@ -1034,6 +1034,16 @@ their creating session. A rejected session continuation does not advance or
 close the cursor. Session identity is independent of the TCP connection.
 Transaction requests receive standalone-server errors before document mutation.
 
+`commitTransaction` and `abortTransaction` recognize their typed fields, recovery
+tokens, Stable API v1, help, admin-database restrictions, concerns and session
+metadata. A bare admin request returns `CommandFailed` 125; a valid transaction
+number with a session returns the standalone `IllegalOperation` 20. Session
+initialization precedes help and runtime concern checks, so some rejected requests
+still refresh session activity. `abortTransaction` accepts majority read concern;
+snapshot read concern still requires replication. Replicated commit, abort,
+recovery and distributed transaction execution remain pending, along with the
+remaining generic arguments and complete validation and resource audits.
+
 Session start/end/refresh/kill commands, persisted session records, ordinary TTL
 expiration and cooperative operation cancellation are implemented in the local
 unauthenticated endpoint. Ending a session queues removal; a successful cache

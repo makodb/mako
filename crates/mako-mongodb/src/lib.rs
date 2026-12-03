@@ -66,6 +66,7 @@ mod session_command;
 pub mod session_options;
 mod sort;
 pub mod storage;
+mod transaction_command;
 mod update;
 mod update_array;
 mod update_pipeline;

@@ -25,6 +25,14 @@ fn enumeration<'a>(path: &str, value: &'a Bson, allowed: &[&str]) -> Result<Opti
         Bson::String(name) => Err(Error::bad_value(format!(
             "Enumeration value '{name}' for field '{path}' is not a valid value."
         ))),
+        Bson::RawString(name) => {
+            let mut message = b"Enumeration value '".to_vec();
+            message.extend_from_slice(name);
+            message.extend_from_slice(
+                format!("' for field '{path}' is not a valid value.").as_bytes(),
+            );
+            Err(Error::from_bytes(2, "BadValue", message))
+        }
         value => Err(wrong_type(path, value, "string")),
     }
 }
@@ -259,7 +267,9 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
             return Err(invalid(format!("{key} cannot be a null timestamp")));
         }
     }
-    if effective_level != "local" {
+    let abort = name == "abortTransaction";
+    if effective_level != "local" && !(abort && matches!(effective_level, "majority" | "snapshot"))
+    {
         let mut parsed = doc! {"level": effective_level};
         if let Some(value) = op_time {
             parsed.insert("afterOpTime", value);
@@ -273,8 +283,19 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
         parsed.insert("provenance", provenance.unwrap_or("clientSupplied"));
         let mut message = format!("Command {name} does not support ").into_bytes();
         crate::bson_diagnostic::document(&mut message, &doc! {"readConcern": parsed})?;
-        message.extend_from_slice(b" :: caused by :: read concern not supported");
+        message.extend_from_slice(if abort {
+            b" :: caused by :: only read concerns valid in transactions are supported"
+        } else {
+            b" :: caused by :: read concern not supported"
+        });
         return Err(Error::from_bytes(72, "InvalidOptions", message));
+    }
+    if abort && effective_level == "snapshot" {
+        return Err(Error::new(
+            123,
+            "NotAReplicaSet",
+            "node needs to be a replica set member to use readConcern: snapshot",
+        ));
     }
     if after.is_some() {
         return Err(Error::new(

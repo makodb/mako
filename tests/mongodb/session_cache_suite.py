@@ -12,6 +12,10 @@ from session_interrupt_cases import session_interrupt_operations, session_interr
 from session_refresh_concurrency_cases import session_refresh_concurrency
 from session_write_concurrency_cases import session_write_concurrency
 from session_negotiation_cases import session_startup, session_driver
+from transaction_command_cases import transaction_commands
+from transaction_command_raw_cases import transaction_raw_commands
+from transaction_command_session_cases import transaction_session_effects, transaction_driver
+from transaction_shared_metadata_cases import transaction_shared_metadata
 from functools import partial
 
 
@@ -24,7 +28,8 @@ def session_cache_suite(binary, mongod, results, client, process, wait_ready):
          [partial(session_startup, disabled=True), session_lifecycle_commands, session_cache_lifecycle, session_activity,
           session_kill_commands, session_kill_cursors, session_kill_persistence,
           session_interrupt_operations, session_interrupt_cursors, session_refresh_concurrency,
-          session_write_concurrency, session_driver]),
+          session_write_concurrency, session_driver, transaction_commands, transaction_raw_commands,
+          transaction_session_effects, transaction_driver, transaction_shared_metadata]),
         ('background', ['logicalSessionRefreshMillis=200'], [session_startup, session_background]),
         ('capacity', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true', 'maxSessions=2'],
          [partial(session_startup, disabled=True), session_capacity]),

@@ -62,8 +62,10 @@ pub(crate) fn parse(command: &Document) -> Result<Concern> {
                         )));
                     }
                 }
-                Bson::String(name) => mode = Some(name.as_bytes()),
-                Bson::RawString(name) => mode = Some(name.as_slice()),
+                Bson::String(_) | Bson::RawString(_) => {
+                    let name = value.as_string_bytes().expect("string BSON");
+                    mode = Some(name);
+                }
                 Bson::Null | Bson::Undefined => mode = Some(b""),
                 Bson::Document(tags) => {
                     if tags.is_empty() {
@@ -161,6 +163,11 @@ pub(crate) fn parse(command: &Document) -> Result<Concern> {
             "FailedToParse",
             "fsync and j options cannot be used together",
         ));
+    }
+    if let Some(name) = mode.filter(|name| name.contains(&0)) {
+        let mut message = b"illegal embedded NUL byte in write concern ".to_vec();
+        message.extend_from_slice(name);
+        return Err(Error::from_bytes(103742, "Location103742", message));
     }
     if count > 1 {
         return Err(Error::bad_value(

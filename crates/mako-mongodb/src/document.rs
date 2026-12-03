@@ -519,6 +519,10 @@ impl Context {
     pub fn execute(&mut self, command: &Document, connection_id: i64) -> Document {
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let name = command.keys().next().map(String::as_str).unwrap_or("");
+        if matches!(name, "commitTransaction" | "abortTransaction") {
+            return crate::transaction_command::execute(command, name)
+                .unwrap_or_else(|error| error.response());
+        }
         if matches!(
             name,
             "startSession" | "endSessions" | "refreshSessions" | "killSessions"

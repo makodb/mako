@@ -245,10 +245,18 @@ pub(crate) struct Metadata {
 
 impl Metadata {
     pub fn parse(command: &Document) -> Result<Self> {
-        let mut out = Self::default();
         if !command.keys().any(|key| FIELDS.contains(&key.as_str())) {
-            return Ok(out);
+            return Ok(Self::default());
         }
+        Self::parse_fields(command, false)
+    }
+
+    pub fn parse_with_help(command: &Document) -> Result<Self> {
+        Self::parse_fields(command, true)
+    }
+
+    fn parse_fields(command: &Document, parse_help: bool) -> Result<Self> {
+        let mut out = Self::default();
         // These generic request fields share the first, field-ordered IDL pass
         // with session metadata. Command-specific parsing happens separately.
         for (key, value) in command {
@@ -286,8 +294,14 @@ impl Metadata {
                 "readConcern" if !matches!(value, Bson::Document(_)) => {
                     return Err(wrong_type(&path, value, "object"))
                 }
-                "apiVersion" if !matches!(value, Bson::String(_)) => {
+                "apiVersion"
+                    if !matches!(value, Bson::String(_))
+                        && !(parse_help && matches!(value, Bson::RawString(_))) =>
+                {
                     return Err(wrong_type(&path, value, "string"))
+                }
+                "help" if parse_help => {
+                    crate::distinct::help_requested(command)?;
                 }
                 _ => (),
             }

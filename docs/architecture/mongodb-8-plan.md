@@ -4906,3 +4906,88 @@ inventory remains 30 partial and 130 pending; completion and inventory-audit
 flags remain false. Authentication, causal consistency, retryable writes,
 replicated transactions, distributed execution and full validation, parameter,
 cancellation, storage-failure and concurrency/resource audits remain open.
+
+### Checkpoint: standalone transaction-ending commands
+
+The engine-backed endpoint now recognizes `commitTransaction` and
+`abortTransaction`. A bare admin request returns `CommandFailed` 125 instead of
+`CommandNotFound`. Valid transaction metadata still returns the standalone
+`IllegalOperation` 20 before execution. The endpoint remains a standalone;
+replicated transactions, commit/abort execution and recovery are not implemented.
+
+The parsers handle the unused command parameter, optional commit timestamp,
+recovery-token document, Stable API v1, help, database restrictions, session
+metadata, deadlines and concerns. Generic request types precede command-specific
+IDL fields. Session initialization follows typed validation and precedes help,
+admin-database checks and runtime concern extraction. The distinction matters for
+both error precedence and persisted session activity. Invalid database names have
+separate construction and runtime checks. Abort accepts majority read concern,
+rejects available and linearizable concerns with its transaction-specific
+diagnostic, and requires replication for snapshot concern. Commit retains its
+local-only read-concern contract.
+
+The pinned reference definitions are
+[transaction command implementation](https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/txn_cmds.cpp),
+[transaction command IDL](https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/txn_cmds.idl)
+and [generic arguments](https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/idl/generic_argument.idl).
+Downloaded copies and hashes are preserved. The original 128-case mismatch
+capture from the session-negotiation checkpoint remains intact.
+
+Added 2,700 typed and error-order comparisons plus 328 raw BSON and metadata
+interaction cases. The native fixture test compares full encoded replies,
+including field order, numeric types and invalid UTF-8 error bytes. Wire tests
+repeat the same requests against the candidate and reference. Twenty-eight
+session-cache cases verify which errors and help requests attach a session.
+Eleven PyMongo scenarios inspect direct commands, actual transaction-ending
+requests and failure events, and confirm rejected transactions leave data intact.
+The Node scenario checks its automatic transaction metadata and corresponding
+server and driver errors.
+
+The raw fixture expansion initially found eight differences. API-version
+validation now accepts raw string bytes as strings, and read-concern enumeration
+errors retain those bytes. Write-concern modes containing NUL now return
+Location103742. Seventy-one cross-command tests found a further 22 ordering
+differences in the first binary: unknown fields and the journal/fsync conflict
+must win over NUL validation. The final parser preserves that order. The tests
+cover eleven write commands and four read/session commands, checking full reply
+bytes and unchanged documents, collections and indexes.
+
+Two new Node assertions needed correction. Direct commit/abort calls acquire
+txnNumber and autocommit from the Node driver even without startTransaction, so
+their standalone result is code20. Transactional inserts wrap that error even
+when retryWrites is false. Each unchanged failed test was rerun against MongoDB
+alone and failed identically. The final test asserts the attached transaction
+metadata, exact wrapper message and original server error fields. The failed
+tests, copied executables, reference reproductions and logs are retained.
+
+Validation passed on `mako-mongodb-transaction-contract-v2`, SHA-256
+`79892b17c6a533925271b61a3f5f31501aa09c197aea26544cd49026611a66ca`.
+Passed 9,848 Python checks: 4,539 in the registered session suite and 5,309
+protocol, session and shared-concern regressions. The registered suite adds
+3,138 checks. Passed all 241 adapter Rust tests and all 62 Node scenarios across
+59 driver files, formatting and the repository Clippy command. An initial
+Clippy invocation omitted --no-deps and failed on pre-existing dependency dead
+code; the repository command passed, including after the final production edit.
+All 424 build inputs are archived. Compiled sources and fixtures remain unchanged
+after the final build; only README text changed. Final Python and Node test
+inputs are bound to their manifests and copied driver files.
+
+A follow-up 102-case probe captured 204 observations and 102 differences for
+stmtId, clientOperationKey, $clusterTime, missing/nonstring/raw-byte database
+names and duplicate command fields. These are known mismatches, excluded from
+passing coverage. The reference accepts or validates those generic fields;
+the candidate still reports unknown fields. Duplicate requests receive reference
+IDL errors but currently close the candidate connection. Expand generic parsing
+and preserve duplicate-field diagnostics next, using the captured cases before
+claiming broader command conformance.
+
+Evidence is indexed in
+`tests/mongodb/transaction_command_observations_provenance.json`. Inventory is
+32 partial commands and 128 pending, with completion and audit flags false.
+Registered expectations are 1,199,477 Python checks including 24 safety checks
+and 62 Node scenarios. These expectations are not a full-suite pass. The frozen
+full integration run at parent `2fff04132` remains separate and uses its own
+source, executable and tools; its process must be consumed to a terminal result.
+Authentication, causal consistency, retryable writes, replicated transactions,
+distributed execution and complete wire, namespace, cancellation, storage-failure
+and resource/concurrency audits remain open.
