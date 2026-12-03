@@ -2,6 +2,7 @@
 //! rejected until their storage and execution semantics are available.
 use crate::{
     command,
+    ddl_request::{collection, field as validate_field, missing, wrong_type, wrong_types},
     error::{Error, Result},
 };
 use bson::{Bson, Document};
@@ -27,7 +28,8 @@ impl Drop {
         crate::index_catalog::validate_read_concern_type(command)?;
         let mut selection = None;
         for (field, value) in command {
-            command::validate_field_name(
+            validate_field(
+                "dropIndexes",
                 field,
                 &[
                     "dropIndexes",
@@ -46,37 +48,21 @@ impl Drop {
                             .iter()
                             .map(|name| {
                                 name.as_str().map(str::to_owned).ok_or_else(|| {
-                                    Error::new(14, "TypeMismatch", "index names must be strings")
+                                    wrong_types("dropIndexes.index", value, "string")
                                 })
                             })
                             .collect::<Result<_>>()?,
                     ),
-                    _ => {
-                        return Err(Error::new(
-                            14,
-                            "TypeMismatch",
-                            "index must be a name, key pattern or array of names",
-                        ))
-                    }
+                    _ => return Err(wrong_types("dropIndexes.index", value, "string")),
                 });
             }
         }
         command::validate_generic_fields(command)?;
-        let selection =
-            selection.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "missing index"))?;
-        let collection = match command.get("dropIndexes") {
-            Some(Bson::String(name) | Bson::Symbol(name)) => name.clone(),
-            _ => {
-                return Err(Error::new(
-                    14,
-                    "TypeMismatch",
-                    "dropIndexes requires a collection name",
-                ))
-            }
-        };
+        let selection = selection.ok_or_else(|| missing("dropIndexes.index"))?;
+        let collection = collection(command, "dropIndexes")?.to_owned();
         no_deadline(command)?;
         crate::index_catalog::local_read_concern(command, "dropIndexes")?;
-        crate::document::write_concern(command)?;
+        crate::write_concern::parse(command)?;
         Ok(Self {
             collection,
             selection,
@@ -106,7 +92,8 @@ impl Create {
         crate::index_catalog::validate_read_concern_type(command)?;
         let mut indexes = None;
         for (field, value) in command {
-            command::validate_field_name(
+            validate_field(
+                "createIndexes",
                 field,
                 &[
                     "createIndexes",
@@ -123,16 +110,17 @@ impl Create {
                 ("indexes", Bson::Array(values)) => {
                     let mut specs = Vec::new();
                     for value in values {
-                        let spec = value.as_document().ok_or_else(|| {
-                            Error::new(14, "TypeMismatch", "index specification must be an object")
-                        })?;
+                        if matches!(value, Bson::Null | Bson::Undefined) {
+                            continue;
+                        }
+                        let spec = value
+                            .as_document()
+                            .ok_or_else(|| wrong_type("createIndexes.indexes", value, "object"))?;
                         specs.push(spec);
                     }
                     indexes = Some(specs);
                 }
-                ("indexes", _) => {
-                    return Err(Error::new(14, "TypeMismatch", "indexes must be an array"))
-                }
+                ("indexes", _) => return Err(wrong_type("createIndexes.indexes", value, "array")),
                 (
                     "commitQuorum",
                     Bson::Null
@@ -144,10 +132,10 @@ impl Create {
                     | Bson::Decimal128(_),
                 ) => (),
                 ("commitQuorum", _) => {
-                    return Err(Error::new(
-                        14,
-                        "TypeMismatch",
-                        "commitQuorum must be numeric or a string",
+                    return Err(wrong_types(
+                        "createIndexes.commitQuorum",
+                        value,
+                        "double, string, long, int, decimal",
                     ))
                 }
                 (
@@ -170,31 +158,21 @@ impl Create {
             }
         }
         command::validate_generic_fields(command)?;
-        let indexes =
-            indexes.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "missing indexes"))?;
-        if indexes.is_empty() {
-            return Err(Error::bad_value("must specify at least one index"));
-        }
-        let collection = match command.get("createIndexes") {
-            Some(Bson::String(name) | Bson::Symbol(name)) => name.clone(),
-            _ => {
-                return Err(Error::new(
-                    14,
-                    "TypeMismatch",
-                    "createIndexes requires a collection name",
-                ))
-            }
-        };
+        let indexes = indexes.ok_or_else(|| missing("createIndexes.indexes"))?;
+        let collection = collection(command, "createIndexes")?.to_owned();
         no_deadline(command)?;
         crate::index_catalog::local_read_concern(command, "createIndexes")?;
-        crate::document::write_concern(command)?;
+        crate::write_concern::parse(command)?;
+        if indexes.is_empty() {
+            return Err(Error::bad_value(
+                "Must specify at least one index to create",
+            ));
+        }
         if command
             .get("commitQuorum")
             .is_some_and(|value| !matches!(value, Bson::Null | Bson::Undefined))
         {
-            return Err(Error::bad_value(
-                "standalone servers cannot specify commitQuorum",
-            ));
+            return Err(Error::bad_value("Standalones can't specify commitQuorum"));
         }
         let mut specs = Vec::new();
         for spec in indexes {

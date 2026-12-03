@@ -25,7 +25,11 @@ fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
                 }
             }
             match matches.len() {
-                0 => return Err(missing()),
+                0 => {
+                    let mut message = b"can't find index with key: ".to_vec();
+                    crate::bson_diagnostic::document(&mut message, key)?;
+                    return Err(Error::from_bytes(27, "IndexNotFound", message));
+                }
                 1 => matches,
                 _ => {
                     return Err(Error::new(
@@ -90,9 +94,13 @@ impl DocumentTransaction<'_> {
         collection: &str,
         selection: &Selection,
     ) -> Result<Result<Document>> {
-        let mut metadata = self
-            .metadata(database, collection, false)?
-            .ok_or_else(|| Error::new(26, "NamespaceNotFound", "collection does not exist"))?;
+        let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
+            Error::new(
+                26,
+                "NamespaceNotFound",
+                format!("ns not found {database}.{collection}"),
+            )
+        })?;
         let names = names(&metadata, selection)?;
         let count = metadata.indexes.len() + 1;
         let wildcard = matches!(selection, Selection::Name(name) if name == "*");

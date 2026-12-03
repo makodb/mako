@@ -197,7 +197,15 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
             }
         }
     }
-    let pattern = pattern.ok_or_else(|| Error::new(9, "FailedToParse", "index key is required"))?;
+    let pattern = match pattern {
+        Some(pattern) => pattern,
+        None => {
+            let mut message = b"Error in specification ".to_vec();
+            crate::bson_diagnostic::document(&mut message, input)?;
+            message.extend_from_slice(b" :: caused by :: The 'key' field is a required property of an index specification");
+            return Err(Error::from_bytes(9, "FailedToParse", message));
+        }
+    };
     let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
     if pattern.len() == 1 && pattern.contains_key("_id") {
         for field in input.keys() {

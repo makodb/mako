@@ -15,6 +15,7 @@ use crate::{
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sto_rocksdb::{
@@ -47,7 +48,9 @@ pub(crate) struct UpdateStep {
 pub struct Store {
     database: Arc<Database>,
     table: u64,
-    gate: Mutex<()>,
+    // An opened, empty database survives until dropDatabase or server restart.
+    // This runtime catalog distinguishes rename's missing-database diagnostic.
+    gate: Mutex<BTreeSet<String>>,
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
 }
@@ -67,7 +70,7 @@ impl Store {
         let store = Arc::new(Self {
             database,
             table,
-            gate: Mutex::new(()),
+            gate: Mutex::new(BTreeSet::new()),
             clock: Arc::new(Clock::default()),
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
         });
@@ -146,46 +149,65 @@ impl Store {
         worker: &mut Worker,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let _guard = self
+        let mut open_databases = self
             .gate
             .lock()
             .map_err(|_| Error::new(1, "InternalError", "document store is poisoned"))?;
         let index = next_index(&self.database)?;
-        let mut transaction = DocumentTransaction {
-            inner: worker.begin()?,
-            table: self.table,
-            clock: Arc::clone(&self.clock),
-            plan_cache: Arc::clone(&self.plan_cache),
-            cache_invalidations: Vec::new(),
-        };
-        let result = match operation(&mut transaction) {
-            Ok(result) => result,
-            Err(error) => {
-                transaction.inner.rollback();
-                return Err(error);
+        let (result, cache_invalidations, database_changes) = {
+            let mut transaction = DocumentTransaction {
+                inner: worker.begin()?,
+                table: self.table,
+                clock: Arc::clone(&self.clock),
+                plan_cache: Arc::clone(&self.plan_cache),
+                cache_invalidations: Vec::new(),
+                open_databases: &open_databases,
+                database_changes: BTreeMap::new(),
+            };
+            let result = match operation(&mut transaction) {
+                Ok(result) => result,
+                Err(error) => {
+                    transaction.inner.rollback();
+                    return Err(error);
+                }
+            };
+            let DocumentTransaction {
+                inner,
+                cache_invalidations,
+                database_changes,
+                ..
+            } = transaction;
+            let mut prepared = inner.prepare(request(index))?;
+            prepared.certify()?;
+            if prepared.is_read_only() {
+                prepared.complete_read_only()?;
+            } else {
+                let bytes = prepared.take_bytes()?;
+                prepared.mark_submitted()?;
+                prepared.mark_committed()?;
+                if let Err(error) = self.database.apply(Position { index, term: 1 }, &bytes) {
+                    let _ = prepared.mark_apply_failed();
+                    return Err(error.into());
+                }
+                prepared.complete_applied()?;
             }
+            drop(prepared);
+            (result, cache_invalidations, database_changes)
         };
-        let mut prepared = transaction.inner.prepare(request(index))?;
-        prepared.certify()?;
-        if prepared.is_read_only() {
-            prepared.complete_read_only()?;
-        } else {
-            let bytes = prepared.take_bytes()?;
-            prepared.mark_submitted()?;
-            prepared.mark_committed()?;
-            if let Err(error) = self.database.apply(Position { index, term: 1 }, &bytes) {
-                let _ = prepared.mark_apply_failed();
-                return Err(error.into());
-            }
-            prepared.complete_applied()?;
-        }
-        if !transaction.cache_invalidations.is_empty() {
+        if !cache_invalidations.is_empty() {
             let mut cache = self
                 .plan_cache
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))?;
-            for change in &transaction.cache_invalidations {
+            for change in &cache_invalidations {
                 cache.invalidate(change);
+            }
+        }
+        for (name, present) in database_changes {
+            if present {
+                open_databases.insert(name);
+            } else {
+                open_databases.remove(&name);
             }
         }
         Ok(result)
@@ -213,6 +235,8 @@ pub struct DocumentTransaction<'worker> {
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
+    open_databases: &'worker BTreeSet<String>,
+    database_changes: BTreeMap<String, bool>,
 }
 
 pub struct ScanBatch {
@@ -433,6 +457,7 @@ impl DocumentTransaction<'_> {
         if let Some(value) = self.inner.get(self.table, &key)? {
             let metadata = Collection::decode(&value)?;
             if metadata.database_epoch == epoch {
+                self.mark_database_open(database);
                 return Ok(Some(metadata));
             }
             if create {
@@ -446,7 +471,36 @@ impl DocumentTransaction<'_> {
         metadata.database_epoch = epoch;
         self.inner.put(self.table, &key, &metadata.encode()?)?;
         Tree::new(&mut self.inner, self.table, metadata.id, false).initialize(true)?;
+        self.mark_database_open(database);
         Ok(Some(metadata))
+    }
+
+    fn mark_database_open(&mut self, database: &str) {
+        if !self.open_databases.contains(database)
+            || self.database_changes.get(database) == Some(&false)
+        {
+            self.database_changes.insert(database.into(), true);
+        }
+    }
+
+    fn database_exists(&mut self, database: &str) -> Result<bool> {
+        if let Some(present) = self.database_changes.get(database) {
+            return Ok(*present);
+        }
+        if self.open_databases.contains(database) {
+            return Ok(true);
+        }
+        let prefix = catalog_prefix(database)?;
+        let upper = prefix_successor(&prefix);
+        let epoch = self.database_epoch(database)?;
+        let mut start = prefix;
+        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            if Collection::decode(&value)?.database_epoch == epoch {
+                return Ok(true);
+            }
+            start = exclusive_after(&key);
+        }
+        Ok(false)
     }
 
     fn database_epoch(&mut self, database: &str) -> Result<[u8; 12]> {
@@ -473,6 +527,7 @@ impl DocumentTransaction<'_> {
             &ObjectId::new().bytes(),
         )?;
         self.inner.put(self.table, &marker, &[])?;
+        self.database_changes.insert(database.into(), false);
         self.cache_invalidations
             .push(crate::plan_cache::Invalidation::Database(database.into()));
         Ok(())
@@ -578,12 +633,20 @@ impl DocumentTransaction<'_> {
             return Err(Error::new(
                 20,
                 "IllegalOperation",
-                "cannot rename a collection to itself",
+                "Can't rename a collection to itself",
             ));
         }
-        let mut metadata = self.metadata(source.0, source.1, false)?.ok_or_else(|| {
-            Error::new(26, "NamespaceNotFound", "source collection does not exist")
-        })?;
+        let mut metadata = match self.metadata(source.0, source.1, false)? {
+            Some(metadata) => metadata,
+            None => {
+                let message = if self.database_exists(source.0)? {
+                    format!("Source collection {}.{} does not exist", source.0, source.1)
+                } else {
+                    format!("Database {} does not exist or is drop pending", source.0)
+                };
+                return Err(Error::new(26, "NamespaceNotFound", message));
+            }
+        };
         let building = || {
             Error::new(
                 12587,
@@ -596,11 +659,7 @@ impl DocumentTransaction<'_> {
         }
         let target_metadata = self.metadata(target.0, target.1, false)?;
         if target_metadata.is_some() && !drop_target {
-            return Err(Error::new(
-                48,
-                "NamespaceExists",
-                "target collection already exists",
-            ));
+            return Err(Error::new(48, "NamespaceExists", "target namespace exists"));
         }
         if target_metadata
             .as_ref()
@@ -620,6 +679,7 @@ impl DocumentTransaction<'_> {
         }
         self.inner.delete(self.table, &from)?;
         self.inner.put(self.table, &to, &metadata.encode()?)?;
+        self.mark_database_open(target.0);
         if source.0 == target.0 {
             self.cache_invalidations
                 .push(crate::plan_cache::Invalidation::Rename(

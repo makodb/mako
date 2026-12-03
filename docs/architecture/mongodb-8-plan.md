@@ -4090,3 +4090,51 @@ and inventory-audit flags remain false. Collection/index lifecycle commands
 still need their write-concern parsing audited. Sessions, transactions,
 replicated concerns, validators, cancellation, remaining generic options and
 the wider command/semantic audit remain open.
+
+## Collection and index write concerns
+
+Create, drop, dropDatabase, renameCollection, createIndexes and dropIndexes now
+use the shared local write-concern parser, including majority mode, numeric
+coercions, journal/fsync options, timeouts and provenance. Raw `w: 0` commands
+retain their normal collection/index result documents. IDL envelope validation
+precedes concern extraction; operation constraints such as an empty index batch,
+standalone commit quorum and rename namespace checks follow it. Required fields,
+nullable index entries, selector types and unknown-field diagnostics follow the
+observed command-specific order.
+
+Rename now distinguishes a missing database from a missing source collection.
+An opened database remains present after its last collection is dropped or moved,
+until dropDatabase or restart. Runtime catalog tracking shares the storage
+transaction lock and applies changes only after commit. It adds no persistent
+format. Existing collections establish presence after reopening. Reference
+restart captures and a native regression cover empty, populated, explicitly
+dropped and cross-database rename states, including rollback of catalog changes.
+Missing index keys and namespaces also retain the reference's diagnostic text.
+
+Independent MongoDB 8.0.38 captures cover 972 new comparisons: 360 concerns,
+504 concern/envelope precedence cases, 88 combined invalid-field and namespace
+cases, and 20 rename catalog cases. The prior committed build had 919 differences.
+The candidate matches all original reference observations, including complete
+replies, stored BSON, collection names and index specifications. Eight further
+observations check rename behavior across restart. No cases were removed.
+
+Candidate `mako-mongodb-ddl-concern-v3`, SHA-256
+`e552a817c197b18369c148a6ef59ffe9d93f1ecc5b5f0c3e85eac7d9dbf77d3f`,
+passes 7,917 Python test executions, formatting, Clippy, 208 Rust tests
+and all 56 Node driver scenarios. The new driver scenario exercises collection
+creation, index creation/removal, rename provenance, successful drops and
+rejected drops that preserve the collection. Two earlier source snapshots
+failed compilation while the runtime catalog borrow lifetime was being resolved;
+both logs and snapshots are retained. The first compiled candidate passes the
+new comparisons. Evidence is recorded in
+`tests/mongodb/ddl_concern_observations_provenance.json`.
+
+The registered suite expects 1,187,532 Python checks including 24 separate
+safety checks, 692 Rust tests/doctests and 56 Node scenarios. These are expected
+totals, not a full-suite pass for this candidate. The separate full run on
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. The command inventory
+remains 22 partial and 138 pending, with completion and inventory-audit flags
+false. Remaining generic options, namespace/BSON edge cases, deadline handling,
+UUID checks, collection options, specialized collections/indexes, concurrent
+catalog operations, authentication, sessions, transactions and replicated
+catalog operations remain open.

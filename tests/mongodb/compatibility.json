@@ -355,7 +355,16 @@
       ],
       "evidence": [
         "tests/mongodb/integration.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/ddl_request.rs",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/ddl_write_concern_cases.py",
+        "tests/mongodb/ddl_concern_phase_cases.py",
+        "tests/mongodb/ddl_envelope_order_cases.py",
+        "tests/mongodb/ddl_rename_catalog_cases.py",
+        "tests/mongodb/ddl_concern_driver.mjs",
+        "crates/mako-mongodb/tests/storage.rs",
+        "tests/mongodb/ddl_concern_observations_provenance.json"
       ]
     },
     "createIndexes": {
@@ -382,7 +391,16 @@
         "tests/mongodb/automatic_sparse_cases.py",
         "tests/mongodb/automatic_sparse_api_cases.py",
         "tests/mongodb/automatic_sparse_driver.mjs",
-        "tests/mongodb/automatic_sparse_observations_provenance.json"
+        "tests/mongodb/automatic_sparse_observations_provenance.json",
+        "crates/mako-mongodb/src/ddl_request.rs",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/ddl_write_concern_cases.py",
+        "tests/mongodb/ddl_concern_phase_cases.py",
+        "tests/mongodb/ddl_envelope_order_cases.py",
+        "tests/mongodb/ddl_rename_catalog_cases.py",
+        "tests/mongodb/ddl_concern_driver.mjs",
+        "crates/mako-mongodb/tests/storage.rs",
+        "tests/mongodb/ddl_concern_observations_provenance.json"
       ]
     },
     "createRole": {
@@ -508,7 +526,16 @@
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/identifier_index_cases.py",
         "tests/mongodb/create_index_cases.py",
-        "crates/mako-mongodb/src/storage/cleanup.rs"
+        "crates/mako-mongodb/src/storage/cleanup.rs",
+        "crates/mako-mongodb/src/ddl_request.rs",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/ddl_write_concern_cases.py",
+        "tests/mongodb/ddl_concern_phase_cases.py",
+        "tests/mongodb/ddl_envelope_order_cases.py",
+        "tests/mongodb/ddl_rename_catalog_cases.py",
+        "tests/mongodb/ddl_concern_driver.mjs",
+        "crates/mako-mongodb/tests/storage.rs",
+        "tests/mongodb/ddl_concern_observations_provenance.json"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -531,14 +558,23 @@
         "index-build coordination",
         "change streams",
         "replicated and sharded database drops",
-        "remaining write concern and command options"
+        "replicated write concerns and remaining generic command options"
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/identifier_index_cases.py",
-        "crates/mako-mongodb/src/storage/cleanup.rs"
+        "crates/mako-mongodb/src/storage/cleanup.rs",
+        "crates/mako-mongodb/src/ddl_request.rs",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/ddl_write_concern_cases.py",
+        "tests/mongodb/ddl_concern_phase_cases.py",
+        "tests/mongodb/ddl_envelope_order_cases.py",
+        "tests/mongodb/ddl_rename_catalog_cases.py",
+        "tests/mongodb/ddl_concern_driver.mjs",
+        "crates/mako-mongodb/tests/storage.rs",
+        "tests/mongodb/ddl_concern_observations_provenance.json"
       ]
     },
     "dropIndexes": {
@@ -561,7 +597,16 @@
         "crates/mako-mongodb/src/storage/index_read.rs",
         "tests/mongodb/secondary_hint_cases.py",
         "tests/mongodb/secondary_hint_driver.mjs",
-        "crates/mako-mongodb/src/storage/cleanup.rs"
+        "crates/mako-mongodb/src/storage/cleanup.rs",
+        "crates/mako-mongodb/src/ddl_request.rs",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/ddl_write_concern_cases.py",
+        "tests/mongodb/ddl_concern_phase_cases.py",
+        "tests/mongodb/ddl_envelope_order_cases.py",
+        "tests/mongodb/ddl_rename_catalog_cases.py",
+        "tests/mongodb/ddl_concern_driver.mjs",
+        "crates/mako-mongodb/tests/storage.rs",
+        "tests/mongodb/ddl_concern_observations_provenance.json"
       ]
     },
     "dropRole": {
@@ -1091,7 +1136,16 @@
         "tests/mongodb/catalog_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/storage.rs",
-        "tests/mongodb/identifier_index_cases.py"
+        "tests/mongodb/identifier_index_cases.py",
+        "crates/mako-mongodb/src/ddl_request.rs",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/ddl_write_concern_cases.py",
+        "tests/mongodb/ddl_concern_phase_cases.py",
+        "tests/mongodb/ddl_envelope_order_cases.py",
+        "tests/mongodb/ddl_rename_catalog_cases.py",
+        "tests/mongodb/ddl_concern_driver.mjs",
+        "crates/mako-mongodb/tests/storage.rs",
+        "tests/mongodb/ddl_concern_observations_provenance.json"
       ]
     },
     "replSetAbortPrimaryCatchUp": {

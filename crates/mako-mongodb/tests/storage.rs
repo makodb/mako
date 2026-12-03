@@ -57,6 +57,75 @@ fn failed_transaction_leaves_no_catalog_or_partial_documents() {
 }
 
 #[test]
+fn rename_database_presence_tracks_commits_and_restart() {
+    // The before/after messages match probe_ddl_catalog_restart_v1.json from
+    // MongoDB 8.0.38, including a database emptied by a cross-database rename.
+    let directory = tempfile::tempdir().unwrap();
+    for restart in [false, true] {
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        if !restart {
+            for state in 0..4 {
+                let database = format!("ddl_catalog_restart_{state}");
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.insert(&database, "rows", &doc! {"_id": 1})?;
+                        match state {
+                            0 => {
+                                tx.drop_collection(&database, "rows")?;
+                            }
+                            1 => tx.rename_collection(
+                                (&database, "rows"),
+                                (&database, "keep"),
+                                false,
+                            )?,
+                            2 => tx.drop_database(&database)?,
+                            3 => tx.rename_collection(
+                                (&database, "rows"),
+                                ("ddl_catalog_restart_target", "moved"),
+                                false,
+                            )?,
+                            _ => unreachable!(),
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            let aborted: Result<(), Error> = store.transaction(&mut worker, |tx| {
+                tx.create_collection("aborted", "rows")?;
+                tx.drop_database("ddl_catalog_restart_0")?;
+                Err(Error::bad_value("rollback catalog changes"))
+            });
+            assert!(aborted.is_err());
+        }
+        for state in 0..4 {
+            let database = format!("ddl_catalog_restart_{state}");
+            let error = store
+                .transaction(&mut worker, |tx| {
+                    tx.rename_collection((&database, "rows"), (&database, "moved"), false)
+                })
+                .unwrap_err();
+            let message = if state == 1 || (!restart && state != 2) {
+                format!("Source collection {database}.rows does not exist")
+            } else {
+                format!("Database {database} does not exist or is drop pending")
+            };
+            assert_eq!(error.code, 26);
+            assert_eq!(error.message, message.as_bytes());
+        }
+        let error = store
+            .transaction(&mut worker, |tx| {
+                tx.rename_collection(("aborted", "rows"), ("aborted", "moved"), false)
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            b"Database aborted does not exist or is drop pending"
+        );
+    }
+}
+
+#[test]
 fn paginated_scans_do_not_cross_collections_and_delete_is_atomic() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();

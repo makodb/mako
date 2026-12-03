@@ -390,10 +390,10 @@ impl Context {
             "bulkWrite" => self.bulk_write(command),
             "findAndModify" | "findandmodify" => self.find_modify(command),
             "create" => {
-                validate_fields(command, &["create", "writeConcern"])?;
-                write_concern(command)?;
+                crate::ddl_request::fields(command, "create", &["create", "writeConcern"])?;
+                let collection = crate::ddl_request::collection(command, "create")?;
+                crate::write_concern::parse(command)?;
                 let database = string(command, "$db")?;
-                let collection = string(command, "create")?;
                 self.engine.store.transaction(&mut self.worker, |tx| {
                     tx.create_collection(database, collection)
                 })?;
@@ -515,8 +515,9 @@ impl Context {
     }
 
     fn drop_database(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(command, &["dropDatabase", "writeConcern"])?;
-        write_concern(command)?;
+        crate::ddl_request::fields(command, "dropDatabase", &["dropDatabase", "writeConcern"])?;
+        crate::ddl_request::drop_database_type(command)?;
+        crate::write_concern::parse(command)?;
         drop_database_parameter(command.get("dropDatabase"))?;
         let database = string(command, "$db")?;
         if database == "admin" {
@@ -533,10 +534,10 @@ impl Context {
     }
 
     fn drop_collection(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(command, &["drop", "writeConcern"])?;
-        write_concern(command)?;
+        crate::ddl_request::fields(command, "drop", &["drop", "writeConcern"])?;
+        let collection = crate::ddl_request::collection(command, "drop")?;
+        crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
-        let collection = string(command, "drop")?;
         let indexes = self.engine.store.transaction(&mut self.worker, |tx| {
             tx.drop_collection_index_count(database, collection)
         })?;
@@ -548,11 +549,7 @@ impl Context {
     }
 
     fn rename_collection(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(
-            command,
-            &["renameCollection", "to", "dropTarget", "writeConcern"],
-        )?;
-        write_concern(command)?;
+        let request = crate::ddl_request::Rename::parse(command)?;
         if string(command, "$db")? != "admin" {
             return Err(Error::new(
                 13,
@@ -560,11 +557,8 @@ impl Context {
                 "renameCollection may only run against the admin database",
             ));
         }
-        let source = split_namespace(string(command, "renameCollection")?)?;
-        let target = split_namespace(string(command, "to")?)?;
-        let drop_target = boolean(command, "dropTarget", false)?;
         self.engine.store.transaction(&mut self.worker, |tx| {
-            tx.rename_collection(source, target, drop_target)
+            tx.rename_collection(request.source, request.target, request.drop_target)
         })?;
         Ok(doc! { "ok": 1.0 })
     }
@@ -1543,7 +1537,7 @@ fn drop_database_parameter(value: Option<&Bson>) -> Result<()> {
         return Err(Error::new(
             5255100,
             "Location5255100",
-            "have to pass 1 as dropDatabase parameter",
+            "Have to pass 1 as 'drop' parameter",
         ));
     }
     Ok(())
@@ -1570,16 +1564,6 @@ fn decimal_rounds_to_one(value: &bson::Decimal128) -> bool {
         return false;
     };
     coefficient * 2 > scale && coefficient * 2 < scale * 3
-}
-
-fn split_namespace(namespace: &str) -> Result<(&str, &str)> {
-    namespace.split_once('.').ok_or_else(|| {
-        Error::new(
-            73,
-            "InvalidNamespace",
-            "expected a database.collection namespace",
-        )
-    })
 }
 
 fn string<'a>(document: &'a Document, field: &str) -> Result<&'a str> {
@@ -1623,28 +1607,6 @@ fn find_count(document: &Document, field: &str, default: usize) -> Result<usize>
 
 fn type_error(field: &str, kind: &str) -> Error {
     Error::new(14, "TypeMismatch", format!("{field} must be a {kind}"))
-}
-
-pub(crate) fn write_concern(command: &Document) -> Result<()> {
-    let Some(value) = command.get("writeConcern") else {
-        return Ok(());
-    };
-    let concern = value
-        .as_document()
-        .ok_or_else(|| type_error("writeConcern", "object"))?;
-    for (key, value) in concern {
-        match (key.as_str(), value) {
-            ("w", Bson::Int32(0 | 1) | Bson::Int64(0 | 1))
-            | ("j", Bson::Boolean(_))
-            | ("wtimeout", Bson::Int32(0) | Bson::Int64(0)) => (),
-            _ => {
-                return Err(Error::unsupported(
-                    "this writeConcern is not implemented by the local storage adapter",
-                ))
-            }
-        }
-    }
-    Ok(())
 }
 
 fn write_error(index: usize, error: Error, preceding_errors: usize) -> Document {
