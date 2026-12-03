@@ -183,14 +183,17 @@ The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
 159 missing functions and three missing globals against the current pinned
 reference build, nine aborting stubs, and 43 declaration differences.
 
-The next isolated draft addresses `sqlite3_limit`. Twelve probe groups against
+The next [isolated draft](../testing/turso-sql/runtime-limits.md) addresses
+`sqlite3_limit`. Twelve probe groups against
 pinned SQLite 3.50.4 retain boundary and connection-isolation observations;
 the integrated frontend aborts in every group at the unimplemented API.
-Per-connection settings and the first structural/runtime checks are under
-development. Acceptance of a limit setting alone is not enforcement, and this
-draft is not integrated. SQL text/value sizes, expression depth, function
-arguments, pattern lengths and instruction budgets still need implementation
-and qualification. The baseline is `sql-runtime-limits-before-01.json`.
+The expanded thirteen-group survey now matches eight groups: connection state,
+columns, compound SELECTs, variables, function arguments, LIKE/GLOB patterns,
+trigger depth and attachments. The public C consumer and strict binding Clippy
+pass. Acceptance of a limit setting alone is not enforcement, and this draft
+is not integrated. SQL text/value sizes, expression depth and instruction
+budgets still need implementation; five probe groups remain mismatched. The
+checkpoint is `sql-runtime-limits-checkpoint-01.json`.
 
 Independent overlapping ordinary writers still return BUSY. Some out-of-order
 cleanup scenarios also hit assertions in pinned SQLite; their release and debug
