@@ -23,6 +23,7 @@ use sto_rocksdb::{
 };
 
 mod cleanup;
+mod database_list;
 mod deletion;
 mod find_modify;
 pub(crate) use deletion::DeleteCursor;

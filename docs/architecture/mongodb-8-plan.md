@@ -4138,3 +4138,49 @@ false. Remaining generic options, namespace/BSON edge cases, deadline handling,
 UUID checks, collection options, specialized collections/indexes, concurrent
 catalog operations, authentication, sessions, transactions and replicated
 catalog operations remain open.
+
+
+### Database discovery and physical size estimates
+
+`listDatabases` now discovers active local catalog databases with `nameOnly`,
+metadata filters, `$expr`, no-auth `authorizedDatabases`, help, deadlines and
+validated local read options. Empty collections keep their database visible;
+dropping the last collection removes it from discovery. Generation-aware scans
+preserve this behavior across database recreation, rollback and restart without
+retaining an unbounded STO transaction read set.
+
+Full listings measure current RocksDB SST ranges through the existing native
+adapter. Measurements include active catalog/data/index records and STO key
+versions, account for compression and block layout, and exclude shared WAL and
+unflushed memtables. They can be zero before flushing and change during native
+flush/compaction. Name-only requests skip measurement. The response uses BSON
+Int64 sizes, sums only matched databases and reports truncated MiB totals.
+No per-database WiredTiger sizes or server-owned databases are synthesized.
+
+The frozen V4 executable SHA-256 is
+`3b6ab45f2ba3115cf0a17cb5d67e208236db9f424796e9f0316fd0b41230bee5`.
+Container validation passed 9,850 Python executions (356 new comparisons and
+9,494 shared query/catalog regressions), 209 MongoDB adapter Rust tests
+(183 library and 26 wire/server/storage), 51 storage-dependency tests with all
+features, and 57 Node scenarios across 54 driver files. Formatting, Clippy and
+the executable build passed. The storage tests cover flushed/reopened physical
+ranges, table isolation, retained native leases and listing rollback/restart.
+
+Independent reference captures retain raw replies and normalize only physical
+byte measurements and unspecified database-array order for cross-engine
+comparison. Numeric size filters are checked against each engine's own measured
+metadata. The baseline lacked 235 of the initial 236 comparisons. Follow-up
+probes exposed and fixed 35 read-envelope/deadline differences and three nested
+field diagnostics. A first build lint failure, the initial regex mismatches and
+a corrected PyMongo test API call remain preserved with their executed inputs.
+See `tests/mongodb/database_listing_observations_provenance.json` and the
+external `database-listing-verified-evidence-v1.json` receipt.
+
+The registered suite now expects 1,187,888 Python checks including 24 safety
+checks, 693 Rust tests/doctests and 57 Node scenarios. These expected totals are
+not a new full-suite pass. The separately frozen full run on
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. The command inventory
+is 23 partial and 137 pending, with both completion/audit flags false.
+`listDatabases` still needs authorization, sessions, replicated/sharded discovery,
+server-owned metadata databases, remaining generic/internal options, exact
+oversized-reply diagnostics and the complete concurrency/resource audit.

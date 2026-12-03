@@ -140,6 +140,16 @@ mod sys {
             o: *const rocksdb_flushoptions_t,
             err: *mut *mut c_char,
         );
+        pub fn rocksdb_approximate_sizes(
+            db: *mut rocksdb_t,
+            count: c_int,
+            starts: *const *const c_char,
+            start_lengths: *const usize,
+            limits: *const *const c_char,
+            limit_lengths: *const usize,
+            sizes: *mut u64,
+            err: *mut *mut c_char,
+        );
 
         pub fn rocksdb_get(
             db: *mut rocksdb_t,
@@ -596,6 +606,36 @@ impl RocksBlobs {
         e.check("rocksdb_flush")
     }
 
+    /// Estimated SST bytes in `[start, end)`, accounting for native compression
+    /// and block layout. Shared WAL files and unflushed memtables are excluded.
+    /// This samples current physical files; it is not an MVCC data read.
+    pub fn approximate_disk_size(&self, start: &[u8], end: &[u8]) -> Result<u64, BlobError> {
+        if start >= end {
+            return Ok(0);
+        }
+        let starts = [start.as_ptr().cast()];
+        let limits = [end.as_ptr().cast()];
+        let mut size = 0;
+        let mut error = Err0::new();
+        // SAFETY: the database, both byte slices and all single-element arrays
+        // remain live for this synchronous call. RocksDB writes one u64 and
+        // returns any owned error allocation through Err0.
+        unsafe {
+            sys::rocksdb_approximate_sizes(
+                self.db,
+                1,
+                starts.as_ptr(),
+                [start.len()].as_ptr(),
+                limits.as_ptr(),
+                [end.len()].as_ptr(),
+                &mut size,
+                error.as_mut(),
+            );
+        }
+        error.check("rocksdb_approximate_sizes")?;
+        Ok(size)
+    }
+
     /// Lease one native snapshot across any number of point reads and scans.
     pub fn snapshot(self: &Arc<Self>) -> Result<Snapshot, BlobError> {
         // SAFETY: the returned lease owns an Arc retaining the database.
@@ -843,6 +883,12 @@ impl Drop for Snapshot {
 }
 
 impl Snapshot {
+    /// Physical size estimates use this lease's native database generation.
+    /// They can change as background flushes or compactions complete.
+    pub fn approximate_disk_size(&self, start: &[u8], end: &[u8]) -> Result<u64, BlobError> {
+        self.database.approximate_disk_size(start, end)
+    }
+
     /// Read committed bytes at this snapshot, including authoritative absence.
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
         let mut len = 0;

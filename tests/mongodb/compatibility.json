@@ -980,8 +980,29 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcommands/"
     },
     "listDatabases": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listdatabases/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listdatabases/",
+      "gaps": [
+        "authentication and privilege-filtered authorizedDatabases, sessions, replica-set and sharded database discovery",
+        "remaining generic and internal read-concern/read-preference fields, raw BSON string diagnostics and complete validation-order audit",
+        "exact oversized-reply diagnostics, interruptible locking and complete resource/concurrency audit",
+        "server-owned admin/config/local metadata databases and specialized collection visibility",
+        "physical sizes are RocksDB SST range estimates for active catalog/data/index records and STO versions; shared WAL and unflushed memtables are not attributed, and estimates can change during flush/compaction"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/database_listing.rs",
+        "crates/mako-mongodb/src/database_listing_envelope.rs",
+        "crates/mako-mongodb/src/storage/database_list.rs",
+        "crates/sto-rocksdb/src/disk_usage.rs",
+        "crates/mrx-rocks/src/lib.rs",
+        "crates/mrx-rocks/tests/rocks.rs",
+        "tests/mongodb/database_listing_cases.py",
+        "tests/mongodb/database_listing_phase_cases.py",
+        "tests/mongodb/database_listing_lifecycle_cases.py",
+        "tests/mongodb/database_listing_envelope_cases.py",
+        "tests/mongodb/database_listing_driver.mjs",
+        "tests/mongodb/database_listing_observations_provenance.json"
+      ]
     },
     "listIndexes": {
       "status": "partial",

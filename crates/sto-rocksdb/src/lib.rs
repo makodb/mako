@@ -5,6 +5,7 @@
 mod checkpoint;
 mod command;
 mod database;
+mod disk_usage;
 mod transaction;
 
 pub use checkpoint::Checkpoint;
@@ -15,6 +16,7 @@ pub use command::{
 #[cfg(feature = "test-hooks")]
 pub use database::ApplyFault;
 pub use database::{Database, Table};
+pub use disk_usage::DiskUsage;
 pub use mrx_rocks::BlockLayout;
 pub use transaction::{Prepared, Transaction, Worker};
 

@@ -409,6 +409,17 @@ impl Context {
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
+            "listDatabases" => {
+                let request = crate::database_listing::Request::parse(
+                    command,
+                    &self.engine.store.expression_context().for_query(),
+                )?;
+                if request.help {
+                    Ok(crate::database_listing::help())
+                } else {
+                    self.engine.store.list_databases(&mut self.worker, &request)
+                }
+            }
             "listIndexes" => self.list_indexes(command),
             "createIndexes" => {
                 let request = crate::index_command::Create::parse(command)?;

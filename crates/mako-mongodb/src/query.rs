@@ -54,6 +54,8 @@ pub(crate) struct ElementMatcher {
 #[derive(Clone, Copy)]
 enum ParseMode<'a> {
     Query(&'a Context),
+    Catalog(&'a Context),
+    CatalogNested,
     Nested,
     Upsert,
     Restricted,
@@ -63,6 +65,7 @@ impl ParseMode<'_> {
     fn nested(self) -> Self {
         match self {
             Self::Query(_) | Self::Upsert => Self::Nested,
+            Self::Catalog(_) => Self::CatalogNested,
             other => other,
         }
     }
@@ -270,6 +273,26 @@ impl Query {
         )
     }
 
+    /// Catalog matching allows expressions but not text search or JavaScript.
+    /// It evaluates the supplied metadata without query-plan optimization.
+    pub fn parse_catalog(document: &Document, context: &Context) -> Result<Self> {
+        parse_expression(document, 0, ParseMode::Catalog(context))
+            .and_then(|root| Self::from_root(document, root))
+            .map_err(|mut error| {
+                if error.code == 2 && error.message.starts_with(b"unknown top level operator: ") {
+                    error.message.extend_from_slice(b". If you have a field name that starts with a '$' symbol, consider using $getField or $setField.");
+                }
+                if error.code == 51091 {
+                    if let Some(message) = std::str::from_utf8(&error.message).ok()
+                        .and_then(|message| message.strip_prefix("regular expression is invalid: PCRE2: error compiling pattern at offset "))
+                        .and_then(|message| message.split_once(": ").map(|(_, reason)| format!("Regular expression is invalid: {reason}"))) {
+                        error.message = message.into_bytes();
+                    }
+                }
+                error
+            })
+    }
+
     fn from_root(document: &Document, root: Expression) -> Result<Self> {
         let literal_id = document.len() == 1 && document.get("_id").is_some_and(|value| {
             !matches!(value, Bson::Document(fields) if fields.keys().any(|key| key.starts_with('$')))
@@ -452,7 +475,14 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                         .as_array()
                         .filter(|values| !values.is_empty())
                         .ok_or_else(|| {
-                            Error::bad_value(format!("{name} must be a nonempty array"))
+                            Error::bad_value(
+                                if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested)
+                                {
+                                    format!("{name} argument must be a non-empty array")
+                                } else {
+                                    format!("{name} must be a nonempty array")
+                                },
+                            )
                         })?;
                     let children = clauses
                         .iter()
@@ -481,7 +511,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     ))
                 }
                 "$expr" => {
-                    let ParseMode::Query(context) = mode else {
+                    let (ParseMode::Query(context) | ParseMode::Catalog(context)) = mode else {
                         return Err(Error::bad_value(
                             "$expr is only allowed at the query's top level",
                         ));
@@ -492,6 +522,13 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     return Err(Error::bad_value(
                         "special query operator is not allowed in this match context",
                     ))
+                }
+                "$where" | "$text"
+                    if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested) =>
+                {
+                    return Err(Error::bad_value(format!(
+                        "{name} is not allowed in this context"
+                    )))
                 }
                 "$where" | "$text" | "$jsonSchema" => {
                     return Err(Error::unsupported(format!(

@@ -632,6 +632,23 @@ Both catalog cleanup and document cleanup use bounded transactions, with durable
 continuation records. Database generation records remain as small tombstones;
 removing them would risk making legacy catalog entries visible again.
 
+`listDatabases` runs against `admin` and supports `nameOnly`, metadata filters
+including `$expr`, local read concern, `authorizedDatabases` in the current
+unauthenticated mode, help and deadlines. It streams active catalog generations;
+a database disappears when its last collection is dropped. Empty collections
+still make a database visible. Name-only requests skip disk measurements.
+
+`sizeOnDisk` estimates current RocksDB SST bytes for each active database's
+catalog, documents, indexes and corresponding STO version records. Shared WAL
+files and unflushed memtables are excluded; a newly populated database can
+therefore report zero until flushing. Listing does not force a flush. The
+measurements account for native compression and block layout and can change
+as background flushing or compaction runs. They are physical estimates rather
+than snapshot-isolated values. `totalSize` sums matched database rows, and
+`totalSizeMb` truncates that sum to MiB; all three size fields use BSON Int64.
+Physical byte counts naturally differ from MongoDB's storage engine.
+
+
 Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original
 Int64 key format for exactly representable integers. Other numbers use an exact

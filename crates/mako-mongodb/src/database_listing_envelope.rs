@@ -1,0 +1,294 @@
+//! Read routing and consistency validation for local database discovery.
+use crate::{
+    command::bson_type_name,
+    ddl_request::{missing, wrong_type},
+    error::{Error, Result},
+};
+use bson::{doc, Bson, Document, Timestamp};
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new(72, "InvalidOptions", message)
+}
+
+fn unknown(path: &str, key: &str) -> Error {
+    Error::new(
+        40415,
+        "IDLUnknownField",
+        format!("BSON field '{path}.{key}' is an unknown field."),
+    )
+}
+
+fn enumeration<'a>(path: &str, value: &'a Bson, allowed: &[&str]) -> Result<Option<&'a str>> {
+    match value {
+        Bson::Null | Bson::Undefined => Ok(None),
+        Bson::String(name) if allowed.contains(&name.as_str()) => Ok(Some(name)),
+        Bson::String(name) => Err(Error::bad_value(format!(
+            "Enumeration value '{name}' for field '{path}' is not a valid value."
+        ))),
+        value => Err(wrong_type(path, value, "string")),
+    }
+}
+
+pub(super) fn read_preference(value: &Bson) -> Result<()> {
+    let preference = value.as_document().ok_or_else(|| {
+        Error::new(
+            14,
+            "TypeMismatch",
+            format!(
+                "$readPreference has incorrect type: expected object but got {}",
+                bson_type_name(value)
+            ),
+        )
+    })?;
+    let mut mode = None;
+    let mut tags = None;
+    let mut hedge = None;
+    let mut staleness = 0;
+    let mut pretargeted = None;
+    for (key, value) in preference {
+        if matches!(value, Bson::Null | Bson::Undefined) {
+            continue;
+        }
+        match key.as_str() {
+            "mode" => {
+                mode = enumeration(
+                    "readPreference.mode",
+                    value,
+                    &[
+                        "primary",
+                        "primaryPreferred",
+                        "secondary",
+                        "secondaryPreferred",
+                        "nearest",
+                    ],
+                )?
+            }
+            "tags" => {
+                tags = Some(
+                    value
+                        .as_array()
+                        .ok_or_else(|| wrong_type("readPreference.tags", value, "array"))?,
+                )
+            }
+            "hedge" => {
+                let document = value
+                    .as_document()
+                    .ok_or_else(|| wrong_type("readPreference.hedge", value, "object"))?;
+                let mut enabled = true;
+                for (key, value) in document {
+                    if key != "enabled" {
+                        return Err(unknown("readPreference.hedge", key));
+                    }
+                    if !matches!(value, Bson::Null | Bson::Undefined) {
+                        enabled = value.as_bool().ok_or_else(|| {
+                            wrong_type("readPreference.hedge.enabled", value, "bool")
+                        })?;
+                    }
+                }
+                hedge = Some(enabled);
+            }
+            "maxStalenessSeconds" => {
+                staleness = crate::key::numeric_integer(value)?.ok_or_else(|| {
+                    Error::bad_value("maxStalenessSeconds must be a non-negative integer")
+                })?;
+                if staleness < 0 {
+                    return Err(Error::bad_value(
+                        "maxStalenessSeconds must be a non-negative integer",
+                    ));
+                }
+                if staleness != 0 && staleness < 90 {
+                    return Err(Error::new(
+                        160,
+                        "MaxStalenessOutOfRange",
+                        "maxStalenessSeconds value cannot be less than 90",
+                    ));
+                }
+            }
+            "$_isPretargeted" => {
+                pretargeted =
+                    Some(value.as_bool().ok_or_else(|| {
+                        wrong_type("readPreference.$_isPretargeted", value, "bool")
+                    })?)
+            }
+            // MongoDB's read-preference IDL deliberately permits extra fields.
+            _ => (),
+        }
+    }
+    let mode = mode.ok_or_else(|| missing("readPreference.mode"))?;
+    if mode == "primary" {
+        if hedge == Some(true) {
+            return Err(invalid(
+                "cannot enable hedging for $readPreference mode \"primaryOnly\"",
+            ));
+        }
+        if tags.is_some_and(|tags| {
+            !tags.is_empty()
+                && !(tags.len() == 1 && tags[0].as_document().is_some_and(Document::is_empty))
+        }) {
+            return Err(Error::bad_value(
+                "Only empty tags are allowed with primary read preference",
+            ));
+        }
+        if staleness != 0 {
+            return Err(Error::bad_value(
+                "maxStalenessSeconds can not be set for the primary mode",
+            ));
+        }
+    }
+    if pretargeted == Some(false) {
+        return Err(invalid(
+            "$_isPretargeted field must be true if provided; found 0",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn read_concern(command: &Document) -> Result<()> {
+    let Ok(concern) = command.get_document("readConcern") else {
+        return Ok(());
+    };
+    let mut level = None;
+    let mut provenance = None;
+    let mut after = None;
+    let mut at = None;
+    let mut op_time = None;
+    for (key, value) in concern {
+        match key.as_str() {
+            "level" => {
+                level = enumeration(
+                    "readConcern.level",
+                    value,
+                    &["local", "majority", "available", "linearizable", "snapshot"],
+                )?
+            }
+            "provenance" => {
+                provenance = enumeration(
+                    "readConcern.provenance",
+                    value,
+                    &[
+                        "clientSupplied",
+                        "implicitDefault",
+                        "customDefault",
+                        "getLastErrorDefaults",
+                        "internalWriteDefault",
+                    ],
+                )?
+            }
+            "afterClusterTime" | "atClusterTime" => {
+                let timestamp = match value {
+                    Bson::Timestamp(value) => *value,
+                    value => {
+                        return Err(Error::new(
+                            14,
+                            "TypeMismatch",
+                            format!(
+                                "\"{key}\" had the wrong type. Expected 17, found {}",
+                                bson_type_name(value)
+                            ),
+                        ))
+                    }
+                };
+                if key == "afterClusterTime" {
+                    after = Some(timestamp);
+                } else {
+                    at = Some(timestamp);
+                }
+            }
+            "afterOpTime" => {
+                let document = value.as_document().ok_or_else(|| {
+                    Error::new(
+                        10065,
+                        "Location10065",
+                        "invalid parameter: expected an object (afterOpTime)",
+                    )
+                })?;
+                let mut ts = None;
+                let mut term = None;
+                for (key, value) in document {
+                    match (key.as_str(), value) {
+                        (_, Bson::Null | Bson::Undefined) => (),
+                        ("ts", Bson::Timestamp(value)) => ts = Some(*value),
+                        ("ts", value) => {
+                            return Err(wrong_type("OpTimeBase.ts", value, "timestamp"))
+                        }
+                        ("t", value) => {
+                            term = Some(
+                                crate::key::numeric_integer(value)?
+                                    .ok_or_else(|| wrong_type("OpTimeBase.t", value, "long"))?,
+                            )
+                        }
+                        _ => (),
+                    }
+                }
+                op_time = Some(
+                    doc! {"ts": ts.ok_or_else(|| missing("OpTimeBase.ts"))?, "t": term.ok_or_else(|| missing("OpTimeBase.t"))?},
+                );
+            }
+            _ => return Err(unknown("readConcern", key)),
+        }
+    }
+    let effective_level = level.unwrap_or("local");
+    if after.is_some() && op_time.is_some() {
+        return Err(invalid(
+            "Can not specify both afterClusterTime and afterOpTime",
+        ));
+    }
+    if after.is_some() && at.is_some() {
+        return Err(invalid("Specifying a timestamp for readConcern snapshot in a causally consistent session is not allowed. See https://docs.mongodb.com/manual/core/read-isolation-consistency-recency/#causal-consistency"));
+    }
+    if after.is_some() && !matches!(effective_level, "majority" | "local" | "snapshot") {
+        return Err(invalid("afterClusterTime field can be set only if level is equal to majority, local, or snapshot"));
+    }
+    if op_time.is_some() && effective_level == "snapshot" {
+        return Err(invalid(
+            "afterOpTime field cannot be set if level is equal to snapshot",
+        ));
+    }
+    if at.is_some() && effective_level != "snapshot" {
+        return Err(invalid(
+            "atClusterTime field can be set only if level is equal to snapshot",
+        ));
+    }
+    for (key, value) in [("atClusterTime", at), ("afterClusterTime", after)] {
+        if value
+            == Some(Timestamp {
+                time: 0,
+                increment: 0,
+            })
+        {
+            return Err(invalid(format!("{key} cannot be a null timestamp")));
+        }
+    }
+    if effective_level != "local" {
+        let mut parsed = doc! {"level": effective_level};
+        if let Some(value) = op_time {
+            parsed.insert("afterOpTime", value);
+        }
+        if let Some(value) = after {
+            parsed.insert("afterClusterTime", value);
+        }
+        if let Some(value) = at {
+            parsed.insert("atClusterTime", value);
+        }
+        parsed.insert("provenance", provenance.unwrap_or("clientSupplied"));
+        let mut message = b"Command listDatabases does not support ".to_vec();
+        crate::bson_diagnostic::document(&mut message, &doc! {"readConcern": parsed})?;
+        message.extend_from_slice(b" :: caused by :: read concern not supported");
+        return Err(Error::from_bytes(72, "InvalidOptions", message));
+    }
+    if after.is_some() {
+        return Err(Error::new(
+            20,
+            "IllegalOperation",
+            "Cannot specify afterClusterTime readConcern without replication enabled",
+        ));
+    }
+    if op_time.is_some() {
+        return Err(Error::new(
+            123,
+            "NotAReplicaSet",
+            "node needs to be a replica set member to use read concern",
+        ));
+    }
+    Ok(())
+}

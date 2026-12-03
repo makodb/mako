@@ -16,6 +16,48 @@ use mrx_rocks::WriteBatchHookPoint;
 use mrx_rocks::{BlockLayout, Durability, OptimisticCommitError, OptimisticDatabase, RocksBlobs};
 
 #[test]
+fn physical_range_sizes_follow_flush_and_retain_the_database_lease() {
+    use std::sync::Arc;
+    let directory = Scratch::new("physical-range-sizes");
+    let database = Arc::new(RocksBlobs::open_strict(&directory.0, Durability::Sync).unwrap());
+    let mut state = 41_u64;
+    let payload = (0..8192)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect::<Vec<_>>();
+    for prefix in *b"am" {
+        for number in 0..100_u16 {
+            let key = [prefix, (number >> 8) as u8, number as u8];
+            database
+                .write_batch(&[BlobOp::Put {
+                    key: &key,
+                    val: &payload,
+                }])
+                .unwrap();
+        }
+    }
+    assert_eq!(database.approximate_disk_size(b"", b"z").unwrap(), 0);
+    let snapshot = database.snapshot().unwrap();
+    database.flush().unwrap();
+    let first = database.approximate_disk_size(b"a", b"b").unwrap();
+    let second = database.approximate_disk_size(b"m", b"n").unwrap();
+    let total = database.approximate_disk_size(b"", b"z").unwrap();
+    assert!(first > 0 && second > 0 && total >= first + second);
+    assert_eq!(database.approximate_disk_size(b"b", b"b").unwrap(), 0);
+    assert_eq!(database.approximate_disk_size(b"z", b"a").unwrap(), 0);
+    assert_eq!(database.approximate_disk_size(b"x", b"z").unwrap(), 0);
+    drop(database);
+    assert_eq!(snapshot.approximate_disk_size(b"", b"z").unwrap(), total);
+    drop(snapshot);
+    let database = RocksBlobs::open_existing_strict(&directory.0, Durability::Sync).unwrap();
+    assert_eq!(database.approximate_disk_size(b"", b"z").unwrap(), total);
+}
+
+#[test]
 fn large_values_do_not_expand_cold_metadata_reads() {
     // These counters measure actual native block reads, avoiding a wall-clock
     // threshold that would depend on the machine running the regression test.
