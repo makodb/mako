@@ -50,6 +50,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
             let shutdown = Arc::clone(&shutdown);
             thread::Builder::new()
                 .name("mongo-cleanup".into())
+                .stack_size(WORKER_STACK_BYTES)
                 .spawn(move || {
                     if let Err(error) = engine.maintain(&shutdown) {
                         eprintln!("MongoDB collection cleanup: {error}");

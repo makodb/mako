@@ -39,6 +39,30 @@ fn flag(value: &Bson, field: &str) -> Result<bool> {
     }
 }
 
+fn expiration(value: &Bson) -> Result<i32> {
+    if !numeric(value) {
+        return Err(cannot_create(format!(
+            "TTL index 'expireAfterSeconds' option must be numeric, but received a type of '{}",
+            crate::command::bson_type_name(value)
+        )));
+    }
+    if number_double(value).is_nan() {
+        return Err(cannot_create(
+            "TTL index 'expireAfterSeconds' option must not be NaN",
+        ));
+    }
+    let seconds = crate::key::numeric_i64(value)?.expect("numeric expiration");
+    let seconds = i32::try_from(seconds).map_err(|_| {
+        cannot_create("TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer")
+    })?;
+    if seconds < 0 {
+        return Err(cannot_create(
+            "TTL index 'expireAfterSeconds' option cannot be less than 0",
+        ));
+    }
+    Ok(seconds)
+}
+
 fn key_pattern(pattern: &Document) -> Result<()> {
     if pattern.is_empty() || crate::codec::encode(pattern)?.len() > 2048 {
         return Err(cannot_create(
@@ -179,6 +203,8 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
                 }
             }
             "ns" | "_id" => (),
+            // TTL validation follows ordinary index and _id-index validation.
+            "expireAfterSeconds" => (),
             "collation" => {
                 let value = value
                     .as_document()
@@ -210,6 +236,23 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
     if pattern.len() == 1 && pattern.contains_key("_id") {
         for field in input.keys() {
             if !["key", "name", "v", "ns", "_id", "collation"].contains(&field.as_str()) {
+                if field == "expireAfterSeconds" {
+                    let mut spec = input.clone();
+                    spec.insert(
+                        field,
+                        expiration(input.get(field).unwrap()).unwrap_or(i32::MAX),
+                    );
+                    if !spec.contains_key("v") {
+                        spec.insert("v", version);
+                    }
+                    let mut message = b"The field 'expireAfterSeconds' is not valid for an _id index specification. Specification: ".to_vec();
+                    crate::bson_diagnostic::document(&mut message, &spec)?;
+                    return Err(Error::from_bytes(
+                        197,
+                        "InvalidIndexSpecificationOption",
+                        message,
+                    ));
+                }
                 return Err(Error::new(
                     197,
                     "InvalidIndexSpecificationOption",
@@ -229,8 +272,35 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
     if name.is_empty() || name.contains('\0') {
         return Err(cannot_create("index name cannot be empty or contain NUL"));
     }
+    if let Some(value) = input.get("expireAfterSeconds") {
+        let seconds = expiration(value).map_err(|error| {
+            let mut message = b". Index spec: ".to_vec();
+            // The original definition is the diagnostic, including numeric type
+            // and field order, before its duration is normalized for the catalog.
+            match crate::bson_diagnostic::document(&mut message, input) {
+                Ok(()) => {
+                    message.extend_from_slice(b" :: caused by :: ");
+                    message.extend_from_slice(&error.message);
+                    Error::from_bytes(67, "CannotCreateIndex", message)
+                }
+                Err(error) => error,
+            }
+        })?;
+        if pattern.len() != 1 {
+            let mut message = b"TTL indexes are single-field indexes, compound indexes do not support TTL. Index spec: ".to_vec();
+            crate::bson_diagnostic::document(&mut message, input)?;
+            return Err(Error::from_bytes(67, "CannotCreateIndex", message));
+        }
+        options.insert("expireAfterSeconds", seconds);
+    }
     let mut output = doc! {"v": version, "key": pattern.clone(), "name": name};
-    for field in ["background", "unique", "hidden", "sparse"] {
+    for field in [
+        "background",
+        "unique",
+        "hidden",
+        "sparse",
+        "expireAfterSeconds",
+    ] {
         if let Some(value) = options.remove(field) {
             output.insert(field, value);
         }
@@ -247,6 +317,30 @@ mod tests {
             .chunks_exact(2)
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn ttl_definitions_match_reference_bson_and_complete_errors() {
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/ttl_index_specs.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let columns: Vec<_> = line.split('\t').collect();
+            let input = crate::codec::decode(&unhex(columns[1])).unwrap();
+            let actual = match normalize(&input) {
+                Ok(spec) => doc! {"spec": spec},
+                Err(error) => error.response(),
+            };
+            assert_eq!(
+                crate::codec::encode(&actual).unwrap(),
+                unhex(columns[2]),
+                "case {}: {input:?}, actual {actual:?}",
+                columns[0]
+            );
+            count += 1;
+        }
+        assert_eq!(count, 192);
     }
 
     #[test]

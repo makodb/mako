@@ -645,6 +645,22 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(found)
     }
 
+    /// Internal maintenance scans need record identities, not result BSON keys.
+    /// The caller bounds work and holds the store gate through its mutations.
+    pub fn visit_record_references(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        reverse: bool,
+        mut visitor: impl FnMut(Vec<u8>) -> Result<bool>,
+    ) -> Result<bool> {
+        if !self.root()?.is_some_and(|root| root.ready) {
+            return Err(invalid());
+        }
+        self.visit_entries(bounds, None, reverse, false, |tree, _, entry, _| {
+            visitor(tree.record(entry)?)
+        })
+    }
+
     /// A dataSize executor requests record identities, not decoded BSON keys.
     /// Estimates can avoid record fetches; exact sizes use the stored BSON bytes.
     pub fn visit_record_sizes(

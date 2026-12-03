@@ -1,0 +1,497 @@
+//! Indexed expiration in short, committed batches. Catalog and index identities
+//! are rechecked between batches; no record is retained across transactions.
+use super::*;
+use crate::index_bounds::{Bounds, Endpoint};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+pub(crate) const INTERVAL: Duration = Duration::from_secs(60);
+const BATCH_ENTRIES: usize = 32;
+const BATCH_BYTES: usize = 2 * 1024 * 1024;
+const INDEX_DOCUMENTS: usize = 50_000;
+
+struct Target {
+    database: String,
+    collection: String,
+    generation: [u8; 12],
+    index: [u8; 12],
+}
+
+pub(crate) struct Pass {
+    after: Vec<u8>,
+    targets: VecDeque<Target>,
+    index_started: Instant,
+    index_deleted: usize,
+    started: Instant,
+    repeat: bool,
+}
+
+impl Pass {
+    pub fn new() -> Self {
+        Self {
+            after: vec![0],
+            targets: VecDeque::new(),
+            index_started: Instant::now(),
+            index_deleted: 0,
+            started: Instant::now(),
+            repeat: false,
+        }
+    }
+
+    fn next_index(&mut self) {
+        self.targets.pop_front();
+        self.index_started = Instant::now();
+        self.index_deleted = 0;
+    }
+}
+
+impl Store {
+    /// One catalog record or one bounded deletion batch. Advance the pass only
+    /// after commit, so an aborted storage transaction cannot skip records.
+    pub(crate) fn ttl_batch(
+        &self,
+        worker: &mut Worker,
+        pass: &mut Pass,
+        now: bson::DateTime,
+    ) -> Result<bool> {
+        if let Some(target) = pass.targets.front() {
+            let (deleted, exhausted) =
+                self.transaction(worker, |tx| tx.expire_batch(target, now))?;
+            pass.index_deleted += deleted;
+            if exhausted {
+                pass.next_index();
+            } else if pass.index_deleted >= INDEX_DOCUMENTS
+                || pass.index_started.elapsed() >= Duration::from_secs(1)
+            {
+                pass.repeat = true;
+                pass.next_index();
+            }
+            return Ok(true);
+        }
+        let next = self.transaction(worker, |tx| {
+            let Some((key, value)) = tx.inner.scan(tx.table, &pass.after, Some(&[1]), 1)?.pop()
+            else {
+                return Ok(None);
+            };
+            let metadata = Collection::decode(&value)?;
+            let split = key[1..]
+                .iter()
+                .position(|byte| *byte == 0)
+                .ok_or_else(|| Error::new(1, "InternalError", "invalid catalog namespace"))?
+                + 1;
+            let database = std::str::from_utf8(&key[1..split])
+                .map_err(|_| Error::new(1, "InternalError", "invalid catalog database"))?;
+            let collection = std::str::from_utf8(&key[split + 1..])
+                .map_err(|_| Error::new(1, "InternalError", "invalid catalog collection"))?;
+            let mut targets = VecDeque::new();
+            if metadata.database_epoch == tx.database_epoch(database)? {
+                for index in metadata.indexes {
+                    if index.build.is_none() && index.spec.contains_key("expireAfterSeconds") {
+                        targets.push_back(Target {
+                            database: database.to_owned(),
+                            collection: collection.to_owned(),
+                            generation: metadata.generation,
+                            index: index.id,
+                        });
+                    }
+                }
+            }
+            Ok(Some((key, targets)))
+        })?;
+        if let Some((key, targets)) = next {
+            pass.after = exclusive_after(&key);
+            pass.targets = targets;
+            pass.index_started = Instant::now();
+            pass.index_deleted = 0;
+            return Ok(true);
+        }
+        if pass.repeat && pass.started.elapsed() < INTERVAL {
+            pass.after = vec![0];
+            pass.repeat = false;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+impl DocumentTransaction<'_> {
+    fn expire_batch(&mut self, target: &Target, now: bson::DateTime) -> Result<(usize, bool)> {
+        let Some(metadata) = self.metadata(&target.database, &target.collection, false)? else {
+            return Ok((0, true));
+        };
+        if metadata.generation != target.generation {
+            return Ok((0, true));
+        }
+        let Some(index) = metadata
+            .indexes
+            .iter()
+            .find(|index| index.id == target.index)
+        else {
+            return Ok((0, true));
+        };
+        let Ok(seconds) = index.spec.get_i32("expireAfterSeconds") else {
+            return Ok((0, true));
+        };
+        if index.build.is_some() {
+            return Ok((0, true));
+        }
+        let Some(cutoff) = now
+            .timestamp_millis()
+            .checked_sub(i64::from(seconds) * 1000)
+        else {
+            return Ok((0, true));
+        };
+        let pattern = index.spec.get_document("key").expect("normalized index");
+        let direction = pattern.values().next().expect("single-field TTL index");
+        let reverse =
+            crate::compare::compare(direction, &Bson::Int32(0))? == std::cmp::Ordering::Less;
+        let bounds = date_bounds(cutoff, reverse)?;
+        let mut records = BTreeSet::new();
+        let mut entries = 0;
+        let started = Instant::now();
+        let exhausted = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+            .visit_record_references(&bounds, reverse, |record| {
+                records.insert(record);
+                entries += 1;
+                Ok(entries < BATCH_ENTRIES && started.elapsed() < Duration::from_millis(5))
+            })?;
+        let count = records.len();
+        let mut bytes = 0;
+        let mut deleted = 0;
+        for key in records {
+            let value = self
+                .inner
+                .get(self.table, &key)?
+                .ok_or_else(|| Error::new(1, "InternalError", "missing TTL index record"))?;
+            bytes += value.len();
+            // The store gate protects the indexed date through this deletion.
+            // Remove every index entry and record identity in the same commit.
+            self.erase_record(&metadata, &decode_document(value)?, &key)?;
+            deleted += 1;
+            if bytes >= BATCH_BYTES || started.elapsed() >= Duration::from_millis(10) {
+                break;
+            }
+        }
+        Ok((deleted, exhausted && deleted == count))
+    }
+}
+
+fn date_bounds(cutoff: i64, reverse: bool) -> Result<Bounds> {
+    let mut lower =
+        crate::ordered_key::encode(&Bson::DateTime(bson::DateTime::from_millis(i64::MIN)))?;
+    let mut upper =
+        crate::ordered_key::encode(&Bson::DateTime(bson::DateTime::from_millis(cutoff)))?;
+    if reverse {
+        std::mem::swap(&mut lower, &mut upper);
+        for byte in lower.iter_mut().chain(upper.iter_mut()) {
+            *byte = !*byte;
+        }
+    }
+    // Index keys append a record locator. The successor includes every locator
+    // at the inclusive cutoff without including the next date or BSON type.
+    Ok(Bounds::range(
+        Endpoint::new(lower, true),
+        Endpoint::new(prefix_successor(&upper), false),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(millis: i64) -> Bson {
+        Bson::DateTime(bson::DateTime::from_millis(millis))
+    }
+
+    fn specs(direction: i32) -> Vec<Document> {
+        [doc! {"key": {"a.t": direction}, "name": "ttl", "expireAfterSeconds": 1, "hidden": true, "sparse": true},
+         doc! {"key": {"tag": 1}, "name": "tag", "unique": true}]
+            .iter().map(|spec| crate::index_spec::normalize(spec).unwrap()).collect()
+    }
+
+    fn drain(store: &Store, worker: &mut Worker, now: i64) -> usize {
+        let mut pass = Pass::new();
+        for calls in 0..1000 {
+            if !store
+                .ttl_batch(worker, &mut pass, bson::DateTime::from_millis(now))
+                .unwrap()
+            {
+                return calls;
+            }
+        }
+        panic!("TTL pass failed to finish");
+    }
+
+    #[test]
+    fn date_range_expiration_handles_multikey_hidden_sparse_and_reverse_indexes() {
+        for direction in [1, -1] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            let rows = vec![
+                doc! {"_id": 0, "a": {"t": date(i64::MIN)}},
+                doc! {"_id": 1, "a": {"t": date(1000)}},
+                doc! {"_id": 2, "a": {"t": date(1001)}},
+                doc! {"_id": 3, "a": {"t": [date(5000), date(999)]}},
+                doc! {"_id": 4, "a": [{"t": date(1000)}, {"t": date(8000)}]},
+                doc! {"_id": 5, "a": {"t": ["old", 0, date(999), date(1000)]}},
+                doc! {"_id": 6, "a": {"t": "1960-01-01"}},
+                doc! {"_id": 7, "a": {"t": 0}},
+                doc! {"_id": 8, "a": {"t": Bson::Null}},
+                doc! {"_id": 9},
+                doc! {"_id": 10, "a": {"t": Vec::<Bson>::new()}},
+                doc! {"_id": 11, "a": {"t": [[date(0)]]}},
+            ];
+            store
+                .transaction(&mut worker, |tx| {
+                    for mut row in rows {
+                        row.insert("tag", row.get_i32("_id").unwrap());
+                        tx.insert("ttl", "rows", &row)?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            store
+                .create_indexes(&mut worker, "ttl", "rows", &specs(direction))
+                .unwrap();
+            drain(&store, &mut worker, 2000);
+            store
+                .transaction(&mut worker, |tx| {
+                    let mut ids: Vec<_> = tx
+                        .scan("ttl", "rows", None, 100)?
+                        .iter()
+                        .map(|(_, row)| row.get_i32("_id").unwrap())
+                        .collect();
+                    ids.sort();
+                    assert_eq!(ids, vec![2, 6, 7, 8, 9, 10, 11]);
+                    // Reusing both identifier and unique secondary key proves the
+                    // background delete removed their entries atomically.
+                    tx.insert(
+                        "ttl",
+                        "rows",
+                        &doc! {"_id": 0, "tag": 0, "a": {"t": date(1001)}},
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            drop(worker);
+            drop(store);
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            drain(&store, &mut worker, 2001);
+            assert!(store
+                .transaction(&mut worker, |tx| tx.get("ttl", "rows", &0.into()))
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn batches_yield_and_recheck_updates_and_collection_recreation() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .create_indexes(&mut worker, "ttl", "rows", &specs(1))
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                for id in 0..100 {
+                    tx.insert(
+                        "ttl",
+                        "rows",
+                        &doc! {"_id": id, "tag": id, "a": {"t": date(0)}},
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let now = bson::DateTime::from_millis(2000);
+        let mut pass = Pass::new();
+        assert!(store.ttl_batch(&mut worker, &mut pass, now).unwrap()); // catalog
+        assert!(store.ttl_batch(&mut worker, &mut pass, now).unwrap()); // bounded deletion
+        let remaining = store
+            .transaction(&mut worker, |tx| tx.scan("ttl", "rows", None, 200))
+            .unwrap();
+        assert!((68..100).contains(&remaining.len()));
+        let id = remaining[0].1.get_i32("_id").unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.delete("ttl", "rows", &id.into())?;
+                tx.insert(
+                    "ttl",
+                    "rows",
+                    &doc! {"_id": id, "tag": id, "a": {"t": date(5000)}},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        while store.ttl_batch(&mut worker, &mut pass, now).unwrap() {}
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.scan("ttl", "rows", None, 200))
+                .unwrap()
+                .len(),
+            1
+        );
+        let mut pass = Pass::new();
+        assert!(store.ttl_batch(&mut worker, &mut pass, now).unwrap());
+        store
+            .transaction(&mut worker, |tx| {
+                tx.drop_collection("ttl", "rows")?;
+                tx.insert(
+                    "ttl",
+                    "rows",
+                    &doc! {"_id": 99, "tag": 99, "a": {"t": date(0)}},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        store
+            .create_indexes(&mut worker, "ttl", "rows", &specs(1))
+            .unwrap();
+        while store.ttl_batch(&mut worker, &mut pass, now).unwrap() {}
+        assert!(store
+            .transaction(&mut worker, |tx| tx.get("ttl", "rows", &99.into()))
+            .unwrap()
+            .is_some());
+        drain(&store, &mut worker, 2000);
+        assert!(store
+            .transaction(&mut worker, |tx| tx.get("ttl", "rows", &99.into()))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn failed_expiration_rolls_back_all_index_and_record_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .create_indexes(&mut worker, "ttl", "rows", &specs(1))
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert(
+                    "ttl",
+                    "rows",
+                    &doc! {"_id": 1, "tag": 1, "a": {"t": date(0)}},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let mut pass = Pass::new();
+        let now = bson::DateTime::from_millis(2000);
+        store.ttl_batch(&mut worker, &mut pass, now).unwrap();
+        let result: Result<()> = store.transaction(&mut worker, |tx| {
+            assert_eq!(tx.expire_batch(pass.targets.front().unwrap(), now)?.0, 1);
+            Err(Error::bad_value("injected abort after TTL deletion"))
+        });
+        assert_eq!(result.unwrap_err().code, 2);
+        assert!(store
+            .transaction(&mut worker, |tx| tx.get("ttl", "rows", &1.into()))
+            .unwrap()
+            .is_some());
+        // A subsequent index scan finds the rolled-back entry and removes it.
+        while store.ttl_batch(&mut worker, &mut pass, now).unwrap() {}
+        assert!(store
+            .transaction(&mut worker, |tx| tx.get("ttl", "rows", &1.into()))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn large_records_obey_byte_budget_and_dropped_indexes_are_not_reused() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .create_indexes(&mut worker, "ttl", "rows", &specs(1))
+            .unwrap();
+        for id in 0..2 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("ttl", "rows", &doc! {
+                "_id": id, "tag": id, "a": {"t": date(0)}, "payload": "x".repeat(BATCH_BYTES)
+            })
+                })
+                .unwrap();
+        }
+        let now = bson::DateTime::from_millis(2000);
+        let mut pass = Pass::new();
+        store.ttl_batch(&mut worker, &mut pass, now).unwrap();
+        store.ttl_batch(&mut worker, &mut pass, now).unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.scan("ttl", "rows", None, 10))
+                .unwrap()
+                .len(),
+            1
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                tx.drop_indexes(
+                    "ttl",
+                    "rows",
+                    &crate::index_command::Selection::Name("ttl".into()),
+                )??;
+                Ok(())
+            })
+            .unwrap();
+        store
+            .create_indexes(&mut worker, "ttl", "rows", &specs(1)[..1])
+            .unwrap();
+        while store.ttl_batch(&mut worker, &mut pass, now).unwrap() {}
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.scan("ttl", "rows", None, 10))
+                .unwrap()
+                .len(),
+            1
+        );
+        drain(&store, &mut worker, 2000);
+        assert!(store
+            .transaction(&mut worker, |tx| tx.scan("ttl", "rows", None, 10))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn deep_identifiers_and_secondary_values_do_not_require_result_key_decoding() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let directory = tempfile::tempdir().unwrap();
+                let store = Store::open(directory.path()).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                let mut value = Bson::Int32(1);
+                for _ in 0..100 {
+                    value = Bson::JavaScriptCodeWithScope(bson::JavaScriptCodeWithScope {
+                        code: "x".into(),
+                        scope: doc! {"x": value},
+                    });
+                }
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.insert(
+                            "ttl",
+                            "rows",
+                            &doc! {"_id": value.clone(), "tag": value, "a": {"t": date(0)}},
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
+                store
+                    .create_indexes(&mut worker, "ttl", "rows", &specs(1))
+                    .unwrap();
+                drain(&store, &mut worker, 2000);
+                assert!(store
+                    .transaction(&mut worker, |tx| tx.scan("ttl", "rows", None, 10))
+                    .unwrap()
+                    .is_empty());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

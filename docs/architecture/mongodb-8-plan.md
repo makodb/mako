@@ -4408,3 +4408,64 @@ checks, 697 Rust tests/doctests and 60 Node scenarios. This is not a new full-su
 pass. The frozen older full run at `492390926815d4fced9ef959ebbc0ea2cce9e7eb`
 remains active. Command inventory totals remain 26 partial and 134 pending, and
 completion/audit flags remain false under the complete-compatibility goal.
+
+### Stage 5 prerequisite: ordinary TTL expiration (2026-12-03)
+
+Session persistence requires `config.system.sessions` and its `lsidTTLIndex`.
+The adapter previously rejected `expireAfterSeconds`, so ordinary TTL indexes
+were implemented before the session cache. This is a dependency checkpoint;
+session lifecycle and negotiation remain incomplete.
+
+Ordinary single-field indexes now normalize numeric TTL durations using MongoDB
+8.0.38's conversions, retain the normalized duration across restart, reject
+invalid durations and compound TTL definitions, and detect conflicting durations
+on existing indexes. Captured fixtures check full error payloads, including the
+special `_id`-index validation order. Hashed and other unsupported index families
+remain unsupported.
+
+The maintenance worker starts expiration passes every sixty seconds. Each call
+reads one catalog entry or deletes a bounded batch through the date index.
+Collection generations, database epochs, index identities and build readiness are
+checked again after yielding. Date bounds include the cutoff and exclude other
+BSON types. Multikey records are deduplicated before deletion. Hidden and sparse
+TTL indexes participate. Record removal updates every secondary index, the
+identifier index and record identity in the same native transaction. A pass
+rotates indexes after a document or time allowance and revisits unfinished work.
+Storage errors abandon the pass, log the error and retry on the next interval;
+they do not stop cursor or dropped-collection cleanup. The maintenance thread
+uses the same stack allowance as command workers for deep BSON.
+
+The frozen candidate is `mako-mongodb-ttl-v1`, SHA-256
+`d53cc1e52ed6f50efcdb29596037cc833e09bd9feab24f8655289d4f37bb3555`.
+Its 317 recorded build inputs remained unchanged through validation. Container
+checks passed 512 Python comparisons: 220 TTL definitions, 24 conflicts, 15
+background-expiration checks and 253 ordinary createIndexes regressions. All
+219 adapter Rust tests passed (193 library, including 192 captured TTL fixtures,
+plus 26 native integration tests), as did formatting and Clippy. Native checks
+cover rollback, restart, exact cutoff, date arrays, non-date values, nested paths,
+byte/document batch bounds, collection/index replacement, unique-key reuse and
+deep identifiers/secondary values. Live PyMongo checks verify eventual expiration
+against MongoDB 8.0.38 and reuse of unique keys after deletion.
+
+The first focused runner treated top-level listIndexes reply field order as a
+contract and failed. It is preserved. The corrected test compares the envelope
+fields without imposing their order while keeping every index definition's BSON
+bytes exact; both definition/conflict suites then passed. Background expiration
+and the ordinary index regressions already passed in the first run and were not
+repeated. Conflict error codes are compared, but general conflict diagnostic
+wording remains a gap. Evidence is indexed in
+`tests/mongodb/ttl_index_observations_provenance.json`.
+
+Remaining TTL work includes collMod duration changes, partial/time-series/clustered
+TTL, monitor parameters and metrics, suppression for standalone servers with
+replica-set metadata, distributed execution, corruption isolation across indexes,
+and the complete validation/resource/concurrency audit. Next session work is the
+persistent cache, start/end/refresh/kill commands and operation/cursor expiration;
+the handshake still omits `logicalSessionTimeoutMinutes`. A separate pinned
+435-command session lifecycle capture is available for that work.
+
+Registered expectations are 1,194,937 Python checks including 24 safety checks,
+703 Rust tests/doctests and 60 Node scenarios. These are coverage expectations,
+not a new full-suite pass. The older frozen full run at
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. Command inventory counts
+remain 26 partial and 134 pending; complete and inventory-audit flags remain false.

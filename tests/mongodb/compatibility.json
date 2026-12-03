@@ -404,7 +404,8 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/",
       "gaps": [
         "remaining multikey and compound range planning, automatic query plans, aggregate/count/distinct hints and numeric array positions",
-        "nonbinary collation, partial, TTL, hashed, text, geo, wildcard and remaining index options",
+        "nonbinary collation, partial, hashed, text, geo, wildcard and remaining index options",
+        "ordinary single-field TTL creation and indexed expiration are implemented; collMod duration changes, partial/time-series/clustered TTL, monitor configuration and metrics, replica-set-state suppression and distributed expiration remain pending",
         "large multikey build/write budgets, memory accounting and full resource limits",
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
         "remaining concurrent-build joins, cancellation and failure behavior",
@@ -432,7 +433,11 @@
         "tests/mongodb/ddl_rename_catalog_cases.py",
         "tests/mongodb/ddl_concern_driver.mjs",
         "crates/mako-mongodb/tests/storage.rs",
-        "tests/mongodb/ddl_concern_observations_provenance.json"
+        "tests/mongodb/ddl_concern_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/ttl.rs",
+        "crates/mako-mongodb/tests/fixtures/ttl_index_specs.tsv",
+        "tests/mongodb/ttl_index_cases.py",
+        "tests/mongodb/ttl_index_observations_provenance.json"
       ]
     },
     "createRole": {

@@ -35,6 +35,7 @@ mod index_drop;
 #[cfg(test)]
 mod index_multikey;
 mod index_read;
+pub(crate) mod ttl;
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;

@@ -329,6 +329,8 @@ impl Engine {
 
     pub(crate) fn maintain(&self, shutdown: &AtomicBool) -> Result<()> {
         let mut worker = self.store.attach_worker()?;
+        let mut next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
+        let mut expiration = None;
         while !shutdown.load(Ordering::Acquire) {
             self.cursors
                 .lock()
@@ -336,7 +338,28 @@ impl Engine {
                 .active
                 .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
             let reclaimed = self.store.reclaim_batch(&mut worker)?;
-            std::thread::sleep(Duration::from_millis(if reclaimed { 1 } else { 50 }));
+            let mut expiring = false;
+            if Instant::now() >= next_expiration {
+                let pass = expiration.get_or_insert_with(crate::storage::ttl::Pass::new);
+                match self
+                    .store
+                    .ttl_batch(&mut worker, pass, bson::DateTime::now())
+                {
+                    Ok(true) => expiring = true,
+                    result => {
+                        if let Err(error) = result {
+                            eprintln!("MongoDB TTL expiration: {error}");
+                        }
+                        expiration = None;
+                        next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(if reclaimed || expiring {
+                1
+            } else {
+                50
+            }));
         }
         Ok(())
     }

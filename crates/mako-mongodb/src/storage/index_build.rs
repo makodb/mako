@@ -197,6 +197,7 @@ impl DocumentTransaction<'_> {
                 if other.get_str("name") != Ok(name)
                     || other.get_bool("hidden").unwrap_or(false)
                         != spec.get_bool("hidden").unwrap_or(false)
+                    || other.get("expireAfterSeconds") != spec.get("expireAfterSeconds")
                 {
                     return Err(Error::new(
                         85,

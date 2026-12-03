@@ -333,6 +333,7 @@ from index_catalog_cases import index_catalog_cases
 from create_index_cases import (create_index_cases, create_index_conflicts, create_index_atomicity,
                                 create_index_writes, create_index_limit)
 from drop_index_cases import drop_index_cases, drop_index_writes
+from ttl_index_cases import ttl_index_definitions, ttl_index_conflicts, ttl_expiration
 from secondary_hint_cases import (secondary_hint_cases, secondary_cursor_lifetimes, secondary_cursor_mutations,
                                   secondary_cursor_batches, secondary_cursor_resources)
 from secondary_range_cases import (secondary_typed_ranges, secondary_range_order,
@@ -1321,6 +1322,9 @@ def main():
                                      + create_index_writes(addresses, client)
                                      + create_index_limit(addresses, client))
                     index_drops = drop_index_cases(addresses, client) + drop_index_writes(addresses, client)
+                    ttl_indexes = (ttl_index_definitions(addresses, client)
+                                   + ttl_index_conflicts(addresses, client)
+                                   + ttl_expiration(addresses, client))
                     secondary_hints = (secondary_hint_cases(addresses, client)
                                        + secondary_cursor_lifetimes(addresses, client)
                                        + secondary_cursor_mutations(addresses, client)
@@ -1469,6 +1473,7 @@ def main():
                               "python_index_catalog_cases": index_catalogs,
                               "python_create_index_cases": index_creates,
                               "python_drop_index_cases": index_drops,
+                              "python_ttl_index_cases": ttl_indexes,
                               "python_secondary_hint_cases": secondary_hints,
                               "python_secondary_range_cases": secondary_ranges,
                               "python_secondary_compound_cases": secondary_compound,
