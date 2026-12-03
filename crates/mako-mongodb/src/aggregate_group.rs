@@ -195,6 +195,7 @@ impl Grouping {
     }
 
     pub fn push(&mut self, row: Value) -> Result<()> {
+        crate::session_cache::check_interrupt()?;
         let key = self.key.evaluate(&row, None)?.unwrap_or_else(Value::null);
         let key = match &self.key_field {
             Some(field) => Value::object(vec![(field.clone(), key)]),
@@ -302,6 +303,7 @@ impl Grouping {
     }
 
     pub fn next(&mut self) -> Result<Option<Value>> {
+        crate::session_cache::check_interrupt()?;
         if !self.finished {
             return Ok(None);
         }

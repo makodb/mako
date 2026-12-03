@@ -11,7 +11,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     marker::PhantomData,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicI32, Ordering},
+        Arc, Mutex,
+    },
 };
 use sto_rocksdb::Worker;
 
@@ -19,7 +22,7 @@ use sto_rocksdb::Worker;
 struct State {
     recent: BTreeMap<Id, DateTime>,
     ending: BTreeSet<Id>,
-    running: BTreeMap<Id, usize>,
+    running: BTreeMap<Id, Vec<Arc<AtomicI32>>>,
 }
 
 pub(crate) struct Cache {
@@ -68,24 +71,38 @@ impl Cache {
         Ok(())
     }
 
-    fn begin(&self, id: &Id) -> Result<()> {
+    fn begin(&self, id: &Id, interrupted: Arc<AtomicI32>) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| poisoned())?;
         let id = id.parent();
         self.touch_locked(&mut state, id.clone(), DateTime::now())?;
-        *state.running.entry(id).or_default() += 1;
+        state.running.entry(id).or_default().push(interrupted);
         Ok(())
     }
 
-    fn finish(&self, id: &Id) {
+    fn finish(&self, id: &Id, interrupted: &Arc<AtomicI32>) {
         if let Ok(mut state) = self.state.lock() {
             let id = id.parent();
-            if let Some(count) = state.running.get_mut(&id) {
-                *count -= 1;
-                if *count == 0 {
+            if let Some(operations) = state.running.get_mut(&id) {
+                operations.retain(|operation| !Arc::ptr_eq(operation, interrupted));
+                if operations.is_empty() {
                     state.running.remove(&id);
                 }
             }
         }
+    }
+
+    /// Mark the operations that exist now. A subsequent use of the same session
+    /// gets its own token and remains usable; killing does not end the session.
+    pub fn interrupt(&self, ids: Option<&BTreeSet<Id>>) -> Result<()> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        for (id, operations) in &state.running {
+            if ids.is_none_or(|ids| ids.contains(id)) {
+                for operation in operations {
+                    mark_interrupted(operation, 11601);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn refresh(
@@ -191,6 +208,7 @@ impl Cache {
 struct Current {
     cache: Arc<Cache>,
     attached: Option<Id>,
+    interrupted: Arc<AtomicI32>,
 }
 thread_local! { static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) }; }
 
@@ -206,6 +224,7 @@ impl Scope {
                 slot.replace(Some(Current {
                     cache,
                     attached: None,
+                    interrupted: Arc::new(AtomicI32::new(0)),
                 }))
             }),
             _thread: PhantomData,
@@ -217,7 +236,7 @@ impl Drop for Scope {
         CURRENT.with(|slot| {
             if let Some(current) = slot.replace(self.previous.take()) {
                 if let Some(id) = current.attached {
-                    current.cache.finish(&id);
+                    current.cache.finish(&id, &current.interrupted);
                 }
             }
         });
@@ -231,11 +250,38 @@ pub(crate) fn attach(id: &Id) -> Result<()> {
             .as_mut()
             .filter(|current| current.attached.is_none())
         {
-            current.cache.begin(id)?;
+            current.cache.begin(id, Arc::clone(&current.interrupted))?;
             current.attached = Some(id.clone());
         }
         Ok(())
     })
+}
+
+pub(crate) fn mark_interrupted(token: &AtomicI32, code: i32) {
+    let _ = token.compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire);
+}
+
+pub(crate) fn current_token() -> Result<Arc<AtomicI32>> {
+    CURRENT
+        .with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|current| Arc::clone(&current.interrupted))
+        })
+        .ok_or_else(|| Error::new(1, "InternalError", "missing command scope"))
+}
+
+pub(crate) fn check_interrupt() -> Result<()> {
+    let code = CURRENT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map_or(0, |current| current.interrupted.load(Ordering::Acquire))
+    });
+    match code {
+        0 => Ok(()),
+        237 => Err(Error::new(237, "CursorKilled", "operation was interrupted")),
+        _ => Err(Error::new(code, "Interrupted", "operation was interrupted")),
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +323,110 @@ mod tests {
                 tx.get("config", "system.sessions", &id.to_document().into())
             })
             .unwrap()
+    }
+
+    #[test]
+    fn killing_marks_existing_operations_without_poisoning_session_reuse() {
+        let cache = Cache::new(4);
+        let a = id(1);
+        let b = id(2);
+        let outer = Scope::new(Arc::clone(&cache));
+        attach(&a).unwrap();
+        let nested = Scope::new(Arc::clone(&cache));
+        attach(&b).unwrap();
+        cache.interrupt(Some(&BTreeSet::from([a.clone()]))).unwrap();
+        check_interrupt().unwrap();
+        drop(nested);
+        assert_eq!(check_interrupt().unwrap_err().code, 11601);
+        let reused = Scope::new(Arc::clone(&cache));
+        attach(&a).unwrap();
+        check_interrupt().unwrap();
+        assert_eq!(cache.state.lock().unwrap().running[&a].len(), 2);
+        cache.interrupt(None).unwrap();
+        assert_eq!(check_interrupt().unwrap_err().code, 11601);
+        drop(reused);
+        drop(outer);
+        check_interrupt().unwrap();
+        let state = cache.state.lock().unwrap();
+        assert!(state.running.is_empty());
+        assert!(state.ending.is_empty());
+        assert_eq!(state.recent.len(), 2);
+    }
+
+    #[test]
+    fn cancellation_rolls_back_uncommitted_writes_and_interrupts_storage_waiters() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let cache = Cache::new(4);
+        let a = id(1);
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("interrupt", "rows", &doc! {"_id":1})
+            })
+            .unwrap();
+        let (staged, wait_staged) = channel();
+        let (resume, wait_resume) = channel();
+        std::thread::scope(|threads| {
+            let store = &store;
+            let cache = &cache;
+            let a = &a;
+            let operation = threads.spawn(move || {
+                let _scope = Scope::new(Arc::clone(cache));
+                attach(a).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                store.transaction(&mut worker, |tx| {
+                    tx.insert("interrupt", "rows", &doc! {"_id":2})?;
+                    staged.send(()).unwrap();
+                    wait_resume.recv().unwrap();
+                    Ok(())
+                })
+            });
+            wait_staged.recv_timeout(Duration::from_secs(5)).unwrap();
+            cache.interrupt(Some(&BTreeSet::from([a.clone()]))).unwrap();
+            resume.send(()).unwrap();
+            assert_eq!(operation.join().unwrap().unwrap_err().code, 11601);
+        });
+        let rows = store
+            .transaction(&mut worker, |tx| tx.scan("interrupt", "rows", None, 10))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.get_i32("_id"), Ok(1));
+        let (locked, wait_locked) = channel();
+        let (release, wait_release) = channel();
+        let (waiting, wait_waiting) = channel();
+        let (result, wait_result) = channel();
+        std::thread::scope(|threads| {
+            let store = &store;
+            let cache = &cache;
+            let a = &a;
+            threads.spawn(move || {
+                let mut worker = store.attach_worker().unwrap();
+                store
+                    .transaction(&mut worker, |_| {
+                        locked.send(()).unwrap();
+                        wait_release.recv().unwrap();
+                        Ok(())
+                    })
+                    .unwrap();
+            });
+            wait_locked.recv_timeout(Duration::from_secs(5)).unwrap();
+            threads.spawn(move || {
+                let _scope = Scope::new(Arc::clone(cache));
+                attach(a).unwrap();
+                let mut worker = store.attach_worker().unwrap();
+                waiting.send(()).unwrap();
+                let error = store.transaction(&mut worker, |_| Ok(())).unwrap_err();
+                result.send(error.code).unwrap();
+            });
+            wait_waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+            cache.interrupt(None).unwrap();
+            let result = wait_result.recv_timeout(Duration::from_secs(5));
+            release.send(()).unwrap();
+            assert_eq!(result.unwrap(), 11601);
+        });
     }
 
     #[test]
@@ -344,7 +494,10 @@ mod tests {
         let scope = Scope::new(Arc::clone(&cache));
         attach(&a).unwrap();
         attach(&a).unwrap();
-        assert_eq!(cache.state.lock().unwrap().running.get(&a), Some(&1));
+        assert_eq!(
+            cache.state.lock().unwrap().running.get(&a).map(Vec::len),
+            Some(1)
+        );
         cache.touch(&a, now(0)).unwrap();
         assert_eq!(cache.touch(&b, now(0)).unwrap_err().code, 261);
         refresh(&cache, &store, &mut worker, 100, &[]);

@@ -338,5 +338,5 @@ pub(crate) fn check_deadline(deadline: Option<Instant>) -> Result<()> {
             "operation exceeded time limit",
         ));
     }
-    Ok(())
+    crate::session_cache::check_interrupt()
 }

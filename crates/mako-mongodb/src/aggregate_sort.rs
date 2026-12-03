@@ -290,6 +290,7 @@ impl Sorting {
     }
 
     fn compare(&self, left: &Record, right: &Record) -> Result<Ordering> {
+        crate::session_cache::check_interrupt()?;
         for ((left, right), (_, ascending)) in
             left.key.iter().zip(&right.key).zip(&self.pattern.fields)
         {
@@ -446,6 +447,7 @@ impl Sorting {
     }
 
     pub fn next(&mut self) -> Result<Option<Value>> {
+        crate::session_cache::check_interrupt()?;
         let record = match &mut self.output {
             Some(Output::Memory(rows)) => rows.pop_front().inspect(|row| self.bytes -= row.bytes),
             Some(Output::Disk(run)) => run.next()?,
@@ -543,6 +545,7 @@ impl Writer {
         })
     }
     fn push(&mut self, record: &Record) -> Result<()> {
+        crate::session_cache::check_interrupt()?;
         if self.bounded
             && (record.row.bytes() > INTERNAL_BYTES
                 || Value::object(vec![("k".into(), Value::array(record.key.clone()))]).bytes()
@@ -605,6 +608,7 @@ impl Run {
         crate::codec::decode(&bytes)
     }
     fn next(&mut self) -> Result<Option<Record>> {
+        crate::session_cache::check_interrupt()?;
         if self.remaining == 0 {
             return Ok(None);
         }

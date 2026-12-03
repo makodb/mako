@@ -855,6 +855,7 @@ impl Pipeline {
                 self.close_source(self.source_end);
             } else {
                 loop {
+                    crate::session_cache::check_interrupt()?;
                     let Some(value) = self
                         .source_trial
                         .as_mut()
@@ -930,6 +931,7 @@ impl Pipeline {
             }
         }
         loop {
+            crate::session_cache::check_interrupt()?;
             if let Some((start, value)) = self.next_expansion()? {
                 if let Some(value) = self.apply(value, start)? {
                     self.emit(value, &mut batch)?;

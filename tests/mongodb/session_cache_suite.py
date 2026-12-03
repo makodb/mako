@@ -7,12 +7,16 @@ from session_lifecycle_cases import session_lifecycle_commands
 from session_activity_cases import session_activity
 from session_cache_cases import session_cache_lifecycle
 from session_background_cases import session_background, session_capacity
+from session_kill_cases import session_kill_commands, session_kill_cursors, session_kill_persistence
+from session_interrupt_cases import session_interrupt_operations, session_interrupt_cursors
 
 
 def session_cache_suite(binary, mongod, results, client, process, wait_ready):
     cases = [
         ('manual', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true'],
-         [session_lifecycle_commands, session_cache_lifecycle, session_activity]),
+         [session_lifecycle_commands, session_cache_lifecycle, session_activity,
+          session_kill_commands, session_kill_cursors, session_kill_persistence,
+          session_interrupt_operations, session_interrupt_cursors]),
         ('background', ['logicalSessionRefreshMillis=200'], [session_background]),
         ('capacity', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true', 'maxSessions=2'],
          [session_capacity]),

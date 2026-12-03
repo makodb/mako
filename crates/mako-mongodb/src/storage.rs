@@ -155,10 +155,18 @@ impl Store {
         worker: &mut Worker,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let mut open_databases = self
-            .gate
-            .lock()
-            .map_err(|_| Error::new(1, "InternalError", "document store is poisoned"))?;
+        let mut open_databases = loop {
+            crate::session_cache::check_interrupt()?;
+            match self.gate.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err(Error::new(1, "InternalError", "document store is poisoned"));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        };
         let index = next_index(&self.database)?;
         let (result, cache_invalidations, database_changes) = {
             let mut transaction = DocumentTransaction {
@@ -177,6 +185,10 @@ impl Store {
                     return Err(error);
                 }
             };
+            if let Err(error) = crate::session_cache::check_interrupt() {
+                transaction.inner.rollback();
+                return Err(error);
+            }
             let DocumentTransaction {
                 inner,
                 cache_invalidations,
@@ -342,6 +354,7 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
     }
 
     fn visit(&mut self, key: &[u8], value: &[u8]) -> Result<bool> {
+        crate::session_cache::check_interrupt()?;
         // Lookahead never evaluates a projection beyond the requested count.
         if self.batch.rows.len() == self.limit {
             self.batch.has_more = true;
@@ -501,6 +514,7 @@ impl DocumentTransaction<'_> {
         let epoch = self.database_epoch(database)?;
         let mut start = prefix;
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            crate::session_cache::check_interrupt()?;
             if Collection::decode(&value)?.database_epoch == epoch {
                 return Ok(true);
             }
@@ -721,6 +735,7 @@ impl DocumentTransaction<'_> {
         let mut start = prefix.clone();
         let mut snapshot = SnapshotWriter::new()?;
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            crate::session_cache::check_interrupt()?;
             start = exclusive_after(&key);
             let metadata = Collection::decode(&value)?;
             if metadata.database_epoch != epoch {
@@ -1164,6 +1179,7 @@ impl DocumentTransaction<'_> {
         let mut start = prefix.clone();
         let mut next_slot = 0u64;
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            crate::session_cache::check_interrupt()?;
             if key.len() != prefix.len() + 8 {
                 return Err(Error::new(
                     1,
@@ -1234,6 +1250,7 @@ impl DocumentTransaction<'_> {
         // Public storage scans also support reads after staged writes. Native
         // materialized scans merge those writes; cursor reads use the streaming path.
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            crate::session_cache::check_interrupt()?;
             start = exclusive_after(&key);
             if !collector.visit(&key, &value)? {
                 break;
@@ -1303,6 +1320,7 @@ impl DocumentTransaction<'_> {
             order.reverse(),
             |key, value| {
                 let result = (|| {
+                    crate::session_cache::check_interrupt()?;
                     if value.len() > crate::insert::MAX_STORED_BYTES {
                         return Err(Error::new(
                             1,

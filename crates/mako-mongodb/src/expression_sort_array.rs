@@ -68,6 +68,7 @@ impl Function {
     }
 
     fn compare(&self, left: &Value, right: &Value) -> Result<Ordering> {
+        crate::session_cache::check_interrupt()?;
         match &self.pattern {
             Pattern::Value(ascending) => {
                 let order = if self.classic {

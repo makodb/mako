@@ -10,8 +10,8 @@ use crate::sort::{Sort, Sorted, Sorter};
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sto_rocksdb::Worker;
@@ -34,6 +34,64 @@ pub struct Engine {
 
 struct Cursors {
     active: HashMap<i64, Cursor>,
+    pinned: HashMap<i64, Pinned>,
+}
+
+struct Pinned {
+    database: String,
+    collection: String,
+    session: Option<crate::session::Id>,
+    interrupted: Arc<AtomicI32>,
+}
+
+impl Cursors {
+    fn kill_sessions(&mut self, ids: Option<&BTreeSet<crate::session::Id>>) {
+        let matches = |session: &Option<crate::session::Id>| {
+            session
+                .as_ref()
+                .is_some_and(|id| ids.is_none_or(|ids| ids.contains(&id.parent())))
+        };
+        self.active.retain(|_, cursor| !matches(&cursor.session));
+        for cursor in self.pinned.values() {
+            if matches(&cursor.session) {
+                crate::session_cache::mark_interrupted(&cursor.interrupted, 237);
+            }
+        }
+    }
+}
+
+/// An executing getMore owns its cursor without holding the registry mutex.
+/// Drop clears the pin on errors or unwinding and releases its retained data.
+struct CursorPin {
+    engine: Arc<Engine>,
+    id: i64,
+    cursor: Option<Cursor>,
+}
+
+impl CursorPin {
+    fn finish(mut self, more: bool) -> Result<()> {
+        let mut cursors = self
+            .engine
+            .cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
+        cursors.pinned.remove(&self.id);
+        crate::session_cache::check_interrupt()?;
+        if more {
+            cursors
+                .active
+                .insert(self.id, self.cursor.take().expect("pinned cursor"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CursorPin {
+    fn drop(&mut self) {
+        if let Ok(mut cursors) = self.engine.cursors.lock() {
+            cursors.pinned.remove(&self.id);
+        }
+    }
 }
 
 struct Cursor {
@@ -334,6 +392,7 @@ impl Engine {
             session_options: options,
             cursors: Mutex::new(Cursors {
                 active: HashMap::new(),
+                pinned: HashMap::new(),
             }),
         })
     }
@@ -420,26 +479,24 @@ impl Engine {
                 Ok(())
             },
             || {
-                Ok(self
+                let cursors = self
                     .cursors
                     .lock()
-                    .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+                    .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
+                Ok(cursors
                     .active
                     .values()
                     .filter_map(|cursor| cursor.session.as_ref().map(crate::session::Id::parent))
+                    .chain(cursors.pinned.values().filter_map(|cursor| {
+                        cursor.session.as_ref().map(crate::session::Id::parent)
+                    }))
                     .collect())
             },
         )?;
         self.cursors
             .lock()
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
-            .active
-            .retain(|_, cursor| {
-                !cursor
-                    .session
-                    .as_ref()
-                    .is_some_and(|id| refreshed.killed.contains(&id.parent()))
-            });
+            .kill_sessions(Some(&refreshed.killed));
         refreshed.error.map_or(Ok(()), Err)
     }
 }
@@ -458,9 +515,11 @@ impl Context {
     pub fn execute(&mut self, command: &Document, connection_id: i64) -> Document {
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let name = command.keys().next().map(String::as_str).unwrap_or("");
-        if matches!(name, "startSession" | "endSessions" | "refreshSessions")
-            || (name == "refreshLogicalSessionCacheNow"
-                && self.engine.session_options.enable_test_commands)
+        if matches!(
+            name,
+            "startSession" | "endSessions" | "refreshSessions" | "killSessions"
+        ) || (name == "refreshLogicalSessionCacheNow"
+            && self.engine.session_options.enable_test_commands)
         {
             return self
                 .session_command(command, name)
@@ -558,6 +617,15 @@ impl Context {
                 );
             }
             "endSessions" => self.engine.sessions.end(request.ids)?,
+            "killSessions" => {
+                let ids = (!request.ids.is_empty()).then_some(&request.ids);
+                self.engine.sessions.interrupt(ids)?;
+                self.engine
+                    .cursors
+                    .lock()
+                    .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+                    .kill_sessions(ids);
+            }
             "refreshSessions" => {
                 for id in request.ids {
                     crate::read_metadata::check_deadline(request.deadline)?;
@@ -925,6 +993,13 @@ impl Context {
                 }) {
                     Ok(_) => inserted += 1,
                     Err(error) => {
+                        if error.code == 11601 {
+                            return Err(Error::new(
+                                11601,
+                                "Interrupted",
+                                "operation was interrupted",
+                            ));
+                        }
                         errors.push(write_error(index, error, errors.len()));
                         if ordered {
                             break 'writes;
@@ -1004,7 +1079,7 @@ impl Context {
                     "Cannot specify sort with multi=true",
                 ));
             }
-            let operation = (|| {
+            let operation: Result<_> = (|| {
                 if upsert {
                     self.engine.store.transaction(&mut self.worker, |tx| {
                         tx.create_collection(database, collection)
@@ -1069,6 +1144,13 @@ impl Context {
                     }
                 }
                 Err(error) => {
+                    if error.code == 11601 {
+                        return Err(Error::new(
+                            11601,
+                            "Interrupted",
+                            "operation was interrupted",
+                        ));
+                    }
                     errors.push(write_error(index, error, errors.len()));
                     if ordered {
                         break;
@@ -1114,7 +1196,7 @@ impl Context {
         let mut removed = 0;
         let mut errors = Vec::new();
         for (index, deletion) in deletes.into_iter().enumerate() {
-            let operation = (|| {
+            let operation: Result<_> = (|| {
                 let statement = deletion.document;
                 let prepared = crate::find_modify::Write {
                     database,
@@ -1155,6 +1237,13 @@ impl Context {
             match operation {
                 Ok(count) => removed += count,
                 Err(error) => {
+                    if error.code == 11601 {
+                        return Err(Error::new(
+                            11601,
+                            "Interrupted",
+                            "operation was interrupted",
+                        ));
+                    }
                     errors.push(write_error(index, error, errors.len()));
                     if ordered {
                         break;
@@ -1697,10 +1786,14 @@ impl Context {
             let id = loop {
                 let bytes = bson::Uuid::new().bytes();
                 let candidate = i64::from_le_bytes(bytes[..8].try_into().unwrap()) & i64::MAX;
-                if candidate != 0 && !cursors.active.contains_key(&candidate) {
+                if candidate != 0
+                    && !cursors.active.contains_key(&candidate)
+                    && !cursors.pinned.contains_key(&candidate)
+                {
                     break candidate;
                 }
             };
+            crate::session_cache::check_interrupt()?;
             cursors.active.insert(id, cursor);
             id
         } else {
@@ -1755,6 +1848,13 @@ impl Context {
         cursors
             .active
             .retain(|_, cursor| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL);
+        if cursors.pinned.contains_key(&id) {
+            return Err(Error::new(
+                143,
+                "CursorInUse",
+                format!("cursor id {id} is already in use"),
+            ));
+        }
         let cursor = cursors
             .active
             .get_mut(&id)
@@ -1773,16 +1873,25 @@ impl Context {
         }
         // A rejected continuation must neither advance nor destroy the cursor.
         cursor.api.validate_continuation(command)?;
-        let (batch, more) = match self.page(cursor, batch_size) {
-            Ok(result) => result,
-            Err(error) => {
-                cursors.active.remove(&id);
-                return Err(error);
-            }
+        let interrupted = crate::session_cache::current_token()?;
+        let cursor = cursors.active.remove(&id).expect("validated cursor");
+        cursors.pinned.insert(
+            id,
+            Pinned {
+                database: cursor.database.clone(),
+                collection: cursor.collection.clone(),
+                session: cursor.session.clone(),
+                interrupted,
+            },
+        );
+        let mut pin = CursorPin {
+            engine: Arc::clone(&engine),
+            id,
+            cursor: Some(cursor),
         };
-        if !more {
-            cursors.active.remove(&id);
-        }
+        drop(cursors);
+        let (batch, more) = self.page(pin.cursor.as_mut().expect("pinned cursor"), batch_size)?;
+        pin.finish(more)?;
         Ok(cursor_response(
             database,
             collection,
@@ -1818,6 +1927,13 @@ impl Context {
                 cursor.database == database && cursor.collection == collection
             }) {
                 cursors.active.remove(&id);
+                killed.push(Bson::Int64(id));
+            } else if let Some(cursor) = cursors
+                .pinned
+                .get(&id)
+                .filter(|cursor| cursor.database == database && cursor.collection == collection)
+            {
+                crate::session_cache::mark_interrupted(&cursor.interrupted, 237);
                 killed.push(Bson::Int64(id));
             } else {
                 missing.push(Bson::Int64(id));

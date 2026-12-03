@@ -278,6 +278,7 @@ impl Sort {
     }
 
     fn compare(&self, left: &Record, right: &Record) -> Result<Ordering> {
+        crate::session_cache::check_interrupt()?;
         for ((left, right), (_, ascending)) in left.key.iter().zip(&right.key).zip(&self.fields) {
             let order = compare(left, right)?;
             if order != Ordering::Equal {
@@ -533,6 +534,7 @@ impl RunWriter {
         })
     }
     fn push(&mut self, record: &Record) -> Result<()> {
+        crate::session_cache::check_interrupt()?;
         // Serialize borrowed values to avoid another copy of a large sort key.
         let encoded = crate::codec::encode_array("k", &record.key)?;
         self.writer.write_all(&encoded).map_err(io_error)?;
@@ -555,6 +557,7 @@ impl RunWriter {
 
 impl Run {
     fn next(&mut self) -> Result<Option<Record>> {
+        crate::session_cache::check_interrupt()?;
         if self.remaining == 0 {
             return Ok(None);
         }
@@ -599,6 +602,7 @@ enum Source {
 
 impl Sorted {
     pub(crate) fn next(&mut self) -> Result<Option<Document>> {
+        crate::session_cache::check_interrupt()?;
         let encoded = match &mut self.source {
             Source::Memory(documents) => documents.pop_front(),
             Source::Disk(run) => run.next()?.map(|record| record.document),

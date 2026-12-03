@@ -41,6 +41,7 @@ impl Scan {
         collection: &str,
         reverse: bool,
     ) -> Result<Step<(Vec<u8>, RecordRef)>> {
+        crate::session_cache::check_interrupt()?;
         if self.exhausted || self.bounds.intervals.is_empty() {
             self.exhausted = true;
             return Ok(Step::Eof);

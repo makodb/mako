@@ -571,6 +571,7 @@ impl Expression {
     }
 
     fn eval(&self, root: &Scope<'_>, limit: Option<usize>) -> Result<Option<Value>> {
+        crate::session_cache::check_interrupt()?;
         let result = match self {
             Self::Let(function) => function.evaluate(root)?,
             Self::Iteration(function) => function.evaluate(root)?,

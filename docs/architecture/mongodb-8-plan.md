@@ -4547,3 +4547,83 @@ checks, 710 Rust tests/doctests and 60 Node scenarios. These are coverage
 expectations, not a new full-suite pass. The older frozen full run at
 `492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. Command inventory counts
 are 29 partial and 131 pending. Complete and inventory-audit flags remain false.
+
+### Stage 5: session cancellation and executing cursors (2026-12-03)
+
+`killSessions` now interrupts current operations for the selected session
+identities and closes their cursors. An empty target list matches all sessions
+on this unauthenticated standalone. The command leaves persistent session records
+and their `lastUse` values intact; later uses of the same identifier receive a
+fresh cancellation token. Its own `lsid` is parsed but never attached, matching
+the legacy command's initialization and transaction-metadata behavior.
+
+Each command owns a cancellation token. Attached sessions register their current
+tokens separately from recent cache activity. Storage waiters check cancellation
+while waiting for the transaction mutex; a final check before prepare rolls back
+staged mutations. Previously committed writes remain committed. Collection/index
+scans, query evaluation, expression evaluation and range construction, sorting,
+spill readers/writers and aggregation iteration now check cancellation. Ordinary
+writes return interruption as a command error, while bulk writes retain their
+executor context. Native tests verify cancellation before commit, interruption
+while waiting for storage, scope cleanup, nested operations and identifier reuse.
+Blocking I/O and every remaining execution loop still need a complete audit.
+
+`getMore` now pins and owns its cursor while executing outside the registry
+mutex. The registry retains its namespace, session and cancellation token.
+Concurrent use returns `CursorInUse` with code 143. Both `killSessions` and
+`killCursors` can interrupt a pinned cursor; direct cursor kills use code 237,
+while session kills use code 11601. The first interruption reason wins. Pin
+cleanup runs on success, error and unwinding. Idle cursor removal and session
+matching preserve unrelated identities, including custom user digests and
+cursors without sessions. Cache refresh closes ended sessions' cursors but does
+not interrupt other active commands.
+
+The frozen executable is `mako-mongodb-session-kill-v2`, SHA-256
+`7fb11ba4550805d67b0680a2a684e70a81f69f268c222a8e2beda4f5140b659e`.
+All 323 build inputs remained unchanged during final validation. Container checks
+passed 4,803 distinct Python cases: 567 kill-command validation combinations,
+210 cursor identity/reuse cases, five persistence cases, eight running-command
+interruptions, four executing-cursor cases, and 4,009 existing session checks.
+The integrated session launcher passed its 1,324 cases. All 228 adapter Rust tests
+passed, including 435 lifecycle validation fixtures; all 60 Node driver scenarios,
+formatting and Clippy passed. These results do not establish complete sessions.
+
+Running-command comparisons preserve the full interruption error, including
+command-specific executor wording. The reference's `currentOp` confirms that
+its operation is running before the kill. Mako does not yet implement that
+command; the test submits the long operation, verifies that its response is
+pending, then requires an `Interrupted` response. Concurrent getMore tests also
+require `CursorInUse`, check that an unrelated kill returns while execution
+continues, and verify that the killed cursor becomes unavailable. The tests cover
+sessionless cursors and confirm that killing all sessions leaves those operations
+running. Persistence checks compare records byte-for-byte before and after kills.
+
+A separate adverse concurrency probe found a remaining mismatch. While a long
+`getMore` executes, Mako's global storage transaction mutex prevents session cache
+refresh from writing its ending records. In the captured case, MongoDB returned
+`CursorKilled` from the running getMore; Mako completed with an empty successful
+batch before the refresh could proceed. The probe and both replies are preserved
+and excluded from passing coverage. Resolving concurrent cache refresh during
+long reads is required before session negotiation. The fix must preserve native
+transaction certification, write ordering, cursor progress and rollback; deleting
+cursors before the persistent ending succeeds would change failure semantics.
+
+Initial compilation required explicit error types on two write closures. The
+first source download requested a nonexistent implementation file and was
+replaced with its header. The first new command-test generator mutated a shared
+fixture dictionary; the corrected generator copies it. These failed attempts
+remain preserved. V1 passed the original 87 kill-command captures and eight live
+interruption probes before the cursor pin implementation. V2 also passed the
+expanded matrices, persistence and cursor concurrency checks. Evidence is indexed
+in `tests/mongodb/session_kill_observations_provenance.json`.
+
+The handshake continues to omit `logicalSessionTimeoutMinutes`. Remaining work
+includes the captured storage-lock/refresh mismatch, full cancellation coverage,
+authenticated identity binding, causal consistency, retries, transactions,
+distributed session handling, startup/runtime parameter equivalence and complete
+validation/resource/concurrency audits. Registered expectations are now 1,196,261
+Python checks including 24 safety checks, 712 Rust tests/doctests and 60 Node
+scenarios. Command inventory counts are 30 partial and 130 pending. These are
+coverage expectations, not a new full-suite pass. The older frozen full run at
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active; complete and inventory-audit
+flags remain false.

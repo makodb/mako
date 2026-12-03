@@ -69,6 +69,7 @@ impl Scan {
         index: &Index,
         slots: &mut Slots,
     ) -> Result<Step<(Vec<u8>, RecordRef)>> {
+        crate::session_cache::check_interrupt()?;
         if self.exhausted {
             return Ok(Step::Eof);
         }

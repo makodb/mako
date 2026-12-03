@@ -55,6 +55,9 @@ impl Replies {
                 row
             }
             Err(error) => {
+                if error.code == 11601 {
+                    return Err(error);
+                }
                 let row = error.bulk_write_result(index, kind == "update", self.summary.errors);
                 self.summary.errors += 1;
                 row
@@ -182,6 +185,9 @@ impl Context {
         let mut can_continue = true;
         for index in group {
             let outcome = self.bulk_operation(request, &request.operations[index], context);
+            if outcome.as_ref().is_err_and(|error| error.code == 11601) {
+                return outcome.map(|_| false);
+            }
             let failed = outcome.is_err();
             if serialization_error.is_none() {
                 serialization_error = replies.append(index, "insert", outcome).err();

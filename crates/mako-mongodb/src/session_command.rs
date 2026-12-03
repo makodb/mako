@@ -93,8 +93,34 @@ impl Request {
                     "Command does not support writeConcern",
                 ));
             }
+            if name == "killSessions" {
+                let prefix = "KillSessionsCmd.killSessions";
+                let value = command
+                    .get(name)
+                    .filter(|value| !matches!(value, Bson::Null | Bson::Undefined))
+                    .ok_or_else(|| missing(prefix))?;
+                let array = value
+                    .as_array()
+                    .ok_or_else(|| wrong_type(prefix, value, "array"))?;
+                for (position, value) in array.iter().enumerate() {
+                    if matches!(value, Bson::Null | Bson::Undefined) {
+                        continue;
+                    }
+                    if !matches!(value, Bson::Document(_)) {
+                        return Err(wrong_type(&format!("{prefix}.{position}"), value, "object"));
+                    }
+                    ids.insert(Id::parse_at(value, prefix)?);
+                }
+            }
             for id in &ids {
                 id.validate_pair()?;
+                if name == "killSessions" && id.is_child() {
+                    return Err(Error::new(
+                        72,
+                        "InvalidOptions",
+                        "Cannot kill a child session",
+                    ));
+                }
                 if name == "endSessions" && id.is_child() {
                     return Err(Error::new(
                         72,
@@ -118,6 +144,7 @@ pub(crate) fn help(name: &str) -> Document {
         "startSession" => "start a logical session",
         "endSessions" => "end a set of logical sessions",
         "refreshSessions" => "renew a set of logical sessions",
+        "killSessions" => "kill a logical session and its operations",
         "refreshLogicalSessionCacheNow" => {
             "force the logical session cache to refresh. Test command only."
         }
@@ -139,9 +166,12 @@ mod tests {
     #[test]
     fn captured_lifecycle_validation_preserves_full_errors() {
         let mut count = 0;
-        for line in include_str!("../tests/fixtures/session_lifecycle.tsv")
-            .lines()
-            .filter(|line| !line.starts_with('#'))
+        for line in concat!(
+            include_str!("../tests/fixtures/session_lifecycle.tsv"),
+            include_str!("../tests/fixtures/session_kill.tsv")
+        )
+        .lines()
+        .filter(|line| !line.starts_with('#'))
         {
             let (command, expected) = line.split_once('\t').unwrap();
             let command = crate::codec::decode(&unhex(command)).unwrap();
@@ -157,6 +187,6 @@ mod tests {
             );
             count += 1;
         }
-        assert_eq!(count, 348);
+        assert_eq!(count, 435);
     }
 }

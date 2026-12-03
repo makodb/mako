@@ -322,6 +322,11 @@ impl Metadata {
                     "Cannot specify txnNumber in lsid without specifying txnUUID",
                 ));
             }
+            if name == "killSessions" {
+                // The command deliberately does not attach its own session,
+                // so it cannot interrupt itself or vivify a supplied ID.
+                return Ok(());
+            }
             if id.txn_uuid.is_some()
                 && !(self.txn_number.is_some() && self.autocommit == Some(false))
             {

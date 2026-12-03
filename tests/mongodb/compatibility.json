@@ -730,8 +730,9 @@
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "operation cancellation, session negotiation, retryable writes, causal consistency and transactions",
-        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit"
+        "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
+        "cache refresh waits behind long storage reads, delaying endSessions cleanup of an executing getMore"
       ]
     },
     "explain": {
@@ -1073,7 +1074,9 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "tests/mongodb/session_interrupt_cases.py",
+        "tests/mongodb/session_kill_observations_provenance.json"
       ]
     },
     "killOp": {
@@ -1081,8 +1084,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killop/"
     },
     "killSessions": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killsessions/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killsessions/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_command.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/session_kill.tsv",
+        "tests/mongodb/session_kill_cases.py",
+        "tests/mongodb/session_interrupt_cases.py",
+        "tests/mongodb/session_kill_observations_provenance.json"
+      ],
+      "gaps": [
+        "authenticated identity binding, distributed kills and complete validation audit",
+        "complete cancellation coverage, blocking I/O and resource/concurrency audit",
+        "session negotiation and concurrent cache refresh during long storage reads remain incomplete"
+      ]
     },
     "listCollections": {
       "status": "partial",
@@ -1281,8 +1298,9 @@
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "operation cancellation, session negotiation, retryable writes, causal consistency and transactions",
-        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit"
+        "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
+        "cache refresh waits behind long storage reads, delaying endSessions cleanup of an executing getMore"
       ]
     },
     "reIndex": {
@@ -1468,8 +1486,9 @@
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "operation cancellation, session negotiation, retryable writes, causal consistency and transactions",
-        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit"
+        "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
+        "cache refresh waits behind long storage reads, delaying endSessions cleanup of an executing getMore"
       ]
     },
     "top": {
@@ -1671,7 +1690,9 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "tests/mongodb/session_interrupt_cases.py",
+        "tests/mongodb/session_kill_observations_provenance.json"
       ]
     }
   },
@@ -4592,7 +4613,7 @@
     "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs.",
     "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open.",
     "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
-    "Client lsid metadata and cursor ownership are implemented for ordinary, aggregate, catalog and bulk-write cursors. startSession, endSessions and refreshSessions now use a cache persisted to config.system.sessions, with periodic refresh, deferred ending, ordinary TTL expiration and session-based cursor cleanup. Unsessioned cursors retain their ten-minute idle TTL. Session negotiation remains disabled pending killSessions and active-operation cancellation. Authentication binding, retries, transactions, causal consistency, distributed sessions and the complete validation/resource/concurrency audit remain pending. See tests/mongodb/session_cache_observations_provenance.json and session_metadata_observations_provenance.json."
+    "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. Session negotiation remains disabled. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Authentication binding, retries, transactions, causal consistency, distributed sessions and full cancellation/validation/resource/concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

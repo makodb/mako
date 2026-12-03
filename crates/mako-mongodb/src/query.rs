@@ -974,6 +974,7 @@ impl Expression {
         document: DocumentView<'_>,
         value: &mut Option<Value>,
     ) -> Result<bool> {
+        crate::session_cache::check_interrupt()?;
         match self {
             Self::Always(value) => Ok(*value),
             Self::Computed(expression) => {
@@ -1142,6 +1143,7 @@ impl Condition {
     }
 
     fn matches_single(&self, value: Option<ValueView<'_>>) -> Result<bool> {
+        crate::session_cache::check_interrupt()?;
         match self {
             Self::Compare(operator, operand) => compare_predicate(value, *operator, operand),
             Self::In(operands) => {

@@ -858,6 +858,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             }
         }
         while let Some((id, node)) = stack.pop() {
+            crate::session_cache::check_interrupt()?;
             let end = if reverse {
                 &interval.lower
             } else {

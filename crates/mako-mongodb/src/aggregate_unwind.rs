@@ -153,6 +153,7 @@ impl Unwind {
     }
 
     pub fn next(&mut self) -> Result<Option<Value>> {
+        crate::session_cache::check_interrupt()?;
         let Some(mut pending) = self.pending.take() else {
             return Ok(None);
         };

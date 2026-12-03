@@ -334,6 +334,9 @@ fn make_range(
     } else {
         current > end
     } {
+        if values.len().is_multiple_of(1024) {
+            crate::session_cache::check_interrupt()?;
+        }
         values.push(Value::int32(current as i32));
         current += step;
     }
