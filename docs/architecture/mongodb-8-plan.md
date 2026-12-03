@@ -4234,3 +4234,59 @@ not a new full-suite pass. The older frozen full run at
 Remaining statistics work includes authorization, sessions, distributed state,
 views/specialized collections, server-owned metadata, remaining read options and
 raw names, validation-order coverage and the full resource/concurrency audit.
+
+
+## Increment: local collection statistics
+
+`collStats` and `collstats` now return exact document counts, uncompressed BSON
+sizes, integer average object sizes, per-index physical estimates and unfinished
+index names from the active catalog generation. Missing collections produce the
+reference's zero-valued field set. The request parser implements positive Int32
+scale saturation, floating-point truncation, Decimal128 ties-to-even conversion,
+strict boolean options, validation-level enum checking, local read options,
+help, namespaces and Stable API strict rejection in the observed phase order.
+`verbose` and `numericOnly` select optional storage-engine custom fields; Mako
+currently emits common numeric counters, empty `indexDetails` and no WiredTiger
+output. These engine-specific diagnostics are not fabricated.
+
+Collection statistics use native read-only scans without retaining a read set,
+materializing all documents, mutating the catalog or advancing the storage log.
+The scan holds the existing local store gate. `waitForLock: false` returns the
+namespace-only reply when that gate is busy; waiting requests check their
+deadline while acquiring it. Data and index SST ranges include their support
+records and STO versions, and exclude shared catalog records, WAL and memtables.
+Immutable SSTs reserve no reusable allocation per namespace, so free storage is
+zero. These physical values can change during background flush/compaction and
+are not MVCC snapshot measurements. Logical sizes and scaled totals use the
+reference's integer division and BSON numeric representations.
+
+The independent MongoDB 8.0.38 capture contains 476 initial replies. A second
+reference run reproduced them and added 199 validation-order/name/lock-option
+cases; the old executable differed on all 675 command cases, while four
+unchanged-catalog checks already passed. The final executable passed 847 new
+comparisons: 480 basic/state checks, 199 option/phase checks and 168 lifecycle
+checks. Lifecycle coverage includes growth, shrinkage, large identifiers,
+index creation/removal, cross-database rename, drops and recreation. Exact raw
+BSON replies and stored-row hashes are retained before engine-specific
+normalization. Native tests additionally cover rollback, actual disk flush,
+reopen, stale database generations, read-only log positions, contention and
+deadlines. Full concurrent index-build and resource audits remain open.
+
+The frozen V2 executable SHA-256 is
+`2ae903cd19ae4b20f0eeabb545748da3b2ef8fa036977e0b5a8e0c3e51a29848`.
+Container validation passed 1,703 Python comparisons (847 new plus 856 database
+statistics/discovery regressions), 211 adapter Rust tests and 59 Node scenarios
+across 56 driver files. Formatting, Clippy and the executable build passed.
+The initial build's checked-division lint failure and its source snapshot are
+preserved. See `tests/mongodb/collection_stats_observations_provenance.json` and
+`collection-stats-verified-evidence-v1.json` in the external artifact directory.
+
+Registered expectations are now 1,189,235 Python checks including 24 safety
+checks, 695 Rust tests/doctests and 59 Node scenarios. These are not a new full
+suite pass. The older frozen full run at
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. The command inventory
+has 25 partial and 135 pending entries; completion and audit flags remain false.
+Remaining collection-statistics work includes authorization, sessions,
+distributed state, specialized/server-owned collections, raw namespace and
+remaining option/order coverage, and the full concurrency/interruption/resource
+audit. The original complete-compatibility goal is unchanged.

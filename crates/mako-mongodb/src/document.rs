@@ -428,6 +428,16 @@ impl Context {
                     self.engine.store.database_stats(&mut self.worker, &request)
                 }
             }
+            "collStats" | "collstats" => {
+                let request = crate::collection_stats::Request::parse(command)?;
+                if request.help {
+                    Ok(crate::collection_stats::help())
+                } else {
+                    self.engine
+                        .store
+                        .collection_stats(&mut self.worker, &request)
+                }
+            }
             "listIndexes" => self.list_indexes(command),
             "createIndexes" => {
                 let request = crate::index_command::Create::parse(command)?;

@@ -264,8 +264,28 @@
       ]
     },
     "collStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collstats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collstats/",
+      "gaps": [
+        "authorization, sessions, replication/sharding state and distributed statistics",
+        "views, time-series/capped/clustered and other specialized collections, server-owned metadata",
+        "remaining generic/internal options, raw BSON namespaces and complete validation-order audit",
+        "complete concurrent index-build, lock contention, interruption, large-collection and resource audit",
+        "storageSize and indexSizes are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables excluded",
+        "engine-specific wiredTiger output is absent and indexDetails is empty; verbose/numericOnly apply only to optional engine custom statistics",
+        "immutable SSTs reserve no reusable space per namespace; freeStorageSize is zero"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/collection_stats.rs",
+        "crates/mako-mongodb/src/storage/collection_stats.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/sto-rocksdb/src/disk_usage.rs",
+        "tests/mongodb/collection_stats_cases.py",
+        "tests/mongodb/collection_stats_phase_cases.py",
+        "tests/mongodb/collection_stats_lifecycle_cases.py",
+        "tests/mongodb/collection_stats_driver.mjs",
+        "tests/mongodb/collection_stats_observations_provenance.json"
+      ]
     },
     "commitReshardCollection": {
       "status": "pending",

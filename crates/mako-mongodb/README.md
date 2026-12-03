@@ -669,6 +669,17 @@ until `dropDatabase` or restart. These are local storage semantics; replicated,
 sharded, authorized and specialized-collection statistics remain pending.
 
 
+`collStats` and `collstats` report collection document counts, exact uncompressed
+BSON bytes, integer average object size, per-index disk estimates and names of
+unfinished indexes. Scaling truncates each size independently and clamps its
+argument to the reference's positive Int32 range. Missing collections return
+zero counts with the reference's missing-namespace field set. The command
+supports local read options, help and deadlines; `waitForLock: false` can return
+only the namespace when the local store is busy. Read-only scans retain no
+per-document read set and do not advance the storage log. Storage measurements
+follow the same SST accounting as `dbStats`; `indexDetails` is empty and there
+is no WiredTiger diagnostic output. Specialized collections and the full
+concurrency/operational audit remain pending.
 
 Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original

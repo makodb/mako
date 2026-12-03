@@ -10,6 +10,7 @@ mod bson_diagnostic;
 mod catalog;
 mod codec;
 mod collation;
+mod collection_stats;
 pub mod command;
 mod compare;
 mod count;

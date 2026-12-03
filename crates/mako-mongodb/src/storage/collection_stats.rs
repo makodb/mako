@@ -1,0 +1,317 @@
+//! Read-only collection statistics over active native records and SST ranges.
+use super::*;
+use crate::collection_stats::Request;
+use std::sync::TryLockError;
+use sto_rocksdb::DiskUsage;
+
+impl Store {
+    pub(crate) fn collection_stats(
+        &self,
+        worker: &mut Worker,
+        request: &Request,
+    ) -> Result<Document> {
+        request.check_deadline()?;
+        let _guard = loop {
+            match self.gate.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(Error::new(1, "InternalError", "document store is poisoned"))
+                }
+                Err(TryLockError::WouldBlock) => {
+                    // The reference returns only the namespace if it cannot
+                    // acquire its collection lock within the requested interval.
+                    if !request.wait_for_lock || request.check_deadline().is_err() {
+                        return Ok(doc! {"ns": request.namespace(), "ok": 1.0});
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        };
+        let mut transaction = worker.begin()?;
+        let result = self.read_collection_stats(&mut transaction, request);
+        // Every access uses the read-only snapshot path. Rollback releases it
+        // without retaining a read set, submitting a write or advancing the log.
+        transaction.rollback();
+        result
+    }
+
+    fn read_collection_stats(
+        &self,
+        transaction: &mut Transaction<'_>,
+        request: &Request,
+    ) -> Result<Document> {
+        request.check_deadline()?;
+        // Read namespaces permit dollar signs. Use their validated bytes rather
+        // than the more restrictive write-command namespace constructor.
+        let mut key = vec![0];
+        key.extend(request.database.as_bytes());
+        key.push(0);
+        key.extend(request.collection.as_bytes());
+        let mut epoch_key = vec![3];
+        epoch_key.extend(request.database.as_bytes());
+        let epoch: [u8; 12] = match transaction.get_read_only(self.table, &epoch_key)? {
+            None => [0; 12],
+            Some(value) => value.try_into().map_err(|_| {
+                Error::new(1, "InternalError", "invalid database generation record")
+            })?,
+        };
+        let metadata = transaction
+            .get_read_only(self.table, &key)?
+            .map(|bytes| Collection::decode(&bytes))
+            .transpose()?;
+        let Some(metadata) = metadata.filter(|metadata| metadata.database_epoch == epoch) else {
+            return Ok(
+                doc! {"ns": request.namespace(), "size": 0, "count": 0, "numOrphanDocs": 0,
+                "storageSize": 0, "totalSize": 0, "nindexes": 0, "totalIndexSize": 0,
+                "indexDetails": {}, "indexSizes": {}, "scaleFactor": request.scale, "ok": 1.0},
+            );
+        };
+        let usage = self.database.disk_usage(self.table)?;
+        let mut count = 0_u64;
+        let mut size = 0_u64;
+        let mut failure = None;
+        let prefix = identifier_index::prefix(1, &metadata.id);
+        transaction.visit_read_only(
+            self.table,
+            &prefix,
+            Some(&prefix_successor(&prefix)),
+            false,
+            |_, value| {
+                let step = (|| -> Result<()> {
+                    request.check_deadline()?;
+                    add(&mut count, 1)?;
+                    add(&mut size, value.len() as u64)
+                })();
+                if let Err(error) = step {
+                    failure = Some(error);
+                    false
+                } else {
+                    true
+                }
+            },
+        )?;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        let scale = request.scale as u64;
+        let mut result = doc! {"ns": request.namespace(), "size": number(size / scale)?, "count": number(count)?};
+        if let Some(average) = size.checked_div(count) {
+            result.insert("avgObjSize", number(average)?);
+        }
+        result.insert("numOrphanDocs", 0);
+        let storage = ranges(
+            &usage,
+            &metadata.id,
+            &[
+                1,
+                RECORD_GENERATION_KIND,
+                RECORD_LOCATOR_ID_KIND,
+                RECORD_LOCATOR_KIND,
+            ],
+            request,
+        )?;
+        result.insert("storageSize", number(storage / scale)?);
+        // Immutable SSTs have no reusable space reserved to this collection.
+        result.insert("freeStorageSize", 0);
+        result.insert("capped", false);
+        result.insert("nindexes", number(1 + metadata.indexes.len() as u64)?);
+        result.insert("indexDetails", Document::new());
+        let mut index_sizes = Document::new();
+        let mut index_builds = Vec::new();
+        let mut index_size = 0;
+        for (name, id) in
+            std::iter::once(("_id_", &metadata.id)).chain(metadata.indexes.iter().map(|index| {
+                (
+                    index.spec.get_str("name").expect("validated index name"),
+                    &index.id,
+                )
+            }))
+        {
+            let bytes = ranges(
+                &usage,
+                id,
+                &[
+                    identifier_index::NODE_KIND,
+                    identifier_index::ENTRY_KIND,
+                    identifier_index::MULTIKEY_KIND,
+                ],
+                request,
+            )?;
+            add(&mut index_size, bytes)?;
+            index_sizes.insert(name, number(bytes / scale)?);
+        }
+        for index in &metadata.indexes {
+            if index.build.is_some() {
+                index_builds.push(Bson::String(
+                    index
+                        .spec
+                        .get_str("name")
+                        .expect("validated index name")
+                        .to_owned(),
+                ));
+            }
+        }
+        result.insert("indexBuilds", index_builds);
+        result.insert("totalIndexSize", number(index_size / scale)?);
+        result.insert("indexSizes", index_sizes);
+        let mut total = storage;
+        add(&mut total, index_size)?;
+        result.insert("totalSize", number(total / scale)?);
+        result.insert("scaleFactor", request.scale);
+        result.insert("ok", 1.0);
+        request.check_deadline()?;
+        Ok(result)
+    }
+}
+
+fn ranges(usage: &DiskUsage, id: &[u8; 12], kinds: &[u8], request: &Request) -> Result<u64> {
+    let mut size = 0;
+    for kind in kinds {
+        request.check_deadline()?;
+        let prefix = identifier_index::prefix(*kind, id);
+        add(&mut size, usage.range(&prefix, &prefix_successor(&prefix))?)?;
+    }
+    Ok(size)
+}
+
+fn number(value: u64) -> Result<Bson> {
+    if let Ok(value) = i32::try_from(value) {
+        Ok(Bson::Int32(value))
+    } else {
+        Ok(Bson::Int64(i64::try_from(value).map_err(|_| overflow())?))
+    }
+}
+
+fn add(total: &mut u64, value: u64) -> Result<()> {
+    *total = total.checked_add(value).ok_or_else(overflow)?;
+    Ok(())
+}
+
+fn overflow() -> Error {
+    Error::new(
+        1,
+        "InternalError",
+        "collection statistics exceed the numeric range",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(scale: i32) -> Request {
+        Request::parse(&doc! {"collStats": "rows", "$db": "stats", "scale": scale}).unwrap()
+    }
+
+    #[test]
+    fn statistics_follow_rows_indexes_flush_reopen_and_database_epochs() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = 0;
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            let missing = store.collection_stats(&mut worker, &request(1)).unwrap();
+            assert_eq!(missing.get_i32("nindexes").unwrap(), 0);
+            assert!(!missing.contains_key("capped"));
+            store
+                .transaction(&mut worker, |tx| {
+                    for id in 0..32 {
+                        let row = doc! {"_id": id, "n": id, "text": "λ".repeat(4096)};
+                        bytes += crate::codec::encode(&row)?.len();
+                        tx.insert("stats", "rows", &row)?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            store
+                .create_indexes(
+                    &mut worker,
+                    "stats",
+                    "rows",
+                    &[doc! {"key": {"n": 1}, "name": "n_1"}],
+                )
+                .unwrap();
+            assert!(store
+                .transaction(&mut worker, |tx| {
+                    tx.delete("stats", "rows", &Bson::Int32(0))?;
+                    Err::<(), _>(Error::bad_value("rollback"))
+                })
+                .is_err());
+            let before = store.database.applied().unwrap();
+            let stats = store.collection_stats(&mut worker, &request(3)).unwrap();
+            assert_eq!(stats.get_i32("count").unwrap(), 32);
+            assert_eq!(stats.get_i32("size").unwrap(), (bytes / 3) as i32);
+            assert_eq!(stats.get_i32("avgObjSize").unwrap(), (bytes / 32) as i32);
+            assert_eq!(stats.get_i32("nindexes").unwrap(), 2);
+            assert_eq!(
+                stats
+                    .get_document("indexSizes")
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["_id_", "n_1"]
+            );
+            assert_eq!(store.database.applied().unwrap(), before);
+            let checkpoint = tempfile::tempdir().unwrap();
+            store
+                .database
+                .checkpoint(&checkpoint.path().join("image"))
+                .unwrap();
+            let flushed = store.collection_stats(&mut worker, &request(1)).unwrap();
+            assert!(flushed.get_i32("storageSize").unwrap() > 0);
+            assert!(flushed.get_i32("totalIndexSize").unwrap() > 0);
+            assert_eq!(
+                flushed.get_i32("totalSize").unwrap(),
+                flushed.get_i32("storageSize").unwrap()
+                    + flushed.get_i32("totalIndexSize").unwrap()
+            );
+            let gate = store.gate.lock().unwrap();
+            let no_wait =
+                Request::parse(&doc! {"collStats": "rows", "$db": "stats", "waitForLock": false})
+                    .unwrap();
+            assert_eq!(
+                store.collection_stats(&mut worker, &no_wait).unwrap(),
+                doc! {"ns": "stats.rows", "ok": 1.0}
+            );
+            let deadline =
+                Request::parse(&doc! {"collStats": "rows", "$db": "stats", "maxTimeMS": 5})
+                    .unwrap();
+            assert_eq!(
+                store.collection_stats(&mut worker, &deadline).unwrap(),
+                doc! {"ns": "stats.rows", "ok": 1.0}
+            );
+            drop(gate);
+            assert_eq!(
+                store
+                    .collection_stats(&mut worker, &deadline)
+                    .unwrap_err()
+                    .code,
+                50
+            );
+            assert_eq!(store.database.applied().unwrap(), before);
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let stats = store.collection_stats(&mut worker, &request(1)).unwrap();
+        assert_eq!(stats.get_i32("size").unwrap(), bytes as i32);
+        assert_eq!(stats.get_i32("nindexes").unwrap(), 2);
+        store
+            .transaction(&mut worker, |tx| {
+                tx.drop_database("stats")?;
+                tx.create_collection("stats", "rows")
+            })
+            .unwrap();
+        let stats = store.collection_stats(&mut worker, &request(1)).unwrap();
+        assert_eq!(stats.get_i32("size").unwrap(), 0);
+        assert_eq!(stats.get_i32("count").unwrap(), 0);
+        assert_eq!(stats.get_i32("nindexes").unwrap(), 1);
+        assert!(!stats.contains_key("avgObjSize"));
+        assert_eq!(number(i32::MAX as u64).unwrap(), Bson::Int32(i32::MAX));
+        assert_eq!(
+            number(i32::MAX as u64 + 1).unwrap(),
+            Bson::Int64(i64::from(i32::MAX) + 1)
+        );
+        assert!(number(u64::MAX).is_err());
+    }
+}

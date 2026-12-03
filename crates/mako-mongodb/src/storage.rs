@@ -23,6 +23,7 @@ use sto_rocksdb::{
 };
 
 mod cleanup;
+mod collection_stats;
 mod database_list;
 mod database_stats;
 mod deletion;

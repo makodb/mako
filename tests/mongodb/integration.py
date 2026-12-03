@@ -66,6 +66,9 @@ from database_listing_envelope_cases import database_listing_envelope
 from database_stats_cases import database_stats
 from database_stats_phase_cases import database_stats_phases
 from database_stats_lifecycle_cases import database_stats_lifecycle
+from collection_stats_cases import collection_stats
+from collection_stats_phase_cases import collection_stats_phases
+from collection_stats_lifecycle_cases import collection_stats_lifecycle
 from bulk_multi_hint_cases import bulk_multi_hints
 from bulk_multi_scan_cases import bulk_multi_scans
 from bulk_multi_arithmetic_cases import bulk_multi_arithmetic
@@ -795,6 +798,9 @@ def main():
                     database_stats_count = (database_stats(addresses, client)
                                             + database_stats_phases(addresses, client)
                                             + database_stats_lifecycle(addresses, client))
+                    collection_stats_count = (collection_stats(addresses, client)
+                                              + collection_stats_phases(addresses, client)
+                                              + collection_stats_lifecycle(addresses, client))
                     bulk_write_count = (bulk_write_commands(addresses, client)
                                         + bulk_write_phases(addresses, client)
                                         + bulk_write_edges(addresses, client)
@@ -1346,7 +1352,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs", "expression_planner_driver.mjs", "expression_planner_bytes_driver.mjs", "expression_string_driver.mjs", "expression_string_position_driver.mjs", "expression_trim_driver.mjs", "expression_replace_one_driver.mjs", "expression_replace_all_driver.mjs", "expression_regex_driver.mjs", "expression_sqrt_driver.mjs", "expression_cast_driver.mjs", "write_reply_driver.mjs", "find_error_driver.mjs", "automatic_sort_driver.mjs", "automatic_sparse_driver.mjs", "read_collation_driver.mjs", "distinct_driver.mjs", "find_modify_driver.mjs", "bulk_write_driver.mjs", "statement_write_driver.mjs", "write_envelope_driver.mjs", "shared_concern_driver.mjs", "ddl_concern_driver.mjs", "database_listing_driver.mjs", "database_stats_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs", "expression_planner_driver.mjs", "expression_planner_bytes_driver.mjs", "expression_string_driver.mjs", "expression_string_position_driver.mjs", "expression_trim_driver.mjs", "expression_replace_one_driver.mjs", "expression_replace_all_driver.mjs", "expression_regex_driver.mjs", "expression_sqrt_driver.mjs", "expression_cast_driver.mjs", "write_reply_driver.mjs", "find_error_driver.mjs", "automatic_sort_driver.mjs", "automatic_sparse_driver.mjs", "read_collation_driver.mjs", "distinct_driver.mjs", "find_modify_driver.mjs", "bulk_write_driver.mjs", "statement_write_driver.mjs", "write_envelope_driver.mjs", "shared_concern_driver.mjs", "ddl_concern_driver.mjs", "database_listing_driver.mjs", "database_stats_driver.mjs", "collection_stats_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -1379,6 +1385,7 @@ def main():
                               "python_ddl_concern_cases": ddl_concern_count,
                               "python_database_listing_cases": database_listing_count,
                               "python_database_stats_cases": database_stats_count,
+                              "python_collection_stats_cases": collection_stats_count,
                               "python_query_constant_false_cases": constant_false,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,
@@ -1459,7 +1466,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

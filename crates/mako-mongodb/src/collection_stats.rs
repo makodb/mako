@@ -1,0 +1,164 @@
+//! Collection statistics request parsing, including IDL validation order.
+use crate::{
+    command::bson_type_name,
+    ddl_request::{field, wrong_type, wrong_types},
+    error::{Error, Result},
+    read_metadata,
+};
+use bson::{doc, Bson, Document};
+use std::time::Instant;
+
+pub(crate) struct Request {
+    pub database: String,
+    pub collection: String,
+    pub scale: i32,
+    pub wait_for_lock: bool,
+    pub help: bool,
+    deadline: Option<Instant>,
+}
+
+impl Request {
+    pub fn parse(command: &Document) -> Result<Self> {
+        if let Some(value) = command.get("readConcern") {
+            if !matches!(value, Bson::Null | Bson::Undefined | Bson::Document(_)) {
+                return Err(wrong_type("request.readConcern", value, "object"));
+            }
+        }
+        if command.get_bool("apiStrict") == Ok(true) {
+            return Err(Error::new(323, "APIStrictError", "Provided apiStrict:true, but the command collStats is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api."));
+        }
+        read_metadata::generic(command)?;
+        let database = command.get_str("$db").expect("validated database");
+        if database.len() > 63 {
+            return Err(namespace_error(format!(
+                "db name must be at most 63 characters, found: {}",
+                database.len()
+            )));
+        }
+        if database.contains('.') {
+            return Err(namespace_error(format!(
+                "'.' is an invalid character in a db name: {database}"
+            )));
+        }
+        let mut scale = 1;
+        let mut wait_for_lock = true;
+        for (key, value) in command {
+            field(
+                "collStats",
+                key,
+                &[
+                    "collStats",
+                    "collstats",
+                    "scale",
+                    "verbose",
+                    "numericOnly",
+                    "waitForLock",
+                    "validationLevel",
+                    "readConcern",
+                    "writeConcern",
+                    "maxTimeMS",
+                    "help",
+                ],
+            )?;
+            match key.as_str() {
+                "scale" if !matches!(value, Bson::Null | Bson::Undefined) => {
+                    let number = crate::key::numeric_i64(value)?.ok_or_else(|| {
+                        wrong_types("collStats.scale", value, "int, decimal, long, double")
+                    })?;
+                    scale = number.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                    if scale < 1 {
+                        return Err(Error::bad_value(format!("BSON field 'scale' value must be >= 1, actual value '{scale}'")));
+                    }
+                }
+                "verbose" | "numericOnly" | "waitForLock" => {
+                    let flag = value.as_bool().ok_or_else(|| Error::new(
+                        14, "TypeMismatch", format!("Field '{key}' should be a boolean value, but found: {}", bson_type_name(value))
+                    ))?;
+                    if key == "waitForLock" { wait_for_lock = flag; }
+                    // verbose/numericOnly select storage-engine custom statistics.
+                    // Mako currently exposes only the common numeric counters.
+                }
+                "validationLevel" => match value {
+                    Bson::Null | Bson::Undefined => (),
+                    Bson::String(level) if matches!(level.as_str(), "off" | "moderate" | "strict") => (),
+                    Bson::String(level) => return Err(Error::bad_value(format!("Enumeration value '{level}' for field 'collStats.validationLevel' is not a valid value."))),
+                    value => return Err(wrong_type("collStats.validationLevel", value, "string")),
+                },
+                _ => (),
+            }
+        }
+        let value = command.values().next().expect("dispatched command");
+        let collection = match value {
+            Bson::String(name) | Bson::Symbol(name) => name,
+            value => {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!("collection name has invalid type {}", bson_type_name(value)),
+                ))
+            }
+        };
+        if collection.contains('\0') {
+            return Err(namespace_error(
+                "namespaces cannot have embedded null characters",
+            ));
+        }
+        if collection.starts_with('.') {
+            return Err(namespace_error(format!(
+                "Collection names cannot start with '.': {collection}"
+            )));
+        }
+        if collection.is_empty()
+            || database.is_empty()
+            || database.chars().any(|c| " /\\\"\0".contains(c))
+        {
+            let name = if collection.is_empty() {
+                database.to_owned()
+            } else {
+                format!("{database}.{collection}")
+            };
+            return Err(namespace_error(format!(
+                "Invalid namespace specified: {name}"
+            )));
+        }
+        let help = crate::distinct::help_requested(command)?;
+        let deadline = if help {
+            None
+        } else {
+            let deadline = read_metadata::deadline(command)?;
+            read_metadata::read_concern(command, "collStats")?;
+            if command.contains_key("writeConcern") {
+                return Err(Error::new(
+                    72,
+                    "InvalidOptions",
+                    "Command does not support writeConcern",
+                ));
+            }
+            deadline
+        };
+        Ok(Self {
+            database: database.to_owned(),
+            collection: collection.clone(),
+            scale,
+            wait_for_lock,
+            help,
+            deadline,
+        })
+    }
+
+    pub fn namespace(&self) -> String {
+        format!("{}.{}", self.database, self.collection)
+    }
+
+    pub fn check_deadline(&self) -> Result<()> {
+        read_metadata::check_deadline(self.deadline)
+    }
+}
+
+fn namespace_error(message: impl Into<String>) -> Error {
+    Error::new(73, "InvalidNamespace", message)
+}
+
+pub(crate) fn help() -> Document {
+    doc! {"help": "help for: collStats { collStats:\"blog.posts\" , scale : 1 } scale divides sizes e.g. for KB use 1024.\navgObjSize - in bytes", "ok": 1.0}
+}
