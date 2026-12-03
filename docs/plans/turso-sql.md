@@ -47,6 +47,13 @@ runner tests with no new Clippy diagnostics against the pinned baseline.
 The interrupted run remains partial evidence. See the
 [runner checkpoint](../testing/turso-sql/runner-dispatch.md).
 
+Read-only corpus fixtures now share an immutable imported namespace through
+fresh connections. Writable fixtures still receive private copies. Both engines
+pass the expanded isolation tests, strict runner Clippy and eight unchanged
+generated-default SQL executions across two layouts. They copy zero fixture
+objects after import. The previous runner copied 22,767 objects for every read-only case.
+See the [fixture reuse checkpoint](../testing/turso-sql/readonly-fixture-reuse.md).
+
 The next checkpoint is the full applicable SQL corpus over actual Mako storage.
 Run all upstream directories and owned SQL regressions on RocksDB with the
 runner's fail-fast option, retain the first failing SQL and its native history,

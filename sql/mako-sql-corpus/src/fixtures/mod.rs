@@ -132,13 +132,14 @@ impl Cache {
         };
         path.canonicalize().map(Some).map_err(error)
     }
-    pub fn populate(
+    pub fn prepare(
         &self,
         backend: &Mako,
         source: &Path,
         id: u64,
+        readonly: bool,
         log: &mut File,
-    ) -> Result<(), BackendError> {
+    ) -> Result<[u8; 16], BackendError> {
         let fingerprint = Fingerprint::read(source)?;
         let cached = {
             let mut entries = self
@@ -203,18 +204,29 @@ impl Cache {
             }
         };
         let started = Instant::now();
-        cached
-            .template
-            .copy_to(backend.runtime.as_ref(), namespace(id))?;
+        // Only immutable SQL handles may see the imported namespace. Writable
+        // cases receive private copies, including when they run alongside readers.
+        let namespace = if readonly {
+            namespace(cached.id)
+        } else {
+            let namespace = namespace(id);
+            cached
+                .template
+                .copy_to(backend.runtime.as_ref(), namespace)?;
+            namespace
+        };
         writeln!(
             log,
             "{}",
             json!({"source":source,"template_id":cached.id,
             "database_sha256":cached.source.database,"wal_sha256":cached.source.wal,
             "objects":cached.template.objects(),"bytes":cached.template.bytes,
-            "clone_elapsed_ms":started.elapsed().as_millis()})
+            "shared_readonly":readonly,
+            "copied_objects":if readonly {0} else {cached.template.objects()},
+            "prepare_elapsed_ms":started.elapsed().as_millis()})
         )
-        .map_err(error)
+        .map_err(error)?;
+        Ok(namespace)
     }
 }
 

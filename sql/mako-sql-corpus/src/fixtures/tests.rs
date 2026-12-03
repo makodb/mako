@@ -203,14 +203,91 @@ pub(crate) async fn exercise(backend: &Mako) {
         .execute_setup("PRAGMA query_only=OFF")
         .await
         .unwrap();
-    assert!(readonly
-        .execute("DELETE FROM t")
+    for sql in [
+        "DELETE FROM t",
+        "CREATE TABLE forbidden(v)",
+        "PRAGMA user_version=99",
+        "PRAGMA schema_version=99",
+    ] {
+        assert!(
+            readonly
+                .execute(sql)
+                .await
+                .unwrap()
+                .error
+                .unwrap()
+                .contains("readonly"),
+            "{sql}"
+        );
+    }
+    let mut other_reader = backend.create_database(&config(&path, true)).await.unwrap();
+    readonly
+        .execute_setup("CREATE TEMP TABLE scratch(v); INSERT INTO scratch VALUES(11)")
         .await
-        .unwrap()
-        .error
-        .unwrap()
-        .contains("readonly"));
+        .unwrap();
+    other_reader
+        .execute_setup("CREATE TEMP TABLE scratch(v); INSERT INTO scratch VALUES(22)")
+        .await
+        .unwrap();
+    readonly
+        .execute_setup("BEGIN; INSERT INTO scratch VALUES(33)")
+        .await
+        .unwrap();
+    assert_eq!(
+        rows(readonly.as_mut(), "SELECT v FROM scratch ORDER BY v").await,
+        vec![vec!["11"], vec!["33"]]
+    );
+    assert_eq!(
+        rows(other_reader.as_mut(), "SELECT v FROM scratch").await,
+        vec![vec!["22"]]
+    );
+    other_reader.execute_setup("BEGIN").await.unwrap();
+    assert_eq!(
+        rows(other_reader.as_mut(), "SELECT n FROM t WHERE id=7").await,
+        vec![vec!["1.25"]]
+    );
+    let mut writer = backend
+        .create_database(&config(&path, false))
+        .await
+        .unwrap();
+    writer
+        .execute_setup("UPDATE t SET n=42 WHERE id=7; CREATE TABLE private(v)")
+        .await
+        .unwrap();
+    assert_eq!(
+        rows(writer.as_mut(), "SELECT n FROM t WHERE id=7").await,
+        vec![vec!["42.0"]]
+    );
+    for reader in [&mut readonly, &mut other_reader] {
+        assert_eq!(
+            rows(reader.as_mut(), "SELECT n FROM t WHERE id=7").await,
+            vec![vec!["1.25"]]
+        );
+        assert!(reader
+            .execute("SELECT * FROM private")
+            .await
+            .unwrap()
+            .is_error());
+    }
+    writer.close().await.unwrap();
+    readonly
+        .execute_setup("ROLLBACK; PRAGMA query_only=ON")
+        .await
+        .unwrap();
+    assert_eq!(
+        rows(readonly.as_mut(), "SELECT v FROM scratch").await,
+        vec![vec!["11"]]
+    );
+    other_reader
+        .execute_setup("INSERT INTO scratch VALUES(44); COMMIT")
+        .await
+        .unwrap();
     readonly.close().await.unwrap();
+    assert_eq!(
+        rows(other_reader.as_mut(), "SELECT v FROM scratch ORDER BY v").await,
+        vec![vec!["22"], vec!["44"]]
+    );
+    other_reader.close().await.unwrap();
     assert_eq!(Fingerprint::read(&path).unwrap(), original);
     let templates: Vec<_> = backend
         .fixtures

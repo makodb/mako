@@ -25,9 +25,11 @@ fixtures are refused.
 
 After a successful import, the runner captures the template's logical objects
 through the public scoped KV interface. It checks namespace bounds, ordered
-progress and the final empty scan page. Each test receives a fresh namespace,
-including read-only configurations. Copies use ordinary Mako transactions, and
-the connection is exposed only after every copy batch succeeds. A failed or
+progress and the final empty scan page. Writable tests receive a fresh namespace.
+The later [read-only reuse checkpoint](readonly-fixture-reuse.md) lets immutable
+handles share the template with private connection and TEMP state. Copies use
+ordinary Mako transactions, and a writable connection is exposed only after
+every copy batch succeeds. A failed or
 uncertain batch is never replayed. The incomplete namespace and original outcome
 identity remain available for diagnosis.
 
@@ -42,7 +44,7 @@ The CI corpus mode generates both default databases from the pinned Turso source
 with seed 42 and 10,000 users unless `MAKO_SQL_CORPUS_DEFAULTS` names existing
 inputs. It records the generator binary and both input hashes. Native Turso
 performs seed generation only. Tests run through `mako_sqltest` over Mako. Fixture
-traces record import and clone durations, source identity, object count and byte
+traces record import and preparation durations, source identity, object count and byte
 count.
 
 ## Range dependency work

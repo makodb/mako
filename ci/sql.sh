@@ -166,8 +166,8 @@ case "${1:-core}" in
         ;;
     mako-corpus)
         export MAKO_SQL_CORPUS_ROOT="${MAKO_SQL_CORPUS_ROOT:-$sql_build_dir/mako-corpus}"
-        # Native Turso generates seed data only. Every tested SQL statement runs
-        # through mako_sqltest against a newly populated Mako namespace.
+        # Native Turso generates seed data only. SQL runs through mako_sqltest
+        # over Mako, using private writers or immutable shared fixture readers.
         if [[ -z "${MAKO_SQL_CORPUS_DEFAULTS:-}" ]]; then
             generator_target="${SQL_CORPUS_GENERATOR_TARGET_DIR:-$sql_build_dir/target}"
             mkdir -p "$generator_target"

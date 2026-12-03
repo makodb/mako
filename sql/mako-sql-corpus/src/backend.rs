@@ -142,25 +142,39 @@ impl SqlBackend for Mako {
         let source = self.fixtures.source(&config.location)?;
         let id = self.allocate_id()?;
         let namespace = namespace(id);
-        let db = Database::new(self.runtime.clone(), 1, namespace);
         let mut log = File::create(self.directory.join(format!("database-{id}.jsonl")))
             .map_err(|e| BackendError::CreateDatabase(e.to_string()))?;
         writeln!(
             log,
             "{}",
-            json!({"namespace":namespace,"database":format!("{config:?}")})
+            json!({"case_id":id,"database":format!("{config:?}")})
         )
         .map_err(|e| BackendError::CreateDatabase(e.to_string()))?;
         let initialized = match source {
-            Some(path) => self.fixtures.populate(self, &path, id, &mut log),
-            None => db.initialize().map_err(open_error),
+            Some(path) => self
+                .fixtures
+                .prepare(self, &path, id, config.readonly, &mut log),
+            None => Database::new(self.runtime.clone(), 1, namespace)
+                .initialize()
+                .map(|()| namespace)
+                .map_err(open_error),
         };
-        if let Err(error) = initialized {
-            writeln!(log, "{}", json!({"fixture_error": error.to_string()})).map_err(|log| {
-                BackendError::CreateDatabase(format!("{error}; recording error failed: {log}"))
-            })?;
-            return Err(error);
-        }
+        let namespace = match initialized {
+            Ok(namespace) => namespace,
+            Err(error) => {
+                writeln!(log, "{}", json!({"fixture_error": error.to_string()})).map_err(
+                    |log| {
+                        BackendError::CreateDatabase(format!(
+                            "{error}; recording error failed: {log}"
+                        ))
+                    },
+                )?;
+                return Err(error);
+            }
+        };
+        writeln!(log, "{}", json!({"namespace":namespace}))
+            .map_err(|e| BackendError::CreateDatabase(e.to_string()))?;
+        let db = Database::new(self.runtime.clone(), 1, namespace);
         let connection = if config.readonly {
             db.connect_readonly()
         } else {

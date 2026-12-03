@@ -34,8 +34,12 @@ isolated Mako namespaces. It also imports ordinary SQLite fixtures through bound
 SQL values, preserving hidden rowids, indexes, views, triggers, sequences,
 user_version, application_id and schema_version. It verifies metadata after
 assignment, including negative and zero schema versions.
-A fixture becomes an unpublished Mako template, then each
-case receives a separate namespace copied through scoped KV transactions.
+A fixture becomes an immutable Mako template. Writable cases receive separate
+namespaces copied through scoped KV transactions. Read-only cases share the
+template through immutable SQL handles with fresh connection and TEMP state.
+SQL cannot enable writes to that template with `PRAGMA query_only=OFF`.
+The [reuse checkpoint](../docs/testing/turso-sql/readonly-fixture-reuse.md)
+records isolation checks and the eliminated per-case copies.
 Setup batches do not divide transactions issued by a test. Failed or uncertain
 setup attempts retain their artifacts and never expose a partially loaded handle.
 
