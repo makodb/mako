@@ -53,8 +53,8 @@ impl DeleteCursor {
         })
     }
 
-    pub fn with_plan(query: Query, plan: crate::write_scan::Cursor) -> Result<Self> {
-        let mut cursor = Self::new(query, plan.generation(), false)?;
+    pub fn with_plan(query: Query, plan: crate::write_scan::Cursor, one: bool) -> Result<Self> {
+        let mut cursor = Self::new(query, plan.generation(), one)?;
         cursor.planned = Some(plan);
         Ok(cursor)
     }

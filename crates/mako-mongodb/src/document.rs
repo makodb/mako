@@ -8,7 +8,6 @@ use crate::projection::Projection;
 use crate::query::Query;
 use crate::sort::{Sort, Sorted, Sorter};
 use crate::storage::{DocumentTransaction, Store};
-use crate::update::Update;
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
 use std::collections::HashMap;
@@ -21,6 +20,8 @@ const CURSOR_TTL: Duration = Duration::from_secs(600);
 
 #[path = "bulk_write.rs"]
 mod bulk_write;
+#[path = "write_statement.rs"]
+mod write_statement;
 
 pub struct Engine {
     store: Arc<Store>,
@@ -754,93 +755,18 @@ impl Context {
             ));
         }
         let updates = document_batch(command, "updates")?;
-        let empty = Document::new();
-        let variables = match command.get("let") {
-            None | Some(Bson::Null | Bson::Undefined) => &empty,
-            Some(Bson::Document(variables)) => variables,
-            Some(value) => {
-                return Err(Error::new(
-                    14,
-                    "TypeMismatch",
-                    format!(
-                        "BSON field 'update.let' is the wrong type '{}', expected type 'object'",
-                        crate::command::bson_type_name(value)
-                    ),
-                ))
-            }
-        };
-        // Validate the entire statement envelope before any writes. Query and
-        // update semantics are parsed per statement and reported as writeErrors.
-        for statement in &updates {
-            for name in statement.keys() {
-                if !matches!(
-                    name.as_str(),
-                    "q" | "u"
-                        | "multi"
-                        | "upsert"
-                        | "collation"
-                        | "arrayFilters"
-                        | "hint"
-                        | "sort"
-                        | "c"
-                ) {
-                    return Err(Error::new(
-                        40415,
-                        "IDLUnknownField",
-                        format!("unknown update statement field {name}"),
-                    ));
-                }
-            }
-            for name in ["q", "u"] {
-                if !statement.contains_key(name) {
-                    return Err(Error::new(
-                        40414,
-                        "IDLFailedToParse",
-                        format!("update statement requires {name}"),
-                    ));
-                }
-            }
-            statement
-                .get_document("q")
-                .map_err(|_| type_error("q", "object"))?;
-            if !matches!(statement["u"], Bson::Document(_) | Bson::Array(_)) {
-                return Err(Error::new(
-                    9,
-                    "FailedToParse",
-                    "update must be a document or pipeline",
-                ));
-            }
-            if let Bson::Array(values) = &statement["u"] {
-                if values
-                    .iter()
-                    .any(|value| !matches!(value, Bson::Document(_)))
-                {
-                    return Err(type_error("pipeline stage", "object"));
-                }
-            }
-            update_flag(statement, "multi")?;
-            update_flag(statement, "upsert")?;
-            if let Some(filters) = statement
-                .get("arrayFilters")
-                .filter(|value| !matches!(value, Bson::Null))
-            {
-                let filters = filters
-                    .as_array()
-                    .ok_or_else(|| type_error("arrayFilters", "array"))?;
-                if filters
-                    .iter()
-                    .any(|filter| !matches!(filter, Bson::Document(_) | Bson::Null))
-                {
-                    return Err(type_error("arrayFilters element", "object"));
-                }
-            }
-        }
+        let strict = command.get_bool("apiStrict").unwrap_or(false);
+        let variables = write_statement::object("update.let", command.get("let"))?;
+        let updates: Vec<_> = updates
+            .into_iter()
+            .map(|statement| write_statement::Statement::parse(statement, true, strict))
+            .collect::<Result<_>>()?;
         let mut count = 0;
         let mut modified = 0i64;
         // The reference reports malformed stage names/shapes as command errors
         // after batch execution, even when ordered execution stopped earlier.
         let pipeline_error = updates.iter().find_map(|statement| {
-            statement.get_array("u").ok().and_then(|stages| {
+            statement.document.get_array("u").ok().and_then(|stages| {
                 crate::update_pipeline::Pipeline::validate_envelope(stages).err()
             })
         });
@@ -854,66 +780,64 @@ impl Context {
             .expression_context()
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         for (index, statement) in updates.into_iter().enumerate() {
+            let multi = statement.multi;
+            let upsert = statement.upsert;
+            let statement = statement.document;
+            // The server converts each update entry to an execution request
+            // outside its write-error handler. Earlier writes remain committed.
+            if multi && statement.get_document("sort").is_ok() {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "Cannot specify sort with multi=true",
+                ));
+            }
             let operation = (|| {
-                for name in ["collation", "hint", "sort", "c"] {
-                    if statement.contains_key(name) {
-                        return Err(Error::unsupported(format!(
-                            "update option {name} is not implemented"
-                        )));
-                    }
-                }
-                let multi = update_flag(statement, "multi")?;
-                let upsert = update_flag(statement, "upsert")?;
                 if upsert {
-                    // Collection creation precedes per-statement update/query
-                    // parsing and survives a later parse or execution failure.
                     self.engine.store.transaction(&mut self.worker, |tx| {
                         tx.create_collection(database, collection)
                     })?;
                 }
-                let filters = statement
-                    .get_array("arrayFilters")
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let context = context.clone().bind_let(variables)?;
-                let mut update =
-                    Update::parse_with_context(&statement["u"], multi, filters, &context)?;
-                // Replacement timestamps are generated once after update parsing,
-                // even if query parsing fails or no document matches.
-                if !bypass {
-                    self.engine.store.prepare_replacement(&mut update)?;
-                }
-                let mut query = Query::parse_with_context(
-                    statement.get_document("q").unwrap(),
-                    &context.for_query(),
+                let mut prepared = crate::find_modify::Write {
+                    database,
+                    collection,
+                    query: statement.get_document("q").unwrap(),
+                    update: statement.get("u"),
+                    array_filters: statement.get_array("arrayFilters").ok().map(Vec::as_slice),
+                    sort: statement.get_document("sort").ok(),
+                    hint: statement.get("hint"),
+                    variables,
+                    constants: statement.get_document("c").ok(),
+                    collation: statement.get_document("collation").ok(),
+                    multi,
                     upsert,
-                )
-                .map_err(|mut error| {
-                    if error.code == 224 && upsert {
-                        error.message =
-                            b"$expr is not allowed in the query predicate for an upsert".to_vec();
-                    }
-                    error
-                })?;
-                query.normalize();
-                if query.uses_expression() {
-                    query.prepare_expression_constants(query.identifier_bounds()?.is_some());
+                    strict,
+                    bypass_timestamps: bypass,
+                    deadline: None,
                 }
-                let mut continuation = None;
+                .prepare(&self.engine.store, &context)?;
+                if !multi {
+                    let applied = self
+                        .engine
+                        .store
+                        .transaction(&mut self.worker, |tx| prepared.execute_write(tx))?;
+                    return Ok((
+                        i64::from(applied.matched || applied.inserted.is_some()),
+                        i64::from(applied.modified),
+                        applied.inserted,
+                    ));
+                }
+                let mut cursor = self
+                    .engine
+                    .store
+                    .transaction(&mut self.worker, |tx| prepared.write_cursor(tx))?;
                 let mut matched = 0i64;
                 let mut changed = 0i64;
                 loop {
-                    let result = self.engine.store.transaction(&mut self.worker, |tx| {
-                        tx.update_next(
-                            database,
-                            collection,
-                            continuation.as_ref(),
-                            &query,
-                            &update,
-                            upsert && matched == 0,
-                        )
+                    let step = self.engine.store.transaction(&mut self.worker, |tx| {
+                        prepared.update_multi(tx, &mut cursor, upsert && matched == 0)
                     })?;
-                    let Some(step) = result else {
+                    let Some(step) = step else {
                         break;
                     };
                     if let Some(id) = step.inserted {
@@ -921,10 +845,6 @@ impl Context {
                     }
                     matched += 1;
                     changed += i64::from(step.modified);
-                    continuation = step.continuation;
-                    if !multi {
-                        break;
-                    }
                 }
                 Ok((matched, changed, None))
             })();
@@ -961,42 +881,53 @@ impl Context {
     }
 
     fn delete(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(command, &["delete", "deletes", "ordered", "writeConcern"])?;
+        validate_fields(
+            command,
+            &["delete", "deletes", "let", "ordered", "writeConcern"],
+        )?;
         write_concern(command)?;
         let ordered = boolean(command, "ordered", true)?;
         let database = string(command, "$db")?;
         let collection = string(command, "delete")?;
-        let deletes = document_batch(command, "deletes")?;
+        let strict = command.get_bool("apiStrict").unwrap_or(false);
+        let variables = write_statement::object("delete.let", command.get("let"))?;
+        let deletes: Vec<_> = document_batch(command, "deletes")?
+            .into_iter()
+            .map(|statement| write_statement::Statement::parse(statement, false, strict))
+            .collect::<Result<_>>()?;
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_api_strict(strict);
         let mut removed = 0;
         let mut errors = Vec::new();
         for (index, deletion) in deletes.into_iter().enumerate() {
             let operation = (|| {
-                for field in deletion.keys() {
-                    if !matches!(field.as_str(), "q" | "limit") {
-                        return Err(Error::unsupported(format!("delete option {field}")));
-                    }
+                let statement = deletion.document;
+                let prepared = crate::find_modify::Write {
+                    database,
+                    collection,
+                    query: statement.get_document("q").unwrap(),
+                    update: None,
+                    array_filters: None,
+                    sort: None,
+                    hint: statement.get("hint"),
+                    variables,
+                    constants: None,
+                    collation: statement.get_document("collation").ok(),
+                    multi: deletion.multi,
+                    upsert: false,
+                    strict,
+                    bypass_timestamps: true,
+                    deadline: None,
                 }
-                let limit = integer(deletion, "limit", None)?;
-                if !matches!(limit, 0 | 1) {
-                    return Err(Error::bad_value("delete limit must be 0 or 1"));
-                }
-                let query = deletion
-                    .get_document("q")
-                    .map_err(|_| type_error("q", "object"))?;
-                let mut query = Query::parse_unoptimized(
-                    query,
-                    &self
-                        .engine
-                        .store
-                        .expression_context()
-                        .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
-                        .for_query(),
-                )?;
-                query.optimize()?;
-                let generation = self.engine.store.transaction(&mut self.worker, |tx| {
-                    tx.collection_generation(database, collection)
-                })?;
-                let mut cursor = crate::storage::DeleteCursor::new(query, generation, limit == 1)?;
+                .prepare(&self.engine.store, &context)?;
+                let plan = self
+                    .engine
+                    .store
+                    .transaction(&mut self.worker, |tx| prepared.write_cursor(tx))?;
+                let mut cursor = prepared.delete_cursor(plan, !deletion.multi)?;
                 let mut count = 0;
                 loop {
                     let progress = self.engine.store.transaction(&mut self.worker, |tx| {
@@ -1713,22 +1644,6 @@ fn boolean(document: &Document, field: &str, default: bool) -> Result<bool> {
         None => Ok(default),
         Some(Bson::Boolean(value)) => Ok(*value),
         _ => Err(type_error(field, "boolean")),
-    }
-}
-
-fn update_flag(document: &Document, field: &str) -> Result<bool> {
-    if matches!(document.get(field), Some(Bson::Null | Bson::Undefined)) {
-        return Ok(false);
-    }
-    boolean(document, field, false)
-}
-
-fn integer(document: &Document, field: &str, default: Option<i64>) -> Result<i64> {
-    match document.get(field) {
-        Some(Bson::Int32(value)) => Ok(i64::from(*value)),
-        Some(Bson::Int64(value)) => Ok(*value),
-        None if default.is_some() => Ok(default.unwrap()),
-        _ => Err(type_error(field, "integer")),
     }
 }
 

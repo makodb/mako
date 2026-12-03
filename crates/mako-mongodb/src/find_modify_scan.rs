@@ -16,21 +16,24 @@ impl Prepared<'_> {
         tx: &mut DocumentTransaction<'_>,
         context: &str,
     ) -> Result<Applied> {
-        (|| {
-            self.check_deadline()?;
-            let selected = self.select(tx)?;
-            self.check_deadline()?;
-            tx.find_modify_selected(
-                self.request.database,
-                self.request.collection,
-                selected,
-                &self.query,
-                self.update.as_ref(),
-                self.request.upsert,
-                self.request.new,
-            )
-        })()
-        .map_err(|error| error.with_executor_context(context))
+        self.execute_write(tx)
+            .map_err(|error| error.with_executor_context(context))
+    }
+
+    /// Ordinary write commands return the underlying execution error directly.
+    pub fn execute_write(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Applied> {
+        self.check_deadline()?;
+        let selected = self.select(tx)?;
+        self.check_deadline()?;
+        tx.find_modify_selected(
+            self.request.database,
+            self.request.collection,
+            selected,
+            &self.query,
+            self.update.as_ref(),
+            self.request.upsert,
+            self.request.new,
+        )
     }
 
     pub fn write_cursor(
@@ -103,10 +106,11 @@ impl Prepared<'_> {
     pub fn delete_cursor(
         &self,
         plan: crate::write_scan::Cursor,
+        one: bool,
     ) -> Result<crate::storage::DeleteCursor> {
         let mut query = self.query.clone();
         query.optimize()?;
-        crate::storage::DeleteCursor::with_plan(query, plan)
+        crate::storage::DeleteCursor::with_plan(query, plan, one)
     }
 
     fn select(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {
@@ -124,14 +128,15 @@ impl Prepared<'_> {
         let natural_hint = self.request.hint.natural_direction()?;
         if natural_sort.is_some() && self.request.hint.index() {
             return Err(
-                Error::bad_value("index hint not allowed with $natural sort").before_execution(),
+                Error::bad_value("index hint not allowed with $natural sort order")
+                    .before_execution(),
             );
         }
         if natural_sort.zip(natural_hint).is_some_and(|(a, b)| a != b) {
-            return Err(
-                Error::bad_value("$natural hint and sort must use the same direction")
-                    .before_execution(),
-            );
+            return Err(Error::bad_value(
+                "$natural hint must be in the same direction as $natural sort order",
+            )
+            .before_execution());
         }
         let natural = natural_sort.or(natural_hint);
         let mut indexes = Vec::new();

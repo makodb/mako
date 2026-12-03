@@ -41,7 +41,10 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
                     continue;
                 }
                 let Bson::String(value) = value else {
-                    return Err(type_error(field));
+                    return Err(Error::new(14, "TypeMismatch", format!(
+                        "BSON field 'collation.{field}' is the wrong type '{}', expected type 'string'",
+                        crate::command::bson_type_name(value)
+                    )));
                 };
                 if field == "locale" {
                     locale = Some(value.as_str());
@@ -91,8 +94,13 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
             }
         }
     }
-    let locale =
-        locale.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "missing collation.locale"))?;
+    let locale = locale.ok_or_else(|| {
+        Error::new(
+            40414,
+            "IDLFailedToParse",
+            "BSON field 'collation.locale' is missing but a required field",
+        )
+    })?;
     if locale.is_empty() || locale.contains('\0') {
         return Err(Error::bad_value("invalid collation locale"));
     }

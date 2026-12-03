@@ -309,7 +309,7 @@ impl Context {
             }
             Ok(outcome)
         } else {
-            let mut cursor = prepared.delete_cursor(cursor)?;
+            let mut cursor = prepared.delete_cursor(cursor, false)?;
             let mut deleted = 0;
             loop {
                 let progress = self

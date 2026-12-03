@@ -37,6 +37,7 @@ const RECORD_GENERATION_KIND: u8 = 7;
 const RECORD_LOCATOR_ID_KIND: u8 = 8;
 pub(crate) const RECORD_LOCATOR_KIND: u8 = 9;
 
+#[cfg(test)]
 pub(crate) struct UpdateStep {
     pub continuation: Option<([u8; 12], Vec<u8>)>,
     pub modified: bool,
@@ -1431,6 +1432,7 @@ impl DocumentTransaction<'_> {
         Ok((collector.batch, collector.pending))
     }
 
+    #[cfg(test)]
     pub(crate) fn update_next(
         &mut self,
         database: &str,

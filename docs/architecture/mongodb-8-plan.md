@@ -3938,3 +3938,55 @@ pass. The older full run remains frozen at
 remaining planner alternatives, interruption/cache/explain behavior, complete
 option/error/resource audits and the deployment gaps remain open. `bulkWrite`
 stays partial; complete support and inventory-audited status remain false.
+
+## Ordinary update/delete planning and statement options
+
+Ordinary `update` and `delete` now use the shared index-aware write selector and
+persistent multi-write cursor. They accept index-name/key and natural hints;
+single updates accept sort, pipeline constants and binary collation; deletes
+accept command variables. Multi-updates retain record-identity tracking when
+indexed keys move. Single and multi-deletes retain staged transaction boundaries,
+predicate rechecks and earlier commits after a later failure. Ordinary write
+errors retain their bare execution messages rather than the bulk executor prefix.
+
+A dedicated statement parser validates every batch entry before writes begin,
+including nullable objects, strict booleans, array filters, custom delete limits
+and API-strict sort rejection. Query/update semantics remain per-statement
+errors. `multi:true` combined with sort fails when that statement is reached,
+after earlier writes, and deferred pipeline-envelope errors keep their existing
+serialization phase. The tests compare full replies, stored BSON and collection
+creation through both ordered and unordered batches.
+
+The increment adds 1,652 comparisons: 432 hint cases, 548 option/phase cases and
+672 indexed-scan cases. The independently checked baseline had 388, 468 and 522
+differences respectively. Every explicitly natural scan is compared to MongoDB
+replaying the tested engine's observed order. Two original option cases used
+generated upsert identifiers; the corrected fixtures specify `_id:9`. Independent
+verification checks all 548 original observations after that identifier-only
+normalization. The original captures and failed comparisons remain retained.
+Candidate V3 passed the hint and scan matrices and exposed 48 remaining message
+differences; V4 corrects those messages. No cases were dropped.
+
+Candidate V4 passes 57,164 Python executions: 1,652 new checks, 2,048 existing
+bulk-write checks, 6,157 find-and-modify/binding checks, 28,598 shared update
+regressions, 15,696 numeric/delete checks and 3,013 read-side checks. These counts
+include overlapping selections. Formatting, Clippy, 207 Rust tests and all 53
+Node scenarios pass. The new Node scenario exercises ordinary sorted and hinted
+updates, moving index keys, hinted deletes, command variables, replacement,
+upsert and unordered partial failures through the official driver.
+Candidate SHA-256:
+`3279b98302827ecf44b152e16093222f895d018bb1d0cf1ae7f0d76ea6283cd9`.
+Evidence is recorded in `tests/mongodb/statement_write_observations_provenance.json`.
+
+The registered suite expects 1,184,244 Python checks including 24 safety checks,
+691 Rust tests/doctests and 53 Node scenarios. This is not a current full-suite
+pass. The older frozen full run at `5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`
+has now completed and independently verified 1,147,739 Python comparisons,
+682 Rust tests/doctests and 46 Node scenarios. Its binary and results are separate
+from this candidate.
+
+Update, delete and bulk-write status remains partial. Nonbinary collation,
+remaining command/statement envelopes and diagnostic metadata, other planner
+alternatives, cache/explain, interruption, resource/concurrency auditing,
+sessions, transactions, security and distributed deployment remain open.
+Complete support and inventory-audited status remain false.

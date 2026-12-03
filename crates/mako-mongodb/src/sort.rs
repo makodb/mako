@@ -65,14 +65,17 @@ impl Sort {
                 }
                 return Err(Error::unsupported("metadata sort is not implemented"));
             }
-            let direction = numeric_i32(direction)?.ok_or_else(|| {
-                Error::new(15974, "Location15974", "sort direction must be numeric")
-            })?;
+            let Some(direction) = numeric_i32(direction)? else {
+                let mut message =
+                    format!("Illegal key in $sort specification: {name}: ").into_bytes();
+                crate::bson_diagnostic::value(&mut message, direction)?;
+                return Err(Error::from_bytes(15974, "Location15974", message));
+            };
             if direction != 1 && direction != -1 {
                 return Err(Error::new(
                     15975,
                     "Location15975",
-                    "sort direction must be 1 or -1",
+                    "$sort key ordering must be 1 (for ascending) or -1 (for descending)",
                 ));
             }
             let path = field_path(name)?;

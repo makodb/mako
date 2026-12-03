@@ -198,7 +198,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/bulkwrite/",
       "gaps": [
         "complete parser, field ordering, option precedence, BSON, namespace and error/resource audits",
-        "remaining multi-write planner alternatives, cache, explain, interruption and yielding/resource audits; standalone update/delete hints remain separate work",
+        "remaining multi-write planner alternatives, cache, explain, interruption and yielding/resource audits",
         "collection UUIDs, encryption and other namespace metadata options",
         "remaining query and update operators, locale-sensitive collations and index families",
         "schema validation, concern variants and command option combinations",
@@ -410,11 +410,10 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/delete/",
       "gaps": [
         "remaining query operators and predicate validation",
-        "collation",
-        "hint",
+        "nonbinary collation",
         "write concern variants",
         "custom staging and yield parameters",
-        "natural record order, index-backed delete plans and full concurrency/resource audit",
+        "remaining planner alternatives, cache/explain, natural-order resource bounds and full concurrency/resource audit",
         "cancellation, timeouts and distributed delete execution",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage"
       ],
@@ -432,7 +431,15 @@
         "tests/mongodb/write_reply_cases.py",
         "tests/mongodb/write_reply_driver.mjs",
         "tests/mongodb/write_reply_observations_provenance.json",
-        "crates/mako-mongodb/tests/wire.rs"
+        "crates/mako-mongodb/tests/wire.rs",
+        "crates/mako-mongodb/src/write_statement.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/src/find_modify_scan.rs",
+        "tests/mongodb/statement_hint_cases.py",
+        "tests/mongodb/statement_option_cases.py",
+        "tests/mongodb/statement_scan_cases.py",
+        "tests/mongodb/statement_write_driver.mjs",
+        "tests/mongodb/statement_write_observations_provenance.json"
       ]
     },
     "distinct": {
@@ -1189,13 +1196,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
       "gaps": [
         "remaining pipeline expressions, stage validation, array-path, filter and error ordering audit",
-        "collation, hints, sort, c and remaining command options; full command-let validation/resource audit",
+        "nonbinary collation, remaining command options, and complete let/constants, sort/hint validation and resource audit",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
         "schema validation and bypassDocumentValidation",
         "sessions, retryable writes, transactions and replicated write concerns",
         "exact array-expression memory accounting for object caches and opaque BSON types",
-        "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage"
+        "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
+        "ordinary and bulk writes share index-aware selection; remaining competing planner alternatives, cache/explain, yielding, interruption and concurrency/resource audits remain open"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -1222,7 +1230,15 @@
         "crates/mako-mongodb/tests/wire.rs",
         "tests/mongodb/find_modify_diagnostic_cases.py",
         "tests/mongodb/update_let_cases.py",
-        "tests/mongodb/find_modify_observations_provenance.json"
+        "tests/mongodb/find_modify_observations_provenance.json",
+        "crates/mako-mongodb/src/write_statement.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/src/find_modify_scan.rs",
+        "tests/mongodb/statement_hint_cases.py",
+        "tests/mongodb/statement_option_cases.py",
+        "tests/mongodb/statement_scan_cases.py",
+        "tests/mongodb/statement_write_driver.mjs",
+        "tests/mongodb/statement_write_observations_provenance.json"
       ]
     },
     "updateRole": {
