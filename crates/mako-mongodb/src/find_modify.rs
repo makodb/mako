@@ -280,7 +280,6 @@ impl<'a> Request<'a> {
                                     "Each element of the 'pipeline' array must be an object",
                                 ));
                             }
-                            crate::update_pipeline::Pipeline::validate_envelope(values)?;
                         }
                         _ => {
                             return Err(parse_error(
@@ -307,12 +306,9 @@ impl<'a> Request<'a> {
                         .map_err(|_| parse_error("Hint must be a string or an object"))?
                 }
                 "writeConcern" => {
-                    let concern = object("findAndModify.writeConcern", value)?.ok_or_else(|| Error::new(14, "TypeMismatch", format!("\"writeConcern\" had the wrong type. Expected object, found {}", type_name(value))))?;
-                    let mut normalized = concern.clone();
-                    if normalized.get_str("w") == Ok("majority") {
-                        normalized.insert("w", 1);
-                    }
-                    crate::document::write_concern(&doc! { "writeConcern": normalized })?;
+                    // This command declares an optional object in its IDL.
+                    // The concern's contents are parsed after the full envelope.
+                    object("findAndModify.writeConcern", value)?;
                 }
                 "readConcern" => {
                     if let Some(concern) = object("request.readConcern", value)? {
@@ -349,6 +345,9 @@ impl<'a> Request<'a> {
                 _ => (),
             }
         }
+        // findAndModify still returns its normal result for w:0. Only its
+        // concern validation is shared with the batch write commands.
+        crate::write_concern::parse(command)?;
         if !request.remove && request.update.is_none() {
             return Err(parse_error(
                 "Either an update or remove=true must be specified",
@@ -374,6 +373,9 @@ impl<'a> Request<'a> {
             return Err(parse_error(
                 "Cannot specify arrayFilters and a pipeline update",
             ));
+        }
+        if let Some(Bson::Array(stages)) = request.update {
+            crate::update_pipeline::Pipeline::validate_envelope(stages)?;
         }
         Ok(request)
     }

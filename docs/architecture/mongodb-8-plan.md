@@ -4049,3 +4049,44 @@ The command inventory remains 22 partial and 138 pending, with completion and
 inventory-audit flags false. Namespace, statement identifiers, remaining generic
 options, provenance, validators, sessions, transactions, replicated concerns and
 the wider compatibility audit remain open.
+
+## Shared write concerns and provenance
+
+`findAndModify` and `bulkWrite` now use the ordinary write commands' local
+write-concern parser. Their validation order remains command specific:
+find-and-modify checks the optional concern object's shape during envelope
+parsing, then parses its contents before combined update/remove options and
+pipeline stage names. Bulk write checks required fields, namespace syntax,
+operation namespace indexes and the admin database before concern contents.
+Unacknowledged find-and-modify retains its normal raw command result; bulk
+write acknowledges journal/fsync requests even when `w` is zero.
+
+All five write commands accept MongoDB's five declared provenance values and
+nullable defaults. Invalid values retain BSON type errors or the exact enum
+error, including embedded NUL and non-ASCII bytes. These labels do not change
+local synchronous durability or provide replicated acknowledgment.
+
+Independent MongoDB 8.0.38 observations cover 892 new comparisons: 180 shared
+concerns, 256 concern/envelope precedence cases, 360 provenance/coercion cases
+and 96 combined option and namespace ordering cases. The preceding committed
+binary had 668 differences. Every final reference observation matches its
+independent pre-change capture; complete replies, stored BSON and collection
+names are compared. No cases were removed.
+
+Candidate `mako-mongodb-shared-concern-v1`, SHA-256
+`df98c761b11896d894ad5386f671b4112660759119a0d88fe7331d14baa2455c`,
+passes all 892 new checks and 8,217 selected existing checks (9,109 Python test
+executions total), formatting, Clippy, 207 Rust tests and all 55 Node driver
+scenarios. The new Node scenario covers concern provenance, errors and
+acknowledgment through the official driver. Evidence is recorded in
+`tests/mongodb/shared_concern_observations_provenance.json`.
+
+The registered suite expects 1,186,560 Python checks including 24 separate
+safety checks, 691 Rust tests/doctests and 55 Node scenarios. These totals are
+not a full-suite pass for this candidate. The separate full run on commit
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains in progress with a frozen
+runtime. The inventory remains 22 partial commands and 138 pending; completion
+and inventory-audit flags remain false. Collection/index lifecycle commands
+still need their write-concern parsing audited. Sessions, transactions,
+replicated concerns, validators, cancellation, remaining generic options and
+the wider command/semantic audit remain open.

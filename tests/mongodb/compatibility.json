@@ -202,7 +202,8 @@
         "collection UUIDs, encryption and other namespace metadata options",
         "remaining query and update operators, locale-sensitive collations and index families",
         "schema validation, concern variants and command option combinations",
-        "sessions, retryable writes, transactions, authorization and distributed deployments"
+        "sessions, retryable writes, transactions, authorization and distributed deployments",
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -222,7 +223,14 @@
         "tests/mongodb/bulk_multi_scan_cases.py",
         "tests/mongodb/bulk_multi_arithmetic_cases.py",
         "tests/mongodb/bulk_multi_delete_cases.py",
-        "tests/mongodb/multi_write_observations_provenance.json"
+        "tests/mongodb/multi_write_observations_provenance.json",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/shared_write_concern_cases.py",
+        "tests/mongodb/shared_write_concern_phase_cases.py",
+        "tests/mongodb/concern_provenance_cases.py",
+        "tests/mongodb/shared_concern_order_cases.py",
+        "tests/mongodb/shared_concern_driver.mjs",
+        "tests/mongodb/shared_concern_observations_provenance.json"
       ]
     },
     "checkMetadataConsistency": {
@@ -415,7 +423,8 @@
         "remaining planner alternatives, cache/explain, natural-order resource bounds and full concurrency/resource audit",
         "cancellation, timeouts and distributed delete execution",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
-        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns, provenance and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open"
+        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -450,7 +459,13 @@
         "tests/mongodb/write_ack_resource_cases.py",
         "tests/mongodb/write_duplicate_resource_cases.py",
         "tests/mongodb/write_envelope_driver.mjs",
-        "tests/mongodb/write_envelope_observations_provenance.json"
+        "tests/mongodb/write_envelope_observations_provenance.json",
+        "tests/mongodb/shared_write_concern_cases.py",
+        "tests/mongodb/shared_write_concern_phase_cases.py",
+        "tests/mongodb/concern_provenance_cases.py",
+        "tests/mongodb/shared_concern_order_cases.py",
+        "tests/mongodb/shared_concern_driver.mjs",
+        "tests/mongodb/shared_concern_observations_provenance.json"
       ]
     },
     "distinct": {
@@ -725,7 +740,8 @@
         "locale-sensitive collations and other index families",
         "remaining query, update and projection operators",
         "schema validation, document validation bypass and write concern variants",
-        "sessions, retryable writes, transactions, authorization and distributed deployments"
+        "sessions, retryable writes, transactions, authorization and distributed deployments",
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -735,7 +751,14 @@
         "tests/mongodb/find_modify_selection_cases.py",
         "tests/mongodb/find_modify_diagnostic_cases.py",
         "tests/mongodb/find_modify_driver.mjs",
-        "tests/mongodb/find_modify_observations_provenance.json"
+        "tests/mongodb/find_modify_observations_provenance.json",
+        "crates/mako-mongodb/src/write_concern.rs",
+        "tests/mongodb/shared_write_concern_cases.py",
+        "tests/mongodb/shared_write_concern_phase_cases.py",
+        "tests/mongodb/concern_provenance_cases.py",
+        "tests/mongodb/shared_concern_order_cases.py",
+        "tests/mongodb/shared_concern_driver.mjs",
+        "tests/mongodb/shared_concern_observations_provenance.json"
       ]
     },
     "flushRouterConfig": {
@@ -816,7 +839,8 @@
         "deprecated BSON identifier wire conformance",
         "document validation rules",
         "remaining BSON nesting, identifier error-order and deprecated-type audit",
-        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns, provenance and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open"
+        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -840,7 +864,13 @@
         "tests/mongodb/write_ack_resource_cases.py",
         "tests/mongodb/write_duplicate_resource_cases.py",
         "tests/mongodb/write_envelope_driver.mjs",
-        "tests/mongodb/write_envelope_observations_provenance.json"
+        "tests/mongodb/write_envelope_observations_provenance.json",
+        "tests/mongodb/shared_write_concern_cases.py",
+        "tests/mongodb/shared_write_concern_phase_cases.py",
+        "tests/mongodb/concern_provenance_cases.py",
+        "tests/mongodb/shared_concern_order_cases.py",
+        "tests/mongodb/shared_concern_driver.mjs",
+        "tests/mongodb/shared_concern_observations_provenance.json"
       ]
     },
     "invalidateUserCache": {
@@ -1224,7 +1254,8 @@
         "exact array-expression memory accounting for object caches and opaque BSON types",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
         "ordinary and bulk writes share index-aware selection; remaining competing planner alternatives, cache/explain, yielding, interruption and concurrency/resource audits remain open",
-        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns, provenance and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open"
+        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -1270,7 +1301,13 @@
         "tests/mongodb/write_ack_resource_cases.py",
         "tests/mongodb/write_duplicate_resource_cases.py",
         "tests/mongodb/write_envelope_driver.mjs",
-        "tests/mongodb/write_envelope_observations_provenance.json"
+        "tests/mongodb/write_envelope_observations_provenance.json",
+        "tests/mongodb/shared_write_concern_cases.py",
+        "tests/mongodb/shared_write_concern_phase_cases.py",
+        "tests/mongodb/concern_provenance_cases.py",
+        "tests/mongodb/shared_concern_order_cases.py",
+        "tests/mongodb/shared_concern_driver.mjs",
+        "tests/mongodb/shared_concern_observations_provenance.json"
       ]
     },
     "updateRole": {

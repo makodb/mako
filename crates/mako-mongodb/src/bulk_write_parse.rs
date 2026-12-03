@@ -208,25 +208,7 @@ impl<'a> Request<'a> {
                         }
                     }
                 }
-                "writeConcern" => {
-                    let concern = value.as_document().ok_or_else(|| {
-                        Error::new(
-                            14,
-                            "TypeMismatch",
-                            format!(
-                                "\"writeConcern\" had the wrong type. Expected object, found {}",
-                                bson_type_name(value)
-                            ),
-                        )
-                    })?;
-                    let mut normalized = concern.clone();
-                    if normalized.get_str("w") == Ok("majority") {
-                        normalized.insert("w", 1);
-                    }
-                    super::super::write_concern(&doc! {"writeConcern": normalized})?;
-                    request.acknowledged =
-                        !matches!(concern.get("w"), Some(Bson::Int32(0) | Bson::Int64(0)));
-                }
+                "writeConcern" => (),
                 "readConcern" => {
                     if let Some(concern) = object("request.readConcern", value)? {
                         for (field, value) in concern {
@@ -305,6 +287,7 @@ impl<'a> Request<'a> {
                 "bulkWrite may only be run against the admin database.",
             ));
         }
+        request.acknowledged = crate::write_concern::parse(command)?.acknowledged;
         Ok(request)
     }
 }

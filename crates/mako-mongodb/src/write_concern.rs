@@ -120,9 +120,31 @@ pub(crate) fn parse(command: &Document) -> Result<Concern> {
             }
             "wElectionId" | "wOpTime" | "getLastError" => (),
             "provenance" => {
-                return Err(Error::unsupported(
-                    "write concern provenance is not implemented",
-                ))
+                if matches!(value, Bson::Null | Bson::Undefined) {
+                    continue;
+                }
+                let source = value.as_string_bytes().ok_or_else(|| Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!("BSON field 'WriteConcernOptions.provenance' is the wrong type '{}', expected type 'string'", bson_type_name(value)),
+                ))?;
+                if !matches!(
+                    source,
+                    b"clientSupplied"
+                        | b"implicitDefault"
+                        | b"customDefault"
+                        | b"getLastErrorDefaults"
+                        | b"internalWriteDefault"
+                ) {
+                    let mut message = b"Enumeration value '".to_vec();
+                    message.extend_from_slice(source);
+                    message.extend_from_slice(
+                        b"' for field 'WriteConcernOptions.provenance' is not a valid value.",
+                    );
+                    return Err(Error::from_bytes(2, "BadValue", message));
+                }
+                // A standalone mongod accepts every declared provenance. The
+                // source labels how a concern was chosen, not its durability.
             }
             _ => {
                 return Err(Error::new(
