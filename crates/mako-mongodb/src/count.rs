@@ -123,11 +123,6 @@ impl<'a> Request<'a> {
                 "$queryOptions" => {
                     object(value, field)?;
                 }
-                "readConcern" => {
-                    if let Some(concern) = object(value, field)? {
-                        read_concern(concern)?;
-                    }
-                }
                 "mirrored" if !matches!(value, Bson::Boolean(_)) => {
                     return Err(Error::new(14, "TypeMismatch", "mirrored must be boolean"));
                 }
@@ -370,49 +365,4 @@ impl Counter {
         }
         self.limit != Some(self.count)
     }
-}
-
-fn read_concern(concern: &Document) -> Result<()> {
-    for (field, value) in concern {
-        match field.as_str() {
-            "level" => match value {
-                Bson::Null | Bson::Undefined => (),
-                Bson::String(value)
-                    if matches!(value.as_str(), "local" | "available" | "majority") => {}
-                Bson::String(value) if value == "snapshot" => {
-                    return Err(Error::new(
-                        72,
-                        "InvalidOptions",
-                        "count does not support snapshot reads",
-                    ))
-                }
-                Bson::String(value) if value == "linearizable" => {
-                    return Err(Error::new(
-                        123,
-                        "NotAReplicaSet",
-                        "linearizable reads require a replica set",
-                    ))
-                }
-                Bson::String(_) => return Err(Error::bad_value("unknown readConcern level")),
-                _ => {
-                    return Err(Error::new(
-                        14,
-                        "TypeMismatch",
-                        "readConcern.level must be a string",
-                    ))
-                }
-            },
-            "afterClusterTime" | "atClusterTime" | "afterOpTime" => {
-                return Err(Error::unsupported("causal readConcern is not implemented"))
-            }
-            _ => {
-                return Err(Error::new(
-                    40415,
-                    "IDLUnknownField",
-                    "unknown readConcern field",
-                ))
-            }
-        }
-    }
-    Ok(())
 }

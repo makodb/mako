@@ -69,7 +69,7 @@ pub(crate) fn parse(fields: &Fields<'_>) -> Result<Request> {
             "clientOperationKey" => {
                 crate::session::binary(&path, value, BinarySubtype::Uuid)?;
             }
-            "$clusterTime" | "lsid" => {
+            "$clusterTime" | "lsid" | "readConcern" => {
                 if !matches!(value, Bson::Document(_)) {
                     return Err(wrong_type(&path, value, "object"));
                 }

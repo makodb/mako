@@ -1,4 +1,4 @@
-//! Read routing, consistency and deadlines shared by metadata commands.
+//! Shared read routing, consistency validation and processing deadlines.
 use crate::{
     command::bson_type_name,
     ddl_request::{missing, wrong_type, wrong_types},
@@ -204,6 +204,51 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
 }
 
 pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<()> {
+    concern_ordered(concern, name, false)
+}
+
+pub(crate) fn collection_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
+    command_concern(command, name, raw, true)
+}
+
+pub(crate) fn local_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
+    command_concern(command, name, raw, false)
+}
+
+fn command_concern(
+    command: &Document,
+    name: &str,
+    raw: Option<&[u8]>,
+    collection: bool,
+) -> Result<()> {
+    let fields = match raw {
+        Some(raw) => Fields::raw(
+            bson::RawDocument::from_bytes(raw)
+                .map_err(|error| Error::bad_value(error.to_string()))?,
+        )?,
+        None => Fields::borrowed(command),
+    };
+    // The legacy distinct parser reads the first original element. Typed
+    // commands use the optional generic argument, which skips nullish values.
+    let field = fields
+        .0
+        .iter()
+        .find(|field| field.name == "readConcern" && (name == "distinct" || !field.is_null()));
+    let Some(field) = field else { return Ok(()) };
+    if field.is_null() {
+        return Err(Error::new(
+            14,
+            "TypeMismatch",
+            format!(
+                "\"readConcern\" had the wrong type. Expected object, found {}",
+                bson_type_name(&field.value)
+            ),
+        ));
+    }
+    concern_ordered(&field.document("readConcern")?, name, collection)
+}
+
+fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result<()> {
     let mut level = None;
     let mut provenance = None;
     let mut after = None;
@@ -261,6 +306,11 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
                 }
             }
             "afterOpTime" => {
+                if matches!(value, Bson::Array(_)) {
+                    // The legacy BSON object accessor accepts arrays. Their
+                    // numeric element names do not supply the required timestamp.
+                    return Err(missing("OpTimeBase.ts"));
+                }
                 value.as_document().ok_or_else(|| {
                     Error::new(
                         10065,
@@ -303,7 +353,16 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
                         }
                         ("t", value) => {
                             let Some(value_integer) = crate::key::numeric_integer(value)? else {
-                                let mut message = b"Expected an integer: t: ".to_vec();
+                                let mut message = if matches!(value, Bson::Double(number) if number.is_nan())
+                                {
+                                    b"Expected an integer, but found NaN in: t: ".to_vec()
+                                } else if matches!(value, Bson::Decimal128(_))
+                                    || matches!(value, Bson::Double(number) if !number.is_finite() || *number < i64::MIN as f64 || *number >= -(i64::MIN as f64))
+                                {
+                                    b"Cannot represent as a 64-bit integer: t: ".to_vec()
+                                } else {
+                                    b"Expected an integer: t: ".to_vec()
+                                };
                                 crate::bson_diagnostic::value(&mut message, value)?;
                                 return Err(Error::from_bytes(9, "FailedToParse", message));
                             };
@@ -313,7 +372,7 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
                     }
                 }
                 op_time = Some(
-                    doc! {"ts": ts.ok_or_else(|| missing("OpTimeBase.ts"))?, "t": term.ok_or_else(|| missing("OpTimeBase.t"))?},
+                    doc! {"ts": ts.ok_or_else(|| missing("OpTimeBase.ts"))?, "t": term.unwrap_or(-1)},
                 );
             }
             _ => return Err(unknown("readConcern", key)),
@@ -352,8 +411,12 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
         }
     }
     let abort = name == "abortTransaction";
-    if effective_level != "local" && !(abort && matches!(effective_level, "majority" | "snapshot"))
-    {
+    let supported = if collection {
+        name != "count" || effective_level != "snapshot"
+    } else {
+        effective_level == "local" || (abort && matches!(effective_level, "majority" | "snapshot"))
+    };
+    if !supported {
         let mut parsed = doc! {"level": effective_level};
         if let Some(value) = op_time {
             parsed.insert("afterOpTime", value);
@@ -367,14 +430,20 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
         parsed.insert("provenance", provenance.unwrap_or("clientSupplied"));
         let mut message = format!("Command {name} does not support ").into_bytes();
         crate::bson_diagnostic::document(&mut message, &doc! {"readConcern": parsed})?;
-        message.extend_from_slice(if abort {
-            b" :: caused by :: only read concerns valid in transactions are supported"
+        if !collection && name == "aggregate" {
+            message.extend(format!(" :: caused by :: Aggregation stage $currentOp cannot run with a readConcern other than 'local'. Current readConcern: {effective_level}").as_bytes());
         } else {
-            b" :: caused by :: read concern not supported"
-        });
+            message.extend_from_slice(if abort {
+                b" :: caused by :: only read concerns valid in transactions are supported"
+            } else if collection {
+                b" :: caused by :: read concern snapshot not supported"
+            } else {
+                b" :: caused by :: read concern not supported"
+            });
+        }
         return Err(Error::from_bytes(72, "InvalidOptions", message));
     }
-    if abort && effective_level == "snapshot" {
+    if (abort || collection) && effective_level == "snapshot" {
         return Err(Error::new(
             123,
             "NotAReplicaSet",
@@ -382,13 +451,16 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
         ));
     }
     if after.is_some() {
+        if collection && name == "getMore" {
+            return Err(invalid("afterClusterTime is not allowed for this command"));
+        }
         return Err(Error::new(
             20,
             "IllegalOperation",
             "Cannot specify afterClusterTime readConcern without replication enabled",
         ));
     }
-    if op_time.is_some() {
+    if op_time.is_some() || (collection && effective_level == "linearizable") {
         return Err(Error::new(
             123,
             "NotAReplicaSet",

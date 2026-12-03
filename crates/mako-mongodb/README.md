@@ -1166,3 +1166,31 @@ combinations and complete cancellation/resource/concurrency audits remain open.
 The command inventory remains 36 partial and 124 pending. Authentication,
 retryable writes, replicated transactions and distributed execution remain
 required for the overall compatibility goal.
+
+
+## Ordinary read concerns
+
+`find`, ordinary `aggregate`, `count`, `distinct` and `getMore` accept the local,
+available and majority concern levels supported by MongoDB's standalone mode.
+The local deployment does not provide replicated majority guarantees. Snapshot,
+linearizable and causal reads return the captured standalone errors; count has
+its own snapshot rejection and getMore disallows `afterClusterTime`.
+
+Read requests share generic argument validation and retain ordered BSON for
+concern parsing. Tests cover duplicate outer and nested fields, null and
+undefined values, deprecated BSON types, raw string bytes, timestamp conflicts,
+provenance, optional OpTime terms and exact numeric conversions. `$currentOp`
+keeps its separate local-only policy and uses the same ordered parser. Rejected
+getMore concerns preserve the cursor for a subsequent valid continuation.
+
+This increment passes 267 Rust tests, formatting, strict Clippy, the build,
+37,697 distinct Python comparisons and all 66 Node scenarios across 63 driver
+files. The 5,036 new Python cases include wire checksums, unacknowledged requests,
+live cursor histories, parser ordering and collection-state comparisons. The
+native suite compares 2,149 exact reference BSON command/reply pairs. Evidence
+is indexed in `tests/mongodb/read_concern_observations_provenance.json`.
+
+Replicated concerns, snapshot and causal execution, default read/write concern
+configuration, remaining generic arguments and full validation/resource audits
+remain open. The inventory still has 36 partial and 124 pending commands; a
+complete-suite pass and the remaining implementation stages are required.

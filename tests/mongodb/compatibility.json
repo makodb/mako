@@ -59,7 +59,7 @@
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
         "collectionless sources other than the initial $currentOp implementation, views, time series, nonbinary collation and full namespace validation",
-        "explain, concerns, bypassDocumentValidation and remaining command options",
+        "explain, replicated concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
@@ -70,7 +70,8 @@
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
-        "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open"
+        "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -203,7 +204,16 @@
         "tests/mongodb/read_deadline_cases.py",
         "tests/mongodb/read_deadline_runtime_cases.py",
         "tests/mongodb/read_deadline_driver.mjs",
-        "tests/mongodb/read_deadline_observations_provenance.json"
+        "tests/mongodb/read_deadline_observations_provenance.json",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/read_concern_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_concern.tsv",
+        "crates/mako-mongodb/tests/fixtures/read_concern_raw.tsv",
+        "tests/mongodb/read_concern_cases.py",
+        "tests/mongodb/read_concern_raw_cases.py",
+        "tests/mongodb/read_concern_cursor_cases.py",
+        "tests/mongodb/read_concern_driver.mjs",
+        "tests/mongodb/read_concern_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -459,7 +469,8 @@
         "causal read concerns, nonbinary collation, sessions, transactions, authorization and distributed counts",
         "queryable encryption and query-analysis sampling options",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open"
+        "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -496,7 +507,16 @@
         "tests/mongodb/read_deadline_cases.py",
         "tests/mongodb/read_deadline_runtime_cases.py",
         "tests/mongodb/read_deadline_driver.mjs",
-        "tests/mongodb/read_deadline_observations_provenance.json"
+        "tests/mongodb/read_deadline_observations_provenance.json",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/read_concern_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_concern.tsv",
+        "crates/mako-mongodb/tests/fixtures/read_concern_raw.tsv",
+        "tests/mongodb/read_concern_cases.py",
+        "tests/mongodb/read_concern_raw_cases.py",
+        "tests/mongodb/read_concern_cursor_cases.py",
+        "tests/mongodb/read_concern_driver.mjs",
+        "tests/mongodb/read_concern_observations_provenance.json"
       ]
     },
     "create": {
@@ -743,7 +763,8 @@
         "remaining competing-index and OR plan alternatives, identifier competition, cache behavior, DISTINCT_SCAN skipping and explain; bounded secondary FETCH cold trials and eligible indexed OR are covered by the query matrix",
         "nonbinary collation, views, time series and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
-        "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits"
+        "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -767,7 +788,16 @@
         "tests/mongodb/read_deadline_cases.py",
         "tests/mongodb/read_deadline_runtime_cases.py",
         "tests/mongodb/read_deadline_driver.mjs",
-        "tests/mongodb/read_deadline_observations_provenance.json"
+        "tests/mongodb/read_deadline_observations_provenance.json",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/read_concern_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_concern.tsv",
+        "crates/mako-mongodb/tests/fixtures/read_concern_raw.tsv",
+        "tests/mongodb/read_concern_cases.py",
+        "tests/mongodb/read_concern_raw_cases.py",
+        "tests/mongodb/read_concern_cursor_cases.py",
+        "tests/mongodb/read_concern_driver.mjs",
+        "tests/mongodb/read_concern_observations_provenance.json"
       ]
     },
     "drop": {
@@ -944,7 +974,8 @@
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits"
+        "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits",
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -1081,7 +1112,16 @@
         "tests/mongodb/read_deadline_cases.py",
         "tests/mongodb/read_deadline_runtime_cases.py",
         "tests/mongodb/read_deadline_driver.mjs",
-        "tests/mongodb/read_deadline_observations_provenance.json"
+        "tests/mongodb/read_deadline_observations_provenance.json",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/read_concern_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_concern.tsv",
+        "crates/mako-mongodb/tests/fixtures/read_concern_raw.tsv",
+        "tests/mongodb/read_concern_cases.py",
+        "tests/mongodb/read_concern_raw_cases.py",
+        "tests/mongodb/read_concern_cursor_cases.py",
+        "tests/mongodb/read_concern_driver.mjs",
+        "tests/mongodb/read_concern_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -1912,7 +1952,8 @@
         "tailable cursors",
         "replicated transaction cursor ownership and complete session-ownership audit",
         "awaitData wait limits, remaining validation order and full cancellation/resource/concurrency audit",
-        "remaining command fields and parser validation"
+        "remaining command fields and parser validation",
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -1989,7 +2030,16 @@
         "tests/mongodb/read_deadline_cases.py",
         "tests/mongodb/read_deadline_runtime_cases.py",
         "tests/mongodb/read_deadline_driver.mjs",
-        "tests/mongodb/read_deadline_observations_provenance.json"
+        "tests/mongodb/read_deadline_observations_provenance.json",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/read_concern_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/read_concern.tsv",
+        "crates/mako-mongodb/tests/fixtures/read_concern_raw.tsv",
+        "tests/mongodb/read_concern_cases.py",
+        "tests/mongodb/read_concern_raw_cases.py",
+        "tests/mongodb/read_concern_cursor_cases.py",
+        "tests/mongodb/read_concern_driver.mjs",
+        "tests/mongodb/read_concern_observations_provenance.json"
       ]
     }
   },

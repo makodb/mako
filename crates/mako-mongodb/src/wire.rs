@@ -322,7 +322,7 @@ impl<'a> Input<'a> {
                         | "killOp"
                 )
             );
-        let operation_options = if ordered.is_some()
+        let ordered_documents = if ordered.is_some()
             && raw
                 .iter_elements()
                 .next()
@@ -334,8 +334,43 @@ impl<'a> Input<'a> {
         } else {
             Vec::new()
         };
-        let operation_options: Vec<_> = operation_options.iter().map(|(_, raw)| *raw).collect();
-        if !validate_document(raw, 0, preserve_duplicates, &operation_options)? {
+        let mut ordered_documents: Vec<_> = ordered_documents.iter().map(|(_, raw)| *raw).collect();
+        let collection_read = ordered.is_some()
+            && raw
+                .iter_elements()
+                .next()
+                .transpose()
+                .map_err(|error| invalid(error.to_string()))?
+                .is_some_and(|field| {
+                    matches!(
+                        field.key(),
+                        "find" | "aggregate" | "count" | "distinct" | "getMore"
+                    )
+                });
+        let mut read_concern = false;
+        if collection_read {
+            for field in raw.iter_elements() {
+                let field = field.map_err(|error| invalid(error.to_string()))?;
+                if field.key() == "readConcern" {
+                    read_concern = true;
+                    if field.element_type() == bson::spec::ElementType::EmbeddedDocument {
+                        let document = field
+                            .value()
+                            .map_err(|error| invalid(error.to_string()))?
+                            .as_document()
+                            .expect("embedded document");
+                        ordered_documents.push(document);
+                    }
+                }
+            }
+        }
+        if !validate_document(
+            raw,
+            0,
+            preserve_duplicates,
+            &ordered_documents,
+            collection_read,
+        )? {
             *command_error = Some(Error::new(
                 15,
                 "Overflow",
@@ -343,7 +378,7 @@ impl<'a> Input<'a> {
             ));
             return Ok(Document::new());
         }
-        if preserve_duplicates || !operation_options.is_empty() {
+        if preserve_duplicates || !ordered_documents.is_empty() || read_concern {
             *ordered.expect("body capture requested") = Some(bytes.to_vec());
         }
         crate::codec::decode(bytes).map_err(|error| invalid(error.to_string()))
@@ -356,22 +391,26 @@ fn validate_document(
     document: &bson::RawDocument,
     depth: usize,
     preserve_duplicates: bool,
-    operation_options: &[&bson::RawDocument],
+    ordered_documents: &[&bson::RawDocument],
+    read_concern_duplicate: bool,
 ) -> io::Result<bool> {
     if depth > MAX_WIRE_DEPTH {
         return Ok(false);
     }
     let preserve_duplicates = preserve_duplicates
-        || operation_options
+        || ordered_documents
             .iter()
             .any(|raw| std::ptr::eq(*raw, document));
     let mut fields = HashSet::new();
     for element in document.iter_elements() {
         let element = element.map_err(|error| invalid(error.to_string()))?;
-        if !preserve_duplicates && !fields.insert(element.key()) {
+        if !preserve_duplicates
+            && !fields.insert(element.key())
+            && !(read_concern_duplicate && element.key() == "readConcern")
+        {
             return Err(invalid("duplicate BSON field"));
         }
-        if !validate_element(element, depth, preserve_duplicates, operation_options)? {
+        if !validate_element(element, depth, preserve_duplicates, ordered_documents)? {
             return Ok(false);
         }
     }
@@ -382,7 +421,7 @@ fn validate_element(
     element: bson::raw::RawElement<'_>,
     depth: usize,
     preserve_duplicates: bool,
-    operation_options: &[&bson::RawDocument],
+    ordered_documents: &[&bson::RawDocument],
 ) -> io::Result<bool> {
     // Raw iteration validates lengths and terminators without interpreting
     // string payload bytes as UTF-8. Names and other text keep their checks.
@@ -395,7 +434,7 @@ fn validate_element(
             .map_err(|error| invalid(error.to_string()))?,
         depth,
         preserve_duplicates,
-        operation_options,
+        ordered_documents,
     )
 }
 
@@ -403,12 +442,16 @@ fn validate_value(
     value: bson::RawBsonRef<'_>,
     depth: usize,
     preserve_duplicates: bool,
-    operation_options: &[&bson::RawDocument],
+    ordered_documents: &[&bson::RawDocument],
 ) -> io::Result<bool> {
     match value {
-        bson::RawBsonRef::Document(document) => {
-            validate_document(document, depth + 1, preserve_duplicates, operation_options)
-        }
+        bson::RawBsonRef::Document(document) => validate_document(
+            document,
+            depth + 1,
+            preserve_duplicates,
+            ordered_documents,
+            false,
+        ),
         bson::RawBsonRef::Array(array) => {
             // The array itself counts, even when it contains no elements.
             if depth >= MAX_WIRE_DEPTH {
@@ -421,7 +464,7 @@ fn validate_value(
                     element.map_err(|error| invalid(error.to_string()))?,
                     depth + 1,
                     preserve_duplicates,
-                    operation_options,
+                    ordered_documents,
                 )? {
                     return Ok(false);
                 }
@@ -433,7 +476,8 @@ fn validate_value(
             code.scope,
             depth + 2,
             preserve_duplicates,
-            operation_options,
+            ordered_documents,
+            false,
         ),
         _ => Ok(true),
     }

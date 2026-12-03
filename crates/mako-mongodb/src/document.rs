@@ -661,10 +661,38 @@ impl Context {
         ) {
             return command::execute(command, connection_id);
         }
-        let session = match crate::session::Metadata::parse(command) {
-            Ok(session) => session,
-            Err(error) => return error.response(),
+        let prepared = if matches!(
+            name,
+            "find" | "aggregate" | "count" | "distinct" | "getMore"
+        ) {
+            let parse = || {
+                let fields = match raw {
+                    Some(raw) => crate::request_fields::Fields::raw(
+                        bson::RawDocument::from_bytes(raw)
+                            .map_err(|error| Error::bad_value(error.to_string()))?,
+                    )?,
+                    None => crate::request_fields::Fields::borrowed(command),
+                };
+                crate::request_metadata::parse(&fields)
+            };
+            match parse() {
+                Ok(request) => Some(request),
+                Err(error) => return error.response(),
+            }
+        } else {
+            None
         };
+        let (prepared_command, session) = match prepared {
+            Some(request) => (Some(request.command), request.session),
+            None => match crate::session::Metadata::parse(command) {
+                Ok(session) => (None, session),
+                Err(error) => return error.response(),
+            },
+        };
+        let command = prepared_command
+            .as_ref()
+            .filter(|_| name != "distinct")
+            .unwrap_or(command);
         let help = if matches!(name, "distinct" | "findAndModify" | "findandmodify") {
             crate::distinct::help_requested(command)
         } else if matches!(name, "planCacheClear" | "count") {
@@ -768,11 +796,11 @@ impl Context {
             }
             "insert" => self.insert(command),
             "update" => self.update(command),
-            "find" => self.find(command),
-            "count" => self.count(command),
-            "distinct" => self.distinct(command),
+            "find" => self.find(command, raw),
+            "count" => self.count(command, raw),
+            "distinct" => self.distinct(command, raw),
             "aggregate" => self.aggregate(command, raw),
-            "getMore" => self.get_more(command),
+            "getMore" => self.get_more(command, raw),
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
             "listCollections" => self.list_collections(command),
@@ -845,9 +873,10 @@ impl Context {
         }
     }
 
-    fn distinct(&mut self, command: &Document) -> Result<Document> {
+    fn distinct(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::session_cache::check_interrupt()?;
+        crate::read_metadata::collection_concern(command, "distinct", raw)?;
         let target = crate::distinct::target(command)?;
         let database = string(command, "$db")?;
         let context = self.engine.store.expression_context().for_query();
@@ -872,9 +901,10 @@ impl Context {
         Ok(doc! {"values": values, "ok": 1.0})
     }
 
-    fn count(&mut self, command: &Document) -> Result<Document> {
+    fn count(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::session_cache::check_interrupt()?;
+        crate::read_metadata::collection_concern(command, "count", raw)?;
         let target = crate::count::target(command)?;
         let database = string(command, "$db")?;
         let context = self
@@ -1385,8 +1415,9 @@ impl Context {
 
     fn aggregate(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         crate::read_metadata::generic(command)?;
-        validate_fields(
+        crate::ddl_request::fields(
             command,
+            "aggregate",
             &[
                 "aggregate",
                 "pipeline",
@@ -1429,7 +1460,9 @@ impl Context {
                     crate::read_deadline::idl("aggregate", value)?;
                 }
                 "pipeline" => {
-                    let stages = value.as_array().ok_or_else(|| type_error(field, "array"))?;
+                    let stages = value.as_array().ok_or_else(|| {
+                        Error::new(14, "TypeMismatch", "A pipeline must be an array of objects")
+                    })?;
                     if stages.iter().any(|value| value.as_document().is_none()) {
                         return Err(type_error("pipeline stage", "object"));
                     }
@@ -1441,9 +1474,13 @@ impl Context {
                     }
                 }
                 "cursor" => {
-                    let options = value
-                        .as_document()
-                        .ok_or_else(|| type_error(field, "object"))?;
+                    let options = value.as_document().ok_or_else(|| {
+                        Error::new(
+                            14,
+                            "TypeMismatch",
+                            "cursor field must be missing or an object",
+                        )
+                    })?;
                     batch_size = Some(cursor_batch_size(options, 101)?);
                 }
                 "hint" => {
@@ -1474,17 +1511,10 @@ impl Context {
                 .as_document()
                 .is_some_and(|stage| stage.contains_key("$currentOp"))
         });
-        if operation_source && crate::distinct::help_requested(command)? {
+        if crate::distinct::help_requested(command)? {
             return Ok(
                 doc! {"help":"help for: aggregate Runs the aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.","ok":1.0},
             );
-        }
-        for key in ["readConcern", "writeConcern", "help"] {
-            if command.contains_key(key) && !operation_source {
-                return Err(Error::unsupported(format!(
-                    "aggregate option {key} is not implemented"
-                )));
-            }
         }
         if command.get_bool("explain").unwrap_or(false) {
             return Err(Error::unsupported("aggregation explain is not implemented"));
@@ -1500,10 +1530,18 @@ impl Context {
                 ))
             }
         };
+        crate::pipeline_stage::validate_envelope(values)?;
+        if !operation_source {
+            crate::read_metadata::collection_concern(command, "aggregate", raw)?;
+            if command.contains_key("writeConcern") {
+                return Err(Error::unsupported(
+                    "aggregate option writeConcern is not implemented",
+                ));
+            }
+        }
         if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
             crate::collation::binary(spec)?;
         }
-        crate::pipeline_stage::validate_envelope(values)?;
         let mut operation_options = None;
         if operation_source {
             let raw_operands = match raw {
@@ -1569,18 +1607,7 @@ impl Context {
                 ));
             }
             crate::write_concern::parse(command)?;
-            crate::read_metadata::read_concern(command,"aggregate").map_err(|mut error| {
-                if error.code == 72 && error.message.starts_with(b"Command aggregate does not support") {
-                    if let Ok(level) = command.get_document("readConcern").and_then(|concern| concern.get_str("level")) {
-                        let suffix = b" :: caused by :: read concern not supported";
-                        if error.message.ends_with(suffix) {
-                            error.message.truncate(error.message.len() - suffix.len());
-                        }
-                        error.message.extend(format!(" :: caused by :: Aggregation stage $currentOp cannot run with a readConcern other than 'local'. Current readConcern: {level}").as_bytes());
-                    }
-                }
-                error
-            })?;
+            crate::read_metadata::local_concern(command, "aggregate", raw)?;
         }
         crate::operation::set_deadline(deadline);
         crate::session_cache::check_interrupt()?;
@@ -1674,7 +1701,7 @@ impl Context {
         self.first_batch(cursor, batch, more)
     }
 
-    fn find(&mut self, command: &Document) -> Result<Document> {
+    fn find(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         let allowed = &[
             "find",
             "filter",
@@ -1689,10 +1716,12 @@ impl Context {
             "let",
             "collation",
             "maxTimeMS",
+            "readConcern",
+            "help",
         ];
         let mut unsupported = None;
         for (key, value) in command {
-            if matches!(key.as_str(), "readConcern" | "writeConcern" | "help") {
+            if key == "writeConcern" {
                 unsupported.get_or_insert_with(|| {
                     Error::new(
                         40415,
@@ -1724,9 +1753,13 @@ impl Context {
         for (field, value) in command {
             match field.as_str() {
                 "filter" => {
-                    filter = value
-                        .as_document()
-                        .ok_or_else(|| type_error(field, "object"))?
+                    filter = value.as_document().ok_or_else(|| {
+                        Error::new(
+                            14,
+                            "TypeMismatch",
+                            "Expected field filterto be of type object",
+                        )
+                    })?
                 }
                 "projection" => {
                     projection_spec = value
@@ -1750,7 +1783,18 @@ impl Context {
                 "collation" => collation = crate::collation::read_option(Some(value), true)?,
                 "limit" => limit = find_count(command, field, 0)?,
                 "skip" => skip = find_count(command, field, 0)?,
-                "batchSize" => batch_size = find_count(command, field, 101)?,
+                "batchSize" => {
+                    if !matches!(value, Bson::Null | Bson::Undefined)
+                        && crate::key::numeric_i64(value)?.is_none()
+                    {
+                        return Err(crate::ddl_request::wrong_types(
+                            "FindCommandRequest.batchSize",
+                            value,
+                            "double, long, decimal, int",
+                        ));
+                    }
+                    batch_size = find_count(command, field, 101)?;
+                }
                 "allowDiskUse" => allow_disk = boolean(command, field, true)?,
                 "singleBatch" => single_batch = boolean(command, field, false)?,
                 "hint" => hint = Hint::parse(Some(value))?,
@@ -1759,6 +1803,10 @@ impl Context {
         }
         let deadline = crate::read_metadata::deadline(command)?;
         crate::session::validate(command)?;
+        if crate::distinct::help_requested(command)? {
+            return Ok(doc! {"help":"help for: find query for documents","ok":1.0});
+        }
+        crate::read_metadata::collection_concern(command, "find", raw)?;
         if let Some(error) = unsupported {
             return Err(error);
         }
@@ -2091,10 +2139,19 @@ impl Context {
         })
     }
 
-    fn get_more(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(
+    fn get_more(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
+        crate::ddl_request::fields(
             command,
-            &["getMore", "collection", "batchSize", "maxTimeMS"],
+            "getMore",
+            &[
+                "getMore",
+                "collection",
+                "batchSize",
+                "maxTimeMS",
+                "readConcern",
+                "writeConcern",
+                "help",
+            ],
         )?;
         if let Some(value) = command.get("maxTimeMS") {
             crate::read_deadline::idl("getMore", value)?;
@@ -2120,6 +2177,19 @@ impl Context {
                 73,
                 "InvalidNamespace",
                 format!("Invalid namespace for getMore: {database}"),
+            ));
+        }
+        if crate::distinct::help_requested(command)? {
+            return Ok(
+                doc! {"help":"help for: getMore retrieve more results from an existing cursor","ok":1.0},
+            );
+        }
+        crate::read_metadata::collection_concern(command, "getMore", raw)?;
+        if command.contains_key("writeConcern") {
+            return Err(Error::new(
+                72,
+                "InvalidOptions",
+                "Command does not support writeConcern",
             ));
         }
         let engine = Arc::clone(&self.engine);
@@ -2391,3 +2461,7 @@ mod session_maintenance_tests;
 #[cfg(test)]
 #[path = "read_deadline_tests.rs"]
 mod read_deadline_tests;
+
+#[cfg(test)]
+#[path = "read_concern_tests.rs"]
+mod read_concern_tests;

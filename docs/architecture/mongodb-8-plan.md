@@ -5333,3 +5333,66 @@ and inventory-audit flags stay false. Default read deadlines, tailable/awaitData
 behavior and complete validation-order/cancellation/resource audits remain open,
 along with authentication, retryable writes, replicated transactions, distributed
 execution and the other command and operator gaps.
+
+
+### Full regression follow-up: record-sequence run
+
+The frozen record-sequence run on `578dbc84c` ended with status 1 after 87
+completed checks. Its 1,774 frozen inputs were verified unchanged in the matching
+container, and 136 stopped database files are preserved and hashed. It reached
+the same database-listing case 47 that required success within a one-millisecond
+budget. The read-deadline commit already corrects that assertion and tests
+expiration separately. The original failure remains preserved in
+`full-record-sequence-failure-v1.json`. The separate frozen read-deadline run is
+tracked by its own launch receipt and must be checked for its terminal result.
+
+### Checkpoint: ordinary read concerns
+
+Find, aggregate, count, distinct and getMore now share ordered read-concern
+validation. Generic argument type/duplicate checks precede command-specific
+validation. Typed commands skip optional nullish concerns; the legacy distinct
+parser retains its first original concern element. Nested parsing preserves
+field order, duplicate errors and raw string diagnostics. OpTime's term is
+optional and defaults to -1; exact integer conversion follows the reference's
+Double/Decimal differences. MongoDB r8.0.38 source and captured replies are
+retained with digests.
+
+Local, available and majority reads follow standalone behavior. No replicated
+majority guarantee is advertised. Snapshot and linearizable reads fail with the
+reference standalone errors. Count rejects snapshot before replica-set checks.
+getMore rejects afterClusterTime even though originating reads report the
+standalone replication error. Invalid continuation concerns leave a live cursor
+usable. Find, aggregate and getMore also return their reference help text, and
+tested parser/type and validation-order cases now match.
+
+The $currentOp source retains its local-only concern restriction. Its parser
+previously read a decoded document and lost duplicate fields; a 73-case probe
+found 31 mismatches. The first fix preserved ordered validation. An additional
+20-case probe checks duplicate non-local levels and null values, including the
+error suffix generated from the effective parsed level. Those captures are part
+of the native and wire regressions.
+
+Validation passes 267 adapter Rust tests, formatting, strict Clippy and the
+build. Two native tests compare 1,711 typed and 438 raw reference BSON pairs.
+The final candidate passes 28,484 targeted Python comparisons and
+all 10,204 session checks. The 991 overlapping operation cases are counted once,
+for 37,697 distinct comparisons. All 66 Node scenarios across 63 driver files
+pass, including inherited concerns, explicit sessions and cursor continuation.
+New registered coverage comprises 3,930 collection-state validation cases,
+424 parser-order cases, 365 raw BSON cases, 80 wire exchanges, 93 $currentOp
+concern cases and 144 cursor histories: 5,036 total.
+
+The initial baseline, failed intermediate builds and differential failures remain
+archived. Native V1 exposed missing find fields, V2 exposed optional OpTime terms
+and numeric conversion diagnostics, and V3 isolated Double NaN diagnostics.
+V4 passed the initial fixtures; the later $currentOp probes required further
+ordered parsing and effective-level diagnostic fixes. Evidence is indexed in
+`tests/mongodb/read_concern_observations_provenance.json`.
+
+Registered full-suite expectations become 1,211,148 Python checks including
+24 safety checks and 66 Node scenarios. These are expected totals, not a full
+pass. This checkpoint requires its own frozen full run. Command statuses remain
+36 partial and 124 pending, with completion and inventory-audit flags false.
+Replicated concerns, snapshot/causal/linearizable execution, default concern
+configuration, remaining generic arguments, full validation/resource audits,
+authentication, retryable writes and distributed execution remain open.

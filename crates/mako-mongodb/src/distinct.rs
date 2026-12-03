@@ -252,9 +252,6 @@ impl<'a> Request<'a> {
             }
             error
         })?;
-        if let Some(value) = command.get("readConcern") {
-            read_concern(value)?;
-        }
         let path = path(key)?;
         hint.natural_direction()?;
         if query.uses_expression() && !hint.secondary() {
@@ -345,51 +342,4 @@ fn max_time(value: &Bson) -> Result<u64> {
         return Err(Error::bad_value("maxTimeMS has non-integral value"));
     }
     Ok(count as u64)
-}
-
-fn read_concern(value: &Bson) -> Result<()> {
-    let concern = match value {
-        Bson::Document(concern) => concern,
-        Bson::Null | Bson::Undefined => {
-            return Err(Error::new(
-                14,
-                "TypeMismatch",
-                format!(
-                    "\"readConcern\" had the wrong type. Expected object, found {}",
-                    type_name(value)
-                ),
-            ))
-        }
-        value => return Err(wrong_type("request.readConcern", value, "object")),
-    };
-    for (field, value) in concern {
-        if field != "level" {
-            return Err(Error::unsupported(format!(
-                "readConcern.{field} is not implemented"
-            )));
-        }
-        match value {
-            Bson::Null | Bson::Undefined => (),
-            Bson::String(level) => match level.as_str() {
-                "local" | "available" | "majority" => (),
-                "snapshot" => {
-                    return Err(Error::new(
-                        123,
-                        "NotAReplicaSet",
-                        "node needs to be a replica set member to use readConcern: snapshot",
-                    ))
-                }
-                "linearizable" => {
-                    return Err(Error::new(
-                        123,
-                        "NotAReplicaSet",
-                        "node needs to be a replica set member to use read concern",
-                    ))
-                }
-                _ => return Err(Error::bad_value("unknown readConcern level")),
-            },
-            value => return Err(wrong_type("readConcern.level", value, "string")),
-        }
-    }
-    Ok(())
 }
