@@ -42,6 +42,13 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     listener.set_nonblocking(true)?;
     let next_connection = AtomicI64::new(1);
     let response_id = Arc::new(AtomicI32::new(1));
+    let local = listener.local_addr()?;
+    let host = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| local.ip().to_string());
+    let operations = crate::operation::Registry::new(format!("{host}:{}", local.port()));
     let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
     if let Some(engine) = &config.engine {
         for sessions in [false, true] {
@@ -84,7 +91,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
         while !shutdown.load(Ordering::Acquire) {
             workers.retain(|(_, worker)| !worker.is_finished());
             match listener.accept() {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
                     if workers.len() >= config.max_connections {
                         let _ = stream.shutdown(Shutdown::Both);
                         continue;
@@ -94,15 +101,22 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
                     stream.set_write_timeout(Some(config.io_timeout))?;
                     let control = stream.try_clone()?;
                     let connection_id = next_connection.fetch_add(1, Ordering::Relaxed);
+                    let operation_connection = operations
+                        .connect(connection_id, Some(peer.to_string()))
+                        .map_err(io::Error::other)?;
                     let responses = Arc::clone(&response_id);
                     let engine = config.engine.clone();
                     let worker = thread::Builder::new()
                         .name(format!("mongo-{connection_id}"))
                         .stack_size(WORKER_STACK_BYTES)
                         .spawn(move || {
-                            if let Err(error) =
-                                connection(stream, connection_id, &responses, engine)
-                            {
+                            if let Err(error) = connection(
+                                stream,
+                                connection_id,
+                                &responses,
+                                engine,
+                                operation_connection,
+                            ) {
                                 if !matches!(
                                     error.kind(),
                                     io::ErrorKind::UnexpectedEof
@@ -144,12 +158,16 @@ fn connection(
     connection_id: i64,
     responses: &AtomicI32,
     engine: Option<Arc<document::Engine>>,
+    operations: crate::operation::Connection,
 ) -> io::Result<()> {
     let mut context = engine
         .map(document::Context::new)
         .transpose()
         .map_err(io::Error::other)?;
     while let Some(request) = wire::read_request(&mut stream)? {
+        let _operation = operations
+            .begin(&request.command)
+            .map_err(io::Error::other)?;
         let response = match (&request.command_error, &mut context) {
             (Some(error), _) => error.response(),
             (None, Some(context)) => context.execute_with_raw(
@@ -165,6 +183,18 @@ fn connection(
                 connection_id,
             ),
         };
+        if response.get_f64("ok") == Ok(1.0)
+            && matches!(
+                request.command.keys().next().map(String::as_str),
+                Some("hello" | "isMaster" | "ismaster")
+            )
+        {
+            if let Ok(metadata) = request.command.get_document("client") {
+                operations
+                    .remember_client(metadata)
+                    .map_err(io::Error::other)?;
+            }
+        }
         wire::write_response(
             &mut stream,
             &request,

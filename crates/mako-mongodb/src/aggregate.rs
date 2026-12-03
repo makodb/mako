@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 #[path = "aggregate_diagnostic.rs"]
 mod diagnostic;
+#[path = "aggregate_external.rs"]
+mod external;
 #[path = "aggregate_group.rs"]
 mod grouping;
 #[path = "aggregate_plan.rs"]
@@ -76,7 +78,7 @@ struct Batch {
     limit: usize,
 }
 
-fn validate_expanded_length(stages: &[Stage]) -> Result<()> {
+fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()> {
     // The reference lowers count to a group and a projection even though this
     // executor implements their result with one stateful stage.
     let count: usize = stages
@@ -89,7 +91,7 @@ fn validate_expanded_length(stages: &[Stage]) -> Result<()> {
             }
         })
         .sum();
-    if count > 1000 {
+    if count + source_stages > 1000 {
         Err(Error::new(
             5054701,
             "Location5054701",
@@ -262,8 +264,23 @@ impl Pipeline {
         allow_disk: bool,
         hint: &Hint,
     ) -> Result<Self> {
+        Self::parse_mode(values, context, allow_disk, hint, true)
+    }
+
+    pub fn parse_external(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
+        Self::parse_mode(values, context, allow_disk, &Hint::None, false)
+    }
+
+    fn parse_mode(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        hint: &Hint,
+        collection_source: bool,
+    ) -> Result<Self> {
         crate::pipeline_stage::validate_envelope(values)?;
-        if values.len() > 1000 {
+        let source_stages = usize::from(!collection_source);
+        if values.len() + source_stages > 1000 {
             return Err(Error::new(
                 7749501,
                 "Location7749501",
@@ -377,7 +394,7 @@ impl Pipeline {
             };
             stages.push(stage);
         }
-        validate_expanded_length(&stages)?;
+        validate_expanded_length(&stages, source_stages)?;
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
         let mut elided_query_classic = false;
@@ -402,7 +419,7 @@ impl Pipeline {
             }
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
-        validate_expanded_length(&stages)?;
+        validate_expanded_length(&stages, source_stages)?;
         for stage in &stages {
             match stage {
                 Stage::Sort(sort) => sort.validate()?,
@@ -415,7 +432,7 @@ impl Pipeline {
         // retain classic accumulator semantics for all following groups.
         // Match expression parsing affects the source query even when an
         // optimizer removes the filter. Projection flags affect later groups.
-        let mut classic = elided_query_classic;
+        let mut classic = !collection_source || elided_query_classic;
         let mut group_replay = false;
         let mut transformed = false;
         let mut source_restriction = false;
@@ -450,7 +467,17 @@ impl Pipeline {
         }
         let mut source_order = hint.order()?;
         let natural_hint = hint.natural_direction()?.is_some();
-        let source_plan = plan::SourcePlan::build(&mut stages)?;
+        let source_plan = if collection_source {
+            plan::SourcePlan::build(&mut stages)?
+        } else {
+            plan::SourcePlan {
+                end: 0,
+                sort: None,
+                projection: None,
+                empty: false,
+                materialized: false,
+            }
+        };
         let source_end = source_plan.end;
         if source_plan.materialized {
             if let Some(Stage::Transform(transform)) = stages.get_mut(source_end - 1) {
@@ -459,7 +486,7 @@ impl Pipeline {
                 }
             }
         }
-        let point_group = !hint.explicit()
+        let point_group = collection_source && !hint.explicit()
             && source_plan.sort.is_none_or(|index| matches!(&stages[index], Stage::Sort(sort) if sort.identifier_direction().is_some()))
             && matches!(stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some()
                 && (query.literal_id || !stages.iter().any(|stage| matches!(stage, Stage::Transform(_)))));
@@ -474,7 +501,7 @@ impl Pipeline {
 
         let mut source_bounds: Option<crate::index_bounds::Bounds> = None;
         let secondary_hint = hint.secondary();
-        let primary_plan = !natural_hint && !secondary_hint;
+        let primary_plan = collection_source && !natural_hint && !secondary_hint;
         if primary_plan {
             for stage in &stages[..source_end] {
                 let Stage::Match(query) = stage else {
@@ -497,7 +524,7 @@ impl Pipeline {
                 }
             }
         }
-        let query_plan = source_end == stages.len();
+        let query_plan = collection_source && source_end == stages.len();
         let source_branches = match (primary_plan, stages.first()) {
             (true, Some(Stage::Match(query))) if source_end != 0 => {
                 let direction = source_plan.sort.and_then(|index| match &stages[index] {
@@ -930,6 +957,10 @@ impl Pipeline {
                 }
             }
         }
+        self.finish_batch(batch, first)
+    }
+
+    fn finish_batch(&mut self, mut batch: Batch, first: bool) -> Result<(Vec<Document>, bool)> {
         loop {
             crate::session_cache::check_interrupt()?;
             if let Some((start, value)) = self.next_expansion()? {

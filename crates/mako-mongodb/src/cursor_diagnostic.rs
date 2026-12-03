@@ -1,0 +1,55 @@
+//! Cursor activity retained across getMore calls, independent of scan storage.
+use bson::{doc, DateTime, Document};
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub(crate) struct Diagnostic {
+    created: DateTime,
+    accessed: DateTime,
+    documents: i64,
+    batches: i64,
+    command: Arc<Document>,
+}
+
+impl Diagnostic {
+    pub fn is_new(&self) -> bool {
+        self.batches == 0
+    }
+    pub fn new(command: &Document) -> Self {
+        let now = DateTime::now();
+        Self {
+            created: now,
+            accessed: now,
+            documents: 0,
+            batches: 0,
+            command: crate::operation::current_command()
+                .unwrap_or_else(|| Arc::new(command.clone())),
+        }
+    }
+
+    pub fn returned(&mut self, documents: usize) {
+        let now = DateTime::now();
+        if self.batches == 0 {
+            self.created = now;
+        }
+        self.accessed = now;
+        self.documents = self
+            .documents
+            .saturating_add(documents.min(i64::MAX as usize) as i64);
+        self.batches = self.batches.saturating_add(1);
+    }
+
+    pub fn document(&self, id: i64) -> Document {
+        doc! {
+            "cursorId":id,
+            "createdDate":self.created,
+            "lastAccessDate":self.accessed,
+            "nDocsReturned":self.documents,
+            "nBatchesReturned":self.batches,
+            "noCursorTimeout":false,
+            "tailable":false,
+            "awaitData":false,
+            "originatingCommand":self.command.as_ref().clone(),
+        }
+    }
+}

@@ -58,7 +58,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aggregate/",
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
-        "collectionless sources, views, time series, nonbinary collation and full namespace validation",
+        "collectionless sources other than the initial $currentOp implementation, views, time series, nonbinary collation and full namespace validation",
         "explain, concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
@@ -183,7 +183,20 @@
         "tests/mongodb/session_metadata_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/operation_command.rs",
+        "crates/mako-mongodb/src/operation_source.rs",
+        "crates/mako-mongodb/src/operation_statement.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/tests/fixtures/operation_diagnostics.tsv",
+        "crates/mako-mongodb/tests/fixtures/operation_stage.tsv",
+        "tests/mongodb/operation_validation_cases.py",
+        "tests/mongodb/operation_runtime_cases.py",
+        "tests/mongodb/operation_cursor_cases.py",
+        "tests/mongodb/operation_driver.mjs",
+        "tests/mongodb/operation_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -547,8 +560,29 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createuser/"
     },
     "currentOp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/currentop/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/currentop/",
+      "gaps": [
+        "authentication, authorization and multi-user visibility",
+        "distributed operation IDs and cancellation, replicated transactions and background/idle-transaction reporting",
+        "remaining execution phases, lock/admission/yield diagnostics and complete wire/option/error-order audit",
+        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/operation_command.rs",
+        "crates/mako-mongodb/src/operation_source.rs",
+        "crates/mako-mongodb/src/operation_statement.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/tests/fixtures/operation_diagnostics.tsv",
+        "crates/mako-mongodb/tests/fixtures/operation_stage.tsv",
+        "tests/mongodb/operation_validation_cases.py",
+        "tests/mongodb/operation_runtime_cases.py",
+        "tests/mongodb/operation_cursor_cases.py",
+        "tests/mongodb/operation_driver.mjs",
+        "tests/mongodb/operation_observations_provenance.json"
+      ]
     },
     "dataSize": {
       "status": "partial",
@@ -1206,8 +1240,29 @@
       ]
     },
     "killOp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killop/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killop/",
+      "gaps": [
+        "authentication, authorization and multi-user visibility",
+        "distributed operation IDs and cancellation, replicated transactions and background/idle-transaction reporting",
+        "remaining execution phases, lock/admission/yield diagnostics and complete wire/option/error-order audit",
+        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/operation_command.rs",
+        "crates/mako-mongodb/src/operation_source.rs",
+        "crates/mako-mongodb/src/operation_statement.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/tests/fixtures/operation_diagnostics.tsv",
+        "crates/mako-mongodb/tests/fixtures/operation_stage.tsv",
+        "tests/mongodb/operation_validation_cases.py",
+        "tests/mongodb/operation_runtime_cases.py",
+        "tests/mongodb/operation_cursor_cases.py",
+        "tests/mongodb/operation_driver.mjs",
+        "tests/mongodb/operation_observations_provenance.json"
+      ]
     },
     "killSessions": {
       "status": "partial",
@@ -4785,7 +4840,8 @@
     "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs.",
     "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open.",
     "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
-    "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. Session negotiation remains disabled. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Authentication binding, retries, transactions, causal consistency, distributed sessions and full cancellation/validation/resource/concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json."
+    "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. Session negotiation remains disabled. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Authentication binding, retries, transactions, causal consistency, distributed sessions and full cancellation/validation/resource/concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json.",
+    "The live-operation checkpoint adds 1,110 registered comparisons, including 987 exact parser replies, 18 cancellations and collectionless pipeline/cursor/deadline/truncation tests. Its 254 Rust tests, 10,204 session checks, 10,662 aggregation/group/sort checks and 64 Node scenarios pass. The full run on dda2ef38a failed statement_scans descending-index partial-write state after 67 completed checks with all 1,755 inputs unchanged; the isolated command and 672-case matrix pass, so the full-run failure remains unresolved. Expected full totals are 1,205,146 Python checks including safety checks and 64 Node scenarios, not a full-suite pass."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -4847,8 +4903,30 @@
       ]
     },
     "$currentOp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/currentop/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/currentop/",
+      "gaps": [
+        "authentication, authorization and multi-user visibility",
+        "distributed operation IDs and cancellation, replicated transactions and background/idle-transaction reporting",
+        "remaining execution phases, lock/admission/yield diagnostics and complete wire/option/error-order audit",
+        "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit",
+        "other aggregate duplicate fields, complete read/write concern and deadline semantics, explain and remaining source options"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/operation_command.rs",
+        "crates/mako-mongodb/src/operation_source.rs",
+        "crates/mako-mongodb/src/operation_statement.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregate_external.rs",
+        "crates/mako-mongodb/tests/fixtures/operation_diagnostics.tsv",
+        "crates/mako-mongodb/tests/fixtures/operation_stage.tsv",
+        "tests/mongodb/operation_validation_cases.py",
+        "tests/mongodb/operation_runtime_cases.py",
+        "tests/mongodb/operation_cursor_cases.py",
+        "tests/mongodb/operation_driver.mjs",
+        "tests/mongodb/operation_observations_provenance.json"
+      ]
     },
     "$densify": {
       "status": "pending",

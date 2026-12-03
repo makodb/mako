@@ -150,6 +150,7 @@ impl Context {
             SnapshotWriter::bulk_write()?.finish()?
         };
         let mut cursor = Cursor {
+            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: "admin".into(),
             collection: "$cmd.bulkWrite".into(),
             api: command::ApiParameters::from_validated(command),
@@ -222,6 +223,18 @@ impl Context {
         }
         let (database, collection) = request.namespaces[operation.namespace];
         let document = operation.document;
+        let _phase = crate::operation::PhaseScope::enter(
+            "bulkWrite",
+            database,
+            collection,
+            crate::operation_statement::bulk(
+                document,
+                operation.kind,
+                operation.namespace,
+                operation.multi,
+                operation.upsert,
+            ),
+        )?;
         if operation.multi && document.get_document("sort").is_ok() {
             return Err(Error::new(
                 9,

@@ -224,7 +224,8 @@ impl Scope {
                 slot.replace(Some(Current {
                     cache,
                     attached: None,
-                    interrupted: Arc::new(AtomicI32::new(0)),
+                    interrupted: crate::operation::current_token()
+                        .unwrap_or_else(|| Arc::new(AtomicI32::new(0))),
                 }))
             }),
             _thread: PhantomData,
@@ -252,6 +253,7 @@ pub(crate) fn attach(id: &Id) -> Result<()> {
         {
             current.cache.begin(id, Arc::clone(&current.interrupted))?;
             current.attached = Some(id.clone());
+            crate::operation::attach_session(id)?;
         }
         Ok(())
     })
@@ -272,10 +274,12 @@ pub(crate) fn current_token() -> Result<Arc<AtomicI32>> {
 }
 
 pub(crate) fn check_interrupt() -> Result<()> {
+    crate::operation::checked_interrupt()?;
     let code = CURRENT.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map_or(0, |current| current.interrupted.load(Ordering::Acquire))
+        slot.borrow().as_ref().map_or_else(
+            || crate::operation::current_token().map_or(0, |token| token.load(Ordering::Acquire)),
+            |current| current.interrupted.load(Ordering::Acquire),
+        )
     });
     match code {
         0 => Ok(()),

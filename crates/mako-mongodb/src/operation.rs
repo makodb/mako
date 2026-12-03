@@ -1,0 +1,593 @@
+//! Listener-local connection and operation ownership. Inspection copies handles
+//! under the registry lock; BSON construction and command work run without it.
+use crate::error::{Error, Result};
+use bson::{doc, Document};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    marker::PhantomData,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicI32, AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::Instant,
+};
+
+#[derive(Default)]
+struct State {
+    next_operation: u32,
+    connections: BTreeMap<i64, Client>,
+}
+
+#[derive(Clone)]
+struct Client {
+    address: Option<String>,
+    metadata: Option<Arc<Document>>,
+    operation: Option<Arc<Active>>,
+}
+
+struct Active {
+    id: u32,
+    started: Instant,
+    command: Arc<Document>,
+    interrupted: Arc<AtomicI32>,
+    checks: AtomicU64,
+    session: Mutex<Option<Document>>,
+    cursor: Mutex<Option<Document>>,
+    deadline: OnceLock<Instant>,
+    phase: Mutex<Option<Arc<Phase>>>,
+}
+
+struct Phase {
+    kind: &'static str,
+    namespace: String,
+    command: Document,
+}
+
+pub(crate) struct Registry {
+    host: String,
+    state: Mutex<State>,
+}
+
+fn poisoned() -> Error {
+    Error::new(1, "InternalError", "operation registry is poisoned")
+}
+
+impl Registry {
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn new(host: String) -> Arc<Self> {
+        Arc::new(Self {
+            host,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    pub fn connect(self: &Arc<Self>, id: i64, address: Option<String>) -> Result<Connection> {
+        let mut state = self.state.lock().map_err(|_| poisoned())?;
+        if state.connections.contains_key(&id) {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "connection is already registered",
+            ));
+        }
+        state.connections.insert(
+            id,
+            Client {
+                address,
+                metadata: None,
+                operation: None,
+            },
+        );
+        Ok(Connection {
+            registry: Arc::clone(self),
+            id,
+        })
+    }
+
+    pub fn interrupt(&self, id: u32) -> Result<()> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        for client in state.connections.values() {
+            if let Some(operation) = client
+                .operation
+                .as_ref()
+                .filter(|operation| operation.id == id)
+            {
+                crate::session_cache::mark_interrupted(&operation.interrupted, 11601);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self, include_idle: bool) -> Result<Vec<Document>> {
+        let clients: Vec<_> = self
+            .state
+            .lock()
+            .map_err(|_| poisoned())?
+            .connections
+            .iter()
+            .filter(|(_, client)| include_idle || client.operation.is_some())
+            .map(|(id, client)| (*id, client.clone()))
+            .collect();
+        let timestamp =
+            crate::expression::diagnostic_date(bson::DateTime::now().timestamp_millis());
+        clients
+            .into_iter()
+            .map(|(id, client)| {
+                let mut row = doc! {"type":"op", "host":&self.host, "desc":format!("conn{id}")};
+                row.insert(
+                    "connectionId",
+                    i32::try_from(id)
+                        .map(bson::Bson::Int32)
+                        .unwrap_or(bson::Bson::Int64(id)),
+                );
+                if let Some(address) = client.address {
+                    row.insert("client", address);
+                }
+                if let Some(metadata) = client.metadata {
+                    if let Ok(application) = metadata.get_document("application") {
+                        if let Ok(name) = application.get_str("name") {
+                            row.insert("appName", name);
+                        }
+                    }
+                    row.insert("clientMetadata", (*metadata).clone());
+                }
+                row.insert("active", client.operation.is_some());
+                row.insert("currentOpTime", &timestamp);
+                row.insert("isFromUserConnection", true);
+                row.insert("threaded", true);
+                if let Some(operation) = client.operation {
+                    row.insert("opid", operation.id as i32);
+                    if let Some(session) = &*operation.session.lock().map_err(|_| poisoned())? {
+                        row.insert("lsid", session.clone());
+                    }
+                    let elapsed = operation.started.elapsed();
+                    row.insert(
+                        "secs_running",
+                        elapsed.as_secs().min(i64::MAX as u64) as i64,
+                    );
+                    row.insert(
+                        "microsecs_running",
+                        elapsed.as_micros().min(i64::MAX as u128) as i64,
+                    );
+                    let command = operation.command.as_ref();
+                    let name = command.keys().next().map(String::as_str).unwrap_or("");
+                    let database = command.get_str("$db").unwrap_or("");
+                    let collection = if name == "getMore" {
+                        command.get_str("collection").ok()
+                    } else {
+                        command.get_str(name).ok()
+                    };
+                    let namespace =
+                        if name == "currentOp" || (name == "aggregate" && collection.is_none()) {
+                            format!("{database}.$cmd.aggregate")
+                        } else if name == "getMore"
+                            && collection.is_some_and(|name| name.starts_with("$cmd."))
+                        {
+                            format!("{database}.$cmd")
+                        } else if let Some(collection) = collection {
+                            format!("{database}.{collection}")
+                        } else {
+                            format!("{database}.$cmd")
+                        };
+                    let kind = match name {
+                        "find" => "query",
+                        "getMore" => "getmore",
+                        "insert" => "insert",
+                        "update" => "update",
+                        "delete" => "remove",
+                        _ => "command",
+                    };
+                    let phase = operation.phase.lock().map_err(|_| poisoned())?.clone();
+                    row.insert("op", phase.as_ref().map_or(kind, |phase| phase.kind));
+                    row.insert(
+                        "ns",
+                        phase
+                            .as_ref()
+                            .map_or(namespace.as_str(), |phase| &phase.namespace),
+                    );
+                    row.insert("redacted", false);
+                    row.insert(
+                        "command",
+                        phase
+                            .as_ref()
+                            .map_or(command, |phase| &phase.command)
+                            .clone(),
+                    );
+                    if matches!(
+                        name,
+                        "find" | "aggregate" | "currentOp" | "distinct" | "getMore"
+                    ) {
+                        row.insert("queryFramework", "mako");
+                    }
+                    if let Some(cursor) = &*operation.cursor.lock().map_err(|_| poisoned())? {
+                        row.insert("cursor", cursor.clone());
+                    }
+                    if operation.interrupted.load(Ordering::Acquire) != 0 {
+                        row.insert("killPending", true);
+                    }
+                    row.insert(
+                        "numInterruptChecks",
+                        operation
+                            .checks
+                            .load(Ordering::Relaxed)
+                            .min(i64::MAX as u64) as i64,
+                    );
+                }
+                Ok(row)
+            })
+            .collect()
+    }
+}
+
+pub(crate) struct Connection {
+    registry: Arc<Registry>,
+    id: i64,
+}
+
+impl Connection {
+    pub fn begin(&self, command: &Document) -> Result<Scope> {
+        let command = Arc::new(command.clone());
+        let mut state = self.registry.state.lock().map_err(|_| poisoned())?;
+        if state
+            .connections
+            .get(&self.id)
+            .is_none_or(|client| client.operation.is_some())
+        {
+            return Err(Error::new(
+                1,
+                "InternalError",
+                "connection is absent or already running",
+            ));
+        }
+        let id = loop {
+            state.next_operation = state.next_operation.wrapping_add(1);
+            let next = state.next_operation;
+            if next != 0
+                && !state
+                    .connections
+                    .values()
+                    .any(|client| client.operation.as_ref().is_some_and(|op| op.id == next))
+            {
+                break next;
+            }
+        };
+        let active = Arc::new(Active {
+            id,
+            started: Instant::now(),
+            command,
+            interrupted: Arc::new(AtomicI32::new(0)),
+            checks: AtomicU64::new(0),
+            session: Mutex::new(None),
+            cursor: Mutex::new(None),
+            deadline: OnceLock::new(),
+            phase: Mutex::new(None),
+        });
+        state.connections.get_mut(&self.id).unwrap().operation = Some(Arc::clone(&active));
+        let current = Current {
+            registry: Arc::clone(&self.registry),
+            connection: self.id,
+            active,
+        };
+        Ok(Scope {
+            previous: CURRENT.with(|slot| slot.replace(Some(current))),
+            owned_connection: None,
+            _thread: PhantomData,
+        })
+    }
+
+    pub fn remember_client(&self, metadata: &Document) -> Result<()> {
+        let metadata = Arc::new(metadata.clone());
+        let mut state = self.registry.state.lock().map_err(|_| poisoned())?;
+        if let Some(client) = state.connections.get_mut(&self.id) {
+            client.metadata.get_or_insert(metadata);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.registry.state.lock() {
+            state.connections.remove(&self.id);
+        }
+    }
+}
+
+struct Current {
+    registry: Arc<Registry>,
+    connection: i64,
+    active: Arc<Active>,
+}
+thread_local! { static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) }; }
+
+pub(crate) struct Scope {
+    previous: Option<Current>,
+    owned_connection: Option<Connection>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl Scope {
+    /// Direct library calls have no socket owner. Give them an isolated runtime
+    /// while preserving the listener's scope for ordinary network dispatch.
+    pub fn ensure(command: &Document, connection_id: i64) -> Result<Option<Self>> {
+        if CURRENT.with(|slot| slot.borrow().is_some()) {
+            return Ok(None);
+        }
+        let connection = Registry::new("embedded".into()).connect(connection_id, None)?;
+        let mut scope = connection.begin(command)?;
+        scope.owned_connection = Some(connection);
+        Ok(Some(scope))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.with(|slot| {
+            if let Some(current) = slot.replace(self.previous.take()) {
+                if let Ok(mut state) = current.registry.state.lock() {
+                    if let Some(client) = state.connections.get_mut(&current.connection) {
+                        if client
+                            .operation
+                            .as_ref()
+                            .is_some_and(|op| op.id == current.active.id)
+                        {
+                            client.operation = None;
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+pub(crate) fn registry() -> Result<Arc<Registry>> {
+    CURRENT
+        .with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|current| Arc::clone(&current.registry))
+        })
+        .ok_or_else(|| Error::new(1, "InternalError", "missing operation scope"))
+}
+
+pub(crate) fn current_token() -> Option<Arc<AtomicI32>> {
+    CURRENT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|current| Arc::clone(&current.active.interrupted))
+    })
+}
+
+pub(crate) fn current_command() -> Option<Arc<Document>> {
+    CURRENT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|current| Arc::clone(&current.active.command))
+    })
+}
+
+pub(crate) struct PhaseScope {
+    active: Option<Arc<Active>>,
+    previous: Option<Arc<Phase>>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl PhaseScope {
+    pub fn enter(
+        kind: &'static str,
+        database: &str,
+        collection: &str,
+        mut command: Document,
+    ) -> Result<Self> {
+        let active = CURRENT.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|current| Arc::clone(&current.active))
+        });
+        let previous = if let Some(active) = &active {
+            if let Some(comment) = active.command.get("comment") {
+                command.insert("comment", comment.clone());
+            }
+            active
+                .phase
+                .lock()
+                .map_err(|_| poisoned())?
+                .replace(Arc::new(Phase {
+                    kind,
+                    namespace: format!("{database}.{collection}"),
+                    command,
+                }))
+        } else {
+            None
+        };
+        Ok(Self {
+            active,
+            previous,
+            _thread: PhantomData,
+        })
+    }
+}
+
+impl Drop for PhaseScope {
+    fn drop(&mut self) {
+        if let Some(active) = &self.active {
+            if let Ok(mut phase) = active.phase.lock() {
+                *phase = self.previous.take();
+            }
+        }
+    }
+}
+
+pub(crate) fn checked_interrupt() -> Result<()> {
+    CURRENT.with(|slot| {
+        if let Some(current) = slot.borrow().as_ref() {
+            current.active.checks.fetch_add(1, Ordering::Relaxed);
+            if current
+                .active
+                .deadline
+                .get()
+                .is_some_and(|deadline| Instant::now() >= *deadline)
+            {
+                return Err(Error::new(
+                    50,
+                    "MaxTimeMSExpired",
+                    "operation exceeded time limit",
+                ));
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn set_deadline(deadline: Option<Instant>) {
+    CURRENT.with(|slot| {
+        if let (Some(current), Some(deadline)) = (slot.borrow().as_ref(), deadline) {
+            let _ = current.active.deadline.set(deadline);
+        }
+    });
+}
+
+pub(crate) fn remaining_time() -> Option<std::time::Duration> {
+    CURRENT.with(|slot| {
+        slot.borrow().as_ref().and_then(|current| {
+            current
+                .active
+                .deadline
+                .get()
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+        })
+    })
+}
+
+pub(crate) fn attach_cursor(
+    id: i64,
+    diagnostic: &crate::cursor_diagnostic::Diagnostic,
+) -> Result<()> {
+    CURRENT.with(|slot| {
+        if let Some(current) = slot.borrow().as_ref() {
+            let mut cursor = diagnostic.document(id);
+            cursor.insert("operationUsingCursorId", current.active.id as i32);
+            *current.active.cursor.lock().map_err(|_| poisoned())? = Some(cursor);
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn truncate(row: &mut Document) -> Result<()> {
+    fn command(value: &mut Document) -> Result<()> {
+        if crate::codec::encode(value)?.len() <= 1000 {
+            return Ok(());
+        }
+        let mut abbreviated = value.clone();
+        let comment = abbreviated.remove("comment");
+        let mut bytes = Vec::new();
+        crate::bson_diagnostic::document(&mut bytes, &abbreviated)?;
+        if bytes.len() > 1000 {
+            bytes.truncate(997);
+            bytes.extend_from_slice(b"...");
+        }
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => bson::Bson::String(text),
+            Err(error) => bson::Bson::RawString(error.into_bytes()),
+        };
+        *value = doc! {"$truncated":text};
+        if let Some(comment) = comment {
+            value.insert("comment", comment);
+        }
+        Ok(())
+    }
+    if let Ok(value) = row.get_document_mut("command") {
+        command(value)?;
+    }
+    if let Ok(cursor) = row.get_document_mut("cursor") {
+        if let Ok(value) = cursor.get_document_mut("originatingCommand") {
+            command(value)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn attach_session(id: &crate::session::Id) -> Result<()> {
+    CURRENT.with(|slot| {
+        if let Some(current) = slot.borrow().as_ref() {
+            *current.active.session.lock().map_err(|_| poisoned())? = Some(id.to_document());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_ids_and_cancellation_do_not_leak_between_requests() {
+        let registry = Registry::new("test:1".into());
+        let client = registry.connect(7, Some("test:2".into())).unwrap();
+        assert!(registry.snapshot(false).unwrap().is_empty());
+        let first = client.begin(&doc! {"find":"rows", "$db":"test"}).unwrap();
+        let token = current_token().unwrap();
+        let rows = registry.snapshot(false).unwrap();
+        let id = rows[0].get_i32("opid").unwrap() as u32;
+        assert_eq!(rows[0].get_str("ns").unwrap(), "test.rows");
+        registry.interrupt(id).unwrap();
+        assert_eq!(token.load(Ordering::Acquire), 11601);
+        drop(first);
+        assert!(registry.snapshot(false).unwrap().is_empty());
+        let second = client.begin(&doc! {"ping":1,"$db":"admin"}).unwrap();
+        registry.interrupt(id).unwrap();
+        assert_eq!(current_token().unwrap().load(Ordering::Acquire), 0);
+        drop(second);
+        assert_eq!(registry.snapshot(true).unwrap().len(), 1);
+        drop(client);
+        assert!(registry.snapshot(true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn operation_phases_restore_parent_and_keep_original_command() {
+        let registry = Registry::new("test:1".into());
+        let client = registry.connect(1, None).unwrap();
+        let command = doc! {"bulkWrite":1,"comment":{"tag":1},"$db":"admin"};
+        let _scope = client.begin(&command).unwrap();
+        let id = registry.snapshot(false).unwrap()[0]
+            .get_i32("opid")
+            .unwrap();
+        let phase = PhaseScope::enter("bulkWrite", "one", "rows", doc! {"update":0}).unwrap();
+        assert_eq!(*current_command().unwrap(), command);
+        {
+            let _nested = PhaseScope::enter("update", "two", "rows", doc! {"q":{}}).unwrap();
+            let row = registry.snapshot(false).unwrap().remove(0);
+            assert_eq!(row.get_str("ns"), Ok("two.rows"));
+            assert_eq!(
+                row.get_document("command").unwrap(),
+                &doc! {"q":{},"comment":{"tag":1}}
+            );
+        }
+        let row = registry.snapshot(false).unwrap().remove(0);
+        assert_eq!(row.get_str("op"), Ok("bulkWrite"));
+        assert_eq!(row.get_str("ns"), Ok("one.rows"));
+        registry.interrupt(id as u32).unwrap();
+        drop(phase);
+        let row = registry.snapshot(false).unwrap().remove(0);
+        assert_eq!(row.get_document("command").unwrap(), &command);
+        assert_eq!(row.get_bool("killPending"), Ok(true));
+    }
+
+    #[test]
+    fn operation_deadline_expires_only_its_own_scope() {
+        let registry = Registry::new("test:1".into());
+        let client = registry.connect(1, None).unwrap();
+        let scope = client.begin(&doc! {"aggregate":1,"$db":"admin"}).unwrap();
+        set_deadline(Some(Instant::now()));
+        assert_eq!(remaining_time(), Some(std::time::Duration::ZERO));
+        assert_eq!(checked_interrupt().unwrap_err().code, 50);
+        drop(scope);
+        let _next = client.begin(&doc! {"ping":1,"$db":"admin"}).unwrap();
+        assert_eq!(remaining_time(), None);
+        checked_interrupt().unwrap();
+    }
+}

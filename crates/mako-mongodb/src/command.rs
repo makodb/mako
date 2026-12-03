@@ -91,7 +91,21 @@ pub(crate) fn execute_with_raw(
     has_document_sequences: bool,
     connection_id: i64,
 ) -> Document {
+    let _operation = match crate::operation::Scope::ensure(command, connection_id) {
+        Ok(scope) => scope,
+        Err(error) => return error.response(),
+    };
     let name = command.keys().next().map(String::as_str).unwrap_or("");
+    if crate::operation_command::handles(name) {
+        return crate::operation_command::execute(
+            command,
+            raw,
+            has_document_sequences,
+            name,
+            false,
+        )
+        .unwrap_or_else(|error| error.response());
+    }
     if crate::connection_diagnostic::handles(name) {
         return crate::connection_diagnostic::execute(command, raw, has_document_sequences, name)
             .unwrap_or_else(|error| error.response());

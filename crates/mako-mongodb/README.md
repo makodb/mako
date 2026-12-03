@@ -1091,3 +1091,28 @@ binding, retryable writes,
 causal consistency, transactions, distributed execution and complete validation,
 cancellation, failure and concurrency audits remain required. See
 `session_*_cases.py` and the latest plan checkpoint.
+
+
+## Live operation diagnostics
+
+`currentOp` and `killOp` inspect and interrupt active local client operations.
+The `$currentOp` source runs with `aggregate: 1` against `admin`, and composes
+with the implemented aggregation stages. Empty initial batches defer the
+operation snapshot until getMore. `idleConnections` and `idleCursors` include
+connection metadata and cursor activity; cursor counters and the originating
+command remain available across batches. Source deadlines retain their remaining
+processing budget across getMore calls, excluding idle time.
+
+Running writes report their current statement. Diagnostic truncation preserves
+comments, including comments on originating cursor commands. Mako reports its
+own query framework and scan descriptions. Authentication, distributed operation
+IDs, background/transaction diagnostics, complete option/wire behavior and the
+full resource and concurrency audit remain pending.
+
+The operation checkpoint passes 254 Rust tests, 10,204 registered session and
+diagnostic checks, 3,448 aggregation checks, 7,214 group/sort checks and 64 Node
+scenarios. Formatting, Clippy and the build pass. Captures and executable/source
+hashes are indexed in `tests/mongodb/operation_observations_provenance.json`.
+The earlier full run on `dda2ef38a` failed a descending-index partial-write case;
+its 1,755 inputs were verified unchanged. Isolated reproductions pass, so that
+failure remains open and complete-suite compatibility is not established.

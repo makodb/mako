@@ -95,6 +95,7 @@ impl Drop for CursorPin {
 }
 
 struct Cursor {
+    diagnostic: crate::cursor_diagnostic::Diagnostic,
     database: String,
     collection: String,
     api: command::ApiParameters,
@@ -108,6 +109,11 @@ struct Cursor {
 
 enum CursorSource {
     Aggregate(Box<crate::aggregate::Pipeline>),
+    Operations {
+        pipeline: Box<crate::aggregate::Pipeline>,
+        source: crate::operation_source::Source,
+        remaining_time: Option<std::time::Duration>,
+    },
     Secondary(Box<crate::secondary_scan::Cursor>),
     Trial(Box<crate::plan_trial::Executor>),
     Data {
@@ -378,6 +384,49 @@ impl Cursor {
 }
 
 impl Engine {
+    pub(crate) fn idle_cursors(&self, host: &str) -> Result<Vec<Document>> {
+        let snapshots: Vec<_> = self
+            .cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+            .active
+            .iter()
+            .filter(|(_, cursor)| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL)
+            .map(|(id, cursor)| {
+                let plan = match &cursor.source {
+                    CursorSource::Aggregate(_) => "MAKO AGGREGATE",
+                    CursorSource::Operations { .. } => "MAKO CURRENT_OP",
+                    CursorSource::Secondary(_) => "MAKO SECONDARY_SCAN",
+                    CursorSource::Trial(_) => "MAKO MULTI_PLAN",
+                    CursorSource::Data { .. } => "MAKO DOCUMENT_SCAN",
+                    CursorSource::Sorted { .. } => "MAKO SORT",
+                    CursorSource::Catalog { .. } => "MAKO CATALOG",
+                };
+                (
+                    *id,
+                    cursor.database.clone(),
+                    cursor.collection.clone(),
+                    cursor.session.clone(),
+                    cursor.diagnostic.clone(),
+                    plan,
+                )
+            })
+            .collect();
+        snapshots
+            .into_iter()
+            .map(|(id, database, collection, session, diagnostic, plan)| {
+                let mut row =
+                    doc! {"type":"idleCursor","host":host,"ns":format!("{database}.{collection}")};
+                if let Some(session) = session {
+                    row.insert("lsid", session.to_document());
+                }
+                row.insert("planSummary", plan);
+                row.insert("cursor", diagnostic.document(id));
+                Ok(row)
+            })
+            .collect()
+    }
+
     pub fn new(store: Arc<Store>) -> Arc<Self> {
         Self::with_session_options(store, crate::session_options::Options::default())
     }
@@ -527,8 +576,22 @@ impl Context {
         has_document_sequences: bool,
         connection_id: i64,
     ) -> Document {
+        let _operation = match crate::operation::Scope::ensure(command, connection_id) {
+            Ok(scope) => scope,
+            Err(error) => return error.response(),
+        };
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let name = command.keys().next().map(String::as_str).unwrap_or("");
+        if crate::operation_command::handles(name) {
+            return crate::operation_command::execute(
+                command,
+                raw,
+                has_document_sequences,
+                name,
+                self.engine.session_options.enable_test_commands,
+            )
+            .unwrap_or_else(|error| error.response());
+        }
         if crate::connection_diagnostic::handles(name) {
             return crate::connection_diagnostic::execute(
                 command,
@@ -610,7 +673,11 @@ impl Context {
             Ok(false)
         };
         help.and_then(|help| {
-            validate_api(command)?;
+            if name == "aggregate" && command.get_array("pipeline").is_ok_and(|values| values.iter().any(|stage| stage.as_document().is_some_and(|stage| stage.contains_key("$currentOp")))) {
+                crate::request_metadata::api(command)?;
+            } else {
+                validate_api(command)?;
+            }
             crate::session::routing(command)?;
             // Typed commands initialize session semantics after their IDL
             // fields. Legacy commands do so before their run-time parsers.
@@ -634,7 +701,7 @@ impl Context {
                 };
                 return Ok(doc! { "ok": 1.0, "help": help });
             }
-            self.dispatch(command, name)
+            self.dispatch(command, name, raw)
         })
         .unwrap_or_else(|error| error.response())
     }
@@ -684,7 +751,7 @@ impl Context {
         Ok(doc! {"ok":1.0})
     }
 
-    fn dispatch(&mut self, command: &Document, name: &str) -> Result<Document> {
+    fn dispatch(&mut self, command: &Document, name: &str, raw: Option<&[u8]>) -> Result<Document> {
         match name {
             "bulkWrite" => self.bulk_write(command),
             "findAndModify" | "findandmodify" => self.find_modify(command),
@@ -704,7 +771,7 @@ impl Context {
             "find" => self.find(command),
             "count" => self.count(command),
             "distinct" => self.distinct(command),
-            "aggregate" => self.aggregate(command),
+            "aggregate" => self.aggregate(command, raw),
             "getMore" => self.get_more(command),
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
@@ -955,6 +1022,7 @@ impl Context {
             tx.list_collections(database, filter, name_only)
         })?;
         let mut cursor = Cursor {
+            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: database.into(),
             collection: "$cmd.listCollections".into(),
             api: command::ApiParameters::from_validated(command),
@@ -977,6 +1045,7 @@ impl Context {
                 tx.list_indexes(database, &request.target, request.build_info)
             })?;
         let mut cursor = Cursor {
+            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: database.into(),
             collection,
             api: command::ApiParameters::from_validated(command),
@@ -1115,6 +1184,12 @@ impl Context {
                 ));
             }
             let operation: Result<_> = (|| {
+                let _phase = crate::operation::PhaseScope::enter(
+                    "update",
+                    database,
+                    collection,
+                    crate::operation_statement::ordinary(statement, true, multi, upsert),
+                )?;
                 if upsert {
                     self.engine.store.transaction(&mut self.worker, |tx| {
                         tx.create_collection(database, collection)
@@ -1233,6 +1308,12 @@ impl Context {
         for (index, deletion) in deletes.into_iter().enumerate() {
             let operation: Result<_> = (|| {
                 let statement = deletion.document;
+                let _phase = crate::operation::PhaseScope::enter(
+                    "remove",
+                    database,
+                    collection,
+                    crate::operation_statement::ordinary(statement, false, deletion.multi, false),
+                )?;
                 let prepared = crate::find_modify::Write {
                     database,
                     collection,
@@ -1296,7 +1377,7 @@ impl Context {
         }
     }
 
-    fn aggregate(&mut self, command: &Document) -> Result<Document> {
+    fn aggregate(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         crate::read_metadata::generic(command)?;
         validate_fields(
             command,
@@ -1334,12 +1415,18 @@ impl Context {
         let mut hint = Hint::None;
         let mut variables = &empty;
         let mut collation = None;
+        let mut deadline = None;
         // IDL checks each supplied field before validating the collation
         // contents or parsing pipeline stages. Preserve request field order.
         for (field, value) in command {
             match field.as_str() {
                 "maxTimeMS" => {
-                    crate::read_metadata::deadline(command)?;
+                    if let Some(count) = crate::key::numeric_integer(value)? {
+                        if count < 0 {
+                            return Err(Error::new(2,"BadValue",format!("BSON field 'maxTimeMS' value must be >= 0, actual value '{count}'")));
+                        }
+                    }
+                    deadline = crate::read_metadata::deadline(command)?;
                 }
                 "pipeline" => {
                     let stages = value.as_array().ok_or_else(|| type_error(field, "array"))?;
@@ -1359,7 +1446,14 @@ impl Context {
                         .ok_or_else(|| type_error(field, "object"))?;
                     batch_size = Some(cursor_batch_size(options, 101)?);
                 }
-                "hint" => hint = Hint::parse(Some(value))?,
+                "hint" => {
+                    hint = Hint::parse(Some(value)).map_err(|mut error| {
+                        if error.message == b"hint must be a string or an object" {
+                            error.message[0] = b'H';
+                        }
+                        error
+                    })?
+                }
                 "let" => {
                     variables = match value {
                         Bson::Document(spec) => spec,
@@ -1374,8 +1468,18 @@ impl Context {
         let values =
             values.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?;
         crate::session::validate(command)?;
+        let operation_source = values.iter().any(|stage| {
+            stage
+                .as_document()
+                .is_some_and(|stage| stage.contains_key("$currentOp"))
+        });
+        if operation_source && crate::distinct::help_requested(command)? {
+            return Ok(
+                doc! {"help":"help for: aggregate Runs the aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.","ok":1.0},
+            );
+        }
         for key in ["readConcern", "writeConcern", "maxTimeMS", "help"] {
-            if command.contains_key(key) {
+            if command.contains_key(key) && !operation_source {
                 return Err(Error::unsupported(format!(
                     "aggregate option {key} is not implemented"
                 )));
@@ -1399,12 +1503,121 @@ impl Context {
             crate::collation::binary(spec)?;
         }
         crate::pipeline_stage::validate_envelope(values)?;
+        let mut operation_options = None;
+        if operation_source {
+            let raw_operands = match raw {
+                Some(bytes) => crate::operation_source::raw_options(
+                    bson::RawDocument::from_bytes(bytes)
+                        .map_err(|error| Error::bad_value(error.to_string()))?,
+                )?,
+                None => Vec::new(),
+            };
+            let raw_operand = |index| {
+                raw_operands
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .map(|(_, raw)| *raw)
+            };
+            for (index, stage) in values.iter().enumerate() {
+                if let Some(operand) = stage
+                    .as_document()
+                    .and_then(|stage| stage.get("$currentOp"))
+                {
+                    crate::operation_source::Options::preliminary(operand, raw_operand(index))?;
+                }
+            }
+            if command.get_bool("apiStrict") == Ok(true) {
+                return Err(Error::new(
+                    323,
+                    "APIStrictError",
+                    "$currentOp is not allowed with 'apiStrict: true' in API Version 1",
+                ));
+            }
+            for (index, stage) in values.iter().enumerate() {
+                if let Some(operand) = stage
+                    .as_document()
+                    .and_then(|stage| stage.get("$currentOp"))
+                {
+                    operation_options = Some(crate::operation_source::Options::parse(
+                        operand,
+                        raw_operand(index),
+                        database,
+                        collection,
+                    )?);
+                }
+            }
+            if !values[0].as_document().unwrap().contains_key("$currentOp") {
+                let first = values[0].as_document().unwrap().keys().next().unwrap();
+                return Err(Error::new(
+                    73,
+                    "InvalidNamespace",
+                    format!(
+                        "{{aggregate: 1}} is not valid for '{first}'; a collection is required."
+                    ),
+                ));
+            }
+            if values
+                .iter()
+                .skip(1)
+                .any(|stage| stage.as_document().unwrap().contains_key("$currentOp"))
+            {
+                return Err(Error::new(
+                    40602,
+                    "Location40602",
+                    "$currentOp is only valid as the first stage in a pipeline",
+                ));
+            }
+            crate::write_concern::parse(command)?;
+            crate::read_metadata::read_concern(command,"aggregate").map_err(|mut error| {
+                if error.code == 72 && error.message.starts_with(b"Command aggregate does not support") {
+                    if let Ok(level) = command.get_document("readConcern").and_then(|concern| concern.get_str("level")) {
+                        let suffix = b" :: caused by :: read concern not supported";
+                        if error.message.ends_with(suffix) {
+                            error.message.truncate(error.message.len() - suffix.len());
+                        }
+                        error.message.extend(format!(" :: caused by :: Aggregation stage $currentOp cannot run with a readConcern other than 'local'. Current readConcern: {level}").as_bytes());
+                    }
+                }
+                error
+            })?;
+            crate::operation::set_deadline(deadline);
+            crate::session_cache::check_interrupt()?;
+        }
         let context = self
             .engine
             .store
             .expression_context()
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .bind_let(variables)?;
+        if let Some(options) = operation_options {
+            let pipeline = crate::aggregate::Pipeline::parse_external(
+                &values[1..],
+                &context,
+                command.get_bool("allowDiskUse").unwrap_or(true),
+            )?;
+            let mut cursor = Cursor {
+                diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
+                database: database.into(),
+                collection: "$cmd.aggregate".into(),
+                api: command::ApiParameters::from_validated(command),
+                session: crate::session::Metadata::parse(command)?.id,
+                generation: None,
+                source: CursorSource::Operations {
+                    pipeline: Box::new(pipeline),
+                    source: crate::operation_source::Source::new(
+                        options,
+                        crate::operation::registry()?,
+                        &self.engine,
+                    ),
+                    remaining_time: None,
+                },
+                remaining: None,
+                skip: 0,
+                touched: Instant::now(),
+            };
+            let (batch, more) = self.page(&mut cursor, batch_size)?;
+            return self.first_batch(cursor, batch, more);
+        }
         let mut pipeline = crate::aggregate::Pipeline::parse(
             values,
             &context,
@@ -1420,6 +1633,7 @@ impl Context {
             )
         })?;
         let mut cursor = Cursor {
+            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: database.into(),
             collection: collection.into(),
             api: command::ApiParameters::from_validated(command),
@@ -1684,6 +1898,7 @@ impl Context {
             None
         };
         let mut cursor = Cursor {
+            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: database.into(),
             collection: collection.into(),
             api: command::ApiParameters::from_validated(command),
@@ -1804,10 +2019,14 @@ impl Context {
 
     fn first_batch(
         &mut self,
-        cursor: Cursor,
+        mut cursor: Cursor,
         batch: Vec<Document>,
         more: bool,
     ) -> Result<Document> {
+        cursor.diagnostic.returned(batch.len());
+        if let CursorSource::Operations { remaining_time, .. } = &mut cursor.source {
+            *remaining_time = crate::operation::remaining_time();
+        }
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
         let id = if more {
@@ -1848,6 +2067,32 @@ impl Context {
 
     fn page(&mut self, cursor: &mut Cursor, batch_size: usize) -> Result<(Vec<Document>, bool)> {
         cursor.touched = Instant::now();
+        if let CursorSource::Operations {
+            pipeline,
+            source,
+            remaining_time,
+        } = &mut cursor.source
+        {
+            if !cursor.diagnostic.is_new() {
+                crate::operation::set_deadline(
+                    remaining_time.and_then(|remaining| Instant::now().checked_add(remaining)),
+                );
+                // Expiration before entering the executor has no executor
+                // context. Idle time between batches does not consume budget.
+                crate::session_cache::check_interrupt()?;
+            }
+            let result = pipeline
+                .page_external(batch_size, || source.next())
+                .map_err(|error| {
+                    error.with_executor_context(if cursor.diagnostic.is_new() {
+                        "PlanExecutor error during aggregation"
+                    } else {
+                        "Executor error during getMore"
+                    })
+                });
+            *remaining_time = crate::operation::remaining_time();
+            return result;
+        }
         if let CursorSource::Catalog { snapshot } = &mut cursor.source {
             return snapshot.page(batch_size);
         }
@@ -1928,7 +2173,16 @@ impl Context {
             cursor: Some(cursor),
         };
         drop(cursors);
+        crate::operation::attach_cursor(
+            id,
+            &pin.cursor.as_ref().expect("pinned cursor").diagnostic,
+        )?;
         let (batch, more) = self.page(pin.cursor.as_mut().expect("pinned cursor"), batch_size)?;
+        pin.cursor
+            .as_mut()
+            .expect("pinned cursor")
+            .diagnostic
+            .returned(batch.len());
         pin.finish(more)?;
         Ok(cursor_response(
             database,

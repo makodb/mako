@@ -50,9 +50,9 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, fourteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial build/connection diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -5143,3 +5143,76 @@ commit, executable and test inputs. Operation-inspection work remains preserved
 separately and will resume after the fix is integrated. Same-collection upsert
 retries remain conservative. The command inventory stays at 34 partial and 126
 pending; completion and inventory-audit flags remain false.
+
+### Checkpoint: live operation inspection and cancellation
+
+Added listener-local `currentOp`, `killOp` and the collectionless `$currentOp`
+source. Connections own operation scopes, unique active IDs and cancellation
+state. Ending a request removes its operation without affecting another request
+on the connection. Session interruption and operation interruption share the same
+execution token. Write diagnostics report the executing update/delete/bulkWrite
+statement, and cursor diagnostics retain the originating command.
+
+The source defers its snapshot when the first batch is empty. It uses the common
+aggregation executor for filters, projections, sorting, grouping, limits and
+expansion, and reports idle cursors when requested. Cursor metadata includes
+creation/access dates and document/batch counters. Collectionless getMore calls
+carry the remaining processing-time budget; time spent idle does not consume it.
+Expired or killed pinned cursors are removed. Diagnostic truncation preserves the
+comment and applies independently to the current and originating commands.
+
+Validation preserves duplicate source-option fields and returns the reference's
+ordered validation errors instead of closing the socket. Other aggregate fields
+retain their existing duplicate-field limitations. The endpoint reports Mako's
+own query framework and scan descriptions. MongoDB lock, WiredTiger and query
+engine internals are not fabricated.
+
+The registered operation checks cover 987 exact validation replies, 18 live
+cancellations, 24 pipeline/batch combinations, five cursor lifecycle checks,
+four processing-deadline cases and 72 truncation cases. They pass against
+MongoDB 8.0.38 with the real wire protocol. The Node driver scenario exercises
+collectionless aggregation, session IDs, idle cursors and killing a running
+query. Native checks cover operation ownership, nested write phases, deadline
+isolation and collectionless pipeline execution.
+
+The first runtime probes exposed lost deadlines on deferred cursors and socket
+closure for duplicate options; both were fixed. The native fixture collector
+initially included two getMore replies requiring live cursors. Those observations
+remain preserved, while deadline behavior is checked by runtime tests. The parser
+fixture now contains 594 independent requests. The initial byte-level truncation
+probe counted reply-envelope field ordering as differences; registered checks
+compare the complete reported command BSON and validate the envelope separately.
+
+Final validation passes 254 adapter Rust tests, formatting, Clippy and the build;
+10,204 registered session/diagnostic checks; 3,448 aggregation checks; 7,214 group
+and sort checks; and 64 Node scenarios across 61 driver files. The 1,110 new
+operation checks are included in the session total. The regression runner
+accidentally called the already-covered aggregation lifecycle check twice and
+failed on its existing reference data; the successful 3,448 checks remain
+preserved and the remaining group/sort checks ran separately. Evidence is indexed
+in `tests/mongodb/operation_observations_provenance.json`.
+
+Registered full-suite expectations become 1,205,146 Python checks including
+24 safety checks, and 64 Node scenarios. These totals are expectations, not
+a successful full-suite run.
+
+This checkpoint is partial. Authentication and authorization, background and
+idle-transaction reporting, distributed operation IDs and cancellation, complete
+execution diagnostics, remaining wire/option combinations and the full resource
+and concurrency audit remain open. Ordinary collection-read deadlines remain
+outside this checkpoint. The overall compatibility and inventory-audit flags
+remain false.
+
+### Full regression follow-up: descending-index partial write failure
+
+The full run on `dda2ef38a` ended with status 1 after 67 completed checks. All
+1,755 frozen inputs still match their hashes. It passed the statement-hint cases
+that previously stalled, then failed `statement_scans` case
+`['descending', 1, 1, 5]`. Both engines returned the same divide-by-zero error,
+but their records changed before the error differed. The source, executable,
+logs and failure are retained in `full-upsert-progress-failure-v1.json`.
+
+The captured command passed twelve isolated repetitions with a preceding hinted
+read, one hundred without that read, and a fresh full 672-case statement-scan
+matrix. These passes do not resolve the full-run failure. Its history or timing
+dependency still needs a reproduction, and a new complete-suite pass is required.
