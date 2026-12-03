@@ -60,9 +60,12 @@ It does not resolve the separately recorded distributed completion timeouts.
 
 Both production profiles, C/C++ headers, dependency checks and utility comparisons
 passed during candidate 01. The shared oracle and current 125-mode reference
-fixture build pass on each engine. The combined 63-case/4,309-observation older
-native suite still needs a full run on the final integrated source. The three
-logical BLOB modes remain failing, so the complete `ci/sql.sh capi` gate is open.
+fixture build pass on each engine. The final integrated source at
+`4ca800076735ffe6897564d5645f7fec5317ca06` now passes the older native suite
+on both engines: 63 cases and 4,309 C observations each. Its frontend tree is
+`0c979dc7e84359b42eec4bb0c6c57a5217afa2dc`. This run also checks the C consumer
+build and C++ header. The three logical BLOB modes remain unsupported in this
+integrated source, so the complete `ci/sql.sh capi` gate is open.
 
 ## Frontend qualification and retained failures
 
@@ -83,12 +86,35 @@ hashes. Its two killed Masstree batches retain logs but lack reliable per-case
 history mappings. The individual-mode helper writes the history path before
 starting the C process, including for timeout diagnosis.
 
-BLOB work continues in an isolated frontend draft. The first scoped fix retains
-C connection ownership and reports BLOB diagnostics. It passes both binding test
-profiles, strict binding Clippy, and six of 15 initial reference modes. A later
-unqualified core draft matches 11 modes after fixing parked writers and row
-expiry. Rollback, TEMP/attached catalogs and Mako logical cursor support remain
-unfinished. These BLOB drafts are not part of this integrated checkpoint.
+BLOB work continues in isolated frontend and Mako provider drafts. The frontend
+now matches all 30 scoped reference modes covering handle ownership, row expiry,
+rollback, TEMP and attached tables, schema-cookie retry, null database names,
+and generated-column restrictions. It passes 1,881 core tests with nine existing
+ignores, 184 logical models, 18 binding tests, six provider tests, strict binding
+Clippy in both profiles, PostgreSQL compilation and five checkpoint tests with
+I/O yields. Core Clippy has the same 104 errors and one warning as the baseline.
+
+The broader BLOB integration selection passes 42 tests and fails two old
+expectations that deliberately differed from SQLite. Those tests expect a parked
+BLOB writer to block SQL writes and permit access to an ordinary column of a
+table with generated columns. The retained SQLite comparisons show the opposite
+behavior. The updated expectations pass in the complete 44-case BLOB selection.
+
+The isolated Mako provider passes 34 C checks, five SQL transaction histories
+and two cursor-authority histories after participant restarts on each engine. Its sixth
+SQL history exposes a remaining frontend restriction: a BLOB write can create
+non-UTF-8 TEXT, but a later SQL read rejects it as corrupt. The failing durable
+histories from both engines are archived. Fixing this requires safe raw TEXT
+handling throughout the frontend; bypassing Rust UTF-8 validation is not a valid
+repair. The sole provider Clippy finding is fixed, and strict adapter/C API
+Clippy passes on both engines. A further diagnostic confirms that a fresh BLOB
+handle reads the committed raw bytes before the SQL query rejects them.
+These drafts are not part of the integrated metadata checkpoint.
+
+`sqlite3_blob_reopen` is still missing. Eight reference traces establish its
+transaction and error behavior, including preserving uncommitted writes when
+moving the handle to another row. Replacing it with close followed by open would
+commit too early.
 
 Evidence under `/build/logs`:
 
@@ -110,7 +136,33 @@ Evidence under `/build/logs`:
 - `sql-capi-blob-before-01-result.json`, `sql-capi-blob-after-01-result.json`,
   `sql-capi-blob-binding-result-01.json`, and
   `sql-capi-blob-ownership-packaged-01.json`: isolated BLOB ownership work.
-- `sql-capi-metadata-mainline-02.json`: current mainline already included.
+- `sql-capi-metadata-retained-native-inputs-01.json` and
+  `sql-capi-metadata-retained-native-result-01.json`: final 63-case and
+  4,309-observation runs on both engines.
+- `sql-capi-blob-after-06-result.json`, `sql-capi-blob-rollback-after-06.json`,
+  and `sql-capi-blob-open-contexts-after-06.json`: 30 standalone comparisons.
+- `sql-capi-blob-frontend-result-02.json`, `sql-capi-blob-core-clippy-audit-01.json`,
+  `sql-capi-blob-integration-result-01.json`, and
+  `sql-capi-blob-checkpoint-result-02.json`: frontend results and retained failures.
+- `sql-blob-provider-native-result-02.json`: 34 passing RocksDB C checks followed
+  by a Rust test import error. `sql-blob-native-test-import-fix-01.json` records
+  the test-only repair to use the public `Blob` re-export.
+- `sql-blob-provider-native-inputs-03.json` and
+  `sql-blob-provider-native-result-03.json`: both-engine BLOB qualification,
+  including the retained raw TEXT and Clippy failures.
+- `sql-blob-provider-raw-text-failure-03.json` and
+  `sql-blob-provider-raw-text-failure-masstree-03.json`: archived raw TEXT failures.
+- `sql-blob-cleanup-draft-01.json` and `sql-blob-cleanup-inputs-01.json`:
+  subsequent test/Clippy repairs and qualification inputs.
+- `sql-blob-cleanup-result-01.json` and
+  `sql-blob-cleanup-failure-archives-01.json`: 44 BLOB integration passes,
+  strict owned Clippy on both engines, and two retained raw TEXT failures.
+- `sql-blob-checkpoint-01.json`: isolated frontend patch 0087 and provider
+  archive. Neither patch 0086 nor 0087 is integrated into this worktree yet.
+- `sql-raw-text-before-02.json`: SQLite preserves raw TEXT through casts, binding,
+  byte access and string operations; the current frontend rejects or replaces it.
+- `sql-capi-blob-reopen-before-01.json`: missing API and reference behavior.
+- `sql-blob-mainline-01.json`: mainline fetched and already included.
 
 The complete SQL corpus, large records, failure recovery, sanitizers, performance
 and remaining SQLite application APIs still require qualification.

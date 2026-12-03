@@ -109,12 +109,23 @@ all 39 affected Masstree metadata/ownership modes. All 53 focused checks and
 strict C API Clippy pass. Failed histories and timeout logs remain retained.
 See the [metadata checkpoint](../testing/turso-sql/c-api-metadata.md).
 
-The combined frontend's full 183-model and older native C API gates remain to
-be run. Logical BLOB support is the next implementation task. An isolated draft
-fixes C handle lifetime and diagnostics; a subsequent core draft handles parked
-writers and row expiry. Rollback, TEMP/attached catalogs and the Mako cursor
-implementation remain open. The production C API gate still fails its three
-BLOB modes, so this checkpoint does not establish full application compatibility.
+The final integrated metadata source now also passes the older native C API
+suite on both engines, with 63 cases and 4,309 observations per engine. Logical
+BLOB support is being qualified in isolated drafts. The frontend matches 30
+reference modes and passes 1,881 core tests, 184 logical models, both binding
+profiles and five checkpoint tests. The Mako provider passes its 34 C checks on
+each engine, five SQL transaction histories and two participant-restart histories
+per engine. Two older frontend tests have had their intentional SQLite divergences
+replaced with the verified SQLite expectations; all 44 BLOB integration cases
+now pass. Strict adapter and C API Clippy also pass on both engines.
+
+A sixth Mako SQL history found a remaining frontend restriction: after writing
+non-UTF-8 bytes into TEXT through a BLOB handle, SQL reads reject the value as
+corrupt. Keep its archived failure until raw TEXT can be represented and used
+safely. Do not remove validation while constructing a Rust string. Incremental
+BLOB reopen is also pending; its eight reference traces require retaining the
+same transaction while moving to another row. These drafts remain separate from
+the integrated metadata source, whose three logical BLOB C modes still fail.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
 160 missing functions and three missing globals against the current pinned
 reference build, nine aborting stubs, and 46 declaration differences.
