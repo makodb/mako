@@ -2,6 +2,32 @@ use crate::error::{Error, Result};
 use crate::{MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{doc, Bson, DateTime, Document};
 
+pub(crate) fn bson_type_name(value: &Bson) -> &'static str {
+    match value {
+        Bson::Double(_) => "double",
+        Bson::String(_) | Bson::RawString(_) => "string",
+        Bson::Document(_) => "object",
+        Bson::Array(_) => "array",
+        Bson::Binary(_) => "binData",
+        Bson::Undefined => "undefined",
+        Bson::ObjectId(_) => "objectId",
+        Bson::Boolean(_) => "bool",
+        Bson::DateTime(_) => "date",
+        Bson::Null => "null",
+        Bson::RegularExpression(_) => "regex",
+        Bson::DbPointer(_) => "dbPointer",
+        Bson::JavaScriptCode(_) => "javascript",
+        Bson::Symbol(_) => "symbol",
+        Bson::JavaScriptCodeWithScope(_) => "javascriptWithScope",
+        Bson::Int32(_) => "int",
+        Bson::Timestamp(_) => "timestamp",
+        Bson::Int64(_) => "long",
+        Bson::Decimal128(_) => "decimal",
+        Bson::MinKey => "minKey",
+        Bson::MaxKey => "maxKey",
+    }
+}
+
 /// Optional flags retain their presence: omitted and explicit false are
 /// different Stable API contracts for cursor continuation.
 #[derive(Debug, Eq, PartialEq)]
@@ -216,6 +242,18 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
                 ))
             }
         }
+    }
+    if command.get_bool("apiStrict") == Ok(true)
+        && command
+            .keys()
+            .next()
+            .is_some_and(|name| name == "findandmodify")
+    {
+        return Err(Error::new(
+            323,
+            "APIStrictError",
+            "Command invocation with name 'findandmodify' is not allowed in 'apiStrict' mode, use 'findAndModify' instead",
+        ));
     }
     if command.get_bool("apiStrict") == Ok(true)
         && command.keys().next().is_some_and(|name| name == "distinct")

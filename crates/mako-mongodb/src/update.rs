@@ -78,6 +78,10 @@ impl Paths {
 }
 
 impl Update {
+    pub(crate) fn needs_position(&self) -> bool {
+        matches!(self, Self::Fields(fields) if fields.mutations.iter().any(|mutation| mutation.path.iter().any(|part| part == "$")))
+    }
+
     #[cfg(test)]
     pub fn parse(value: &Bson, multi: bool, filter_values: &[Bson]) -> Result<Self> {
         Self::parse_with_context(
@@ -131,7 +135,7 @@ impl Update {
                 "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max"
                 | "$rename" | "$currentDate" | "$bit" | "$push" | "$pop" | "$pull" | "$pullAll"
                 | "$addToSet" => (),
-                _ => return Err(parse_error(format!("unknown update modifier: {operator}"))),
+                _ => return Err(parse_error(format!("Unknown modifier: {operator}. Expected a valid update modifier or pipeline-style update specified as an array"))),
             }
             let fields = operand
                 .as_document()
@@ -215,8 +219,12 @@ impl Update {
                 mutations.push(Mutation { path, action });
             }
         }
-        if filters.keys().any(|name| !used_filters.contains(name)) {
-            return Err(parse_error("array filter is not used in the update"));
+        if let Some(name) = filters.keys().find(|name| !used_filters.contains(*name)) {
+            let mut message =
+                format!("The array filter for identifier '{name}' was not used in the update ")
+                    .into_bytes();
+            crate::bson_diagnostic::document(&mut message, document)?;
+            return Err(Error::from_bytes(9, "FailedToParse", message));
         }
         Ok(Self::Fields(Fields {
             mutations,
@@ -311,7 +319,9 @@ impl Update {
                     }
                     if let Some(old_id) = old_id {
                         if compare(id, old_id)? != Ordering::Equal {
-                            return Err(immutable());
+                            let mut message = b"After applying the update, the (immutable) field '_id' was found to have been altered to _id: ".to_vec();
+                            crate::bson_diagnostic::value(&mut message, id)?;
+                            return Err(Error::from_bytes(66, "ImmutableField", message));
                         }
                     }
                     if inserting {
@@ -807,7 +817,7 @@ fn immutable() -> Error {
     Error::new(
         66,
         "ImmutableField",
-        "update would change the immutable _id field",
+        "Performing an update on the path '_id' would modify the immutable field '_id'",
     )
 }
 fn not_viable() -> Error {

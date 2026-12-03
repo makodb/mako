@@ -595,7 +595,7 @@ enum Source {
 }
 
 impl Sorted {
-    fn next(&mut self) -> Result<Option<Document>> {
+    pub(crate) fn next(&mut self) -> Result<Option<Document>> {
         let encoded = match &mut self.source {
             Source::Memory(documents) => documents.pop_front(),
             Source::Disk(run) => run.next()?.map(|record| record.document),

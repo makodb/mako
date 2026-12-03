@@ -59,7 +59,7 @@ impl Operator {
     }
 }
 
-fn type_name(value: Option<&Value>) -> &'static str {
+pub(super) fn type_name(value: Option<&Value>) -> &'static str {
     match value.map(Value::data) {
         None | Some(Data::Missing) => "missing",
         Some(Data::Array(_)) => "array",

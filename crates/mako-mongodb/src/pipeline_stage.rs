@@ -74,11 +74,10 @@ impl Transform {
                         Error::new(40272, "Location40272", "added fields must be an object")
                     }
                 })?;
-                Self::Project(Projection::parse_pipeline(
-                    document,
-                    name != "$project",
-                    context,
-                )?)
+                Self::Project(
+                    Projection::parse_pipeline(document, name != "$project", context)
+                        .map_err(|error| error.with_context(&format!("Invalid {name}")))?,
+                )
             }
             "$unset" => {
                 let paths = match operand {

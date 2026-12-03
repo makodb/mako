@@ -351,7 +351,7 @@ impl Context {
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
             return command::execute(command, connection_id);
         }
-        let help = if name == "distinct" {
+        let help = if matches!(name, "distinct" | "findAndModify" | "findandmodify") {
             crate::distinct::help_requested(command)
         } else if matches!(name, "planCacheClear" | "count") {
             crate::plan_cache_clear::help_requested(command)
@@ -361,6 +361,9 @@ impl Context {
         help.and_then(|help| {
             validate_api(command)?;
             if help {
+                if matches!(name, "findAndModify" | "findandmodify") {
+                    return Ok(crate::find_modify::help());
+                }
                 if name == "distinct" {
                     return Ok(doc! {"help": "help for: distinct { distinct : 'collection name' , key : 'a.b' , query : {} }", "ok": 1.0});
                 }
@@ -378,6 +381,7 @@ impl Context {
 
     fn dispatch(&mut self, command: &Document, name: &str) -> Result<Document> {
         match name {
+            "findAndModify" | "findandmodify" => self.find_modify(command),
             "create" => {
                 validate_fields(command, &["create", "writeConcern"])?;
                 write_concern(command)?;
@@ -690,12 +694,28 @@ impl Context {
         write_response(inserted, errors)
     }
 
+    fn find_modify(&mut self, command: &Document) -> Result<Document> {
+        let request = crate::find_modify::Request::parse(command)?;
+        if request.upsert {
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.create_collection(request.database, request.collection)
+            })?;
+        }
+        let mut prepared = request.prepare(&self.engine.store)?;
+        let applied = self
+            .engine
+            .store
+            .transaction(&mut self.worker, |tx| prepared.execute(tx))?;
+        prepared.finish(applied)
+    }
+
     fn update(&mut self, command: &Document) -> Result<Document> {
         validate_fields(
             command,
             &[
                 "update",
                 "updates",
+                "let",
                 "ordered",
                 "writeConcern",
                 "bypassDocumentValidation",
@@ -730,6 +750,21 @@ impl Context {
             ));
         }
         let updates = document_batch(command, "updates")?;
+        let empty = Document::new();
+        let variables = match command.get("let") {
+            None | Some(Bson::Null | Bson::Undefined) => &empty,
+            Some(Bson::Document(variables)) => variables,
+            Some(value) => {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!(
+                        "BSON field 'update.let' is the wrong type '{}', expected type 'object'",
+                        crate::command::bson_type_name(value)
+                    ),
+                ))
+            }
+        };
         // Validate the entire statement envelope before any writes. Query and
         // update semantics are parsed per statement and reported as writeErrors.
         for statement in &updates {
@@ -836,6 +871,7 @@ impl Context {
                     .get_array("arrayFilters")
                     .map(Vec::as_slice)
                     .unwrap_or_default();
+                let context = context.clone().bind_let(variables)?;
                 let mut update =
                     Update::parse_with_context(&statement["u"], multi, filters, &context)?;
                 // Replacement timestamps are generated once after update parsing,
@@ -847,7 +883,14 @@ impl Context {
                     statement.get_document("q").unwrap(),
                     &context.for_query(),
                     upsert,
-                )?;
+                )
+                .map_err(|mut error| {
+                    if error.code == 224 && upsert {
+                        error.message =
+                            b"$expr is not allowed in the query predicate for an upsert".to_vec();
+                    }
+                    error
+                })?;
                 query.normalize();
                 if query.uses_expression() {
                     query.prepare_expression_constants(query.identifier_bounds()?.is_some());

@@ -119,6 +119,30 @@ impl Pattern {
         found.ok_or_else(|| Error::new(1, "InternalError", "index key has no document value"))
     }
 
+    /// Recover the incoming typed tuple before a unique key gains its locator.
+    pub fn document_for_key(&self, document: &Document, key: &[u8]) -> Result<Document> {
+        let mut found = None;
+        self.expand(
+            vec![Cursor::Object(Some(document), 0); self.fields.len()],
+            &mut self.empty_paths(),
+            &mut |candidate, cursors| {
+                if candidate != key {
+                    return Ok(true);
+                }
+                let mut values = Document::new();
+                for ((path, _), cursor) in self.fields.iter().zip(cursors) {
+                    let Cursor::Value(value) = cursor else {
+                        unreachable!("complete index tuple");
+                    };
+                    values.insert(path.join("."), value.unwrap_or(&Bson::Null).clone());
+                }
+                found = Some(values);
+                Ok(false)
+            },
+        )?;
+        found.ok_or_else(|| Error::new(1, "InternalError", "index key has no document value"))
+    }
+
     fn resolve<'a>(&self, field: usize, cursor: Cursor<'a>) -> Cursor<'a> {
         let Cursor::Object(mut object, mut offset) = cursor else {
             return cursor;

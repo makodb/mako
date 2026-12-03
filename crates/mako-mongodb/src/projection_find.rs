@@ -101,7 +101,10 @@ impl Node {
             )?;
             if let Some(Data::Array(values)) = projected.as_ref().map(Value::data) {
                 let index = selection.index.ok_or_else(|| {
-                    projection_error!(51246, "positional projection has no matching array element")
+                    projection_error!(
+                        51246,
+                        "positional operator '.$' couldn't find a matching element in the array"
+                    )
                 })?;
                 let value = values.get(index).ok_or_else(|| {
                     projection_error!(51247, "positional projection array element is out of range")

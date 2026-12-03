@@ -387,10 +387,11 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             // The root is published within this transaction after each key so
             // duplicate checks and resumable builds see earlier staged entries.
             if unique && self.conflicting_record(&key, locator)? {
-                return Err(Error::new(
-                    11000,
-                    "DuplicateKey",
-                    "duplicate secondary index key",
+                return Err(Error::duplicate(
+                    self.pattern
+                        .as_ref()
+                        .ok_or_else(invalid)?
+                        .document_for_key(document, &key)?,
                 ));
             }
             key.extend(&locator[13..]);

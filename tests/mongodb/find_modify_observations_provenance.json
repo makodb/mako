@@ -1,0 +1,144 @@
+{
+  "reference": "MongoDB 8.0.38",
+  "candidate_sha256": "dbe39cfc8a140c105ba133fa13d745efb0a9e5d9c09cfc481e151063489acb32",
+  "reference_sources": {
+    "src/mongo/db/commands/find_and_modify.cpp": {
+      "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/find_and_modify.cpp",
+      "file": "find_modify_reference_find_and_modify.cpp",
+      "sha256": "572f755b20e60baa80967ed3d205c077143bdbd884330fa40f5b4d48bd469c99",
+      "bytes": 30406
+    },
+    "src/mongo/db/ops/parsed_delete.cpp": {
+      "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/ops/parsed_delete.cpp",
+      "file": "find_modify_reference_parsed_delete.cpp",
+      "sha256": "b82cbdf8c7f748dc66a8b08f108510f3fb817ef6a4cc015ff334d9de62737a57",
+      "bytes": 7683
+    },
+    "src/mongo/db/ops/parsed_update.cpp": {
+      "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/ops/parsed_update.cpp",
+      "file": "find_modify_reference_parsed_update.cpp",
+      "sha256": "5d567afc883f740ef3967dd826b72d2b130982d26dc10fe94c655d9f001e66fb",
+      "bytes": 2163
+    },
+    "src/mongo/db/ops/write_ops.idl": {
+      "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/ops/write_ops.idl",
+      "file": "find_modify_reference_write_ops.idl",
+      "sha256": "22fc76551afb6e8913eb8f583ca19064e74616a7cd6491d55c547e9b5035829f",
+      "bytes": 30546
+    },
+    "src/mongo/db/ops/parsed_update_base.cpp": {
+      "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/ops/parsed_update_base.cpp",
+      "file": "find_modify_reference_parsed_update_base.cpp",
+      "sha256": "abe91faf6da62b99c86834ce2e41f8ffb45e7039b8deffaa4443700af9137a2d",
+      "bytes": 13909
+    }
+  },
+  "captures": {
+    "binding_errors_baseline_v3_observations.json": "65fbda2ac727037a47aaeaa62a9c0daeb83b29f4c2602fac443e5da0b9302ce0",
+    "binding_errors_focused_v4_observations.json": "0b867160cd9130189c9870daa46d6c47a6494e103db9be30da66a51e9a4cc8ca",
+    "find_modify_baseline_v1_observations.json": "ab0aee6d5371bde9b5dffd274b6465293244727c8370fe4edfb60399452906e9",
+    "find_modify_diagnostics_baseline_v1_observations.json": "f7dd998bca7b9ae441866cc3d0f741d2685462775dfb32bdf5dce6a599fdbb78",
+    "find_modify_diagnostics_corrected_v2_observations.json": "af15d2ca253367ce1603214ed0bd741352ec86ebecca264d2593450f17142f2a",
+    "find_modify_diagnostics_focused_v2_observations.json": "af15d2ca253367ce1603214ed0bd741352ec86ebecca264d2593450f17142f2a",
+    "find_modify_diagnostics_focused_v3_observations.json": "82831c84b2e37946a679e368691a0841a773809849672456e1ace81671ecf63b",
+    "find_modify_field_order_v2_observations.json": "bc90f17acbb2dad0b694a55c4be60da2be0de287a85603f5d86691abaafc5816",
+    "find_modify_focused_v1_observations.json": "ae191dc0d654e73e39353cf3607087a74372e01ad4489d0191763c2597cce159",
+    "find_modify_focused_v2_observations.json": "bdf53c24f4e6389e4507d7f268c7c1127261e0e3005b491ea471d505fc2cc796",
+    "find_modify_focused_v5_observations.json": "0806f7ec3ff559e8e0a0731c8c0b478d1e402f752fc7e993b75b535d871a3818",
+    "find_modify_selection_corrected_v1_observations.json": "b9b547b12ecbca6eba1d97345fa9d1b721ce9b463e0c5d6775767141f7f26608",
+    "find_modify_selection_corrected_v1_raw_observations.json": "8502252cb5efa211e7ef2c85bb409d55714a9bdd1c5d6c46935338aa02107a32",
+    "find_modify_selection_focused_v2_observations.json": "c1bd2b3d42a184bfed842bbd9239e44ecc6f4afa272361ba5485fd4035eaea7f",
+    "find_modify_selection_focused_v2_raw_observations.json": "70dd6786fcea850b1e849feab68a9955dd0de1c656def46daec1490ee0c98723",
+    "find_modify_selection_v1_observations.json": "aa2bca3cc84462ce8af6f40ea855978f960b21f703a95f967a25690de15dfbbf",
+    "find_modify_selection_v5_observations.json": "c1bd2b3d42a184bfed842bbd9239e44ecc6f4afa272361ba5485fd4035eaea7f",
+    "find_modify_selection_v5_raw_observations.json": "70dd6786fcea850b1e849feab68a9955dd0de1c656def46daec1490ee0c98723",
+    "probe_find_modify_diagnostics_v1.json": "6a3bd2ba4a4ac34175321626130e67f8ff5e7ab9a319ea172f7ea538cd17db66",
+    "probe_find_modify_phases_v1.json": "68ff0cfedb4dc50a689c92b31d9d2839a9cf020932d492aa218c1a13f7789ab7",
+    "probe_find_modify_v1.json": "769432aac22f860d84ad754b86af3089b9c4fcc714bc263f9793699083b2314e",
+    "update_let_baseline_v2_observations.json": "8c900e79ea38648d21c472f42a63064b0266ec01d20eeb1fb3c617a833334836",
+    "update_let_focused_v3_observations.json": "73ac91b7ce2d345973c9e2f58f9021808e0191d5f0d40fbc168d33dc2551a916",
+    "update_let_focused_v4_observations.json": "e23c890c5838c4e64140daae2a0eecd06c1fbd02a255aa3b7eecc999f3d56fd0"
+  },
+  "passing": {
+    "focused_python": 6157,
+    "regression_python": 28598,
+    "rust": 204,
+    "node": 51
+  },
+  "historical_differences": {
+    "find_modify_baseline_v1": {
+      "find_modify_commands": {
+        "raw": 296,
+        "canonical": 296
+      },
+      "find_modify_phases": {
+        "raw": 94,
+        "canonical": 94
+      }
+    },
+    "find_modify_focused_v1": {
+      "find_modify_commands": {
+        "raw": 8,
+        "canonical": 8
+      },
+      "find_modify_phases": {
+        "raw": 42,
+        "canonical": 42
+      }
+    },
+    "find_modify_selection_v1": {
+      "find_modify_selection": {
+        "raw": 570,
+        "canonical": 570
+      }
+    },
+    "find_modify_selection_corrected_v1": {
+      "find_modify_selection": {
+        "raw": 378,
+        "canonical": 378
+      }
+    },
+    "find_modify_diagnostics_baseline_v1": {
+      "find_modify_diagnostics": {
+        "raw": 124,
+        "canonical": 124
+      }
+    },
+    "find_modify_diagnostics_focused_v2": {
+      "find_modify_diagnostics": {
+        "raw": 7,
+        "canonical": 1
+      }
+    },
+    "find_modify_diagnostics_corrected_v2": {
+      "find_modify_diagnostics": {
+        "raw": 7,
+        "canonical": 1
+      }
+    },
+    "update_let_baseline_v2": {
+      "update_command_let": {
+        "raw": 312,
+        "canonical": 312
+      }
+    },
+    "update_let_focused_v3": {
+      "update_command_let": {
+        "raw": 264,
+        "canonical": 120
+      }
+    },
+    "binding_errors_baseline_v3": {
+      "binding_error_contexts": {
+        "raw": 52,
+        "canonical": 51
+      }
+    }
+  },
+  "runner_corrections": [
+    "Selection permits only independently validated tied/unordered matches, with exact reference BSON image and resulting stored state; raw captures and per-engine natural-order checks are retained.",
+    "Only update command-envelope field order is canonicalized; nested write errors and stored BSON remain exact.",
+    "The cold-clock regression now runs first on fresh servers; the misordered run and failure remain retained."
+  ],
+  "remaining": "General planning, options, operators, error/resource/namespace audits, other collations/indexes and replicated/transactional/distributed deployments remain incomplete."
+}

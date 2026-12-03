@@ -147,7 +147,10 @@
         "crates/mako-mongodb/src/bson_diagnostic.rs",
         "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv",
         "tests/mongodb/query_constant_false_cases.py",
-        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv"
+        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
+        "tests/mongodb/find_modify_diagnostic_cases.py",
+        "tests/mongodb/update_let_cases.py",
+        "tests/mongodb/find_modify_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -661,12 +664,33 @@
         "crates/mako-mongodb/src/bson_diagnostic.rs",
         "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv",
         "tests/mongodb/query_constant_false_cases.py",
-        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv"
+        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
+        "tests/mongodb/find_modify_diagnostic_cases.py",
+        "tests/mongodb/update_let_cases.py",
+        "tests/mongodb/find_modify_observations_provenance.json"
       ]
     },
     "findAndModify": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/findandmodify/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/findandmodify/",
+      "gaps": [
+        "complete parser, option precedence, BSON, namespace and error/resource audits",
+        "general planner competition, OR alternatives, cache, explain and interruption/yield semantics",
+        "locale-sensitive collations and other index families",
+        "remaining query, update and projection operators",
+        "schema validation, document validation bypass and write concern variants",
+        "sessions, retryable writes, transactions, authorization and distributed deployments"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/find_modify.rs",
+        "crates/mako-mongodb/src/find_modify_scan.rs",
+        "crates/mako-mongodb/src/storage/find_modify.rs",
+        "tests/mongodb/find_modify_cases.py",
+        "tests/mongodb/find_modify_selection_cases.py",
+        "tests/mongodb/find_modify_diagnostic_cases.py",
+        "tests/mongodb/find_modify_driver.mjs",
+        "tests/mongodb/find_modify_observations_provenance.json"
+      ]
     },
     "flushRouterConfig": {
       "status": "pending",
@@ -1137,7 +1161,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
       "gaps": [
         "remaining pipeline expressions, stage validation, array-path, filter and error ordering audit",
-        "collation, hints, sort, let, c and remaining command options",
+        "collation, hints, sort, c and remaining command options; full command-let validation/resource audit",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
         "schema validation and bypassDocumentValidation",
@@ -1167,7 +1191,10 @@
         "tests/mongodb/write_reply_cases.py",
         "tests/mongodb/write_reply_driver.mjs",
         "tests/mongodb/write_reply_observations_provenance.json",
-        "crates/mako-mongodb/tests/wire.rs"
+        "crates/mako-mongodb/tests/wire.rs",
+        "tests/mongodb/find_modify_diagnostic_cases.py",
+        "tests/mongodb/update_let_cases.py",
+        "tests/mongodb/find_modify_observations_provenance.json"
       ]
     },
     "updateRole": {

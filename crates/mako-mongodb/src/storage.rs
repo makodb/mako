@@ -23,6 +23,7 @@ use sto_rocksdb::{
 
 mod cleanup;
 mod deletion;
+mod find_modify;
 pub(crate) use deletion::DeleteCursor;
 mod index_build;
 mod index_drop;
@@ -835,6 +836,8 @@ impl DocumentTransaction<'_> {
 
     fn insert_secondary_indexes(
         &mut self,
+        database: &str,
+        collection: &str,
         metadata: &Collection,
         document: &Document,
         record: &[u8],
@@ -846,7 +849,8 @@ impl DocumentTransaction<'_> {
         for index in &metadata.indexes {
             let unique = index.build.is_none() && index.spec.get_bool("unique").unwrap_or(false);
             Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
-                .insert_secondary(document, &locator, unique)?;
+                .insert_secondary(document, &locator, unique)
+                .map_err(|error| error.with_duplicate_context(database, collection, &index.spec))?;
         }
         Ok(())
     }
@@ -952,12 +956,11 @@ impl DocumentTransaction<'_> {
         let namespace = metadata.id;
         let (key, existing) = self.locate(&namespace, &encoded_id)?;
         if existing.is_some() {
-            let preview = if encoded_id.len() > 512 {
-                "<large identifier>".into()
-            } else {
-                id.to_string()
-            };
-            return Err(Error::new(11000, "DuplicateKey", format!("E11000 duplicate key error collection: {database}.{collection} index: _id_ dup key: {{ _id: {preview} }}")));
+            return Err(Error::duplicate(doc! {"_id": id}).with_duplicate_context(
+                database,
+                collection,
+                &doc! {"name": "_id_", "key": {"_id": 1}},
+            ));
         }
         if Tree::new(&mut self.inner, self.table, namespace, false)
             .root()?
@@ -984,7 +987,7 @@ impl DocumentTransaction<'_> {
             &ObjectId::new().bytes(),
         )?;
         Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
-        self.insert_secondary_indexes(&metadata, &ordered, &key)?;
+        self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key)?;
         Ok(id)
     }
 
@@ -1475,7 +1478,7 @@ impl DocumentTransaction<'_> {
                 let metadata = metadata.as_ref().expect("matched collection");
                 self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
-                self.insert_secondary_indexes(metadata, &new.document, &key)?;
+                self.insert_secondary_indexes(database, collection, metadata, &new.document, &key)?;
             }
             return Ok(Some(UpdateStep {
                 continuation: Some((metadata.unwrap().generation, key)),

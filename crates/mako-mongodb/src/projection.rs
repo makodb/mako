@@ -343,7 +343,13 @@ impl Parser {
                                         && !crate::aggregation_names::expression(name)
                                 })
                         {
-                            projection_error!(31325, "unknown projection expression")
+                            projection_error!(
+                                31325,
+                                format!(
+                                    "Unknown expression {}",
+                                    value.as_document().unwrap().keys().next().unwrap()
+                                )
+                            )
                         } else {
                             error
                         }
@@ -369,7 +375,7 @@ impl Parser {
                     if self.mode == Some(true) {
                         return Err(projection_error!(
                             31254,
-                            "cannot exclude a field in an inclusion projection"
+                            format!("Cannot do exclusion on field {name} in inclusion projection")
                         ));
                     }
                     self.mode = Some(false);

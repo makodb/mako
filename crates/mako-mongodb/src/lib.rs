@@ -19,6 +19,7 @@ pub mod document;
 pub mod error;
 mod expression;
 mod expression_value;
+mod find_modify;
 mod hint;
 mod identifier_index;
 mod index_bounds;

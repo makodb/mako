@@ -3762,3 +3762,69 @@ collations/index families, sessions, transactions, authorization, distributed
 execution, complete interruption and namespace/options/error/resource audits
 remain open. Distinct stays partial; complete and inventory-audited status
 remain false.
+
+### Atomic findAndModify and update command bindings
+
+The adapter now implements `findAndModify` and `findandmodify` over the existing
+query, update and projection engines. Selection, index maintenance, mutation
+and old/new image capture occur in one storage transaction. Projection execution
+uses that captured image after commit: its runtime errors retain the write,
+as MongoDB does. Projection preparation occurs only for an existing collection.
+Upsert collection creation precedes semantic parsing and survives later errors.
+Strict Stable API 1 rejects the lowercase alias before any mutation.
+
+Selection covers natural and identifier scans, explicit secondary hints,
+eligible automatic ordinary indexes, competing indexed bounds and blocking
+top-one sorts. Unique-key errors include the namespace, index, key pattern and
+incoming typed BSON key value. The error envelope retains those details across
+execution contexts and includes them in its size bound. Planner context remains
+attached at most once.
+
+Update batches also accept command-level `let`. Statements bind variables from
+the command's expression context after any upsert collection creation. Binding
+errors follow ordered/unordered batch handling. Shared diagnostics now retain
+the undefined variable name, invalid-name details, command-binding context and
+the appropriate projection-stage prefix. Replacement and modifier updates use
+their distinct immutable-identifier messages.
+
+The focused suite adds 6,157 Python comparisons: 296 command cases, 94 write-phase
+cases, 5,184 selection cases, 156 projection/diagnostic/typed-duplicate cases,
+60 actual BSON field permutations, 312 update-binding cases and 55 binding-error
+context cases. A native concurrency test checks 128 increments across eight
+threads and verifies that each command receives its own committed image. A new
+Node scenario covers the driver helpers, projection, upserts, sorted selection,
+pipeline bindings, rollback, strict API and concurrent increments.
+
+The initial selection test incorrectly required the same physical choice among
+unordered matches and equal sort keys. Its 570 differences comprised 192 legal
+choices and 378 diagnostic differences. The corrected oracle derives matches
+from the reference, independently checks the controlled fixtures' sort ties,
+and obtains an exact reference image and post-write state for every allowed
+choice. Explicit reverse-natural reads must agree with each engine's physical
+order. Raw replies, stored rows, allowed outcomes and the original failures are
+retained. Update comparison canonicalizes only command-envelope field order;
+nested write errors and user BSON remain exact. A regression runner initially
+scheduled its cold-clock check after timestamp-generating tests; the corrected
+runner executes it first on fresh servers. Both runs remain available.
+
+The final V5 candidate passes all 6,157 focused checks and 28,598 shared-code
+regression comparisons, for 34,755 passing Python comparisons. Regression counts
+describe executions, including overlapping parent/child selections. All 204 Rust
+tests (179 library and 25 integration), formatting, Clippy and 51 Node scenarios
+pass. Its binary SHA-256 is
+`dbe39cfc8a140c105ba133fa13d745efb0a9e5d9c09cfc481e151063489acb32`.
+The source snapshots, original failed candidates and corrected test evidence are
+recorded in `find_modify_observations_provenance.json` and the external evidence
+manifest. This is a validated increment, not a full compatibility result.
+
+Registration adds 6,157 Python comparisons, one Rust test and one Node scenario.
+Expected full counts become 1,180,544 Python checks including 24 safety checks,
+688 Rust tests/doctests and 51 Node scenarios. They describe the registered suite;
+the ongoing older full run remains frozen at
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`.
+
+General planner competition, OR alternatives, cache behavior, explain, complete
+interrupt/yield behavior, remaining operators/options, namespace and resource
+audits, other collations/index families, validation, replicated write concerns,
+sessions, transactions, authorization and distributed deployments remain open.
+The command stays partial; complete and inventory-audited status remain false.

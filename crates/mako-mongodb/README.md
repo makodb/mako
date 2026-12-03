@@ -70,6 +70,22 @@ no logical session timeout. This negotiation does not claim full API support.
 
 ## Implemented subset
 
+- `findAndModify` and its lowercase alias for atomic update, replacement,
+  pipeline update and deletion, with old/new images, projection, upsert,
+  command bindings and supported array filters. Selection covers natural,
+  identifier and ordinary secondary scans, indexed trials and sorted limits.
+  Projection execution errors retain the committed write; a missing collection
+  bypasses projection preparation. Unique-key errors carry typed key values.
+  Strict Stable API 1 accepts the canonical command name. General planning,
+  remaining options, other collations, complete error/resource behavior and
+  replicated or transactional execution remain unfinished.
+
+- Command-level `let` in update batches, with bindings available to pipeline
+  updates and query expressions. Binding failures follow statement ordering
+  and preserve the tested upsert collection-creation side effects. Variable
+  diagnostics distinguish command bindings, projection stages and direct
+  expressions. The remaining binding option/resource audit is still open.
+
 - `distinct` over natural and identifier scans, explicit secondary hints and
   eligible automatic secondary indexes. Results use BSON ordering and numeric
   equality while preserving the first value's BSON representation. Covered

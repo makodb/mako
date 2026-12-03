@@ -78,7 +78,7 @@ impl Context {
                     format!("Attempt to set internal constant: {name}"),
                 ));
             }
-            validate_name(name)?;
+            validate_name(name).map_err(|error| error.with_context("Invalid 'let' parameter"))?;
             let mut expression = Expression::parse(value, &self)?;
             // Even an unreachable document reference is illegal. Inspect the
             // parsed tree before folding or evaluating any branches.
@@ -88,7 +88,7 @@ impl Context {
                 return Err(Error::new(
                     4890500,
                     "Location4890500",
-                    "command let expressions cannot access document fields",
+                    "Command let Expression tried to access a field, but this is not allowed becauseCommand let Expressions run before the query examines any documents.",
                 ));
             }
             let value = expression.evaluate(&root, None)?;
@@ -180,7 +180,7 @@ impl Context {
             _ => Err(Error::new(
                 17276,
                 "Location17276",
-                "undefined expression variable",
+                format!("Use of undefined variable: {name}"),
             )),
         }
     }
@@ -225,15 +225,32 @@ pub(super) fn variable_path(value: Option<&Value>, path: &[String]) -> Option<Va
 }
 
 fn validate_name(name: &str) -> Result<()> {
-    if name != "CURRENT"
-        && (name.is_empty()
-            || !name.chars().enumerate().all(|(index, ch)| {
-                !ch.is_ascii()
-                    || ch.is_ascii_lowercase()
-                    || (index > 0 && (ch.is_ascii_alphanumeric() || ch == '_'))
-            }))
+    if name == "CURRENT" {
+        return Ok(());
+    }
+    let mut characters = name.chars();
+    let Some(first) = characters.next() else {
+        return Err(Error::new(
+            9,
+            "FailedToParse",
+            "empty variable names are not allowed",
+        ));
+    };
+    if first.is_ascii() && !first.is_ascii_lowercase() {
+        return Err(Error::new(
+            9,
+            "FailedToParse",
+            format!("'{name}' starts with an invalid character for a user variable name"),
+        ));
+    }
+    if let Some(character) =
+        characters.find(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && *ch != '_')
     {
-        return Err(Error::new(9, "FailedToParse", "invalid user variable name"));
+        return Err(Error::new(
+            9,
+            "FailedToParse",
+            format!("'{name}' contains an invalid character for a variable name: '{character}'"),
+        ));
     }
     Ok(())
 }

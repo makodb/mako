@@ -15,6 +15,8 @@ pub struct Error {
     pub message: Vec<u8>,
     phase: Phase,
     planner: bool,
+    duplicate_value: Option<Box<Document>>,
+    extra: Option<Box<Document>>,
 }
 
 impl Error {
@@ -29,6 +31,8 @@ impl Error {
             message,
             phase: Phase::Execution,
             planner: false,
+            duplicate_value: None,
+            extra: None,
         }
     }
 
@@ -43,7 +47,7 @@ impl Error {
         self.before_execution()
     }
 
-    pub(crate) fn with_plan_context(self, build: impl FnOnce() -> Result<Vec<u8>>) -> Self {
+    pub(crate) fn with_plan_context(mut self, build: impl FnOnce() -> Result<Vec<u8>>) -> Self {
         if !self.planner {
             return self;
         }
@@ -51,7 +55,9 @@ impl Error {
             Ok(mut text) => {
                 text.extend_from_slice(b" :: caused by :: ");
                 text.extend_from_slice(&self.message);
-                Self::from_bytes(self.code, self.name, text).before_execution()
+                self.message = text;
+                self.planner = false;
+                self.before_execution()
             }
             Err(error) => error.before_execution(),
         }
@@ -63,6 +69,34 @@ impl Error {
 
     pub fn unsupported(message: impl Into<String>) -> Self {
         Self::new(115, "CommandNotSupported", message)
+    }
+
+    pub(crate) fn duplicate(value: Document) -> Self {
+        let mut error = Self::new(11000, "DuplicateKey", "duplicate secondary index key");
+        error.duplicate_value = Some(Box::new(value));
+        error
+    }
+
+    pub(crate) fn with_duplicate_context(
+        mut self,
+        database: &str,
+        collection: &str,
+        spec: &Document,
+    ) -> Self {
+        let Some(value) = self.duplicate_value.take() else {
+            return self;
+        };
+        let name = spec.get_str("name").expect("validated index name");
+        let pattern = spec.get_document("key").expect("validated index pattern");
+        let mut message = format!("E11000 duplicate key error collection: {database}.{collection} index: {name} dup key: ").into_bytes();
+        if let Err(error) = crate::bson_diagnostic::document(&mut message, &value) {
+            return error;
+        }
+        self.message = message;
+        self.extra = Some(Box::new(
+            doc! {"keyPattern": pattern.clone(), "keyValue": *value},
+        ));
+        self
     }
 
     pub(crate) fn with_context(mut self, context: &str) -> Self {
@@ -91,7 +125,16 @@ impl Error {
     pub fn response(&self) -> Document {
         // The BSON error envelope is constructed after expression fallbacks
         // have run. A large diagnostic must not change what onError catches.
-        let size = 55 + self.name.len() + self.message.len();
+        let extra_size = match self
+            .extra
+            .as_ref()
+            .map(|extra| crate::codec::encode(extra))
+            .transpose()
+        {
+            Ok(extra) => extra.map_or(0, |bytes| bytes.len() - 5),
+            Err(error) => return error.response(),
+        };
+        let size = 55 + self.name.len() + self.message.len() + extra_size;
         let limit = crate::MAX_BSON_BYTES + 16 * 1024;
         if size > limit {
             return Self::new(
@@ -103,7 +146,11 @@ impl Error {
             )
             .response();
         }
-        doc! { "ok": 0.0, "errmsg": Bson::from_string_bytes(self.message.clone()), "code": self.code, "codeName": self.name }
+        let mut response = doc! { "ok": 0.0, "errmsg": Bson::from_string_bytes(self.message.clone()), "code": self.code, "codeName": self.name };
+        if let Some(extra) = &self.extra {
+            response.extend(extra.as_ref().clone());
+        }
+        response
     }
 }
 
@@ -145,6 +192,7 @@ mod tests {
         let error = Error::from_bytes(2, "BadValue", b"a\xff\0z".to_vec())
             .planning()
             .with_plan_context(|| Ok(b"query".to_vec()))
+            .with_plan_context(|| panic!("an attached plan context must not be rebuilt"))
             .with_executor_context("must not wrap preparation");
         let encoded = crate::codec::encode(&error.response()).unwrap();
         let decoded = crate::codec::decode(&encoded).unwrap();

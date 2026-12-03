@@ -733,7 +733,10 @@ impl Expression {
                     return Err(Error::new(
                         28724,
                         "Location28724",
-                        "first $slice argument must be an array",
+                        format!(
+                            "First argument to $slice must be an array, but is of type: {}",
+                            inspection::type_name(values[0].as_ref())
+                        ),
                     ));
                 };
                 let number = |index: usize| {
