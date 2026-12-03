@@ -187,13 +187,27 @@ The next [isolated draft](../testing/turso-sql/runtime-limits.md) addresses
 `sqlite3_limit`. Twelve probe groups against
 pinned SQLite 3.50.4 retain boundary and connection-isolation observations;
 the integrated frontend aborts in every group at the unimplemented API.
-The expanded thirteen-group survey now matches eight groups: connection state,
+The expanded thirteen-group survey now matches ten groups: connection state,
 columns, compound SELECTs, variables, function arguments, LIKE/GLOB patterns,
-trigger depth and attachments. The public C consumer and strict binding Clippy
-pass. Acceptance of a limit setting alone is not enforcement, and this draft
-is not integrated. SQL text/value sizes, expression depth and instruction
-budgets still need implementation; five probe groups remain mismatched. The
-checkpoint is `sql-runtime-limits-checkpoint-01.json`.
+trigger depth, attachments, and SQL text length on cold and initialized
+connections. Another 68 boundary and 16 saved-schema observations match SQLite.
+Parser tests, the PostgreSQL frontend check and strict binding Clippy pass.
+The fifth draft also passes core, logical-storage, BLOB and binding regressions.
+Both engines match 237 selected observations across the first native run and
+one unchanged Masstree trigger rerun. The first Masstree trigger case failed
+before SQL execution because catalog initialization timed out after saving
+Commit. Its copied history resolves to Commit twice, but the timeout remains
+unexplained. A sixth draft fixes two retained reprepare failures by preserving
+leading and trailing SQL whitespace. All 20 new observations match SQLite.
+The expanded native set passes all 22 selected checks and 263 observations on
+each engine, along with strict owned SQL/C-API Clippy. The frontend corpus
+passes 24,208 cases with 873 existing skips. The public header also includes
+the missing declaration exposed by the new consumer, which compiles and passes
+against the corrected header.
+Value/record sizes, expression depth and instruction budgets remain unfinished.
+The draft is not integrated. Its complete patch and provider changes are saved
+in `sql-runtime-limits-checkpoint-03.json`. The latest mainline fetch still finds
+`ad12db5ee` already included in the feature branch.
 
 Independent overlapping ordinary writers still return BUSY. Some out-of-order
 cleanup scenarios also hit assertions in pinned SQLite; their release and debug
