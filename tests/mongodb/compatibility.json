@@ -116,7 +116,8 @@
         "tests/mongodb/expression_planner_bytes_cases.py",
         "tests/mongodb/expression_planner_bytes_driver.mjs",
         "crates/mako-mongodb/src/codec_raw.rs",
-        "tests/mongodb/raw_bson_string_cases.py"
+        "tests/mongodb/raw_bson_string_cases.py",
+        "tests/mongodb/expression_cast_resource_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1873,11 +1874,14 @@
         "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
         "tests/mongodb/expression_cast_cases.py",
         "tests/mongodb/expression_cast_driver.mjs",
-        "tests/mongodb/expression_cast_observations_provenance.json"
+        "tests/mongodb/expression_cast_observations_provenance.json",
+        "tests/mongodb/expression_cast_resource_cases.py",
+        "tests/mongodb/expression_cast_resource_observations_provenance.json",
+        "crates/mako-mongodb/src/error.rs"
       ],
       "gaps": [
         "complete error payloads and remaining expression, variable and command dependencies",
-        "broader numeric parsing, allocation limits, cancellation and cross-command audit",
+        "broader numeric parsing and remaining allocation, cancellation and cross-command audit; binary-to-string allocation and aggregate diagnostic BSON limits have boundary coverage",
         "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit"
       ]
     },
@@ -3443,11 +3447,14 @@
         "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
         "tests/mongodb/expression_cast_cases.py",
         "tests/mongodb/expression_cast_driver.mjs",
-        "tests/mongodb/expression_cast_observations_provenance.json"
+        "tests/mongodb/expression_cast_observations_provenance.json",
+        "tests/mongodb/expression_cast_resource_cases.py",
+        "tests/mongodb/expression_cast_resource_observations_provenance.json",
+        "crates/mako-mongodb/src/error.rs"
       ],
       "gaps": [
         "complete error payloads and remaining expression, variable and command dependencies",
-        "broader numeric parsing, allocation limits, cancellation and cross-command audit"
+        "broader numeric parsing and remaining allocation, cancellation and cross-command audit; binary-to-string allocation and aggregate diagnostic BSON limits have boundary coverage"
       ]
     },
     "$toUUID": {

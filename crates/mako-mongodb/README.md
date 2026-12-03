@@ -166,8 +166,12 @@ no logical session timeout. This negotiation does not claim full API support.
   and UUID, including legacy binary payloads and reference byte validation.
   Date parsing covers common calendar formats, weekday adjustments, offsets and
   timezone abbreviations. Tests retain 17,954 BSON/error fixtures and 170 new
-  canonical forms. This increment passed 55,906 Python comparisons, 174 library
-  tests, 22 native integration tests and 44 Node scenarios. Remaining chained
+  canonical forms. Binary-to-string conversion enforces the classic string limit
+  before a parent expression can inspect the result. Its failures remain catchable
+  by `onError`; an oversized uncaught diagnostic fails when the BSON error reply
+  is built. Aggregate optimization, execution and cursor continuation retain their
+  distinct error contexts. The resource increment passed 56,150 Python comparisons,
+  174 library tests, 22 native integration tests and 44 Node scenarios. Remaining chained
   and relative date grammar, full error payloads and the broader resource and
   cross-command audit are recorded in the inventory.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.

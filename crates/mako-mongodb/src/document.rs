@@ -76,13 +76,21 @@ impl Cursor {
         first: bool,
     ) -> Result<(Vec<Document>, bool)> {
         if let CursorSource::Aggregate(pipeline) = &mut self.source {
-            return pipeline.page(
-                tx,
-                &self.database,
-                &self.collection,
-                self.generation,
-                batch_size,
-            );
+            return pipeline
+                .page(
+                    tx,
+                    &self.database,
+                    &self.collection,
+                    self.generation,
+                    batch_size,
+                )
+                .map_err(|error| {
+                    error.with_context(if first {
+                        "PlanExecutor error during aggregation"
+                    } else {
+                        "Executor error during getMore"
+                    })
+                });
         }
         if tx.collection_generation(&self.database, &self.collection)? != self.generation {
             return Err(Error::new(

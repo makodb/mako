@@ -3331,3 +3331,37 @@ Behavior was compared with MongoDB 8.0.38 and its
 [classic conversion implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp),
 [date conversion](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/datetime/date_time_support.cpp)
 and [timelib grammar](https://github.com/mongodb/mongo/blob/r8.0.38/src/third_party/timelib/dist/parse_date.re).
+
+
+### Conversion allocation and diagnostic limits
+
+- Binary-to-string conversion now enforces the 16 MiB classic string allocation
+  limit before an enclosing expression can use the result. Base64, Base64URL,
+  automatic format and hexadecimal output use their encoded lengths. UTF-8 and
+  UUID validation retains its order. These failures carry code 241 and remain
+  catchable by `onError`; an input-expression failure still precedes conversion.
+- An uncaught diagnostic includes the binary input as hexadecimal. Its BSON
+  reply can exceed the separate internal document limit and produce code 10334.
+  The reply limit is enforced after fallback evaluation. Aggregate optimization,
+  initial execution and `getMore` add their observed diagnostic contexts, including
+  the resulting differences in exact reply-size boundaries.
+- The final candidate passed 244 new resource comparisons, 55,634 captured
+  conversion regressions and 272 scope/update comparisons, totaling 56,150 Python
+  checks. Resource cases compare full diagnostic byte lengths and SHA-256 hashes,
+  as well as results and error codes. It also passed 174 library tests, 22 native
+  integration tests, 44 Node scenarios, formatting and Clippy. Two resource
+  launch attempts stopped before tests because their snapshot paths already
+  existed; corrected launchers preserved those artifacts and passed.
+- The registered suite now expects 1,146,617 Python checks, including 24 separate
+  reference-crash safety checks, 680 Rust tests and doctests, and 44 Node scenarios.
+  `expression-cast-resource-verified-evidence.json` records this candidate and
+  its frozen sources. The older full run and large-subject regex sweep remain
+  separate and are excluded from these passing totals.
+- Full error payloads across commands and writes, the remaining allocation and
+  cancellation audit, and general chained/relative date parsing remain open.
+  The date investigation has captured another 2,644 observations for subsequent
+  work. Complete support and inventory-audited status remain false.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[classic conversion implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp)
+and [BSON size limits](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/bson/util/builder.h).

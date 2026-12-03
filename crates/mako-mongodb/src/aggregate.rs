@@ -377,12 +377,13 @@ impl Pipeline {
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
         let mut elided_query_classic = false;
+        let optimization_error = |error: Error| error.with_context("Failed to optimize pipeline");
         for stage in &mut stages {
             match stage {
-                Stage::Transform(transform) => transform.optimize()?,
-                Stage::Group(group) => group.optimize()?,
+                Stage::Transform(transform) => transform.optimize().map_err(optimization_error)?,
+                Stage::Group(group) => group.optimize().map_err(optimization_error)?,
                 Stage::Match(query) => {
-                    query.optimize()?;
+                    query.optimize().map_err(optimization_error)?;
                     elided_query_classic |= query.match_all() && query.parsed_classic_group();
                 }
                 _ => (),
@@ -392,7 +393,7 @@ impl Pipeline {
         reorder(&mut stages);
         for stage in &mut stages {
             if let Stage::Match(query) = stage {
-                query.optimize()?;
+                query.optimize().map_err(optimization_error)?;
                 elided_query_classic |= query.match_all() && query.parsed_classic_group();
             }
         }

@@ -81,6 +81,8 @@ from expression_replace_all_context_cases import (
     expression_replace_all_resources)
 from expression_cast_cases import (expression_cast_fixtures, expression_cast_parser,
     expression_cast_optimization, expression_cast_scopes, expression_cast_updates)
+from expression_cast_resource_cases import (expression_cast_resources, expression_cast_input_resources,
+    expression_cast_cursor_resources)
 from expression_sqrt_cases import (expression_sqrt_parser, expression_sqrt_values,
     expression_sqrt_precision, expression_sqrt_optimization, expression_sqrt_legacy,
     expression_sqrt_updates, expression_sqrt_unary_nulls, expression_sqrt_regex_bindings)
@@ -855,7 +857,10 @@ def main():
                                           + expression_cast_parser(addresses, client)
                                           + expression_cast_optimization(addresses, client)
                                           + expression_cast_scopes(addresses, client)
-                                          + expression_cast_updates(addresses, client))
+                                          + expression_cast_updates(addresses, client)
+                                          + expression_cast_resources(addresses, client)
+                                          + expression_cast_input_resources(addresses, client)
+                                          + expression_cast_cursor_resources(addresses, client))
                     raw_strings = (raw_bson_string_storage(addresses, client)
                                    + raw_bson_string_identifiers(addresses, client)
                                    + raw_bson_string_values(addresses, client)

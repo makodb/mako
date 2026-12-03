@@ -204,26 +204,66 @@ fn string(value: &Bson, format: Option<Format>) -> Result<Value> {
         Bson::Decimal128(value) => value.to_string(),
         Bson::ObjectId(value) => value.to_hex(),
         Bson::DateTime(value) => super::super::string_format::date(value.timestamp_millis(), true)?,
-        Bson::Binary(value) => {
-            let format = format.ok_or_else(|| error(4341115))?;
-            let bytes = binary_bytes(value);
-            let uuid = value.subtype == BinarySubtype::Uuid && value.bytes.len() == 16;
-            match format {
-                Format::Auto if uuid => uuid_string(&bytes),
-                Format::Auto | Format::Base64 => general_purpose::STANDARD.encode(&bytes),
-                Format::Base64Url => general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
-                Format::Hex => bytes.iter().map(|byte| format!("{byte:02X}")).collect(),
-                Format::Utf8 => {
-                    validate_utf8(&bytes)?;
-                    return Value::from_bson(Bson::from_string_bytes(bytes.into_owned()));
-                }
-                Format::Uuid if uuid => uuid_string(&bytes),
-                Format::Uuid => return Err(error(241)),
-            }
-        }
+        Bson::Binary(value) => return binary_string(value, format.ok_or_else(|| error(4341115))?),
         _ => return Err(error(241)),
     };
     Value::from_bson(Bson::String(text))
+}
+
+fn binary_string(value: &Binary, format: Format) -> Result<Value> {
+    let bytes = binary_bytes(value);
+    let uuid = value.subtype == BinarySubtype::Uuid && value.bytes.len() == 16;
+    let failure = |reason: &str| {
+        crate::error::Error::new(
+            241,
+            "ConversionFailure",
+            format!(
+                "Failed to convert 'BinData({}, \"{}\")' to string in $convert with no onError value: {reason}",
+                u8::from(value.subtype),
+                encode_hex(&bytes),
+            ),
+        )
+    };
+    let length = match format {
+        Format::Auto if uuid => 36,
+        Format::Auto | Format::Base64 => bytes.len().div_ceil(3) * 4,
+        Format::Base64Url => (bytes.len() * 4).div_ceil(3),
+        Format::Hex => bytes.len() * 2,
+        Format::Utf8 => {
+            validate_utf8(&bytes)
+                .map_err(|_| failure("BinData does not represent a valid UTF-8 string"))?;
+            bytes.len()
+        }
+        Format::Uuid if uuid => 36,
+        Format::Uuid => return Err(failure("BinData does not represent a valid UUID")),
+    };
+    // A converted string is a classic Value even when its parent only inspects
+    // its length. This failure remains catchable by the surrounding $convert.
+    if length >= crate::MAX_BSON_BYTES {
+        return Err(failure(&format!(
+            "RCString too large. Requires size={length} < limit={}",
+            crate::MAX_BSON_BYTES,
+        )));
+    }
+    let text = match format {
+        Format::Auto if uuid => uuid_string(&bytes),
+        Format::Auto | Format::Base64 => general_purpose::STANDARD.encode(&bytes),
+        Format::Base64Url => general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
+        Format::Hex => encode_hex(&bytes),
+        Format::Utf8 => return Value::from_bson(Bson::from_string_bytes(bytes.into_owned())),
+        Format::Uuid => uuid_string(&bytes),
+    };
+    Value::from_bson(Bson::String(text))
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        text.push(DIGITS[usize::from(byte >> 4)] as char);
+        text.push(DIGITS[usize::from(byte & 15)] as char);
+    }
+    text
 }
 
 fn format_double(value: f64) -> String {

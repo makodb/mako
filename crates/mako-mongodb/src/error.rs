@@ -26,7 +26,26 @@ impl Error {
         Self::new(115, "CommandNotSupported", message)
     }
 
+    pub(crate) fn with_context(mut self, context: &str) -> Self {
+        self.message = format!("{context} :: caused by :: {}", self.message);
+        self
+    }
+
     pub fn response(&self) -> Document {
+        // The BSON error envelope is constructed after expression fallbacks
+        // have run. A large diagnostic must not change what onError catches.
+        let size = 55 + self.name.len() + self.message.len();
+        let limit = crate::MAX_BSON_BYTES + 16 * 1024;
+        if size > limit {
+            return Self::new(
+                10334,
+                "BSONObjectTooLarge",
+                format!(
+                    "BSONObj size: {size} (0x{size:X}) is invalid. Size must be between 0 and {limit}(16MB) First element: ok: 0.0"
+                ),
+            )
+            .response();
+        }
         doc! { "ok": 0.0, "errmsg": &self.message, "code": self.code, "codeName": self.name }
     }
 }
