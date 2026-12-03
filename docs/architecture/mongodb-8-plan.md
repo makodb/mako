@@ -49,7 +49,7 @@ or advertised wire version does not establish complete compatibility.
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
-| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local ordinary write-concern parsing and acknowledgments implemented; sessions, retryable writes, transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
@@ -3990,3 +3990,62 @@ remaining command/statement envelopes and diagnostic metadata, other planner
 alternatives, cache/explain, interruption, resource/concurrency auditing,
 sessions, transactions, security and distributed deployment remain open.
 Complete support and inventory-audited status remain false.
+
+## Ordinary write envelopes and acknowledgments
+
+Insert, update and delete now share command-envelope validation before write
+concern extraction. The parser preserves wire-field error order, nullable batch
+entries and defaults, strict boolean options, numeric validation-bypass flags,
+required fields, parsed batch counts and Stable API exclusions. All statement
+shapes are checked before writes begin; later execution errors retain their
+ordered/unordered commit behavior.
+
+Local write concern parsing accepts the reference's numeric coercions, default
+and majority modes, tag documents, journal/fsync flags and timeout parsing. It
+rejects replica-only counts and named modes with the standalone server's errors.
+Storage commits already use synchronous durability. Unacknowledged commands
+execute normally and omit counts, upsert information and per-write errors;
+journal/fsync requests still return acknowledgment. Command-level errors retain
+their original timing. Other command families still use their existing write
+concern path and require a separate audit; this increment does not establish
+replica-set or transaction support.
+
+Duplicate-key write errors now preserve BSON `keyPattern` and `keyValue`, and
+nested error sizing includes those fields. Response-size checks still occur
+after batch execution. Validation bypass is accepted for collections without
+validators; collection validation itself remains unimplemented. Replacement
+multi-update, invalid identifier and Stable API diagnostic messages were corrected
+from independent reference observations.
+
+The candidate is `mako-mongodb-write-envelope-v4`, SHA-256
+`54a758dbf0e0c5dc76efc080e9dadd61409c80fcc13b4b3596e23774329a5d27`.
+It passes 1,424 new comparisons: 248 write envelopes, 414 validation/coercion
+cases, 360 update/delete acknowledgments, 114 insert envelopes, 216 Stable API
+and insert failures, and 72 large-response cases. The preceding committed build
+had 1,188 differences across these cases. Final raw replies, stored BSON,
+collection names and large reply/metadata digests were independently checked
+against the original MongoDB 8.0.38 captures. All 24 initial duplicate-resource
+observations remain in the expanded 48-case matrix.
+
+The first candidate retained 50 exact-message mismatches. The second passed
+1,136 cases and exposed another 41 Stable API/identifier-message mismatches in
+the added control matrix. The third candidate passed the new cases and broad selections but the existing
+identifier-depth regression caught metadata sizing incorrectly applying the user
+document depth limit. The fourth candidate uses the existing reply depth allowance
+for metadata sizing; wire input limits remain enforced. The prior Mako-only safety
+case for a known reference crash now also checks complete typed duplicate-key
+metadata. All candidates and failures are preserved. The final candidate passes 42349 Python test executions including existing
+write, storage, identifier, timestamp, bulk and findAndModify selections;
+these counts include overlapping tests. Formatting, Clippy, 207 Rust tests and
+54 official Node driver scenarios pass. Evidence is recorded in
+`tests/mongodb/write_envelope_observations_provenance.json`.
+
+The registered suite now expects 1,185,668 Python checks including 24 separate
+safety checks, 691 Rust tests/doctests and 54 Node scenarios. These expected totals
+are not a full-suite pass for this candidate. The full run on commit
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` uses a private frozen runtime. The
+latest previously verified full pass remains the older find-error checkpoint.
+The command inventory remains 22 partial and 138 pending, with completion and
+inventory-audit flags false. Namespace, statement identifiers, remaining generic
+options, provenance, validators, sessions, transactions, replicated concerns and
+the wider compatibility audit remain open.

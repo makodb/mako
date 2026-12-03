@@ -29,6 +29,10 @@ pub(crate) fn value_size(value: &Bson) -> Result<usize> {
     raw::value_size(value).map_err(Error::bad_value)
 }
 
+pub(crate) fn reply_value_size(value: &Bson) -> Result<usize> {
+    raw::reply_value_size(value).map_err(Error::bad_value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

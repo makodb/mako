@@ -1,6 +1,8 @@
 //! BSON string payloads preserve bytes while names and legacy text stay UTF-8.
 use bson::{raw::RawBsonRef, spec::ElementType, Bson, Document, RawDocument};
 type Result<T> = std::result::Result<T, String>;
+
+const REPLY_DEPTH: usize = 203;
 fn error(value: impl std::fmt::Display) -> String {
     value.to_string()
 }
@@ -70,9 +72,9 @@ pub(super) fn encode(document: &Document) -> Result<Vec<u8>> {
 }
 
 pub(super) fn encode_reply(document: &Document) -> Result<Vec<u8>> {
-    // A cursor reply adds cursor, batch array and row containers around a
-    // separately validated user document. They do not consume its depth limit.
-    encode_with_limit(document, 203)
+    // Cursor batches and write-error metadata wrap separately validated user
+    // documents. Those reply containers do not consume the user depth limit.
+    encode_with_limit(document, REPLY_DEPTH)
 }
 
 fn encode_with_limit(document: &Document, limit: usize) -> Result<Vec<u8>> {
@@ -92,8 +94,16 @@ pub(super) fn encode_array(key: &str, values: &[Bson]) -> Result<Vec<u8>> {
 }
 
 pub(super) fn value_size(value: &Bson) -> Result<usize> {
+    value_size_with_limit(value, 200)
+}
+
+pub(super) fn reply_value_size(value: &Bson) -> Result<usize> {
+    value_size_with_limit(value, REPLY_DEPTH)
+}
+
+fn value_size_with_limit(value: &Bson, limit: usize) -> Result<usize> {
     let mut output = Vec::new();
-    write_value(value, &mut output, 0, 200)?;
+    write_value(value, &mut output, 0, limit)?;
     Ok(output.len())
 }
 fn cstring(value: &str, out: &mut Vec<u8>) -> Result<()> {

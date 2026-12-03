@@ -243,7 +243,10 @@ pub(crate) fn validate_id(id: &Bson) -> Result<()> {
         return Err(Error::new(
             53,
             "InvalidIdField",
-            "_id cannot be an array, regular expression or undefined",
+            format!(
+                "The '_id' value cannot be of type {}",
+                crate::command::bson_type_name(id)
+            ),
         ));
     }
     validate_fields(id, 0)
@@ -277,7 +280,11 @@ fn validate_fields(value: &Bson, depth: usize) -> Result<()> {
             }
             for (name, value) in fields {
                 if name.starts_with('$') {
-                    return Err(dollar_field());
+                    return Err(Error::new(
+                        52,
+                        "DollarPrefixedFieldName",
+                        format!("_id fields may not contain '$'-prefixed fields: {name} is not valid for storage."),
+                    ));
                 }
                 validate_fields(value, depth + 1)?;
             }

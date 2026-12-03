@@ -20,6 +20,8 @@ const CURSOR_TTL: Duration = Duration::from_secs(600);
 
 #[path = "bulk_write.rs"]
 mod bulk_write;
+#[path = "write_request.rs"]
+mod write_request;
 #[path = "write_statement.rs"]
 mod write_statement;
 
@@ -630,32 +632,19 @@ impl Context {
     }
 
     fn insert(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(
-            command,
-            &[
-                "insert",
-                "documents",
-                "ordered",
-                "writeConcern",
-                "bypassDocumentValidation",
-                "bypassEmptyTsReplacement",
-            ],
-        )?;
-        write_concern(command)?;
-        if boolean(command, "bypassDocumentValidation", false)? {
-            return Err(Error::unsupported(
-                "bypassDocumentValidation is not implemented",
-            ));
-        }
-        let ordered = boolean(command, "ordered", true)?;
-        let database = string(command, "$db")?;
-        let collection = string(command, "insert")?;
-        let documents = document_batch(command, "documents")?;
-        let bypass = empty_timestamp_bypass(command)?;
+        let write_request::Request {
+            database,
+            collection,
+            documents,
+            ordered,
+            bypass_timestamps: bypass,
+            acknowledged,
+            ..
+        } = write_request::Request::parse(command, "insert")?;
         let mut inserted = 0;
         let mut errors = Vec::new();
         let mut documents = documents.into_iter().enumerate().peekable();
-        while documents.peek().is_some() {
+        'writes: while documents.peek().is_some() {
             let mut group = Vec::new();
             let mut bytes = 0;
             let mut preparation_error = None;
@@ -684,7 +673,7 @@ impl Context {
                     Err(error) => {
                         errors.push(write_error(index, error, errors.len()));
                         if ordered {
-                            return write_response(inserted, errors);
+                            break 'writes;
                         }
                     }
                 }
@@ -696,7 +685,11 @@ impl Context {
                 }
             }
         }
-        write_response(inserted, errors)
+        if acknowledged {
+            write_response(inserted, errors)
+        } else {
+            write_response(0, Vec::new())
+        }
     }
 
     fn find_modify(&mut self, command: &Document) -> Result<Document> {
@@ -715,52 +708,17 @@ impl Context {
     }
 
     fn update(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(
-            command,
-            &[
-                "update",
-                "updates",
-                "let",
-                "ordered",
-                "writeConcern",
-                "bypassDocumentValidation",
-                "bypassEmptyTsReplacement",
-            ],
-        )?;
-        let bypass = empty_timestamp_bypass(command)?;
-        write_concern(command)?;
-        if boolean(command, "bypassDocumentValidation", false)? {
-            return Err(Error::unsupported(
-                "document validation bypass is not implemented",
-            ));
-        }
-        let ordered = boolean(command, "ordered", true)?;
-        let database = string(command, "$db")?;
-        let collection = string(command, "update")?;
-        if !command.contains_key("updates") {
-            return Err(Error::new(
-                40414,
-                "IDLFailedToParse",
-                "update requires updates",
-            ));
-        }
-        if command
-            .get_array("updates")
-            .is_ok_and(|values| values.is_empty() || values.len() > MAX_WRITE_BATCH_SIZE)
-        {
-            return Err(Error::new(
-                16,
-                "InvalidLength",
-                "invalid update batch length",
-            ));
-        }
-        let updates = document_batch(command, "updates")?;
-        let strict = command.get_bool("apiStrict").unwrap_or(false);
-        let variables = write_statement::object("update.let", command.get("let"))?;
-        let updates: Vec<_> = updates
-            .into_iter()
-            .map(|statement| write_statement::Statement::parse(statement, true, strict))
-            .collect::<Result<_>>()?;
+        let write_request::Request {
+            database,
+            collection,
+            statements: updates,
+            variables,
+            ordered,
+            strict,
+            bypass_timestamps: bypass,
+            acknowledged,
+            ..
+        } = write_request::Request::parse(command, "update")?;
         let mut count = 0;
         let mut modified = 0i64;
         // The reference reports malformed stage names/shapes as command errors
@@ -778,7 +736,7 @@ impl Context {
             .engine
             .store
             .expression_context()
-            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+            .with_api_strict(strict);
         for (index, statement) in updates.into_iter().enumerate() {
             let multi = statement.multi;
             let upsert = statement.upsert;
@@ -867,6 +825,9 @@ impl Context {
         if let Some(error) = pipeline_error {
             return Err(error);
         }
+        if !acknowledged {
+            return Ok(doc! {"ok": 1.0, "n": 0, "nModified": 0});
+        }
         let mut response = write_response(count, errors)?;
         response.insert(
             "nModified",
@@ -881,20 +842,16 @@ impl Context {
     }
 
     fn delete(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(
-            command,
-            &["delete", "deletes", "let", "ordered", "writeConcern"],
-        )?;
-        write_concern(command)?;
-        let ordered = boolean(command, "ordered", true)?;
-        let database = string(command, "$db")?;
-        let collection = string(command, "delete")?;
-        let strict = command.get_bool("apiStrict").unwrap_or(false);
-        let variables = write_statement::object("delete.let", command.get("let"))?;
-        let deletes: Vec<_> = document_batch(command, "deletes")?
-            .into_iter()
-            .map(|statement| write_statement::Statement::parse(statement, false, strict))
-            .collect::<Result<_>>()?;
+        let write_request::Request {
+            database,
+            collection,
+            statements: deletes,
+            variables,
+            ordered,
+            strict,
+            acknowledged,
+            ..
+        } = write_request::Request::parse(command, "delete")?;
         let context = self
             .engine
             .store
@@ -951,7 +908,11 @@ impl Context {
                 }
             }
         }
-        write_response(removed, errors)
+        if acknowledged {
+            write_response(removed, errors)
+        } else {
+            write_response(0, Vec::new())
+        }
     }
 
     fn aggregate(&mut self, command: &Document) -> Result<Document> {
@@ -1627,18 +1588,6 @@ fn string<'a>(document: &'a Document, field: &str) -> Result<&'a str> {
         .map_err(|_| type_error(field, "string"))
 }
 
-fn empty_timestamp_bypass(command: &Document) -> Result<bool> {
-    if command.contains_key("bypassEmptyTsReplacement") && command.get_bool("apiStrict") == Ok(true)
-    {
-        return Err(Error::new(
-            323,
-            "APIStrictError",
-            "bypassEmptyTsReplacement is not in API Version 1",
-        ));
-    }
-    boolean(command, "bypassEmptyTsReplacement", false)
-}
-
 fn boolean(document: &Document, field: &str, default: bool) -> Result<bool> {
     match document.get(field) {
         None => Ok(default),
@@ -1676,23 +1625,6 @@ fn type_error(field: &str, kind: &str) -> Error {
     Error::new(14, "TypeMismatch", format!("{field} must be a {kind}"))
 }
 
-fn document_batch<'a>(document: &'a Document, field: &str) -> Result<Vec<&'a Document>> {
-    let values = document
-        .get_array(field)
-        .map_err(|_| type_error(field, "array"))?;
-    if values.is_empty() || values.len() > MAX_WRITE_BATCH_SIZE {
-        return Err(Error::bad_value("invalid write batch length"));
-    }
-    values
-        .iter()
-        .map(|value| {
-            value
-                .as_document()
-                .ok_or_else(|| type_error(field, "array of objects"))
-        })
-        .collect()
-}
-
 pub(crate) fn write_concern(command: &Document) -> Result<()> {
     let Some(value) = command.get("writeConcern") else {
         return Ok(());
@@ -1715,21 +1647,22 @@ pub(crate) fn write_concern(command: &Document) -> Result<()> {
     Ok(())
 }
 
-fn write_error(index: usize, mut error: Error, preceding_errors: usize) -> Document {
-    // Only the first two errors retain arbitrarily large reasons. Later small
-    // messages still survive, independently of the earlier messages' sizes.
-    if preceding_errors >= 2 && error.message.len() > 1024 * 1024 {
-        error.message.clear();
-    }
-    doc! { "index": index as i32, "code": error.code, "errmsg": Bson::from_string_bytes(error.message) }
+fn write_error(index: usize, error: Error, preceding_errors: usize) -> Document {
+    error.write_result(index, preceding_errors)
 }
 
 fn write_response(count: i64, errors: Vec<Document>) -> Result<Document> {
     // Serialization follows batch execution. A large diagnostic must not
     // prevent later unordered statements from performing their writes.
     for error in &errors {
-        // BSON framing and the fixed index/code/errmsg fields occupy 39 bytes.
-        let size = 39 + error.get_str("errmsg").unwrap().len();
+        // Count metadata as well as the fixed index/code/errmsg fields, without
+        // allocating another copy of a potentially oversized message.
+        let mut size = 39 + error["errmsg"].as_string_bytes().unwrap().len();
+        for (name, value) in error {
+            if !matches!(name.as_str(), "index" | "code" | "errmsg") {
+                size += name.len() + 2 + crate::codec::reply_value_size(value)?;
+            }
+        }
         let limit = crate::MAX_BSON_BYTES + 16 * 1024;
         if size > limit {
             let index = error.get_i32("index").unwrap();

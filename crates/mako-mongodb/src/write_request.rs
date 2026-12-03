@@ -1,0 +1,123 @@
+//! Ordinary write commands finish IDL parsing before extracting write concern.
+use super::*;
+use write_statement::Statement;
+
+pub(super) struct Request<'a> {
+    pub database: &'a str,
+    pub collection: &'a str,
+    pub statements: Vec<Statement<'a>>,
+    pub documents: Vec<&'a Document>,
+    pub variables: Option<&'a Document>,
+    pub ordered: bool,
+    pub strict: bool,
+    pub bypass_timestamps: bool,
+    pub acknowledged: bool,
+}
+
+impl<'a> Request<'a> {
+    pub fn parse(command: &'a Document, kind: &str) -> Result<Self> {
+        command::validate_generic_fields(command)?;
+        let batch = match kind {
+            "insert" => "documents",
+            "update" => "updates",
+            "delete" => "deletes",
+            _ => unreachable!("ordinary write command"),
+        };
+        let mut request = Self {
+            database: string(command, "$db")?,
+            collection: string(command, kind)?,
+            statements: Vec::new(),
+            documents: Vec::new(),
+            variables: None,
+            ordered: true,
+            strict: command.get_bool("apiStrict").unwrap_or(false),
+            bypass_timestamps: false,
+            acknowledged: true,
+        };
+        let mut supplied = false;
+        for (field, value) in command {
+            let path = format!("{kind}.{field}");
+            match field.as_str() {
+                field if field == batch => {
+                    if matches!(value, Bson::Null | Bson::Undefined) {
+                        continue;
+                    }
+                    let entries = value
+                        .as_array()
+                        .ok_or_else(|| write_statement::wrong(&path, value, "array"))?;
+                    supplied = true;
+                    for (index, entry) in entries.iter().enumerate() {
+                        if let Some(document) =
+                            write_statement::object(&format!("{path}.{index}"), Some(entry))?
+                        {
+                            if kind == "insert" {
+                                request.documents.push(document);
+                            } else {
+                                request.statements.push(Statement::parse(
+                                    document,
+                                    kind == "update",
+                                    request.strict,
+                                )?);
+                            }
+                        }
+                    }
+                }
+                "let" if kind != "insert" => {
+                    request.variables = write_statement::object(&path, Some(value))?;
+                }
+                "ordered" => {
+                    if !matches!(value, Bson::Null | Bson::Undefined) {
+                        request.ordered = value
+                            .as_bool()
+                            .ok_or_else(|| write_statement::wrong(&path, value, "bool"))?;
+                    }
+                }
+                "bypassDocumentValidation" => {
+                    crate::write_concern::safe_bool(
+                        &path,
+                        value,
+                        "bool, long, double, int, decimal",
+                    )?;
+                    // Collection creation currently rejects validators, so the
+                    // validation step is empty with either bypass setting.
+                }
+                "bypassEmptyTsReplacement" => {
+                    if request.strict {
+                        return Err(Error::new(
+                            323,
+                            "APIStrictError",
+                            format!("BSON field '{path}' is not allowed with apiStrict:true."),
+                        ));
+                    }
+                    request.bypass_timestamps = value.as_bool().ok_or_else(|| Error::new(14, "TypeMismatch", format!(
+                        "Field 'bypassEmptyTsReplacement' should be a boolean value, but found: {}", command::bson_type_name(value)
+                    )))?;
+                }
+                "writeConcern" => (),
+                field if command::validate_field_name(field, &[kind]).is_ok() => (),
+                _ => {
+                    return Err(Error::new(
+                        40415,
+                        "IDLUnknownField",
+                        format!("BSON field '{path}' is an unknown field."),
+                    ))
+                }
+            }
+        }
+        if !supplied {
+            return Err(Error::new(
+                40414,
+                "IDLFailedToParse",
+                format!("BSON field '{kind}.{batch}' is missing but a required field"),
+            ));
+        }
+        let count = request.statements.len() + request.documents.len();
+        if count == 0 || count > MAX_WRITE_BATCH_SIZE {
+            return Err(Error::new(16, "InvalidLength", format!(
+                "Write batch sizes must be between 1 and {MAX_WRITE_BATCH_SIZE}. Got {count} operations."
+            )));
+        }
+        request.acknowledged = crate::write_concern::parse(command)?.acknowledged;
+        Ok(request)
+    }
+}

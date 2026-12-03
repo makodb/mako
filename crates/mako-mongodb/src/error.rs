@@ -153,6 +153,20 @@ impl Error {
         response
     }
 
+    pub(crate) fn write_result(self, index: usize, preceding_errors: usize) -> Document {
+        let message = if preceding_errors >= 2 && self.message.len() > 1024 * 1024 {
+            Vec::new()
+        } else {
+            self.message
+        };
+        let mut result = doc! {"index": index as i32, "code": self.code,
+        "errmsg": Bson::from_string_bytes(message)};
+        if let Some(extra) = self.extra {
+            result.extend(*extra);
+        }
+        result
+    }
+
     pub(crate) fn bulk_write_result(
         &self,
         index: usize,

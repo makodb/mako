@@ -122,7 +122,9 @@ impl Update {
             .is_some_and(|key| key.starts_with('$'))
         {
             if multi {
-                return Err(parse_error("multi update cannot replace documents"));
+                return Err(parse_error(
+                    "multi update is not supported for replacement-style update",
+                ));
             }
             return Ok(Self::Replacement(document.clone()));
         }

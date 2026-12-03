@@ -6,7 +6,7 @@ fn absent(value: &Bson) -> bool {
     matches!(value, Bson::Null | Bson::Undefined)
 }
 
-fn wrong(path: &str, value: &Bson, expected: &str) -> Error {
+pub(super) fn wrong(path: &str, value: &Bson, expected: &str) -> Error {
     Error::new(
         14,
         "TypeMismatch",
@@ -130,7 +130,7 @@ impl<'a> Statement<'a> {
                 }
             }
         }
-        for field in ["q", if update { "u" } else { "limit" }] {
+        for field in if update { ["q", "u"] } else { ["limit", "q"] } {
             if document
                 .get(field)
                 .is_none_or(|value| field == "q" && absent(value))

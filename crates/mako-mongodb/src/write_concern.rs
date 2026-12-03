@@ -1,0 +1,157 @@
+//! Write concern parsing for the local durable server. The storage adapter
+//! commits synchronously; replica-set admission remains a separate capability.
+use crate::{
+    command::bson_type_name,
+    error::{Error, Result},
+};
+use bson::{Bson, Document};
+
+pub(crate) struct Concern {
+    pub acknowledged: bool,
+}
+
+pub(crate) fn safe_bool(path: &str, value: &Bson, types: &str) -> Result<Option<bool>> {
+    Ok(match value {
+        Bson::Null | Bson::Undefined => None,
+        Bson::Boolean(value) => Some(*value),
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => {
+            Some(crate::compare::compare(value, &Bson::Int32(0))? != std::cmp::Ordering::Equal)
+        }
+        value => {
+            return Err(Error::new(
+                14,
+                "TypeMismatch",
+                format!(
+                    "BSON field '{path}' is the wrong type '{}', expected types '[{types}']",
+                    bson_type_name(value)
+                ),
+            ))
+        }
+    })
+}
+
+pub(crate) fn parse(command: &Document) -> Result<Concern> {
+    let Some(value) = command.get("writeConcern") else {
+        return Ok(Concern { acknowledged: true });
+    };
+    let document = value.as_document().ok_or_else(|| {
+        Error::new(
+            14,
+            "TypeMismatch",
+            format!(
+                "\"writeConcern\" had the wrong type. Expected object, found {}",
+                bson_type_name(value)
+            ),
+        )
+    })?;
+    let mut count = 1;
+    let mut mode = None;
+    let mut journal = false;
+    let mut fsync = false;
+    for (field, value) in document {
+        match field.as_str() {
+            "w" => match value {
+                Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => {
+                    if crate::compare::is_nan(value) {
+                        return Err(Error::new(9, "FailedToParse", "w cannot be NaN"));
+                    }
+                    count = crate::key::numeric_i64(value)?.expect("numeric BSON");
+                    if !(0..=50).contains(&count) {
+                        return Err(Error::new(9, "FailedToParse", format!(
+                            "w has to be a non-negative number and not greater than 50; found: {count}"
+                        )));
+                    }
+                }
+                Bson::String(name) => mode = Some(name.as_bytes()),
+                Bson::RawString(name) => mode = Some(name.as_slice()),
+                Bson::Null | Bson::Undefined => mode = Some(b""),
+                Bson::Document(tags) => {
+                    if tags.is_empty() {
+                        return Err(Error::new(
+                            9,
+                            "FailedToParse",
+                            "tagged write concern requires tags",
+                        ));
+                    }
+                    for (name, value) in tags {
+                        if crate::key::numeric_i32(value)?.is_none() {
+                            let mut message = format!(
+                                "tags must be a single level document with only number values; found: {name}: "
+                            ).into_bytes();
+                            crate::bson_diagnostic::value(&mut message, value)?;
+                            return Err(Error::from_bytes(9, "FailedToParse", message));
+                        }
+                    }
+                }
+                value => {
+                    return Err(Error::new(
+                        9,
+                        "FailedToParse",
+                        format!(
+                            "w has to be a number, string, or object; found: {}",
+                            bson_type_name(value)
+                        ),
+                    ))
+                }
+            },
+            "j" | "fsync" => {
+                let flag = safe_bool(
+                    &format!("WriteConcernOptions.{field}"),
+                    value,
+                    "long, decimal, int, double, bool",
+                )?
+                .unwrap_or(false);
+                if field == "j" {
+                    journal = flag;
+                } else {
+                    fsync = flag;
+                }
+            }
+            "wtimeout" => {
+                // The custom parser accepts other BSON types as zero, rounds
+                // Decimal128 and truncates doubles through safeNumberLong.
+                if crate::key::numeric_i64(value)?.unwrap_or(0) > i64::from(i32::MAX) {
+                    return Err(Error::new(
+                        9,
+                        "FailedToParse",
+                        "wtimeout must be a 32-bit integer",
+                    ));
+                }
+            }
+            "wElectionId" | "wOpTime" | "getLastError" => (),
+            "provenance" => {
+                return Err(Error::unsupported(
+                    "write concern provenance is not implemented",
+                ))
+            }
+            _ => {
+                return Err(Error::new(
+                    40415,
+                    "IDLUnknownField",
+                    format!("BSON field 'WriteConcernOptions.{field}' is an unknown field."),
+                ))
+            }
+        }
+    }
+    if journal && fsync {
+        return Err(Error::new(
+            9,
+            "FailedToParse",
+            "fsync and j options cannot be used together",
+        ));
+    }
+    if count > 1 {
+        return Err(Error::bad_value(
+            "cannot use 'w' > 1 when a host is not replicated",
+        ));
+    }
+    if let Some(mode) = mode.filter(|name| *name != b"majority") {
+        let mut message = b"cannot use non-majority 'w' mode \"".to_vec();
+        message.extend_from_slice(mode);
+        message.extend_from_slice(b"\" when a host is not a member of a replica set");
+        return Err(Error::from_bytes(2, "BadValue", message));
+    }
+    Ok(Concern {
+        acknowledged: count != 0 || journal || fsync,
+    })
+}

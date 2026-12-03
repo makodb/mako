@@ -59,9 +59,12 @@ def identifier_depth_cases(addresses, client):
                                         result.append(outcome(wire, {'insert': 'rows', 'documents': [
                                             {'_id': equivalent, 'marker': 2}]}))
                                     elif address == addresses[0]:
-                                        duplicate = outcome(wire, {'insert': 'rows', 'documents': [
+                                        duplicate = wire.command({'insert': 'rows', 'documents': [
                                             {'_id': equivalent, 'marker': 2}]})
-                                        assert duplicate['writeErrors'] == [{'index': 0, 'code': 11000}], duplicate
+                                        errors = duplicate['writeErrors']
+                                        assert [(error['index'], error['code']) for error in errors] == [(0, 11000)], duplicate
+                                        assert errors[0]['keyPattern'] == {'_id': 1}
+                                        assert BSON.encode(errors[0]['keyValue']) == BSON.encode({'_id': equivalent})
                                     result.append(outcome(wire, {'update': 'rows', 'updates': [
                                         {'q': {'_id': identifier}, 'u': {'$set': {'value': 1}}}]}))
                                     # A scope at the wire limit can be read by a shallower
