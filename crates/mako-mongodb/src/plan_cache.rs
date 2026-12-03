@@ -2,6 +2,7 @@
 //! from each request; the cache retains the winning access path and work budget.
 use crate::{error::Result, query::Query};
 use std::collections::HashMap;
+use std::sync::{Arc, MutexGuard};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Key {
@@ -56,6 +57,7 @@ pub(crate) struct Cache {
     collections: HashMap<Namespace, HashMap<Key, Entry>>,
     sequence: u64,
     capacity: usize,
+    epoch: Arc<()>,
 }
 
 impl Default for Cache {
@@ -64,11 +66,15 @@ impl Default for Cache {
             collections: HashMap::new(),
             sequence: 0,
             capacity: 5000,
+            epoch: Arc::new(()),
         }
     }
 }
 
 impl Cache {
+    pub fn epoch(&self) -> Arc<()> {
+        Arc::clone(&self.epoch)
+    }
     fn tick(&mut self) -> u64 {
         self.sequence = self.sequence.saturating_add(1);
         self.sequence
@@ -131,6 +137,7 @@ impl Cache {
     }
 
     pub fn clear(&mut self, namespace: &Namespace, key: Option<&Key>) {
+        self.epoch = Arc::new(());
         let Some(key) = key else {
             self.collections.remove(namespace);
             return;
@@ -150,6 +157,7 @@ impl Cache {
     }
 
     pub fn invalidate(&mut self, change: &Invalidation) {
+        self.epoch = Arc::new(());
         if let Invalidation::Rename(database, source, target) = change {
             self.collections.retain(|namespace, _| {
                 namespace.database != *database || namespace.collection != *target
@@ -181,6 +189,49 @@ impl Cache {
             }
             Invalidation::Rename(..) => unreachable!(),
         });
+    }
+}
+
+/// An old catalog snapshot cannot consume or repopulate the cache after a
+/// concurrent clear or DDL invalidation. An epoch change only disables caching
+/// for that transaction; its query can still finish from its native snapshot.
+pub(crate) struct Access<'a> {
+    cache: MutexGuard<'a, Cache>,
+    epoch: Arc<()>,
+}
+
+impl<'a> Access<'a> {
+    pub fn new(cache: MutexGuard<'a, Cache>, epoch: Arc<()>) -> Self {
+        Self { cache, epoch }
+    }
+
+    fn current(&self) -> bool {
+        Arc::ptr_eq(&self.epoch, &self.cache.epoch)
+    }
+
+    pub fn get(&mut self, namespace: &Namespace, key: &Key) -> Option<Plan> {
+        self.current()
+            .then(|| self.cache.get(namespace, key))
+            .flatten()
+    }
+
+    pub fn record(&mut self, namespace: Namespace, key: Key, plan: Plan) {
+        if self.current() {
+            self.cache.record(namespace, key, plan);
+        }
+    }
+
+    pub fn deactivate(&mut self, namespace: &Namespace, key: &Key) {
+        if self.current() {
+            self.cache.deactivate(namespace, key);
+        }
+    }
+
+    pub fn clear(&mut self, namespace: &Namespace, key: Option<&Key>) {
+        if self.current() {
+            self.cache.clear(namespace, key);
+            self.epoch = self.cache.epoch();
+        }
     }
 }
 

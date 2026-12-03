@@ -19,7 +19,7 @@ impl Store {
         worker: &mut Worker,
         request: &Request,
     ) -> Result<Document> {
-        self.transaction(worker, |tx| {
+        self.read_transaction(worker, |tx| {
             let usage = self.database.disk_usage(self.table)?;
             let statistics = tx.database_stats(request, &usage)?;
             let exists =

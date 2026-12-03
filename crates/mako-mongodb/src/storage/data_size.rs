@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 impl Store {
     pub(crate) fn data_size(&self, worker: &mut Worker, request: &Request) -> Result<Document> {
         let started = Instant::now();
-        let _guard = loop {
+        let guard = loop {
             request.check_deadline()?;
             match self.gate.try_lock() {
                 Ok(guard) => break guard,
@@ -17,10 +17,10 @@ impl Store {
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
             }
         };
-        let mut transaction = worker.begin()?;
+        let mut transaction = worker.begin_snapshot_read()?;
+        drop(guard);
         let result = self.read_data_size(&mut transaction, request, started);
-        transaction.rollback();
-        result
+        finish_snapshot_read(transaction, result)
     }
 
     fn read_data_size(

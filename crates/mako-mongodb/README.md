@@ -565,7 +565,7 @@ no logical session timeout. This negotiation does not claim full API support.
 Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
 remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
-session lifecycle/expiration, transactions spanning requests,
+complete session lifecycle/expiration coverage, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and
@@ -577,8 +577,15 @@ currently cover only the mode field on the standalone endpoint.
 One physical STO table contains collection catalog records and BSON documents.
 Collection identifiers separate namespaces; creation and document changes share
 a transaction. Committed changes use the existing STO prepare/certify/apply
-protocol and synchronous RocksDB persistence. Local command transactions currently
-share a gate, which favors correctness during implementation and limits throughput.
+protocol and synchronous RocksDB persistence. Write transactions share a gate.
+Read commands acquire a committed native snapshot under that gate, then release
+it before evaluating expressions, sorting or copying catalog rows. Snapshot reads
+reject mutations, certify database health and checkpoint-install epochs, and
+complete at their original applied position without advancing the log. Concurrent
+writes cannot change that snapshot or cause ordinary read-validation conflicts.
+Old readers cannot repopulate an invalidated plan cache or restore database
+presence after a concurrent drop. Write-side scans still hold the gate and can
+delay other operations, including session persistence.
 
 The MongoDB store uses 1 KiB target RocksDB blocks with early boundaries,
 indexes containing each block's full first and last keys, and whole-key Bloom
@@ -613,8 +620,9 @@ Aggregation batches account for the partially built response buffer and array
 field names. `getMore` also reserves the pinned server's empty resume-token
 size. A source row fetched beyond the batch byte boundary remains in the cursor,
 so intervening updates and deletes cannot change that deferred output. Aggregate
-scans and counts hold the local storage gate while consuming their source;
-cancellation, yielding and distributed execution remain pending.
+scans and counts release the local storage gate while consuming their snapshot.
+Cooperative cancellation is checked during execution; complete cancellation,
+yielding, DDL invalidation and distributed execution audits remain pending.
 
 Catalog records contain a persistent UUID, a data identifier and an incarnation
 identifier. The reader also accepts the original 12-byte catalog format. Renaming
@@ -744,9 +752,9 @@ records, key generation and merge inputs add working memory beyond the run
 budget. Retained find-sort BSON buffers are compacted so spare encoding capacity
 does not prematurely exhaust that budget.
 Sorted cursors validate collection generations and release their files on
-exhaustion, cancellation, expiry or shutdown. Sorting currently holds the local
-storage gate while scanning and merging; query cancellation and distributed
-execution remain separate work.
+exhaustion, cancellation, expiry or shutdown. Sorting reads its native snapshot
+without holding the local storage gate while scanning or merging. Full query
+cancellation coverage and distributed execution remain separate work.
 
 Identifiers larger than STO's 1 MiB key bound use a SHA-256 bucket and collision
 slot. Lookups compare the complete canonical identifier within that bucket,
@@ -993,7 +1001,8 @@ validation precede this check. Data cursors check their
 collection incarnation before continuing; catalog cursors retain a snapshot.
 If a collection returns to its original namespace before `getMore`, a rename
 within the same database can preserve the cursor, matching the reference server.
-Cursors expire after ten minutes of inactivity. The registry imposes no shared
+Sessionless cursors expire after ten minutes of inactivity. Session cursors use
+the persisted logical-session lifecycle. The registry imposes no shared
 cursor-count or memory cap; each blocking executor enforces its own budget.
 Find and aggregate default to 101 initial rows and accept larger requested
 batches. An omitted or zero getMore count imposes only the byte limit. Catalog
@@ -1006,8 +1015,8 @@ Catalog snapshots stream into
 anonymous temporary files and retain only a small read buffer between batches.
 They can exceed 16 MiB while each batch remains bounded. Cursor exhaustion,
 explicit cancellation, expiry and process exit release the temporary file.
-Snapshots still hold the local storage gate while copying the catalog, and
-temporary disk capacity limits their size.
+Catalog copying releases the local storage gate after acquiring its native
+snapshot. Temporary disk capacity limits the resulting catalog cursor's size.
 
 
 Session metadata is accepted on implemented commands. The adapter validates
@@ -1017,10 +1026,16 @@ their creating session. A rejected session continuation does not advance or
 close the cursor. Session identity is independent of the TCP connection.
 Transaction requests receive standalone-server errors before document mutation.
 
-This is a protocol foundation: `logicalSessionTimeoutMinutes` remains absent
-from the handshake. Session start/end/refresh/kill commands, session expiration,
-active-operation cancellation, authenticated user binding, retryable writes,
-transactions and session persistence remain required. Other command-specific
-validation phases and the general generic-field audit are still incomplete.
-The existing ten-minute cursor timeout remains in effect until session lifetime
-handling replaces it. See `session_*_cases.py` and the latest plan checkpoint.
+Session start/end/refresh/kill commands, persisted session records, ordinary TTL
+expiration and cooperative operation cancellation are implemented in the local
+unauthenticated endpoint. Ending a session queues removal; a successful cache
+flush removes its persisted record and interrupts an executing cursor with
+`CursorKilled`. It leaves ordinary running commands alone. Killing a session
+interrupts its current operations with `Interrupted` and closes its cursors.
+Both commands permit later reuse of the session ID.
+
+`logicalSessionTimeoutMinutes` remains absent from the handshake. Long write-side
+scans still delay cache refresh. Authenticated identity binding, retryable writes,
+causal consistency, transactions, distributed execution and complete validation,
+cancellation, failure and concurrency audits remain required. See
+`session_*_cases.py` and the latest plan checkpoint.

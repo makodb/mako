@@ -11,7 +11,7 @@ impl Store {
         request: &Request,
     ) -> Result<Document> {
         request.check_deadline()?;
-        let _guard = loop {
+        let guard = loop {
             match self.gate.try_lock() {
                 Ok(guard) => break guard,
                 Err(TryLockError::Poisoned(_)) => {
@@ -27,12 +27,10 @@ impl Store {
                 }
             }
         };
-        let mut transaction = worker.begin()?;
+        let mut transaction = worker.begin_snapshot_read()?;
+        drop(guard);
         let result = self.read_collection_stats(&mut transaction, request);
-        // Every access uses the read-only snapshot path. Rollback releases it
-        // without retaining a read set, submitting a write or advancing the log.
-        transaction.rollback();
-        result
+        finish_snapshot_read(transaction, result)
     }
 
     fn read_collection_stats(

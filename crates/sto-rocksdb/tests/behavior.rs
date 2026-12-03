@@ -122,6 +122,210 @@ fn snapshot_repeatable_reads_and_absence_aba_conflict() {
 }
 
 #[test]
+fn snapshot_read_certifies_its_original_position_across_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut worker = db.attach_worker().unwrap();
+    let mut seed = worker.begin().unwrap();
+    seed.put(table, b"a", b"old-a").unwrap();
+    seed.put(table, b"c", b"old-c").unwrap();
+    commit(&db, seed, 2, 2);
+    let mut reader = worker.begin_snapshot_read().unwrap();
+    assert_eq!(reader.get(table, b"a").unwrap(), Some(b"old-a".to_vec()));
+    assert!(!reader.exists(table, b"b").unwrap());
+    on_worker(&db, |writer| {
+        let mut change = writer.begin().unwrap();
+        change.put(table, b"a", b"new-a").unwrap();
+        change.put(table, b"b", b"new-b").unwrap();
+        change.delete(table, b"c").unwrap();
+        commit(&db, change, 3, 3);
+    });
+    // Reads first performed after the commit still use the original snapshot.
+    assert_eq!(reader.get(table, b"c").unwrap(), Some(b"old-c".to_vec()));
+    assert_eq!(reader.get_read_only(table, b"b").unwrap(), None);
+    assert_eq!(reader.get(table, b"a").unwrap(), Some(b"old-a".to_vec()));
+    let ascending = vec![
+        (b"a".to_vec(), b"old-a".to_vec()),
+        (b"c".to_vec(), b"old-c".to_vec()),
+    ];
+    assert_eq!(reader.scan(table, b"", None, 10).unwrap(), ascending);
+    let mut descending = ascending.clone();
+    descending.reverse();
+    assert_eq!(
+        reader.reverse_scan(table, b"", None, 10).unwrap(),
+        descending
+    );
+    for reverse in [false, true] {
+        let mut visited = Vec::new();
+        reader
+            .visit_read_only(table, b"", None, reverse, |key, value| {
+                visited.push((key.to_vec(), value.to_vec()));
+                true
+            })
+            .unwrap();
+        assert_eq!(
+            visited,
+            if reverse { &descending } else { &ascending }.clone()
+        );
+    }
+    let mut prepared = reader.prepare(request(90)).unwrap();
+    assert!(prepared.is_read_only());
+    assert!(prepared.complete_read_only().is_err());
+    prepared.certify().unwrap();
+    assert!(prepared.take_bytes().is_err());
+    // Certification acquires no write/range reservations, so a writer can
+    // commit even while this read's certified result has not been completed.
+    on_worker(&db, |writer| {
+        let mut change = writer.begin().unwrap();
+        change.delete(table, b"b").unwrap();
+        commit(&db, change, 4, 4);
+    });
+    assert_eq!(prepared.complete_read_only().unwrap(), position(2));
+    drop(prepared);
+    assert_eq!(db.applied().unwrap(), position(4));
+    let mut fresh = worker.begin_snapshot_read().unwrap();
+    assert_eq!(fresh.get(table, b"a").unwrap(), Some(b"new-a".to_vec()));
+    assert_eq!(fresh.get(table, b"b").unwrap(), None);
+    let mut fresh = fresh.prepare(request(91)).unwrap();
+    fresh.certify().unwrap();
+    assert_eq!(fresh.complete_read_only().unwrap(), position(4));
+}
+
+#[test]
+fn snapshot_read_rejects_every_mutation_and_poison_cannot_be_prepared() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut worker = db.attach_worker().unwrap();
+    let mut seed = worker.begin().unwrap();
+    seed.put(table, b"exists", b"original").unwrap();
+    commit(&db, seed, 2, 2);
+    for mutation in 0..4 {
+        let mut reader = worker.begin_snapshot_read().unwrap();
+        let result = match mutation {
+            0 => reader.put(table, b"exists", b"overwritten"),
+            1 => reader.delete(table, b"exists"),
+            2 => reader.insert(table, b"missing", b"inserted"),
+            _ => reader.insert(table, b"exists", b"duplicate"),
+        };
+        assert!(matches!(
+            result,
+            Err(Error::InvalidState(_) | Error::AlreadyExists)
+        ));
+        assert!(matches!(
+            reader.prepare(request(3)),
+            Err(Error::InvalidState(_))
+        ));
+    }
+    assert_eq!(db.applied().unwrap(), position(2));
+    assert_eq!(read(&db, table, b"exists"), Some(b"original".to_vec()));
+    assert_eq!(read(&db, table, b"missing"), None);
+    // Reusing the worker in the ordinary mode still supports certified writes.
+    let mut writer = worker.begin().unwrap();
+    writer.put(table, b"missing", b"allowed").unwrap();
+    commit(&db, writer, 3, 3);
+    assert_eq!(read(&db, table, b"missing"), Some(b"allowed".to_vec()));
+}
+
+#[test]
+fn snapshot_read_is_atomic_during_concurrent_multirow_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut reader = db.attach_worker().unwrap();
+    let mut seed = reader.begin().unwrap();
+    seed.put(table, b"a", &0u64.to_le_bytes()).unwrap();
+    seed.put(table, b"b", &0u64.to_le_bytes()).unwrap();
+    commit(&db, seed, 2, 2);
+    let started = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut writer = db.attach_worker().unwrap();
+            started.wait();
+            for index in 3..67 {
+                let mut change = writer.begin().unwrap();
+                let value = (index - 2u64).to_le_bytes();
+                change.put(table, b"a", &value).unwrap();
+                change.put(table, b"b", &value).unwrap();
+                commit(&db, change, index, index);
+            }
+        });
+        started.wait();
+        for _ in 0..128 {
+            let mut snapshot = reader.begin_snapshot_read().unwrap();
+            let a = snapshot.get(table, b"a").unwrap().unwrap();
+            std::thread::yield_now();
+            let b = snapshot.get_read_only(table, b"b").unwrap().unwrap();
+            assert_eq!(a, b, "one native batch cannot be read partially");
+            assert_eq!(snapshot.scan(table, b"", None, 3).unwrap().len(), 2);
+            let mut prepared = snapshot.prepare(request(1000)).unwrap();
+            prepared.certify().unwrap();
+            let at = prepared.complete_read_only().unwrap();
+            assert_eq!(u64::from_le_bytes(a.try_into().unwrap()), at.index - 2);
+        }
+    });
+    assert_eq!(db.applied().unwrap(), position(66));
+}
+
+#[test]
+fn snapshot_read_checks_database_health_before_prepare_and_certification() {
+    for fence_after_prepare in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::open(directory.path(), 7, true).unwrap();
+        let (table, _) = table(&db, 1, "rows");
+        let mut worker = db.attach_worker().unwrap();
+        let mut reader = worker.begin_snapshot_read().unwrap();
+        assert_eq!(reader.get(table, b"absent").unwrap(), None);
+        if fence_after_prepare {
+            let mut prepared = reader.prepare(request(2)).unwrap();
+            db.fence();
+            assert!(matches!(prepared.certify(), Err(Error::Fenced)));
+        } else {
+            db.fence();
+            assert!(matches!(reader.prepare(request(2)), Err(Error::Fenced)));
+        }
+        assert!(matches!(worker.begin_snapshot_read(), Err(Error::Fenced)));
+    }
+}
+
+#[test]
+fn snapshot_read_rejects_checkpoint_replacement_and_retains_old_files() {
+    for install_after_prepare in [false, true] {
+        let source_directory = tempfile::tempdir().unwrap();
+        let target_directory = tempfile::tempdir().unwrap();
+        let artifact = tempfile::tempdir().unwrap();
+        let source = Database::open(source_directory.path(), 7, true).unwrap();
+        let target = Database::open(target_directory.path(), 7, true).unwrap();
+        let (table, catalog) = table(&source, 1, "rows");
+        target.apply(position(1), &catalog).unwrap();
+        on_worker(&source, |writer| {
+            let mut write = writer.begin().unwrap();
+            write.put(table, b"a", b"checkpoint").unwrap();
+            commit(&source, write, 2, 2);
+        });
+        let checkpoint = artifact.path().join("snapshot");
+        source.create_checkpoint(&checkpoint, position(2)).unwrap();
+        let mut worker = target.attach_worker().unwrap();
+        let mut old = worker.begin_snapshot_read().unwrap();
+        assert_eq!(old.get_read_only(table, b"a").unwrap(), None);
+        if install_after_prepare {
+            let mut prepared = old.prepare(request(3)).unwrap();
+            target.publish_checkpoint(&checkpoint, position(2)).unwrap();
+            assert_eq!(target.reclaim_generations().unwrap(), 0);
+            assert!(matches!(prepared.certify(), Err(Error::Conflict)));
+        } else {
+            target.publish_checkpoint(&checkpoint, position(2)).unwrap();
+            assert_eq!(target.reclaim_generations().unwrap(), 0);
+            assert_eq!(old.get_read_only(table, b"a").unwrap(), None);
+            assert!(matches!(old.prepare(request(3)), Err(Error::Conflict)));
+        }
+        assert_eq!(target.reclaim_generations().unwrap(), 1);
+        assert_eq!(read(&target, table, b"a"), Some(b"checkpoint".to_vec()));
+    }
+}
+
+#[test]
 fn scans_merge_sealed_intents_forward_reverse_and_detect_phantoms() {
     let directory = tempfile::tempdir().unwrap();
     let db = Database::open(directory.path(), 7, true).unwrap();

@@ -745,7 +745,7 @@ impl Context {
         let target = crate::distinct::target(command)?;
         let database = string(command, "$db")?;
         let context = self.engine.store.expression_context().for_query();
-        let values = self.engine.store.transaction(&mut self.worker, |tx| {
+        let values = self.engine.store.read_transaction(&mut self.worker, |tx| {
             let collection = tx
                 .resolve_collection_name(database, &target)
                 .map_err(|error| {
@@ -775,7 +775,7 @@ impl Context {
             .expression_context()
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .for_query();
-        let count = self.engine.store.transaction(&mut self.worker, |tx| {
+        let count = self.engine.store.read_transaction(&mut self.worker, |tx| {
             let collection = tx.resolve_collection_name(database, &target)?;
             let request = crate::count::Request::parse(command, &context)?;
             request.execute(tx, database, collection.as_deref())
@@ -802,8 +802,8 @@ impl Context {
             else {
                 return Ok(());
             };
-            // Collection lookup precedes shape parsing. The transaction gate
-            // serializes clearing with catalog changes and plan selection.
+            // Collection lookup precedes shape parsing. The gate serializes
+            // catalog changes; the cache epoch prevents old reads repopulating it.
             match Selection::parse(command, &context)? {
                 Selection::All => tx.plan_cache()?.clear(&namespace, None),
                 Selection::Shape(key) => tx.plan_cache()?.clear(&namespace, Some(&key)),
@@ -914,7 +914,7 @@ impl Context {
                 )));
             }
         }
-        let snapshot = self.engine.store.transaction(&mut self.worker, |tx| {
+        let snapshot = self.engine.store.read_transaction(&mut self.worker, |tx| {
             tx.list_collections(database, filter, name_only)
         })?;
         let mut cursor = Cursor {
@@ -935,9 +935,10 @@ impl Context {
     fn list_indexes(&mut self, command: &Document) -> Result<Document> {
         let request = crate::index_catalog::Request::parse(command)?;
         let database = string(command, "$db")?;
-        let (collection, snapshot) = self.engine.store.transaction(&mut self.worker, |tx| {
-            tx.list_indexes(database, &request.target, request.build_info)
-        })?;
+        let (collection, snapshot) =
+            self.engine.store.read_transaction(&mut self.worker, |tx| {
+                tx.list_indexes(database, &request.target, request.build_info)
+            })?;
         let mut cursor = Cursor {
             database: database.into(),
             collection,
@@ -1395,7 +1396,7 @@ impl Context {
         let (batch, more) = self
             .engine
             .store
-            .transaction(&mut self.worker, |tx| {
+            .read_transaction(&mut self.worker, |tx| {
                 cursor.generation = tx.collection_generation(database, collection)?;
                 let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
                     unreachable!()
@@ -1689,7 +1690,7 @@ impl Context {
         let (batch, more) = self
             .engine
             .store
-            .transaction(&mut self.worker, |tx| {
+            .read_transaction(&mut self.worker, |tx| {
                 cursor.generation = tx.collection_generation(database, collection)?;
                 if !hint.explicit() && direction.is_none() && !plan_eof {
                     if let CursorSource::Data {
@@ -1813,7 +1814,7 @@ impl Context {
         if let CursorSource::Catalog { snapshot } = &mut cursor.source {
             return snapshot.page(batch_size);
         }
-        self.engine.store.transaction(&mut self.worker, |tx| {
+        self.engine.store.read_transaction(&mut self.worker, |tx| {
             cursor.data_page(tx, batch_size, false)
         })
     }

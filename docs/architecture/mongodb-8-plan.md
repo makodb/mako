@@ -4627,3 +4627,92 @@ scenarios. Command inventory counts are 30 partial and 130 pending. These are
 coverage expectations, not a new full-suite pass. The older frozen full run at
 `492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active; complete and inventory-audit
 flags remain false.
+
+### Checkpoint: native snapshot reads permit concurrent session persistence
+
+The long-read/session-refresh mismatch captured after `843f38eea` is fixed.
+Read commands now acquire an immutable committed native snapshot and release the
+storage gate before evaluating expressions, sorting, grouping or copying catalog
+rows. The change covers find, getMore, aggregate, count, distinct, collection and
+index listings, database listings, database/collection statistics and dataSize.
+It does not change write commit ordering or allow mutations through a read path.
+
+`sto-rocksdb::Worker::begin_snapshot_read` explicitly selects this isolation mode.
+Point reads, forward/reverse scans and streaming reads share the native snapshot
+acquired under the database apply gate. They certify against that committed
+snapshot and the checkpoint-install epoch, rather than requiring all live row
+and range generations to remain unchanged. Mutations fail and poison the
+transaction. Database fencing and checkpoint replacement still reject invalid
+completion. Read completion returns the snapshot's applied position and neither
+submits a native command nor advances the storage log. Ordinary `begin()` keeps
+its existing current-version certification, phantom detection and write locks.
+
+The MongoDB adapter retains its gate across each write transaction, including
+prepare/certify/apply and catalog invalidation. Reads hold it briefly when
+acquiring their native snapshot, runtime database-presence view and plan-cache
+epoch. A first read after restart rechecks the persisted database epoch before
+remembering an opened database, preventing a concurrent drop from being undone
+in the runtime catalog. Cache access from an older epoch cannot consume, replace
+or deactivate entries after a clear or DDL invalidation. Epoch invalidation is
+conservative across namespaces; complete plan-cache concurrency equivalence
+remains open. Cursor state advances once per read operation, without speculative
+replay or exposing ordinary write conflicts to the client.
+
+Five new native-engine tests cover immutable point/range reads across commits,
+atomic multirow visibility, concurrent writer progress before read completion,
+all mutation entry points, poisoned-transaction rejection, database fencing,
+checkpoint replacement and old-generation file retention. Four adapter tests
+cover a paused reader with a committing writer, database-presence/drop races,
+read-path mutation rejection and stale plan-cache access. The unchanged native
+certification tests still exercise ordinary conflicts and phantom rejection.
+
+Ten new live scenarios compare against MongoDB 8.0.38. Ending a running natural,
+secondary, sorted or aggregate cursor and flushing the cache now yields
+`CursorKilled` 237. Refresh without ending persists the active session while its
+cursor continues, and unrelated writes can commit. Sessionless cursors remain
+active until explicitly killed. Ending an ordinary find/count/distinct/aggregate
+operation permits the cache flush but leaves that command running; a subsequent
+killSessions produces `Interrupted` 11601. Full error replies and raw BSON
+captures are retained. These cases are registered in the isolated session suite.
+
+Validation used the frozen `mako-mongodb-snapshot-concurrency-v1` binary, SHA-256
+`c52c5c0ea88a28d392500865dae86f9d8261fa185b6d23c2911ec2e81ec0fcb1`.
+Passed 8,494 unique Python comparisons: 1,334 registered session cases, 3,479
+session metadata/phase/cursor/option cases, 60 raw BSON identifier cases, 1,703
+listing/statistics cases and 1,918 dataSize cases. The separate ten-case focused
+run is included in the registered count, not added twice. Passed 232 MongoDB
+Rust tests and 25 native-engine tests, plus all 60 Node scenarios across 57
+driver files. Formatting and Clippy passed. Build snapshots preserve 420 input
+paths; all Rust, fixture and package inputs remain unchanged. Only the README
+was revised afterward. The final source archive records that documentation
+change separately. Evidence is indexed in
+`tests/mongodb/snapshot_concurrency_observations_provenance.json`.
+
+The older frozen full run at `492390926815d4fced9ef959ebbc0ea2cce9e7eb` terminated
+with exit 1. Its server panicked while sizing a duplicate-key error containing
+non-UTF-8 BSON string bytes. Full-run verification confirmed that no successful
+integration report exists. The offending string accessor was already replaced
+with byte-aware sizing by `d231bde017`; all 60 raw BSON identifier scenarios pass
+on this checkpoint's executable. The old failure, source manifest, logs and
+failed verification remain preserved. This checkpoint is not a full-suite pass.
+
+A new adverse probe confirms a remaining write-side concurrency gap. During a
+long update scan, session refresh returns in roughly 1 ms on the reference while
+the update remains active. Mako's write transaction keeps the global gate for
+about 8.8 seconds, so refresh completes only after the update finishes. The
+probe's exit 0 means the mismatch was successfully captured, not that conformance
+passed. Its command replies, completion ordering and timings are preserved in
+`probe-session-end-write-v1.json` outside passing coverage.
+
+Next, move expensive write-side candidate selection/evaluation out of the global
+write gate while retaining atomic per-document mutation, certified rechecks,
+index uniqueness and cursor continuation semantics. Do not enable writes in the
+snapshot-read mode or retry stateful cursor closures blindly. Verify update,
+delete, findAndModify and bulkWrite under concurrent session refresh and document
+changes. Also audit long-read DDL invalidation/yield behavior and initial session
+refresh scheduling. Handshake session negotiation remains disabled. Authentication,
+causal consistency, retries, transactions, distributed execution and complete
+validation/resource/failure audits remain incomplete. Registered Python coverage
+increases by ten to 1,196,271 checks including 24 safety checks; command inventory
+remains 30 partial and 130 pending, with both completion and inventory-audit flags
+false.

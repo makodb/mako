@@ -148,11 +148,13 @@ pub(crate) struct Local {
     version: u64,
     epoch: u64,
     scan: bool,
+    snapshot_read: bool,
 }
 pub(crate) struct Observation {
     version: u64,
     epoch: u64,
     meta: Option<Arc<KeyMeta>>,
+    snapshot_read: bool,
 }
 impl OpacityToken for Observation {
     fn observation_order(&self) -> ObservationOrder {
@@ -189,6 +191,7 @@ impl TObject for Adapter {
             version: 0,
             epoch: 0,
             scan: false,
+            snapshot_read: false,
         })
     }
     fn lock(
@@ -199,6 +202,12 @@ impl TObject for Adapter {
     ) -> std::result::Result<Held, PrepareError> {
         if item.local().epoch != self.epoch.load(Ordering::Acquire) {
             return Err(Conflict::ReadValidation.into());
+        }
+        // Snapshot readers serialize at begin(), when the committed native
+        // snapshot was acquired under the apply gate. They cannot stage writes.
+        if item.local().snapshot_read {
+            debug_assert!(item.intent().is_none());
+            return Ok(Held::None);
         }
         match key {
             Key::Range => {
@@ -272,7 +281,8 @@ impl TObject for Adapter {
             cx.guard(token)?;
         }
         if observed.epoch != self.epoch.load(Ordering::Acquire)
-            || self.range.generation.load(Ordering::Acquire) != observed.version
+            || (!observed.snapshot_read
+                && self.range.generation.load(Ordering::Acquire) != observed.version)
         {
             return Err(Conflict::PredicateValidation.into());
         }
@@ -280,6 +290,7 @@ impl TObject for Adapter {
             version: observed.version,
             epoch: observed.epoch,
             meta: None,
+            snapshot_read: observed.snapshot_read,
         })
     }
     fn check(
@@ -345,7 +356,9 @@ impl TObject for Adapter {
 impl Adapter {
     fn validate_unlocked(&self, observed: &Observation) -> std::result::Result<(), CheckError> {
         let valid = observed.epoch == self.epoch.load(Ordering::Acquire)
-            && if let Some(meta) = &observed.meta {
+            && if observed.snapshot_read {
+                true
+            } else if let Some(meta) = &observed.meta {
                 !meta.held.load(Ordering::Acquire)
                     && meta.generation.load(Ordering::Acquire) == observed.version
                     && !meta.held.load(Ordering::Acquire)
@@ -367,6 +380,20 @@ pub struct Worker {
 }
 impl Worker {
     pub fn begin(&mut self) -> Result<Transaction<'_>> {
+        self.begin_mode(false)
+    }
+
+    /// Read the committed snapshot acquired at this call. Concurrent commits
+    /// cannot change point reads or scan membership, and do not force retries.
+    /// All mutation methods reject and poison this transaction. Certification
+    /// still checks database health and snapshot-install epoch; completion
+    /// returns the snapshot's applied position and never submits a command.
+    /// Use `begin()` for transactions that certify against current versions.
+    pub fn begin_snapshot_read(&mut self) -> Result<Transaction<'_>> {
+        self.begin_mode(true)
+    }
+
+    fn begin_mode(&mut self, snapshot_read: bool) -> Result<Transaction<'_>> {
         let (snapshot, position, epoch) = self.db.snapshot()?;
         let data_generation = required_u64(snapshot.get(GENERATION)?, "snapshot generation")?;
         let txn = self.core.begin().map_err(core)?;
@@ -379,6 +406,7 @@ impl Worker {
             data_generation,
             writes: false,
             failed: false,
+            snapshot_read,
         })
     }
 }
@@ -391,6 +419,7 @@ pub struct Transaction<'worker> {
     data_generation: u64,
     writes: bool,
     failed: bool,
+    snapshot_read: bool,
 }
 impl<'worker> Transaction<'worker> {
     pub fn position(&self) -> Position {
@@ -440,6 +469,7 @@ impl<'worker> Transaction<'worker> {
                     version,
                     epoch: self.epoch,
                     meta: Some(Arc::clone(&meta)),
+                    snapshot_read: self.snapshot_read,
                 })?;
                 *item.local_mut() = Local {
                     snapshot: Some(Arc::clone(&self.snapshot)),
@@ -448,6 +478,7 @@ impl<'worker> Transaction<'worker> {
                     version,
                     epoch: self.epoch,
                     scan: false,
+                    snapshot_read: self.snapshot_read,
                 };
                 Ok(())
             })
@@ -466,6 +497,7 @@ impl<'worker> Transaction<'worker> {
                         version: generation,
                         epoch: self.epoch,
                         scan: false,
+                        snapshot_read: self.snapshot_read,
                     };
                 }
                 if scan && !item.local().scan {
@@ -473,6 +505,7 @@ impl<'worker> Transaction<'worker> {
                         version: generation,
                         epoch: self.epoch,
                         meta: None,
+                        snapshot_read: self.snapshot_read,
                     })?;
                     item.local_mut().scan = true;
                 }
@@ -523,6 +556,10 @@ impl<'worker> Transaction<'worker> {
         self.put(table, key, value)
     }
     fn write(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
+        if self.snapshot_read {
+            self.failed = true;
+            return Err(Error::InvalidState("snapshot transaction is read-only"));
+        }
         let logical = self.ensure_row(table, key)?;
         if let Err(error) = self.range(false, true) {
             self.failed = true;

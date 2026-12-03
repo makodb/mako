@@ -1,6 +1,6 @@
 //! Local, durable document storage using Mako's native STO/RocksDB engine.
-//! The initial adapter serializes command transactions; distributed admission
-//! and concurrent certification are tracked separately in the project plan.
+//! Writes serialize through native certification and application. Read-only
+//! commands retain committed native snapshots while releasing the write gate.
 use crate::{
     catalog::{Collection, Snapshot, SnapshotWriter},
     error::{Error, Result},
@@ -36,6 +36,8 @@ mod index_drop;
 mod index_multikey;
 mod index_read;
 mod sessions;
+#[cfg(test)]
+mod snapshot_read;
 pub(crate) mod ttl;
 
 const TABLE: &str = "mako.mongodb.v1";
@@ -155,18 +157,7 @@ impl Store {
         worker: &mut Worker,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let mut open_databases = loop {
-            crate::session_cache::check_interrupt()?;
-            match self.gate.try_lock() {
-                Ok(guard) => break guard,
-                Err(std::sync::TryLockError::Poisoned(_)) => {
-                    return Err(Error::new(1, "InternalError", "document store is poisoned"));
-                }
-                Err(std::sync::TryLockError::WouldBlock) => {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        };
+        let mut open_databases = self.lock_gate()?;
         let index = next_index(&self.database)?;
         let (result, cache_invalidations, database_changes) = {
             let mut transaction = DocumentTransaction {
@@ -174,6 +165,7 @@ impl Store {
                 table: self.table,
                 clock: Arc::clone(&self.clock),
                 plan_cache: Arc::clone(&self.plan_cache),
+                cache_epoch: self.cache_epoch()?,
                 cache_invalidations: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
@@ -230,6 +222,110 @@ impl Store {
         }
         Ok(result)
     }
+
+    fn lock_gate(&self) -> Result<std::sync::MutexGuard<'_, BTreeSet<String>>> {
+        loop {
+            crate::session_cache::check_interrupt()?;
+            match self.gate.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err(Error::new(1, "InternalError", "document store is poisoned"));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
+
+    fn cache_epoch(&self) -> Result<Arc<()>> {
+        Ok(self
+            .plan_cache
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))?
+            .epoch())
+    }
+
+    pub(crate) fn read_transaction<T>(
+        &self,
+        worker: &mut Worker,
+        operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        // Catalog presence and plan-cache epoch correspond to the same native
+        // position. Release this gate before running any query expressions.
+        let (inner, open_databases, cache_epoch) = {
+            let open = self.lock_gate()?;
+            (
+                worker.begin_snapshot_read()?,
+                open.clone(),
+                self.cache_epoch()?,
+            )
+        };
+        let index = inner.position().index;
+        let (result, opened) = {
+            let mut transaction = DocumentTransaction {
+                inner,
+                table: self.table,
+                clock: Arc::clone(&self.clock),
+                plan_cache: Arc::clone(&self.plan_cache),
+                cache_epoch,
+                cache_invalidations: Vec::new(),
+                open_databases: &open_databases,
+                database_changes: BTreeMap::new(),
+            };
+            let result = match operation(&mut transaction) {
+                Ok(result) => result,
+                Err(error) => {
+                    transaction.inner.rollback();
+                    return Err(error);
+                }
+            };
+            if let Err(error) = crate::session_cache::check_interrupt() {
+                transaction.inner.rollback();
+                return Err(error);
+            }
+            debug_assert!(transaction.cache_invalidations.is_empty());
+            let mut opened = Vec::new();
+            for (name, present) in std::mem::take(&mut transaction.database_changes) {
+                debug_assert!(present);
+                let epoch = transaction.database_epoch(&name)?;
+                opened.push((name, epoch));
+            }
+            let mut prepared = transaction.inner.prepare(request(index))?;
+            prepared.certify()?;
+            prepared.complete_read_only()?;
+            drop(prepared);
+            (result, opened)
+        };
+        // A first read after restart remembers the opened database. Do not
+        // resurrect runtime presence if dropDatabase committed during the read.
+        if !opened.is_empty() {
+            let mut open = self.lock_gate()?;
+            let mut current = worker.begin_snapshot_read()?;
+            let mut names = Vec::new();
+            for (name, before) in opened {
+                let now = current
+                    .get(self.table, &database_key(&name)?)?
+                    .map(|bytes| {
+                        bytes.try_into().map_err(|_| {
+                            Error::new(1, "InternalError", "invalid database generation record")
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or([0; 12]);
+                if before == now {
+                    names.push(name);
+                }
+            }
+            let mut prepared = current.prepare(request(index))?;
+            prepared.certify()?;
+            prepared.complete_read_only()?;
+            for name in names {
+                open.insert(name);
+            }
+        }
+        Ok(result)
+    }
 }
 
 fn next_index(database: &Database) -> Result<u64> {
@@ -247,11 +343,28 @@ fn request(index: u64) -> RequestId {
     }
 }
 
+fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> Result<T> {
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            transaction.rollback();
+            return Err(error);
+        }
+    };
+    crate::session_cache::check_interrupt()?;
+    let index = transaction.position().index;
+    let mut prepared = transaction.prepare(request(index))?;
+    prepared.certify()?;
+    prepared.complete_read_only()?;
+    Ok(result)
+}
+
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
     table: u64,
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
+    cache_epoch: Arc<()>,
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     open_databases: &'worker BTreeSet<String>,
     database_changes: BTreeMap<String, bool>,
@@ -391,10 +504,15 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn plan_cache(&self) -> Result<std::sync::MutexGuard<'_, crate::plan_cache::Cache>> {
-        self.plan_cache
+    pub(crate) fn plan_cache(&self) -> Result<crate::plan_cache::Access<'_>> {
+        let cache = self
+            .plan_cache
             .lock()
-            .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))
+            .map_err(|_| Error::new(1, "InternalError", "plan cache is poisoned"))?;
+        Ok(crate::plan_cache::Access::new(
+            cache,
+            Arc::clone(&self.cache_epoch),
+        ))
     }
 
     pub(crate) fn plan_cache_namespace(
