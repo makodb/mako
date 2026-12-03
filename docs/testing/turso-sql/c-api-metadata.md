@@ -131,9 +131,11 @@ rejection expectations. Both C binding profiles pass, with 18 and six tests.
 After fixture updates, all 184 logical models, 44 BLOB integration cases and the
 direct raw-text integration case pass. After correcting the numeric whitespace
 regression, old rejection expectations and missing test imports, all 1,881 core
-tests pass with nine existing ignores. The PostgreSQL frontend still needs
-checked-string API updates. Raw JSON values and documents fail their reference
-comparisons.
+tests pass with nine existing ignores. Subsequent PostgreSQL changes compile the
+frontend, server and CLI with checked text conversion. All 178 frontend unit
+tests and 45 server tests pass. Of the embedded tests, 63 pass, including two new
+encoding checks. The remaining primary-key constraint-name failure reproduces
+on the unchanged BLOB base.
 Callback probes preserve raw bytes through UDFs and explicit ORDER BY collations.
 They exposed an embedded-NUL error in expanded SQL, which is now fixed. The final
 comparison passes all scoped SQL cases and matches 42 raw text observations,
@@ -146,9 +148,29 @@ failure is retained, and declaration compatibility remains required.
 
 `sql-raw-text-foundation-01.json` identifies the earlier frontend foundation and
 provider archive. `sql-raw-text-checkpoint-02.json` identifies the later staged
-frontend tree and patch for the expanded qualification. The earlier broad BLOB qualification does not
-qualify this changed text representation. The PostgreSQL frontend, serialization, broader callbacks, native recovery and
-the full compatibility gates remain to be checked before integration.
+frontend tree and patch for the expanded qualification. Checkpoint 03 adds the
+PostgreSQL changes. Checkpoint 04 records the JSON draft and its failures before
+formatting. The earlier broad BLOB qualification does not qualify this changed
+text representation.
+
+The JSON draft preserves bytes through parsing, rendering, extraction, path
+lookup and caching, aggregate labels, and `json_each`/`json_tree` columns.
+Unicode escape decoding shares SQLite's rules with JSONB validation, including
+unpaired surrogates and truncated escapes. Raw indentation and BLOB error
+positions also match the reference. All 171 new reference queries and 1,365
+existing JSON cases pass. The core run passes 1,880 tests and fails one old
+expectation that replaces an invalid key byte. A separate SQLite query confirms
+the raw byte, and the updated test checks byte output and checked-string failure.
+After that test change and formatting, all 1,881 core tests pass with nine
+existing ignores. All 171 new JSON queries and 1,365 existing cases still pass.
+
+The new Mako raw JSON history covers records, expression indexes, uniqueness,
+visibility and rollback. It passes on both engines, together with all six BLOB
+histories on each. An optional Serde probe fails bincode reads for both valid and
+raw TEXT, and raw CBOR round-trips. Its human-readable JSON cases pass. These
+serialization failures need repair. Byte-operation
+performance, broader callbacks, native recovery and the full compatibility
+gates remain to be checked before integration.
 
 `sqlite3_blob_reopen` is still missing. Eight reference traces establish its
 transaction and error behavior, including preserving uncommitted writes when
@@ -232,7 +254,30 @@ Evidence under `/build/logs`:
 - `sql-raw-text-callbacks-before-02.json` and
   `sql-raw-text-callbacks-before-03.json`: schema-collation rejection and the
   expanded-SQL mismatch; UDF and explicit collation byte checks pass.
-- `sql-raw-text-mainline-02.json`: latest fetch still finds mainline included.
+- `sql-raw-text-checkpoint-03.json` and `sql-raw-text-pg-tests-result-02.json`:
+  PostgreSQL source and results. `sql-pg-pkey-baseline-01.json` retains the
+  primary-key constraint-name failure on the unchanged base.
+- `sql-raw-json-before-01.json` and `sql-raw-json-after-result-01.json`:
+  all seven initial groups fail; the first candidate passes four.
+- `sql-raw-json-boundaries-before-02.json` and `sql-json-escapes-03.json`:
+  reference comparisons for indentation, error positions and escape decoding.
+- `sql-raw-json-after-result-02.json` through `sql-raw-json-after-result-04.json`:
+  retained SQL/core failures, including the corrected escape regression and
+  the later 171-query and 1,365-case passes.
+- `sql-raw-json-after-result-05.json`: all scoped JSON and core checks pass
+  after formatting and the corrected expectation.
+- `sql-json-raw-key-unit-reference-01.json`: SQLite retains the key byte that
+  the old core test expected to replace.
+- `sql-raw-text-checkpoint-04.json`: archived JSON source and provider tests;
+  its diff check records trailing spaces in an earlier formatting fixture.
+- `sql-raw-text-native-result-03.json`: six BLOB histories and the new JSON
+  record/index/rollback history pass on each engine.
+- `sql-raw-text-checkpoint-05.json`: formatted source and provider archive for
+  the passing core, JSON and native results.
+- `sql-raw-text-serde-before-01.json`: retained binary serialization failures.
+- `sql-raw-text-format-review-01.json` and `sql-raw-text-format-applied-01.json`:
+  formatting limited to hunks intersecting changed code.
+- `sql-raw-json-mainline-01.json`: latest fetch still finds mainline included.
 - `sql-capi-blob-reopen-before-01.json`: missing API and reference behavior.
 - `sql-blob-mainline-01.json`: mainline fetched and already included.
 

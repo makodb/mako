@@ -133,9 +133,21 @@ nine existing ignores. All 184 logical models, 44 BLOB integration cases and the
 direct raw-text integration case pass, as do 20 statement integration cases and
 the C binding suites with 18 and six tests. The final C comparison matches 42 raw
 text observations, 176 formatting observations and 14 callback/expanded-SQL
-observations. PostgreSQL still needs checked-string API updates; raw JSON values and
-documents remain incomplete. Broader API and recovery qualification must be
-repeated for this changed source. Original failures and source snapshots are retained.
+observations. The PostgreSQL frontend, server and CLI now compile with checked
+string conversion. Its 178 frontend unit tests, 45 server tests and 63 embedded
+tests pass. One primary-key constraint-name failure also occurs on the unchanged
+BLOB base and remains open.
+
+The JSON draft now preserves bytes in documents, values, keys, paths, aggregate
+labels and table-valued iteration. It passes 171 new reference queries and all
+1,365 existing JSON cases. The core run passes 1,880 tests and fails one obsolete
+JSON key replacement expectation; SQLite confirms that the raw byte must remain.
+After correcting that expectation and formatting the changed code, all 1,881
+core tests pass with nine existing ignores; all JSON cases still pass. The new
+Mako history for JSON expression indexes, uniqueness and rollback passes on
+both engines, together with all six BLOB histories on each. An optional Serde
+probe exposes failed bincode reads and raw CBOR round-trips; repair is pending. Broader API and recovery qualification must be repeated for this
+changed source. Original failures and source snapshots are retained.
 
 Incremental BLOB reopen is also pending; its eight reference traces require
 retaining the same transaction while moving to another row. These drafts remain
