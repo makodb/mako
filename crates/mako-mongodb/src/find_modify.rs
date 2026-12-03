@@ -55,6 +55,55 @@ pub(crate) struct Applied {
     pub image: Option<Document>,
     pub matched: bool,
     pub inserted: Option<Bson>,
+    pub modified: bool,
+}
+
+/// Already-validated write fields share the atomic selector with findAndModify.
+/// Bulk requests validate their complete envelope before preparing any write.
+pub(crate) struct Write<'a> {
+    pub database: &'a str,
+    pub collection: &'a str,
+    pub query: &'a Document,
+    pub update: Option<&'a Bson>,
+    pub array_filters: Option<&'a [Bson]>,
+    pub sort: Option<&'a Document>,
+    pub hint: Option<&'a Bson>,
+    pub variables: Option<&'a Document>,
+    pub constants: Option<&'a Document>,
+    pub collation: Option<&'a Document>,
+    pub multi: bool,
+    pub upsert: bool,
+    pub strict: bool,
+    pub bypass_timestamps: bool,
+    pub deadline: Option<Instant>,
+}
+
+impl<'a> Write<'a> {
+    pub fn prepare(
+        self,
+        store: &Store,
+        context: &crate::expression::Context,
+    ) -> Result<Prepared<'a>> {
+        Request {
+            database: self.database,
+            collection: self.collection,
+            upsert: self.upsert,
+            remove: self.update.is_none(),
+            new: false,
+            query: Some(self.query),
+            update: self.update,
+            fields: None,
+            sort: self.sort,
+            variables: self.variables,
+            collation: self.collation,
+            array_filters: self.array_filters,
+            hint: Hint::parse(self.hint)?,
+            strict: self.strict,
+            bypass_timestamps: self.bypass_timestamps,
+            deadline: self.deadline,
+        }
+        .prepare_in_context(store, context.clone(), self.constants, self.multi)
+    }
 }
 
 use crate::command::bson_type_name as type_name;
@@ -330,20 +379,39 @@ impl<'a> Request<'a> {
     }
 
     pub fn prepare(self, store: &Store) -> Result<Prepared<'a>> {
+        self.prepare_in_context(store, store.expression_context(), None, false)
+    }
+
+    fn prepare_in_context(
+        self,
+        store: &Store,
+        base: crate::expression::Context,
+        constants: Option<&Document>,
+        multi: bool,
+    ) -> Result<Prepared<'a>> {
         let empty = Document::new();
         if let Some(spec) = self.collation.filter(|spec| !spec.is_empty()) {
             crate::collation::binary(spec)?;
         }
-        let context = store
-            .expression_context()
+        let mut context = base
             .with_api_strict(self.strict)
             .bind_let(self.variables.unwrap_or(&empty))?;
+        if let Some(constants) = constants {
+            if !matches!(self.update, Some(Bson::Array(_))) {
+                return Err(Error::new(
+                    51198,
+                    "Location51198",
+                    "Constant values may only be specified for pipeline updates",
+                ));
+            }
+            context = context.bind_constants(constants)?;
+        }
         let mut update = self
             .update
             .map(|value| {
                 Update::parse_with_context(
                     value,
-                    false,
+                    multi,
                     self.array_filters.unwrap_or_default(),
                     &context,
                 )

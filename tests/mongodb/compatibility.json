@@ -194,8 +194,29 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/buildinfo/"
     },
     "bulkWrite": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/bulkwrite/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/bulkwrite/",
+      "gaps": [
+        "complete parser, field ordering, option precedence, BSON, namespace and error/resource audits",
+        "multi-write index hints and general planner, cache, explain, interruption and yielding behavior",
+        "collection UUIDs, encryption and other namespace metadata options",
+        "remaining query and update operators, locale-sensitive collations and index families",
+        "schema validation, concern variants and command option combinations",
+        "sessions, retryable writes, transactions, authorization and distributed deployments"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/src/bulk_write_parse.rs",
+        "crates/mako-mongodb/src/find_modify.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/bulk_write_cases.py",
+        "tests/mongodb/bulk_write_phase_cases.py",
+        "tests/mongodb/bulk_write_edge_cases.py",
+        "tests/mongodb/bulk_write_constant_cases.py",
+        "tests/mongodb/bulk_write_cursor_cases.py",
+        "tests/mongodb/bulk_write_driver.mjs",
+        "tests/mongodb/bulk_write_observations_provenance.json"
+      ]
     },
     "checkMetadataConsistency": {
       "status": "pending",

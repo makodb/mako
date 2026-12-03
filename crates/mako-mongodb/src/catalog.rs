@@ -70,17 +70,20 @@ impl Index {
     }
 }
 
-/// A catalog cursor owns an anonymous file. Retaining a snapshot costs bounded
+/// An immutable result cursor owns an anonymous file. Retaining a snapshot costs bounded
 /// memory, and closing or expiring the cursor also releases its disk space.
 pub(crate) struct Snapshot {
     reader: BufReader<File>,
     remaining: usize,
     first: bool,
+    limit: usize,
 }
 
 pub(crate) struct SnapshotWriter {
     writer: BufWriter<File>,
     count: usize,
+    bulk_write: bool,
+    bytes: usize,
 }
 
 impl SnapshotWriter {
@@ -88,13 +91,31 @@ impl SnapshotWriter {
         Ok(Self {
             writer: BufWriter::new(tempfile::tempfile().map_err(snapshot_io)?),
             count: 0,
+            bulk_write: false,
+            bytes: 0,
         })
+    }
+
+    pub fn bulk_write() -> Result<Self> {
+        let mut writer = Self::new()?;
+        writer.bulk_write = true;
+        Ok(writer)
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
 
     pub fn push(&mut self, document: &Document) -> Result<()> {
         let bytes = crate::codec::encode(document)
             .map_err(|error| Error::new(1, "InternalError", error.to_string()))?;
-        if bytes.len() > crate::MAX_BSON_BYTES {
+        let limit = crate::MAX_BSON_BYTES + if self.bulk_write { 16 * 1024 } else { 0 };
+        if bytes.len() > limit {
+            if self.bulk_write {
+                let size = bytes.len();
+                let ok = document.get_f64("ok").unwrap_or(0.0);
+                return Err(Error::new(10334, "BSONObjectTooLarge", format!("BSONObj size: {size} (0x{size:X}) is invalid. Size must be between 0 and {limit}(16MB) First element: ok: {ok:.1}")));
+            }
             return Err(Error::new(
                 10334,
                 "BSONObjectTooLarge",
@@ -103,6 +124,7 @@ impl SnapshotWriter {
         }
         self.writer.write_all(&bytes).map_err(snapshot_io)?;
         self.count += 1;
+        self.bytes += bytes.len();
         Ok(())
     }
 
@@ -116,6 +138,7 @@ impl SnapshotWriter {
             reader: BufReader::new(file),
             remaining: self.count,
             first: true,
+            limit: crate::MAX_BSON_BYTES + if self.bulk_write { 16 * 1024 } else { 0 },
         })
     }
 }
@@ -134,7 +157,7 @@ impl Snapshot {
             let mut header = [0; 4];
             self.reader.read_exact(&mut header).map_err(snapshot_io)?;
             let length = i32::from_le_bytes(header);
-            if !(5..=crate::MAX_BSON_BYTES as i32).contains(&length) {
+            if !(5..=self.limit as i32).contains(&length) {
                 return Err(Error::new(
                     1,
                     "InternalError",

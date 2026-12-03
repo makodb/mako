@@ -1,0 +1,342 @@
+//! Multi-namespace writes execute eagerly; their cursor owns only result BSON.
+use super::*;
+use crate::catalog::SnapshotWriter;
+
+#[path = "bulk_write_parse.rs"]
+mod parse;
+use parse::{Operation, Request};
+
+#[derive(Default)]
+struct Summary {
+    errors: usize,
+    inserted: i64,
+    matched: i64,
+    modified: i64,
+    upserted: i64,
+    deleted: i64,
+}
+
+struct Outcome {
+    count: i64,
+    modified: i64,
+    inserted: Option<Bson>,
+}
+
+struct Replies {
+    summary: Summary,
+    writer: SnapshotWriter,
+    errors_only: bool,
+}
+
+impl Replies {
+    fn append(&mut self, index: usize, kind: &str, outcome: Result<Outcome>) -> Result<bool> {
+        let failed = outcome.is_err();
+        let row = match outcome {
+            Ok(outcome) => {
+                match kind {
+                    "insert" => self.summary.inserted += outcome.count,
+                    "delete" => self.summary.deleted += outcome.count,
+                    _ => {
+                        self.summary.modified += outcome.modified;
+                        if outcome.inserted.is_some() {
+                            self.summary.upserted += 1;
+                        } else {
+                            self.summary.matched += outcome.count;
+                        }
+                    }
+                }
+                let mut row = doc! {"ok": 1.0, "idx": index as i32, "n": count(outcome.count)};
+                if kind == "update" {
+                    row.insert("nModified", count(outcome.modified));
+                }
+                if let Some(id) = outcome.inserted {
+                    row.insert("upserted", doc! {"_id": id});
+                }
+                row
+            }
+            Err(error) => {
+                let row = error.bulk_write_result(index, kind == "update", self.summary.errors);
+                self.summary.errors += 1;
+                row
+            }
+        };
+        if failed || !self.errors_only {
+            self.writer.push(&row)?;
+        }
+        Ok(failed)
+    }
+
+    fn stop_at_limit(&mut self, index: usize) -> Result<bool> {
+        if self.writer.bytes() < 30 * 1024 * 1024 {
+            return Ok(false);
+        }
+        // This pre-operation failure has no update-specific nModified field.
+        self.append(
+            index,
+            "limit",
+            Err(Error::new(
+                146,
+                "ExceededMemoryLimit",
+                "BulkWrite response size exceeded limit (31457280 bytes)",
+            )),
+        )?;
+        Ok(true)
+    }
+}
+
+fn count(value: i64) -> Bson {
+    i32::try_from(value)
+        .map(Bson::Int32)
+        .unwrap_or(Bson::Int64(value))
+}
+
+impl Context {
+    pub(super) fn bulk_write(&mut self, command: &Document) -> Result<Document> {
+        let request = Request::parse(command)?;
+        if request.help {
+            return Ok(
+                doc! {"help": "help for: bulkWrite command to apply inserts, updates and deletes in bulk", "ok": 1.0},
+            );
+        }
+        let context = self.engine.store.expression_context();
+        let mut replies = Replies {
+            summary: Summary::default(),
+            writer: SnapshotWriter::bulk_write()?,
+            errors_only: request.errors_only,
+        };
+        let mut inserts: Option<std::ops::Range<usize>> = None;
+        for (index, operation) in request.operations.iter().enumerate() {
+            if operation.kind == "insert" {
+                if replies.stop_at_limit(index)? {
+                    break;
+                }
+                if let Some(group) = inserts.as_mut() {
+                    let previous = &request.operations[group.start];
+                    if request.namespaces[previous.namespace]
+                        == request.namespaces[operation.namespace]
+                    {
+                        group.end = index + 1;
+                        continue;
+                    }
+                }
+                if !self.flush_bulk_inserts(&request, &context, &mut inserts, &mut replies)? {
+                    break;
+                }
+                inserts = Some(index..index + 1);
+            } else {
+                if !self.flush_bulk_inserts(&request, &context, &mut inserts, &mut replies)? {
+                    break;
+                }
+                if replies.stop_at_limit(index)? {
+                    break;
+                }
+                let outcome = self.bulk_operation(&request, operation, &context);
+                if replies.append(index, operation.kind, outcome)? && request.ordered {
+                    break;
+                }
+            }
+        }
+        self.flush_bulk_inserts(&request, &context, &mut inserts, &mut replies)?;
+        let Replies {
+            summary, writer, ..
+        } = replies;
+        let snapshot = if request.acknowledged {
+            writer.finish()?
+        } else {
+            drop(writer);
+            SnapshotWriter::bulk_write()?.finish()?
+        };
+        let mut cursor = Cursor {
+            database: "admin".into(),
+            collection: "$cmd.bulkWrite".into(),
+            api: command::ApiParameters::from_validated(command),
+            generation: None,
+            source: CursorSource::Catalog { snapshot },
+            remaining: None,
+            skip: 0,
+            touched: Instant::now(),
+        };
+        let (batch, more) = self.page(&mut cursor, request.batch_size)?;
+        let mut response = self.first_batch(cursor, batch, more)?;
+        response.insert("nErrors", count(summary.errors as i64));
+        response.insert("nInserted", count(summary.inserted));
+        response.insert("nMatched", count(summary.matched));
+        response.insert("nModified", count(summary.modified));
+        response.insert("nUpserted", count(summary.upserted));
+        response.insert("nDeleted", count(summary.deleted));
+        Ok(response)
+    }
+
+    fn flush_bulk_inserts(
+        &mut self,
+        request: &Request<'_>,
+        context: &crate::expression::Context,
+        pending: &mut Option<std::ops::Range<usize>>,
+        replies: &mut Replies,
+    ) -> Result<bool> {
+        let Some(group) = pending.take() else {
+            return Ok(true);
+        };
+        let mut serialization_error = None;
+        let mut can_continue = true;
+        for index in group {
+            let outcome = self.bulk_operation(request, &request.operations[index], context);
+            let failed = outcome.is_err();
+            if serialization_error.is_none() {
+                serialization_error = replies.append(index, "insert", outcome).err();
+            }
+            if failed && request.ordered {
+                can_continue = false;
+                break;
+            }
+        }
+        // Insert results are serialized after the whole group has executed.
+        if let Some(error) = serialization_error {
+            return Err(error);
+        }
+        Ok(can_continue)
+    }
+
+    fn bulk_operation(
+        &mut self,
+        request: &Request<'_>,
+        operation: &Operation<'_>,
+        context: &crate::expression::Context,
+    ) -> Result<Outcome> {
+        if request
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Err(Error::new(
+                50,
+                "MaxTimeMSExpired",
+                "operation exceeded time limit",
+            ));
+        }
+        let (database, collection) = request.namespaces[operation.namespace];
+        let document = operation.document;
+        if operation.multi && document.get_document("sort").is_ok() {
+            return Err(Error::new(
+                9,
+                "FailedToParse",
+                "Cannot specify sort with multi=true",
+            ));
+        }
+        if operation.kind == "insert" {
+            let prepared = self.engine.store.prepare_insert(
+                document.get_document("document").unwrap(),
+                request.bypass_timestamps,
+            )?;
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.insert_prepared(database, collection, &prepared)
+            })?;
+            return Ok(Outcome {
+                count: 1,
+                modified: 0,
+                inserted: None,
+            });
+        }
+        if operation.upsert {
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.create_collection(database, collection)
+            })?;
+        }
+        let mut prepared = crate::find_modify::Write {
+            database,
+            collection,
+            query: document.get_document("filter").unwrap(),
+            update: document.get("updateMods"),
+            array_filters: document.get_array("arrayFilters").ok().map(Vec::as_slice),
+            sort: document.get_document("sort").ok(),
+            hint: document.get("hint"),
+            variables: request.variables,
+            constants: document.get_document("constants").ok(),
+            collation: document.get_document("collation").ok(),
+            multi: operation.multi,
+            upsert: operation.upsert,
+            strict: request.strict,
+            bypass_timestamps: request.bypass_timestamps,
+            deadline: request.deadline,
+        }
+        .prepare(&self.engine.store, context)?;
+        let executor = if operation.kind == "update" {
+            "Plan executor error during update"
+        } else {
+            "Plan executor error during delete"
+        };
+        if !operation.multi {
+            let applied = self.engine.store.transaction(&mut self.worker, |tx| {
+                prepared.execute_with_context(tx, executor)
+            })?;
+            return Ok(Outcome {
+                count: i64::from(applied.matched || applied.inserted.is_some()),
+                modified: i64::from(applied.modified),
+                inserted: applied.inserted,
+            });
+        }
+        // Multi-write index traversal must preserve continuation across writes.
+        // Until that executor is available, do not silently discard its options.
+        if document.contains_key("sort") || document.contains_key("hint") {
+            return Err(Error::unsupported(
+                "bulkWrite multi-operation hint and sort are not implemented",
+            ));
+        }
+        if operation.kind == "update" {
+            let mut continuation = None;
+            let mut outcome = Outcome {
+                count: 0,
+                modified: 0,
+                inserted: None,
+            };
+            loop {
+                let step = self
+                    .engine
+                    .store
+                    .transaction(&mut self.worker, |tx| {
+                        prepared.update_next(
+                            tx,
+                            continuation.as_ref(),
+                            operation.upsert && outcome.count == 0,
+                        )
+                    })
+                    .map_err(|error| error.with_executor_context(executor))?;
+                let Some(step) = step else {
+                    break;
+                };
+                outcome.count += 1;
+                outcome.modified += i64::from(step.modified);
+                if let Some(id) = step.inserted {
+                    outcome.inserted = Some(id);
+                    break;
+                }
+                continuation = step.continuation;
+            }
+            Ok(outcome)
+        } else {
+            let generation = self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.collection_generation(database, collection)
+            })?;
+            let mut cursor = prepared.delete_cursor(generation)?;
+            let mut deleted = 0;
+            loop {
+                let progress = self
+                    .engine
+                    .store
+                    .transaction(&mut self.worker, |tx| {
+                        cursor.advance(tx, database, collection)
+                    })
+                    .map_err(|error| error.with_executor_context(executor))?;
+                deleted += progress.deleted as i64;
+                if progress.done {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            Ok(Outcome {
+                count: deleted,
+                modified: 0,
+                inserted: None,
+            })
+        }
+    }
+}

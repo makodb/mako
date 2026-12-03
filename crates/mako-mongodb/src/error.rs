@@ -152,6 +152,28 @@ impl Error {
         }
         response
     }
+
+    pub(crate) fn bulk_write_result(
+        &self,
+        index: usize,
+        update: bool,
+        preceding_errors: usize,
+    ) -> Document {
+        let message = if preceding_errors >= 2 && self.message.len() > 1024 * 1024 {
+            Vec::new()
+        } else {
+            self.message.clone()
+        };
+        let mut result = doc! {"ok": 0.0, "idx": index as i32, "code": self.code, "errmsg": Bson::from_string_bytes(message)};
+        if let Some(extra) = &self.extra {
+            result.extend(extra.as_ref().clone());
+        }
+        result.insert("n", 0);
+        if update {
+            result.insert("nModified", 0);
+        }
+        result
+    }
 }
 
 impl std::fmt::Display for Error {

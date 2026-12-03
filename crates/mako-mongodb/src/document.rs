@@ -19,6 +19,9 @@ use sto_rocksdb::Worker;
 
 const CURSOR_TTL: Duration = Duration::from_secs(600);
 
+#[path = "bulk_write.rs"]
+mod bulk_write;
+
 pub struct Engine {
     store: Arc<Store>,
     cursors: Mutex<Cursors>,
@@ -381,6 +384,7 @@ impl Context {
 
     fn dispatch(&mut self, command: &Document, name: &str) -> Result<Document> {
         match name {
+            "bulkWrite" => self.bulk_write(command),
             "findAndModify" | "findandmodify" => self.find_modify(command),
             "create" => {
                 validate_fields(command, &["create", "writeConcern"])?;

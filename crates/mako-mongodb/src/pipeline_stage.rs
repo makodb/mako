@@ -168,7 +168,7 @@ pub(crate) fn validate_envelope(values: &[Bson]) -> Result<()> {
             return Err(Error::new(
                 40324,
                 "Location40324",
-                format!("unrecognized pipeline stage {name}"),
+                format!("Unrecognized pipeline stage name: '{name}'"),
             ));
         }
     }

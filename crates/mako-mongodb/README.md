@@ -70,6 +70,19 @@ no logical session timeout. This negotiation does not claim full API support.
 
 ## Implemented subset
 
+- MongoDB 8.0 `bulkWrite` across namespaces, including inserts, replacements,
+  pipeline/modifier updates, deletes, upserts, command bindings and literal
+  operation constants. The complete typed envelope is checked before writes;
+  semantic errors follow ordered/unordered execution. Single writes share the
+  atomic selector with `findAndModify`. Results include typed duplicate-key
+  details, summaries and an immutable cursor that survives collection removal.
+  Tests cover both document sequences, strict API, `errorsOnly`, unacknowledged
+  replies, exact batch boundaries, the 30 MiB result cap and oversized error
+  serialization after insert groups. Multi-write hints, namespace metadata
+  options, general planning, full validation/error/resource audits, other
+  collations, sessions, retryable writes, transactions, security and distributed
+  execution remain unfinished.
+
 - `findAndModify` and its lowercase alias for atomic update, replacement,
   pipeline update and deletion, with old/new images, projection, upsert,
   command bindings and supported array filters. Selection covers natural,

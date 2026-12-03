@@ -98,6 +98,59 @@ impl Context {
         Ok(self)
     }
 
+    pub(crate) fn bind_constants(mut self, constants: &Document) -> Result<Self> {
+        for (name, value) in constants {
+            let mut characters = name.chars();
+            let Some(first) = characters.next() else {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "empty variable names are not allowed",
+                ));
+            };
+            if first.is_ascii() && !first.is_ascii_alphabetic() {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    format!("'{name}' starts with an invalid character for a user variable name"),
+                ));
+            }
+            if let Some(character) =
+                characters.find(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && *ch != '_')
+            {
+                return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    format!(
+                        "'{name}' contains an invalid character for a variable name: '{character}'"
+                    ),
+                ));
+            }
+            if matches!(
+                name.as_str(),
+                "ROOT"
+                    | "REMOVE"
+                    | "NOW"
+                    | "CLUSTER_TIME"
+                    | "USER_ROLES"
+                    | "JS_SCOPE"
+                    | "SEARCH_META"
+                    | "DESCEND"
+                    | "PRUNE"
+                    | "KEEP"
+            ) {
+                return Err(Error::new(
+                    17275,
+                    "Location17275",
+                    "Can't redefine a non-user-writable variable",
+                ));
+            }
+            self.variables
+                .insert(name.clone(), Some(Value::from_bson(value.clone())?));
+        }
+        Ok(self)
+    }
+
     pub(super) fn define_local(&mut self, name: &str) -> Result<usize> {
         validate_name(name)?;
         let id = self.next_local.fetch_add(1, Ordering::Relaxed);

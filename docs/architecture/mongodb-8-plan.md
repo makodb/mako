@@ -3828,3 +3828,55 @@ interrupt/yield behavior, remaining operators/options, namespace and resource
 audits, other collations/index families, validation, replicated write concerns,
 sessions, transactions, authorization and distributed deployments remain open.
 The command stays partial; complete and inventory-audited status remain false.
+
+## Increment: MongoDB 8.0 bulk writes
+
+`bulkWrite` now executes mixed insert, update and delete operations across
+namespaces. It validates the complete typed envelope before writes, then handles
+query/update semantics per operation. Single updates and deletes share the
+atomic `findAndModify` selector; multi-writes retain their tested partial-commit
+behavior. Command bindings and literal operation constants share a command
+context. Summaries and operation results preserve BSON types, duplicate-key
+metadata, upsert identifiers and ordered/unordered stopping behavior.
+
+All writes finish before the initial result cursor is returned. The immutable
+cursor survives target collection or database removal and accepts continuation
+through the existing registry. Tests establish the initial response's exact
+byte boundary, getMore batching, both OP_MSG document sequences, `errorsOnly`,
+unacknowledged replies and the 30 MiB result limit. Consecutive inserts into the
+same namespace execute as a group before their results are charged to that
+limit or serialized. An oversized error therefore retains writes within its
+insert group but prevents following groups or operations from running.
+
+The new coverage comprises 636 Python comparisons: 341 command cases, 176
+write-phase cases, 51 help/constant/multi-write edge cases, 18 constant-query
+cases and 50 cursor/resource cases. The final V3 candidate passes these checks,
+6,157 existing find-and-modify/binding checks and 28,598 shared-code regression
+comparisons: 35,391 passing Python comparisons in this increment. Regression
+counts describe executions, including overlapping parent/child selections.
+Formatting, Clippy, 204 Rust tests (179 library and 25 integration), and all
+52 Node scenarios pass. The Node client bulk-write test exercises mixed
+namespaces, operation result maps, replacements, upserts and partial failures.
+The candidate binary SHA-256 is
+`9157b72bc39ebced242db15796abdfe080147b85e5ce25d35d874c2356efae84`.
+
+Original failed candidates and raw observations remain retained. An initial
+reference probe failed in PyMongo's malformed-command handling; raw OP_MSG
+removed that client-side obstruction without dropping cases. A resource fixture
+initially exceeded the index-key-pattern limit during setup, before bulkWrite
+ran. Its corrected setup puts the large field name inside an indexed value.
+The failed fixture, failure log and both source versions remain preserved.
+Candidate V1's diagnostic/binding differences and V2's eight result-limit
+failures are retained alongside the passing evidence. Cursor normalization
+changes only envelope field order and the nonzero cursor token; operation
+results and user BSON remain intact. Large raw replies are stored losslessly
+with compression and verified hashes.
+
+Registration raises the expected full suite to 1,181,180 Python checks including
+24 safety checks, 688 Rust tests/doctests and 52 Node scenarios. These are suite
+counts, not a full-pass claim. The older full run remains frozen at
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`. Multi-write hints, general planning,
+remaining namespace/command options, full error/resource audits, other operators
+and collations, validation, sessions, retryable writes, transactions, security
+and distributed deployments remain open. `bulkWrite` stays partial; complete
+and inventory-audited status remain false.

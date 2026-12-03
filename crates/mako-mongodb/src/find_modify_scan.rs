@@ -8,6 +8,14 @@ use crate::{
 
 impl Prepared<'_> {
     pub fn execute(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Applied> {
+        self.execute_with_context(tx, "Plan executor error during findAndModify")
+    }
+
+    pub fn execute_with_context(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        context: &str,
+    ) -> Result<Applied> {
         (|| {
             self.check_deadline()?;
             let selected = self.select(tx)?;
@@ -22,7 +30,37 @@ impl Prepared<'_> {
                 self.request.new,
             )
         })()
-        .map_err(|error| error.with_executor_context("Plan executor error during findAndModify"))
+        .map_err(|error| error.with_executor_context(context))
+    }
+
+    pub fn update_next(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        continuation: Option<&([u8; 12], Vec<u8>)>,
+        upsert: bool,
+    ) -> Result<Option<crate::storage::UpdateStep>> {
+        self.check_deadline()?;
+        if self.query.uses_expression() {
+            self.query
+                .prepare_expression_constants(self.query.identifier_bounds()?.is_some());
+        }
+        tx.update_next(
+            self.request.database,
+            self.request.collection,
+            continuation,
+            &self.query,
+            self.update.as_ref().expect("update operation"),
+            upsert,
+        )
+    }
+
+    pub fn delete_cursor(
+        &self,
+        generation: Option<[u8; 12]>,
+    ) -> Result<crate::storage::DeleteCursor> {
+        let mut query = self.query.clone();
+        query.optimize()?;
+        crate::storage::DeleteCursor::new(query, generation, false)
     }
 
     fn select(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {

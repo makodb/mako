@@ -26,9 +26,11 @@ impl DocumentTransaction<'_> {
                     "selected record disappeared within a command transaction",
                 ));
             }
+            let mut modified = false;
             let image = if let Some(update) = update {
                 let new = update.apply(&old, query, false, upsert, &self.clock)?;
                 if new.modified {
+                    modified = true;
                     let encoded = crate::codec::encode(&new.document)?;
                     self.remove_secondary_indexes(&metadata, &old, &key)?;
                     self.inner.put(self.table, &key, &encoded)?;
@@ -53,6 +55,7 @@ impl DocumentTransaction<'_> {
                 image: Some(image),
                 matched: true,
                 inserted: None,
+                modified,
             });
         }
         if upsert {
@@ -69,12 +72,14 @@ impl DocumentTransaction<'_> {
                 image,
                 matched: false,
                 inserted: Some(id),
+                modified: false,
             });
         }
         Ok(Applied {
             image: None,
             matched: false,
             inserted: None,
+            modified: false,
         })
     }
 }
