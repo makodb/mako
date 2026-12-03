@@ -19,7 +19,7 @@ The first baseline aborts in all twelve probe groups. The expanded baseline
 adds a SQL-length case after schema initialization and enables Turso's
 experimental features for ATTACH. It retains the original failures.
 
-The current draft builds and matches ten reference groups:
+The SQL-length checkpoint builds and matches ten reference groups:
 
 - Limit defaults, changes, bounds, invalid categories, connection isolation and
   preservation of prior diagnostics.
@@ -60,8 +60,44 @@ rerun do not explain the timeout.
 
 ## Remaining enforcement
 
-Three original probe groups still differ: expression depth, instruction budget,
-and value/record length. Accepting a setting does not qualify its enforcement.
+Instruction budget and value/record length still differ in the original probe
+groups. The expression group now matches, but the wider expression tests retain
+failures. Accepting a setting does not qualify its enforcement.
+
+The expression draft separates SQLite's semantic expression height from the
+parser's existing stack guard. It calculates heights with an explicit work
+stack, preserves construction-time error tails, and checks nested query
+resolution. Planning checks cover used CTEs, recursive CTEs and cached views.
+PostgreSQL overrides this SQLite policy. Unused CTEs retain parse-time checks
+without incurring resolution checks.
+
+All 288 ordinary-expression observations and 234 query observations in the
+first boundary set match SQLite. The extended set matches 1,159 of 1,170
+observations. Its eleven differences are one deterministic-function singleton
+IN case, one cached scalar-view case, and nine internal CREATE/ALTER schema
+cases. A separate fresh-connection view probe confirms the scalar-view gap
+both before and after priming the view. These failures remain part of the
+qualification record.
+
+Default-limit probes accept 43 nested scalar subqueries and reject 44 in both
+SQLite and the draft. Depths 98 and 99 also return the same error and tail.
+Depths 100, 999 and 1,000 still hit Turso's earlier stack guard, which changes
+the diagnostic and consumed-input position. The default-limit probe therefore
+does not pass as a whole.
+
+Both Mako engines pass the expanded 25-check native set, with 791 C
+observations per engine, production and fixture builds, and strict owned
+SQL/C-API Clippy. The frontend corpus again passes all 24,208 cases with 873
+existing skips. The current production source also passes 1,884 core tests,
+184 logical-storage models, 45 parser tests, the PostgreSQL check, and strict
+AST/parser and C binding Clippy. Core retains nine existing ignored tests.
+
+The stack suite initially passes 15 cases and fails one because it expects 99
+nested scalar subqueries to succeed. The pinned reference rejects depths 44,
+98 and 99; the pre-expression draft incorrectly accepts them. The corrected
+test now uses 43 for the successful scalar-subquery case, and a new test checks
+rejection at 44 and 99. Both focused tests pass. Only this test file changed
+after the production qualification; the failed suite remains retained.
 
 An additional reprepare probe found a SQL-length gap. The frontend trimmed SQL
 before storing the program, so leading and trailing spaces stopped counting when
@@ -127,5 +163,22 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-native-capi-result-02.json` | Both engines pass all 22 selected checks and 263 observations per engine |
 | `sql-limits-corpus-result-01.json` | Full frontend corpus: 24,208 passed, 873 existing skips |
 | `sql-length-reprepare-public-header-result-01.json` | Exact candidate header adopted; real public-header consumer compiles and all 20 observations pass |
-| `sql-runtime-limits-checkpoint-03.json` | Current complete patch, source tree and provider changes with exact qualification identities |
+| `sql-runtime-limits-checkpoint-03.json` | SQL-length complete patch, source tree and provider changes with exact qualification identities |
 | `sql-limits-mainline-03.json` | Checkpoint fetch; mainline remains an ancestor |
+| `sql-expression-limits-before-01.json` | 630 expression, query and schema observations against the pre-expression draft |
+| `sql-expression-limits-before-02.json` | Expanded 1,118-observation baseline, including unused CTEs and deterministic singleton IN |
+| `sql-runtime-limits-draft-result-07.json` | First expression implementation; ordinary expressions pass, query/schema gaps retained |
+| `sql-expression-limits-checkpoint-01.json` | Complete first-expression patch and source tree |
+| `sql-expression-limits-before-03.json` | Adds used/recursive CTEs and cached scalar views, retaining first-draft failures |
+| `sql-runtime-limits-draft-result-08.json` | Original expression/query sets pass; schema failures retained; parser, PG and binding Clippy pass |
+| `sql-expression-limits-draft-02.json` | Extended second draft: 1,159 matching observations and eleven mismatches |
+| `sql-expression-default-depth-01.json` | Default scalar-subquery boundary matches through depth 99; stack-guard differences retained |
+| `sql-expression-view-depth-before-01.json` | Cold and primed scalar views retain the same low-limit mismatch |
+| `sql-limits-core-clippy-audit-03.json` | Expression draft adds no diagnostics to the 105-message core baseline |
+| `sql-limits-native-capi-result-03.json` | Both engines pass all 25 selected checks and 791 observations per engine |
+| `sql-limits-frontend-result-02.json` | Core/models/AST-parser Clippy pass; retains the 15-pass/1-fail stack suite |
+| `sql-limits-corpus-result-02.json` | Expression draft passes the full frontend corpus: 24,208 cases, 873 existing skips |
+| `sql-expression-default-depth-before-01.json` | Pre-expression draft incorrectly accepts scalar nesting levels 44, 98 and 99 |
+| `sql-limits-stack-expectation-result-01.json` | Corrected stack-boundary expectation and new scalar-limit regression both pass |
+| `sql-runtime-limits-checkpoint-04.json` | Current complete patch, provider files and evidence hashes; records the test-only source delta |
+| `sql-limits-mainline-04.json` | Mainline fetch still finds `ad12db5ee` already included |

@@ -204,10 +204,27 @@ each engine, along with strict owned SQL/C-API Clippy. The frontend corpus
 passes 24,208 cases with 873 existing skips. The public header also includes
 the missing declaration exposed by the new consumer, which compiles and passes
 against the corrected header.
+The next expression-depth draft matches the original expression group and all
+522 observations in its initial expression/query boundary set. It keeps
+SQLite's semantic height separate from Turso's stack guard, preserves error
+tails, and checks used CTEs and cached views during planning. An expanded
+1,170-observation set retains eleven differences involving deterministic
+singleton IN, a scalar view, and internal schema SQL. The default scalar-query
+boundary matches SQLite at the tested levels up to 99, but deeper input still hits
+Turso's earlier stack guard. Core tests pass with the existing nine ignores;
+core Clippy retains its 105-message baseline with no new diagnostics. Both
+engines pass the expanded 25-check native set with 791 C observations each and
+strict owned Clippy. The full frontend corpus again passes all 24,208 cases,
+with 873 existing skips. The stack suite retains a 15-pass/1-fail run caused by
+an expectation that SQLite itself rejects; the corrected case and an added
+scalar-limit regression pass in a focused rerun.
+
 Value/record sizes, expression depth and instruction budgets remain unfinished.
-The draft is not integrated. Its complete patch and provider changes are saved
-in `sql-runtime-limits-checkpoint-03.json`. The latest mainline fetch still finds
-`ad12db5ee` already included in the feature branch.
+The draft is not integrated. Its complete patch, provider changes and evidence
+are saved in `sql-runtime-limits-checkpoint-04.json`. The checkpoint records
+the test-only change after production qualification. The latest mainline
+fetch, `sql-limits-mainline-04.json`, still finds `ad12db5ee` already included
+in the feature branch.
 
 Independent overlapping ordinary writers still return BUSY. Some out-of-order
 cleanup scenarios also hit assertions in pinned SQLite; their release and debug
