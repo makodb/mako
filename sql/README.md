@@ -53,8 +53,9 @@ Cargo build cache, defaulting to `$SQL_BUILD_DIR/target`.
 Fixture input files must stay unchanged during the run. The loader hashes and
 archives both the SQLite database and its WAL, verifies their identity around
 import, and logs import/copy timings. Each input file is limited to 128 MiB and
-the logical template cache to 64 MiB. Unsupported virtual/WITHOUT ROWID tables,
-invalid UTF-8 text and inaccessible hidden rowids fail explicitly. Metadata
+the logical template cache to 64 MiB. Unsupported virtual/WITHOUT ROWID tables
+and inaccessible hidden rowids fail explicitly. TEXT import preserves raw bytes,
+including values that cannot be projected as a Rust string. Metadata
 that does not match after assignment also fails explicitly. These are import limitations, not compatibility waivers. Physical
 corruption fixtures and SQLite file verification also need separate treatment.
 Full-corpus qualification remains open. `ci/sql.sh conformance` remains the native Turso

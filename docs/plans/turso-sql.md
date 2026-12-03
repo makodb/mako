@@ -170,14 +170,15 @@ BLOB integration cases with I/O yields. Both engines pass the 22 scoped SQL
 histories in total and their CLI raw-TEXT restart checks. The 89-patch replay
 reconstructs candidate tree `34e900f08fe52536ad58029c6c9ac5409ab10c06` exactly.
 The full frontend corpus passes 24,208 cases with 873 existing skips. Both
-engines pass the direct cursor checks after participant restart. Native C
-fixtures and retained callback histories are running. All 188 C fixture checks
-pass on RocksDB, and all 27 new reopen modes pass on both engines. The worktree
+engines pass the direct cursor checks after participant restart. All 188 native
+C fixture checks pass on each engine; the older Masstree callback histories
+are still running. All 27 new reopen modes pass on both engines. The worktree
 now includes all 89 patches and the provider changes. The two consumer test
 compilation fixes pass in the raw-TEXT draft and are included here; root-source
 checks pass on both engines, including strict owned Clippy and production
-dependency checks. A following fixture-import fix passes the corpus-unit
-suite and strict Clippy on both engines, but remains isolated for now.
+dependency checks. The following fixture-import fix now preserves raw TEXT
+bytes in this worktree and passes the complete corpus-unit suite and strict
+corpus Clippy on both engines, after a retained failure at the old UTF-8 check.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
 159 missing functions and three missing globals against the current pinned
 reference build, nine aborting stubs, and 43 declaration differences.

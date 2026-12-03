@@ -366,16 +366,7 @@ pub(crate) async fn exercise(backend: &Mako) {
         assert_eq!(Fingerprint::read(&path).unwrap(), original);
     }
 
-    let invalid = backend.directory.join("invalid-text.sqlite");
-    let source = Sqlite::open(&invalid).unwrap();
-    source
-        .execute_batch("CREATE TABLE t(v); INSERT INTO t VALUES(CAST(x'80ff' AS TEXT))")
-        .unwrap();
-    drop(source);
-    assert!(
-        matches!(backend.create_database(&config(&invalid,false)).await,
-        Err(BackendError::NotAvailable(message)) if message.contains("invalid UTF-8"))
-    );
+    raw_text_fixture(backend).await;
     let corrupt = backend.directory.join("corrupt.sqlite");
     std::fs::write(&corrupt, b"not a SQLite database").unwrap();
     assert!(matches!(
@@ -404,6 +395,77 @@ pub(crate) async fn exercise(backend: &Mako) {
             "fixture {name} must fail explicitly"
         );
     }
+}
+
+async fn raw_text_fixture(backend: &Mako) {
+    let path = backend.directory.join("raw-text.sqlite");
+    let source = Sqlite::open(&path).unwrap();
+    source
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+         CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT COLLATE NOCASE,b BLOB);
+         INSERT INTO t VALUES
+           (1,CAST(x'80FF' AS TEXT),x'80FF'),
+           (2,CAST(x'610062' AS TEXT),x'610062'),
+           (3,CAST(x'EDA0BD' AS TEXT),x'EDA0BD'),
+           (4,'',x''),(5,'é',x'C3A9');
+         CREATE INDEX by_value ON t(v);",
+        )
+        .unwrap();
+    assert!(std::fs::metadata(wal_path(&path)).unwrap().len() > 32);
+    let original = Fingerprint::read(&path).unwrap();
+    let expected: Vec<Vec<String>> = [
+        ["1", "text", "80FF", "80FF"],
+        ["2", "text", "610062", "610062"],
+        ["3", "text", "EDA0BD", "EDA0BD"],
+        ["4", "text", "", ""],
+        ["5", "text", "C3A9", "C3A9"],
+    ]
+    .into_iter()
+    .map(|row| row.map(str::to_owned).to_vec())
+    .collect();
+    let query = "SELECT id,typeof(v),hex(v),hex(b) FROM t ORDER BY id";
+    let lookup = "SELECT id,hex(v) FROM t INDEXED BY by_value WHERE v=CAST(x'80FF' AS TEXT)";
+    let mut first = backend
+        .create_database(&config(&path, false))
+        .await
+        .unwrap();
+    assert_eq!(rows(first.as_mut(), query).await, expected);
+    assert_eq!(rows(first.as_mut(), lookup).await, vec![vec!["1", "80FF"]]);
+    // The runner exposes strings, but rejecting a string projection must leave
+    // the imported bytes and connection usable through a hex projection.
+    assert!(first
+        .execute("SELECT v FROM t WHERE id=1")
+        .await
+        .unwrap()
+        .is_error());
+    assert_eq!(rows(first.as_mut(), query).await, expected);
+    first
+        .execute_setup("BEGIN; UPDATE t SET v=CAST(x'FE00' AS TEXT) WHERE id=1")
+        .await
+        .unwrap();
+    assert!(rows(first.as_mut(), lookup).await.is_empty());
+    first.execute_setup("ROLLBACK").await.unwrap();
+    assert_eq!(rows(first.as_mut(), lookup).await, vec![vec!["1", "80FF"]]);
+    // A writable clone must not modify the cached read-only source template.
+    first
+        .execute_setup("UPDATE t SET v='changed' WHERE id=1")
+        .await
+        .unwrap();
+    first.close().await.unwrap();
+    for readonly in [true, false] {
+        let mut reopened = backend
+            .create_database(&config(&path, readonly))
+            .await
+            .unwrap();
+        assert_eq!(rows(reopened.as_mut(), query).await, expected);
+        assert_eq!(
+            rows(reopened.as_mut(), lookup).await,
+            vec![vec!["1", "80FF"]]
+        );
+        reopened.close().await.unwrap();
+    }
+    assert_eq!(Fingerprint::read(&path).unwrap(), original);
 }
 
 async fn page_size_imports(backend: &Mako) {

@@ -10,8 +10,8 @@ The feature worktree now contains 89 frontend patches, reconstructing tree
 `34e900f08fe52536ad58029c6c9ac5409ab10c06` from the pinned upstream revision.
 The four new patches cover C handle ownership, logical BLOB operations, raw
 TEXT, and reopen. The feature-branch integration includes the provider and
-consumer changes. Full native C regression runs continue in unchanged isolated
-checkouts; this integration does not claim their pending results. Full SQLite
+consumer changes. The older native callback regression run continues in its
+unchanged isolated checkout; its pending results remain open. Full SQLite
 compatibility and the remaining recovery checks are open.
 
 ## Behavior
@@ -84,22 +84,24 @@ owned Clippy for all four SQL packages on both engines. Production dependency
 checks pass. Source hashes confirm that its frontend and C/provider production
 code match the isolated candidate; only the two test fixes and SQL README differ.
 
-All 188 combined native C fixture checks pass on RocksDB, with 1,379 observations.
+All 188 combined native C fixture checks pass on each engine, with 1,379 observations.
 The older RocksDB suite also passes all 64 checks, including attachment
-ownership, with 4,309 retained C observations. Both engines pass all 27 new
-reopen modes; the remaining Masstree fixtures and callback/ownership suite
-are still running. The candidate symbol audit
+ownership, with 4,309 retained C observations. The Masstree callback/ownership
+suite is still running. The frozen candidate's two strict Clippy commands fail
+on the missing test argument described above; the corrected worktree passes
+strict owned Clippy on both engines. The candidate symbol audit
 finds 119 function exports on each engine, 159 missing reference functions,
 three missing public globals, nine aborting stubs and 43 declaration differences.
 Declaration presence and these scoped passes do not establish full compatibility.
 
-The following isolated fixture-import change removes a remaining UTF-8 rejection.
+The following fixture-import change removes a remaining UTF-8 rejection.
 Its new native regression first failed at that rejection, and the failed runtime
 history is archived. The importer now retains TEXT bytes and storage class.
 Both engines pass the complete two-test corpus-unit suite and strict corpus
 Clippy, including WAL source capture, indexed lookup, rollback, invalid string
-projection and read-only template isolation. That test-tool change is not yet
-part of this worktree integration.
+projection and read-only template isolation. The change is now in the worktree,
+where the complete corpus-unit suite and strict corpus Clippy also pass on
+both engines.
 
 ## Reproduction records
 
@@ -129,6 +131,8 @@ commands, logs and artifact hashes. Original failures remain available.
 | `sql-mako-raw-text-consumers-result-02.json` | Corrected differential, target compilation and strict owned Clippy on both engines |
 | `sql-raw-fixture-import-before-01.json`, `sql-raw-fixture-import-before-history-01.json` | Retained import failure and durable history |
 | `sql-raw-fixture-import-after-01.json`, `sql-raw-fixture-import-qualified-01.json` | Corrected fixture importer and source archive |
+| `sql-raw-fixture-import-root-applied-01.json`, `sql-raw-fixture-import-root-after-01.json` | Worktree import fix, both corpus-unit suites and strict corpus Clippy |
+| `sql-blob-reopen-native-capi-result-01.json` | 188 fixture checks per engine and the two retained test compilation failures |
 | `sql-blob-reopen-root-applied-01.json` | 89-patch worktree integration and exact frontend verification |
 | `sql-blob-reopen-root-qualified-result-01.json` | Integrated differential, strict owned Clippy and production dependency checks |
 | `sql-blob-reopen-root-equivalence-01.json` | Production source correspondence with the isolated C candidate |
@@ -136,6 +140,5 @@ commands, logs and artifact hashes. Original failures remain available.
 | `sql-blob-reopen-cursor-authority-result-02.json` | Four direct cursor checks after participant restart |
 | `sql-blob-reopen-mainline-03.json` | Latest fetch, already integrated mainline `ad12db5ee44e65f4ed26704054bb92e2a2c49ccb` |
 
-The ongoing runs are `sql-blob-reopen-native-capi` and
-`sql-blob-reopen-retained-native`. Their terminal records must be checked before
-updating these claims or integrating the candidate.
+The ongoing run is `sql-blob-reopen-retained-native`. Its terminal record must
+be checked before claiming the remaining Masstree callback results.

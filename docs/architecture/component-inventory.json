@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "16a1c7b6c2bd97c0d1cdd2b7016225b4c657eb79bb03b7522282aa2790c98cac",
+  "source_sha256": "74e3ffd7bbb71a10269dba4ae53ba034a13d6579aa641135abfbae26542ab65f",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -208,14 +208,14 @@
     "mako-sql-corpus": {
       "path": "sql/mako-sql-corpus",
       "kind": "cargo",
-      "source": 1118,
-      "tests": 789,
+      "source": 1114,
+      "tests": 850,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 8,
-      "lines": 1962,
-      "nloc": 1907,
+      "lines": 2020,
+      "nloc": 1964,
       "pub_hits": 8,
       "out": [
         "mako-kv",
@@ -3905,10 +3905,10 @@
     {"path": "sql/mako-sql-corpus/sqltests/logical-triggers.sqltest", "component": "mako-sql-corpus", "category": "tests", "lines": 141, "nloc": 115, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/backend.rs", "component": "mako-sql-corpus", "category": "source", "lines": 311, "nloc": 307, "pub_hits": 2},
     {"path": "sql/mako-sql-corpus/src/backend_tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 210, "nloc": 201, "pub_hits": 0},
-    {"path": "sql/mako-sql-corpus/src/fixtures/import.rs", "component": "mako-sql-corpus", "category": "source", "lines": 356, "nloc": 351, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/import.rs", "component": "mako-sql-corpus", "category": "source", "lines": 352, "nloc": 347, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/fixtures/mod.rs", "component": "mako-sql-corpus", "category": "source", "lines": 234, "nloc": 231, "pub_hits": 3},
     {"path": "sql/mako-sql-corpus/src/fixtures/template.rs", "component": "mako-sql-corpus", "category": "source", "lines": 177, "nloc": 174, "pub_hits": 3},
-    {"path": "sql/mako-sql-corpus/src/fixtures/tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 477, "nloc": 473, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 539, "nloc": 534, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/main.rs", "component": "mako-sql-corpus", "category": "source", "lines": 56, "nloc": 55, "pub_hits": 0},
     {"path": "src/cluster/bytes.rs", "component": "mako-sharding", "category": "source", "lines": 133, "nloc": 132, "pub_hits": 12},
     {"path": "src/cluster/catalog.rs", "component": "mako-sharding", "category": "source", "lines": 101, "nloc": 99, "pub_hits": 13},

@@ -49,18 +49,14 @@ fn sql_scalar(conn: &Connection, sql: &str) -> Result<i64, BackendError> {
     }
     Ok(value)
 }
-fn typed(value: ValueRef<'_>) -> Result<Value, BackendError> {
-    Ok(match value {
+fn typed(value: ValueRef<'_>) -> Value {
+    match value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(n) => Value::Numeric(Numeric::Integer(n)),
         ValueRef::Real(n) => Value::from_f64(n),
-        ValueRef::Text(bytes) => Value::Text(turso_core::types::Text::new(
-            std::str::from_utf8(bytes).map_err(|_| BackendError::NotAvailable(
-                "fixture TEXT contains invalid UTF-8; byte-preserving SQL text is not implemented".into()
-            ))?.to_owned(),
-        )),
+        ValueRef::Text(bytes) => Value::Text(turso_core::types::Text::from_bytes(bytes.to_vec())),
         ValueRef::Blob(bytes) => Value::Blob(bytes.to_vec()),
-    })
+    }
 }
 
 // Setup batches remain private until the complete fixture is returned. They
@@ -133,7 +129,7 @@ fn copy_rows(
             batch_bytes = 0;
         }
         for i in 0..names.len() {
-            batch.push(typed(row.get_ref(i).map_err(fixture)?)?);
+            batch.push(typed(row.get_ref(i).map_err(fixture)?));
         }
         total += 1;
         batch_bytes += bytes;
