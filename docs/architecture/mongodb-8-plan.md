@@ -3365,3 +3365,40 @@ and [timelib grammar](https://github.com/mongodb/mongo/blob/r8.0.38/src/third_pa
 Behavior was compared with MongoDB 8.0.38 and its
 [classic conversion implementation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression.cpp)
 and [BSON size limits](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/bson/util/builder.h).
+
+### Write diagnostic truncation and reply limits
+
+- Write batches retain their first two error messages. Each later message is
+  cleared only if its own UTF-8 length exceeds 1 MiB. Successful statements do
+  not count toward this threshold. Exact-limit messages remain intact.
+- Each nested write-error document has a 16 MiB plus 16 KiB limit. The complete
+  reply frame has a separate 16 MiB plus 32 KiB limit. Oversized replies return
+  code 10334 without closing the connection. Reply validation follows batch
+  execution, preserving later unordered successes and per-statement rollback.
+- Query optimization now retains one error context per predicate node. A single
+  implicit document conjunction contributes no node, while explicit single-child
+  logical operators still do. Exact context lengths affect write-error truncation.
+- The candidate passed 342 focused reference comparisons and 13,372 query,
+  update, cursor and conversion-resource regressions, totaling 13,714 Python
+  checks. It also passed 174 library tests, 23 native integration tests and
+  45 Node scenarios, including unacknowledged write ordering and connection
+  continuity. Formatting and Clippy passed. The first candidate's 24 context
+  mismatches remain recorded; the corrected candidate passes those cases.
+  `write-reply-verified-evidence.json` binds the results to the tested binary,
+  source archive and per-run test input hashes.
+- The registered suite now expects 1,146,959 Python checks, including 24 separate
+  reference-crash safety checks, 681 Rust tests and doctests, and 45 Node scenarios.
+  A new full run will use a private snapshot of the committed candidate.
+  The earlier full run completed with 915,953 Python checks, 669 Rust tests and
+  doctests, and 40 Node scenarios against commit
+  `ed6619cf12cd55e294e97c4a05fdf8419a759535`. That result applies to its frozen
+  source, rather than to later increments.
+- Runtime find diagnostic contexts, remaining command and protocol metadata,
+  cancellation, and general chained/relative date parsing remain open. The
+  large-subject regex sweep is still pending on its separate frozen candidate.
+  Complete support and inventory-audited status remain false.
+
+Behavior was compared with MongoDB 8.0.38 and its
+[write error generation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/ops/write_ops_exec.cpp),
+[message size check](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/rpc/op_msg.cpp)
+and [predicate optimization](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression.cpp).

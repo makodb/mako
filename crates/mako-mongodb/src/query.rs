@@ -524,7 +524,13 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
             ));
         }
     }
-    Ok(Expression::And(expressions))
+    // A document with one predicate contributes no implicit conjunction node.
+    // Explicit $and/$or/$nor nodes remain, including single-child operators.
+    Ok(if expressions.len() == 1 {
+        expressions.pop().unwrap()
+    } else {
+        Expression::And(expressions)
+    })
 }
 
 fn is_expression(document: &Document) -> bool {
@@ -714,6 +720,11 @@ impl Expression {
     }
 
     fn optimize(self) -> Result<Self> {
+        self.optimize_inner()
+            .map_err(|error| error.with_context("Failed to optimize expression"))
+    }
+
+    fn optimize_inner(self) -> Result<Self> {
         Ok(match self {
             Self::Computed(expression) => {
                 let expression = expression.optimize()?;

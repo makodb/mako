@@ -174,6 +174,15 @@ no logical session timeout. This negotiation does not claim full API support.
   174 library tests, 22 native integration tests and 44 Node scenarios. Remaining chained
   and relative date grammar, full error payloads and the broader resource and
   cross-command audit are recorded in the inventory.
+- Write replies preserve the first two error messages and truncate later messages
+  only when each exceeds 1 MiB. Nested error BSON and complete wire replies have
+  separate size limits. Oversized diagnostics return code 10334 after the batch
+  executes, so later unordered writes still persist and the connection stays
+  usable. Failed pipeline statements roll back their own changes. Query optimizer
+  errors retain one context prefix per predicate node, including explicit logical
+  operators. Tests cover exact byte boundaries, partial writes, high-level driver
+  errors and unacknowledged ordering. Other diagnostic and protocol cases remain
+  under audit.
 - `$subtract` and `$divide` preserve numeric promotion and Decimal128 precision.
   Subtraction accepts a date followed by a number or date. Date differences,
   zero divisors, operand error order and leading-null simplification retain the

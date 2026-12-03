@@ -191,3 +191,38 @@ fn command_metadata_allowance_has_a_separate_bounded_size() {
     command.insert("padding", "x".repeat(padding + 1));
     assert!(wire::decode(&message(command, 0)).is_err());
 }
+
+#[test]
+fn oversized_reply_reports_a_command_error_and_keeps_frame_boundaries() {
+    let request = wire::decode(&message(doc! { "ping": 1 }, 0)).unwrap();
+    let limit = MAX_BSON_BYTES + 32 * 1024;
+    let mut body = doc! { "ok": 1.0, "padding": "" };
+    let overhead = 21 + bson::to_vec(&body).unwrap().len();
+    for length in [limit - 1, limit, limit + 1] {
+        body.insert("padding", "x".repeat(length - overhead));
+        let mut bytes = Vec::new();
+        wire::write_response(&mut bytes, &request, 73, &body).unwrap();
+        let first_length = i32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let first = Document::from_reader(&mut &bytes[21..]).unwrap();
+        assert_eq!(i32::from_le_bytes(bytes[4..8].try_into().unwrap()), 73);
+        assert_eq!(i32::from_le_bytes(bytes[8..12].try_into().unwrap()), 42);
+        if length <= limit {
+            assert_eq!(first_length, length);
+            assert_eq!(first, body);
+        } else {
+            assert_eq!(first.get_i32("code").unwrap(), 10334);
+            assert_eq!(first.get_f64("ok").unwrap(), 0.0);
+            assert!(first
+                .get_str("errmsg")
+                .unwrap()
+                .contains(&format!("Size: {length}")));
+        }
+        wire::write_response(&mut bytes, &request, 74, &doc! { "ok": 1.0 }).unwrap();
+        let following = &bytes[first_length..];
+        assert_eq!(i32::from_le_bytes(following[4..8].try_into().unwrap()), 74);
+        assert_eq!(
+            Document::from_reader(&mut &following[21..]).unwrap(),
+            doc! { "ok": 1.0 }
+        );
+    }
+}

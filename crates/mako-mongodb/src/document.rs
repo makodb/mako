@@ -614,21 +614,21 @@ impl Context {
                 }) {
                     Ok(_) => inserted += 1,
                     Err(error) => {
-                        errors.push(write_error(index, error));
+                        errors.push(write_error(index, error, errors.len()));
                         if ordered {
-                            return Ok(write_response(inserted, errors));
+                            return write_response(inserted, errors);
                         }
                     }
                 }
             }
             if let Some((index, error)) = preparation_error {
-                errors.push(write_error(index, error));
+                errors.push(write_error(index, error, errors.len()));
                 if ordered {
                     break;
                 }
             }
         }
-        Ok(write_response(inserted, errors))
+        write_response(inserted, errors)
     }
 
     fn update(&mut self, command: &Document) -> Result<Document> {
@@ -831,7 +831,7 @@ impl Context {
                     }
                 }
                 Err(error) => {
-                    errors.push(write_error(index, error));
+                    errors.push(write_error(index, error, errors.len()));
                     if ordered {
                         break;
                     }
@@ -841,7 +841,7 @@ impl Context {
         if let Some(error) = pipeline_error {
             return Err(error);
         }
-        let mut response = write_response(count, errors);
+        let mut response = write_response(count, errors)?;
         response.insert(
             "nModified",
             i32::try_from(modified)
@@ -907,14 +907,14 @@ impl Context {
             match operation {
                 Ok(count) => removed += count,
                 Err(error) => {
-                    errors.push(write_error(index, error));
+                    errors.push(write_error(index, error, errors.len()));
                     if ordered {
                         break;
                     }
                 }
             }
         }
-        Ok(write_response(removed, errors))
+        write_response(removed, errors)
     }
 
     fn aggregate(&mut self, command: &Document) -> Result<Document> {
@@ -1570,11 +1570,33 @@ pub(crate) fn write_concern(command: &Document) -> Result<()> {
     Ok(())
 }
 
-fn write_error(index: usize, error: Error) -> Document {
+fn write_error(index: usize, mut error: Error, preceding_errors: usize) -> Document {
+    // Only the first two errors retain arbitrarily large reasons. Later small
+    // messages still survive, independently of the earlier messages' sizes.
+    if preceding_errors >= 2 && error.message.len() > 1024 * 1024 {
+        error.message.clear();
+    }
     doc! { "index": index as i32, "code": error.code, "errmsg": error.message }
 }
 
-fn write_response(count: i64, errors: Vec<Document>) -> Document {
+fn write_response(count: i64, errors: Vec<Document>) -> Result<Document> {
+    // Serialization follows batch execution. A large diagnostic must not
+    // prevent later unordered statements from performing their writes.
+    for error in &errors {
+        // BSON framing and the fixed index/code/errmsg fields occupy 39 bytes.
+        let size = 39 + error.get_str("errmsg").unwrap().len();
+        let limit = crate::MAX_BSON_BYTES + 16 * 1024;
+        if size > limit {
+            let index = error.get_i32("index").unwrap();
+            return Err(Error::new(
+                10334,
+                "BSONObjectTooLarge",
+                format!(
+                    "BSONObj size: {size} (0x{size:X}) is invalid. Size must be between 0 and {limit}(16MB) First element: index: {index}"
+                ),
+            ));
+        }
+    }
     let count = i32::try_from(count)
         .map(Bson::Int32)
         .unwrap_or(Bson::Int64(count));
@@ -1582,7 +1604,7 @@ fn write_response(count: i64, errors: Vec<Document>) -> Document {
     if !errors.is_empty() {
         response.insert("writeErrors", errors);
     }
-    response
+    Ok(response)
 }
 
 fn cursor_response(

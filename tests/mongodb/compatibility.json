@@ -117,7 +117,11 @@
         "tests/mongodb/expression_planner_bytes_driver.mjs",
         "crates/mako-mongodb/src/codec_raw.rs",
         "tests/mongodb/raw_bson_string_cases.py",
-        "tests/mongodb/expression_cast_resource_cases.py"
+        "tests/mongodb/expression_cast_resource_cases.py",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ]
     },
     "analyzeShardKey": {
@@ -327,7 +331,8 @@
         "write concern variants",
         "custom staging and yield parameters",
         "natural record order, index-backed delete plans and full concurrency/resource audit",
-        "cancellation, timeouts and distributed delete execution"
+        "cancellation, timeouts and distributed delete execution",
+        "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -339,7 +344,11 @@
         "tests/mongodb/identifier_index_cases.py",
         "tests/mongodb/identifier_depth_cases.py",
         "crates/mako-mongodb/src/codec_raw.rs",
-        "tests/mongodb/raw_bson_string_cases.py"
+        "tests/mongodb/raw_bson_string_cases.py",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ]
     },
     "distinct": {
@@ -461,7 +470,8 @@
         "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
         "secondary cold trials cover eligible nonblocking FETCH/IXSCAN families; key filters, intersections, blocking-sort and merge candidates, ambiguous numeric endpoint provenance, broader canonicalization and automatic/covered plans remain incomplete; general compound OR and legacy indexes with unknown multikey history remain incomplete",
         "complete compound-bound resource audit, including transient encoding allocations and spill I/O failures",
-        "remaining query/write serialization phases, configurable limits and complete validation/error-order audit"
+        "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
+        "runtime find diagnostic contexts and exact error reply boundaries; query optimizer context depth has focused coverage"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -547,7 +557,11 @@
         "tests/mongodb/expression_planner_bytes_cases.py",
         "tests/mongodb/expression_planner_bytes_driver.mjs",
         "crates/mako-mongodb/src/codec_raw.rs",
-        "tests/mongodb/raw_bson_string_cases.py"
+        "tests/mongodb/raw_bson_string_cases.py",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ]
     },
     "findAndModify": {
@@ -1028,7 +1042,8 @@
         "upsert equality extraction after remaining query optimizer rewrites",
         "schema validation and bypassDocumentValidation",
         "sessions, retryable writes, transactions and replicated write concerns",
-        "exact array-expression memory accounting for object caches and opaque BSON types"
+        "exact array-expression memory accounting for object caches and opaque BSON types",
+        "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -1048,7 +1063,11 @@
         "tests/mongodb/insert_growth_cases.py",
         "tests/mongodb/identifier_depth_cases.py",
         "crates/mako-mongodb/src/codec_raw.rs",
-        "tests/mongodb/raw_bson_string_cases.py"
+        "tests/mongodb/raw_bson_string_cases.py",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ]
     },
     "updateRole": {
@@ -1259,7 +1278,11 @@
         "crates/mako-mongodb/src/query.rs",
         "crates/mako-mongodb/src/storage.rs",
         "tests/mongodb/identifier_index_cases.py",
-        "tests/mongodb/index_hint_cases.py"
+        "tests/mongodb/index_hint_cases.py",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ]
     },
     "$geoIntersects": {
@@ -1877,7 +1900,11 @@
         "tests/mongodb/expression_cast_observations_provenance.json",
         "tests/mongodb/expression_cast_resource_cases.py",
         "tests/mongodb/expression_cast_resource_observations_provenance.json",
-        "crates/mako-mongodb/src/error.rs"
+        "crates/mako-mongodb/src/error.rs",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ],
       "gaps": [
         "complete error payloads and remaining expression, variable and command dependencies",
@@ -3450,7 +3477,11 @@
         "tests/mongodb/expression_cast_observations_provenance.json",
         "tests/mongodb/expression_cast_resource_cases.py",
         "tests/mongodb/expression_cast_resource_observations_provenance.json",
-        "crates/mako-mongodb/src/error.rs"
+        "crates/mako-mongodb/src/error.rs",
+        "tests/mongodb/write_reply_cases.py",
+        "tests/mongodb/write_reply_driver.mjs",
+        "tests/mongodb/write_reply_observations_provenance.json",
+        "crates/mako-mongodb/tests/wire.rs"
       ],
       "gaps": [
         "complete error payloads and remaining expression, variable and command dependencies",

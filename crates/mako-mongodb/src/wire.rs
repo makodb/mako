@@ -200,17 +200,26 @@ pub fn write_response(
     if request.more_to_come {
         return Ok(());
     }
-    let document = crate::codec::encode(body).map_err(|error| invalid(error.to_string()))?;
-    // Cursor reply envelopes may exceed the single user-document limit, but
-    // every complete wire response must remain below maxMessageSizeBytes.
+    let mut document = crate::codec::encode(body).map_err(|error| invalid(error.to_string()))?;
+    // Replies have a separate size allowance around the user-document limit.
+    // Report a command error while retaining the connection and framing IDs.
     let extra = if request.reply == ReplyKind::Legacy {
         20
     } else {
         5
     };
-    let length = 16 + extra + document.len();
-    if length > MAX_MESSAGE_BYTES {
-        return Err(invalid("response exceeds message size limit"));
+    let mut length = 16 + extra + document.len();
+    if length > MAX_WIRE_BSON_BYTES {
+        let failure = Error::new(
+            10334,
+            "BSONObjectTooLarge",
+            format!(
+                "BSON size limit hit while building Message. Size: {length} (0x{length:X}); maxSize: {MAX_WIRE_BSON_BYTES}(16MB)"
+            ),
+        );
+        document = crate::codec::encode(&failure.response())
+            .map_err(|error| invalid(error.to_string()))?;
+        length = 16 + extra + document.len();
     }
     let opcode = if request.reply == ReplyKind::Legacy {
         OP_REPLY
