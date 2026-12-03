@@ -123,11 +123,19 @@ The next isolated frontend draft stores TEXT as bytes and checks UTF-8 only
 when an API requires a Rust string. It fixes the sixth Mako SQL history: raw TEXT
 written through a BLOB handle can be read after commit by a fresh BLOB handle
 and by SQL. All six scoped BLOB histories pass on each engine. Two SQL regressions
-and 42 C observations also match SQLite; three further SQL cases cover indexes,
-aggregation, substring, trimming and numeric prefixes. Two extended cases still
-fail in Unicode, pattern, formatting and JSON operations. Broad frontend, API,
-PostgreSQL and recovery qualification must be repeated for this changed source.
-The original failures and the passing source snapshot are retained.
+and 42 C observations also match SQLite. The subsequent Unicode, pattern,
+JSON-quote and formatting changes pass all five extended SQL cases, 130 formatting
+queries and 176 C formatting observations. These include malformed bytes,
+character and byte precision, padding, quoting and C character-code arguments.
+The first full core run exposed a numeric whitespace regression and five obsolete
+byte-rejection expectations. After correction, all 1,881 core tests pass with
+nine existing ignores. All 184 logical models, 44 BLOB integration cases and the
+direct raw-text integration case pass, as do 20 statement integration cases and
+the C binding suites with 18 and six tests. The final C comparison matches 42 raw
+text observations, 176 formatting observations and 14 callback/expanded-SQL
+observations. PostgreSQL still needs checked-string API updates; raw JSON values and
+documents remain incomplete. Broader API and recovery qualification must be
+repeated for this changed source. Original failures and source snapshots are retained.
 
 Incremental BLOB reopen is also pending; its eight reference traces require
 retaining the same transaction while moving to another row. These drafts remain

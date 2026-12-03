@@ -119,18 +119,36 @@ other five BLOB transaction histories. Native test compilation first caught thre
 helper conversions that still assumed strings; the corrected helpers use either
 raw bytes or checked strings according to their fixture contract.
 
-Two SQL regressions and all 42 C observations match SQLite. An extended matrix
-passes its index, aggregate and substring/trim/numeric cases, and still fails its
-Unicode and pattern/format/JSON cases. The first C consumer build used Turso's
+Two SQL regressions and all 42 C observations match SQLite. The foundation passed
+three of five extended cases. Subsequent changes implement SQLite's byte traversal
+for Unicode and patterns, preserve bytes in JSON quoting, and share byte-based
+formatting between SQL and C. All five extended cases now pass, together with
+130 formatting queries and 176 C formatting observations. The C baseline had
+123 mismatches before the formatting fix. The unchanged formatting suite also passes all 182 cases, and 126 additional
+boundary queries match SQLite. The first broad core run passes 1,875 tests and
+fails six, including a vertical-tab numeric parsing regression and five old
+rejection expectations. Both C binding profiles pass, with 18 and six tests.
+After fixture updates, all 184 logical models, 44 BLOB integration cases and the
+direct raw-text integration case pass. After correcting the numeric whitespace
+regression, old rejection expectations and missing test imports, all 1,881 core
+tests pass with nine existing ignores. The PostgreSQL frontend still needs
+checked-string API updates. Raw JSON values and documents fail their reference
+comparisons.
+Callback probes preserve raw bytes through UDFs and explicit ORDER BY collations.
+They exposed an embedded-NUL error in expanded SQL, which is now fixed. The final
+comparison passes all scoped SQL cases and matches 42 raw text observations,
+176 C formatting observations and 14 callback/expanded-SQL observations. All 20
+statement integration cases pass. Custom collations in schema definitions remain
+unsupported. The first C consumer build used Turso's
 header, which lacks the SQLite `sqlite3_blob` typedef. Compiling the same consumer
 against the pinned SQLite header succeeds and all observations match. The header
 failure is retained, and declaration compatibility remains required.
 
-`sql-raw-text-foundation-01.json` identifies the uncommitted frontend patch and
-provider archive for this result. The earlier broad BLOB qualification does not
-qualify this changed text representation. Core and integration tests, the
-PostgreSQL frontend, serialization, callbacks and the full compatibility gates
-remain to be checked before integration.
+`sql-raw-text-foundation-01.json` identifies the earlier frontend foundation and
+provider archive. `sql-raw-text-checkpoint-02.json` identifies the later staged
+frontend tree and patch for the expanded qualification. The earlier broad BLOB qualification does not
+qualify this changed text representation. The PostgreSQL frontend, serialization, broader callbacks, native recovery and
+the full compatibility gates remain to be checked before integration.
 
 `sqlite3_blob_reopen` is still missing. Eight reference traces establish its
 transaction and error behavior, including preserving uncommitted writes when
@@ -194,6 +212,27 @@ Evidence under `/build/logs`:
   all six scoped SQL BLOB histories pass on each engine.
 - `sql-raw-text-foundation-01.json`: archived source for those results.
 - `sql-raw-text-mainline-01.json`: another fetch confirms mainline is included.
+- `sql-raw-text-after-result-03.json`: all 11 scoped SQL cases, 42 raw C
+  observations and 176 C formatting observations pass.
+- `sql-raw-format-boundaries-01.json`: 126 boundary queries and 182 existing
+  formatting SQL cases pass.
+- `sql-raw-text-test-check-result-01.json` and
+  `sql-raw-text-test-check-result-02.json`: retained compilation results.
+- `sql-raw-text-frontend-result-01.json`: first broad core and binding results;
+  integration groups fail compilation and are not counted as passing.
+- `sql-raw-text-frontend-result-02.json`: 184 models, 44 BLOB integration cases,
+  one raw-text integration case and both binding suites pass. Core test
+  compilation fails on two missing test imports, retained before correction.
+- `sql-raw-text-frontend-result-03.json`: 1,881 core tests with nine existing
+  ignores and 20 statement integration cases pass.
+- `sql-raw-text-after-result-04.json`: final scoped SQL and C comparisons pass,
+  including char surrogates and expanded SQL with malformed text and NUL.
+- `sql-raw-text-checkpoint-02.json`: staged draft tree and patch for this result.
+- `sql-raw-text-remaining-before-01.json`: remaining char and JSON mismatches.
+- `sql-raw-text-callbacks-before-02.json` and
+  `sql-raw-text-callbacks-before-03.json`: schema-collation rejection and the
+  expanded-SQL mismatch; UDF and explicit collation byte checks pass.
+- `sql-raw-text-mainline-02.json`: latest fetch still finds mainline included.
 - `sql-capi-blob-reopen-before-01.json`: missing API and reference behavior.
 - `sql-blob-mainline-01.json`: mainline fetched and already included.
 
