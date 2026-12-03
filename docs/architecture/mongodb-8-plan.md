@@ -5216,3 +5216,49 @@ The captured command passed twelve isolated repetitions with a preceding hinted
 read, one hundred without that read, and a fresh full 672-case statement-scan
 matrix. These passes do not resolve the full-run failure. Its history or timing
 dependency still needs a reproduction, and a new complete-suite pass is required.
+
+### Checkpoint: durable record sequencing
+
+Driving the real BSON ObjectId generator across its 24-bit counter boundary
+reproduced the full run's partial-write difference. All twelve generation tokens
+had the same timestamp and process bytes. The counter wrapped between records
+11 and 3, putting record 3 ahead of record 7 in the descending-index scan.
+Record 3 changed before record 7 raised divide-by-zero. The original full run
+did not retain its generation tokens, so this reproduction identifies a matching
+failure mechanism without claiming those original tokens were observed.
+
+Internal record identities now come from a durable increasing 96-bit sequence.
+Allocation commits or rolls back with each inserted record. The singleton
+survives document deletion, collection cleanup and restart. Upgrade initializes
+it by streaming existing generations and forward locators before index backfill.
+Existing identities remain unchanged, including legacy rows without generation
+tokens. New locators for those rows use the sequence. Client-visible ObjectIds
+still use the BSON generator. Exhaustion returns an error without wrapping.
+Older executables must not write an upgraded database; the new implementation
+does not rescan identities once the sequence exists. Existing legacy tie order
+is preserved rather than rewritten.
+
+Validation passes 262 adapter Rust tests, formatting, Clippy and the build.
+Eight new native tests cover byte carries, rollback, unique-index rejection,
+concurrent writers, delete/reinsert, cleanup, reopen, upgrade, corruption,
+exhaustion and the ObjectId counter boundary. The boundary reproduction runs in
+its own test executable to isolate the process-global ObjectId generator.
+Its final starting counter leaves eight slots instead of sixteen because record
+allocation no longer consumes an ObjectId. The original failing source and
+generation captures remain archived.
+
+All 2,189 targeted Python comparisons pass against MongoDB 8.0.38. They include
+96 restart cases using a fresh database, 96 upgrading a database written by
+the previous executable, 672 indexed statement scans, 432 write-hint cases,
+548 statement-option cases, 341 bulk-write cases and four upsert-progress cases.
+Restart cases compare exact replies and stored BSON for index creation before
+and after appending data, single writes, moving index keys, partial errors,
+findAndModify and bulk writes. All 64 Node scenarios across 61 driver files pass.
+Evidence is indexed in `tests/mongodb/record_sequence_observations_provenance.json`.
+
+The 96 fresh restart cases are registered in the full suite. Expected totals
+become 1,205,242 Python checks including 24 safety checks and 64 Node scenarios.
+These are expectations, not a complete-suite pass. The frozen operation run on
+`e561d895d` remains separate from this fix. A new frozen run must validate this
+checkpoint. Command statuses remain 36 partial and 124 pending, with completion
+and inventory-audit flags false.

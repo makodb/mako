@@ -80,6 +80,7 @@ from session_phase_cases import session_phases
 from session_cursor_cases import session_cursors
 from session_option_cases import session_options
 from session_cache_suite import session_cache_suite
+from record_order_cases import record_order_suite
 from bulk_multi_hint_cases import bulk_multi_hints
 from bulk_multi_scan_cases import bulk_multi_scans
 from bulk_multi_arithmetic_cases import bulk_multi_arithmetic
@@ -705,6 +706,8 @@ def main():
     (results / "integration.json").unlink(missing_ok=True)
     session_cache_count = session_cache_suite(target / "debug/mako-mongodb", paths["mongod"],
                                              results, client, process, wait_ready)
+    record_order_count = record_order_suite(target / "debug/mako-mongodb", paths["mongod"],
+                                           results, client, process, wait_ready)
     with tempfile.TemporaryDirectory(prefix="mongodb-compat-") as temporary:
         data = Path(temporary) / "reference"
         data.mkdir()
@@ -1417,6 +1420,7 @@ def main():
                               "python_data_size_cases": data_size_count,
                               "python_session_metadata_cases": session_metadata_count,
                               "python_session_cache_cases": session_cache_count,
+                              "python_record_order_cases": record_order_count,
                               "python_query_constant_false_cases": constant_false,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,

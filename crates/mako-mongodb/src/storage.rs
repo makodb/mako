@@ -35,6 +35,7 @@ mod index_drop;
 #[cfg(test)]
 mod index_multikey;
 mod index_read;
+mod record_sequence;
 mod sessions;
 #[cfg(test)]
 mod snapshot_read;
@@ -83,6 +84,7 @@ impl Store {
             clock: Arc::new(Clock::default()),
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
         });
+        store.prepare_record_sequence()?;
         store.prepare_identifier_indexes()?;
         store.prepare_secondary_indexes()?;
         Ok(store)
@@ -1000,10 +1002,13 @@ impl DocumentTransaction<'_> {
             Some(id) => id,
             None if !create => return Ok(None),
             None => {
-                let id = self
+                let id = match self
                     .inner
                     .get(self.table, &record_generation_key(record)?)?
-                    .unwrap_or_else(|| ObjectId::new().bytes().to_vec());
+                {
+                    Some(id) => id,
+                    None => self.allocate_record_id()?.to_vec(),
+                };
                 if id.len() != 12 {
                     return Err(Error::new(
                         1,
@@ -1182,12 +1187,10 @@ impl DocumentTransaction<'_> {
             }
             Tree::new(&mut self.inner, self.table, namespace, false).initialize(true)?;
         }
+        let generation = self.allocate_record_id()?;
         self.inner.insert(self.table, &key, &value)?;
-        self.inner.put(
-            self.table,
-            &record_generation_key(&key)?,
-            &ObjectId::new().bytes(),
-        )?;
+        self.inner
+            .put(self.table, &record_generation_key(&key)?, &generation)?;
         Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
         self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key)?;
         self.touch_collection(&metadata.id)?;

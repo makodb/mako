@@ -303,7 +303,11 @@
         "tests/mongodb/session_write_concurrency_cases.py",
         "tests/mongodb/write_concurrency_observations_provenance.json",
         "tests/mongodb/upsert_progress_cases.py",
-        "tests/mongodb/upsert_progress_observations_provenance.json"
+        "tests/mongodb/upsert_progress_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "checkMetadataConsistency": {
@@ -544,7 +548,11 @@
         "crates/mako-mongodb/src/storage/ttl.rs",
         "crates/mako-mongodb/tests/fixtures/ttl_index_specs.tsv",
         "tests/mongodb/ttl_index_cases.py",
-        "tests/mongodb/ttl_index_observations_provenance.json"
+        "tests/mongodb/ttl_index_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "createRole": {
@@ -707,7 +715,11 @@
         "tests/mongodb/session_option_cases.py",
         "tests/mongodb/session_metadata_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "distinct": {
@@ -1037,7 +1049,11 @@
         "tests/mongodb/session_metadata_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -1072,7 +1088,11 @@
         "tests/mongodb/session_write_concurrency_cases.py",
         "tests/mongodb/write_concurrency_observations_provenance.json",
         "tests/mongodb/upsert_progress_cases.py",
-        "tests/mongodb/upsert_progress_observations_provenance.json"
+        "tests/mongodb/upsert_progress_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "flushRouterConfig": {
@@ -1199,7 +1219,11 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "invalidateUserCache": {
@@ -1806,7 +1830,11 @@
         "tests/mongodb/session_write_concurrency_cases.py",
         "tests/mongodb/write_concurrency_observations_provenance.json",
         "tests/mongodb/upsert_progress_cases.py",
-        "tests/mongodb/upsert_progress_observations_provenance.json"
+        "tests/mongodb/upsert_progress_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/record_sequence.rs",
+        "crates/mako-mongodb/tests/record_order.rs",
+        "tests/mongodb/record_order_cases.py",
+        "tests/mongodb/record_sequence_observations_provenance.json"
       ]
     },
     "updateRole": {
@@ -4841,7 +4869,8 @@
     "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open.",
     "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
     "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. Session negotiation remains disabled. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Authentication binding, retries, transactions, causal consistency, distributed sessions and full cancellation/validation/resource/concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json.",
-    "The live-operation checkpoint adds 1,110 registered comparisons, including 987 exact parser replies, 18 cancellations and collectionless pipeline/cursor/deadline/truncation tests. Its 254 Rust tests, 10,204 session checks, 10,662 aggregation/group/sort checks and 64 Node scenarios pass. The full run on dda2ef38a failed statement_scans descending-index partial-write state after 67 completed checks with all 1,755 inputs unchanged; the isolated command and 672-case matrix pass, so the full-run failure remains unresolved. Expected full totals are 1,205,146 Python checks including safety checks and 64 Node scenarios, not a full-suite pass."
+    "The live-operation checkpoint adds 1,110 registered comparisons, including 987 exact parser replies, 18 cancellations and collectionless pipeline/cursor/deadline/truncation tests. Its 254 Rust tests, 10,204 session checks, 10,662 aggregation/group/sort checks and 64 Node scenarios pass. The full run on dda2ef38a failed statement_scans descending-index partial-write state after 67 completed checks with all 1,755 inputs unchanged; the isolated command and 672-case matrix pass, so the full-run failure remains unresolved. Expected full totals are 1,205,146 Python checks including safety checks and 64 Node scenarios, not a full-suite pass.",
+    "Internal record generations and new legacy locators use a durable 96-bit sequence committed with inserted records. Counter wrap no longer changes equal-key partial-write order. Upgrade preserves existing identities; older executables must not write upgraded stores. Eight native regressions, 192 fresh/upgrade restart comparisons, the existing write matrices and 64 Node scenarios pass. Only 96 fresh restart cases are newly registered; no full-suite pass or general MongoDB equal-key ordering guarantee is claimed. See tests/mongodb/record_sequence_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

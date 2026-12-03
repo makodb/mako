@@ -828,7 +828,23 @@ equal identifier. Outer document predicates still run after that fetch. Legacy r
 without tokens retain a distinct identity until they are replaced. Tokens are
 written and reclaimed with their documents. Buffered references and continuation
 keys grow with the branch count; the complete memory and concurrency audit is
-still pending. Unsorted compound identifier OR branches run sequentially with
+still pending.
+
+New record identities use a durable 96-bit increasing sequence, allocated in
+the document's native transaction. The global sequence survives deletion,
+namespace cleanup and restart. It also supplies new locators for legacy records
+without generation tokens, while preserving their missing-token identity.
+Client-visible ObjectIds keep the BSON generator. Internal identity order no
+longer depends on its 24-bit counter, process randomness or wall clock.
+On first upgrade, a streaming scan finds the largest existing generation or
+forward locator before index backfill. Existing identities and their relative
+order remain unchanged. The sequence occupies singleton storage key 12 with a
+12-byte big-endian value. Exhaustion rejects new identities without wrapping.
+Writing an upgraded database with an older executable is unsupported; later
+opens use the persisted sequence without rescanning legacy records. These rules
+do not establish a general ordering guarantee for equal MongoDB sort keys.
+
+Unsorted compound identifier OR branches run sequentially with
 independent positions. Their record history compares complete identities and
 spills sorted runs after an 8 MiB accounting threshold. Run compaction bounds
 the number of open files logarithmically; disk usage grows with the history.

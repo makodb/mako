@@ -1,0 +1,367 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "e561d895d697b8e4e790eddc9618f1dabeefce9e",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-record-sequence-v1",
+  "candidate_sha256": "cd99876199c3f1c625318613f9e134d89ee757c8cfa3b496775d893047cf9b58",
+  "problem": "ObjectId counter wrap reorders equal index keys and changes which records are modified before a multi-write error.",
+  "reproduction": {
+    "baseline": "record-order-baseline-v2",
+    "exit": 101,
+    "counter_calls": 7819314,
+    "generation_counters": [
+      "fffff0",
+      "fffff2",
+      "fffff4",
+      "fffff6",
+      "fffff8",
+      "fffffa",
+      "fffffc",
+      "fffffe",
+      "000000",
+      "000002",
+      "000004",
+      "000006"
+    ],
+    "insertion_order": [
+      4,
+      1,
+      7,
+      2,
+      9,
+      5,
+      0,
+      11,
+      3,
+      8,
+      6,
+      10
+    ],
+    "observed_scan": [
+      3,
+      7,
+      11,
+      8,
+      4,
+      0
+    ],
+    "reference_scan": [
+      7,
+      11,
+      3,
+      4,
+      0,
+      8
+    ],
+    "effect": "Record 3 gains out:1.0 and n:3 before record 7 fails with code 2. This matches the previous full-run visible difference. Its original tokens were not captured.",
+    "initial_attempt": "V1 failed test setup because the Context still owned the native worker. V2 drops it before inspecting generations. Both source archives and logs are retained.",
+    "final_regression": "A dedicated integration-test process isolates the ObjectId counter. Its boundary leaves eight slots rather than sixteen because internal record allocation no longer consumes ObjectIds."
+  },
+  "storage_contract": {
+    "key": "singleton [12], outside per-namespace cleanup",
+    "value": "12-byte big-endian unsigned high-water mark",
+    "atomicity": "Allocation commits or rolls back with the record; the existing write gate serializes allocation. Exhaustion errors without wrap.",
+    "upgrade": "If absent, stream kinds 7 and 8 to find the maximum existing record generation or forward locator before index backfill. Existing identities are preserved. Missing legacy generation values remain missing when a new locator is allocated.",
+    "durability": "The counter survives deletion, collection cleanup and restart.",
+    "limits": "Writing with an older executable after upgrade is unsupported. Existing legacy relative identity order is preserved, not repaired. This does not assert a general MongoDB tie-order guarantee."
+  },
+  "validation": {
+    "mongodb_rust_tests": 262,
+    "new_native_tests": 8,
+    "fmt_clippy_build": "passed",
+    "python_checks": 2189,
+    "python_breakdown": {
+      "record_order_fresh": 96,
+      "record_order_upgrade": 96,
+      "statement_scans": 672,
+      "statement_hints": 432,
+      "statement_options": 548,
+      "bulk_write_commands": 341,
+      "upsert_unrelated_write_progress": 4
+    },
+    "new_registered_checks": 96,
+    "node_scenarios": 64,
+    "node_driver_files": 61
+  },
+  "upgrade_baseline": {
+    "binary": "mako-mongodb-operation-stage-v5",
+    "sha256": "ec8ba4e78e92a49b2855f2fb7d2ce522b3edf1b863961b1c6496a4d865fcb162"
+  },
+  "source_binding": {
+    "native_input_files": 441,
+    "native_archive": "record-sequence-native-v1-source.zip",
+    "documentation_changed_after_build": [
+      "crates/mako-mongodb/README.md"
+    ],
+    "runtime_input_changes_after_completion": [
+      "tests/mongodb/compatibility.json"
+    ],
+    "python_archive": "record-sequence-checks-v1-source.zip"
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1205242,
+    "node_scenarios": 64
+  },
+  "full_integration": "No new complete-suite pass is claimed. The frozen operation run on e561d895d continues separately. This checkpoint requires its own frozen full run.",
+  "limitations": "Command inventory remains 36 partial and 124 pending. Authentication, retryable writes, replicated transactions, distributed execution, ordinary-read deadlines, remaining operators/commands, and complete resource/concurrency/failure audits remain open.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "full-upsert-progress-failure-v1.json": {
+      "sha256": "1deed86bf19caa93a0dc31f5025155e8e0c09eecca1032d7f78cc62625426556",
+      "bytes": 7191
+    },
+    "mako-mongodb-record-sequence-v1": {
+      "sha256": "cd99876199c3f1c625318613f9e134d89ee757c8cfa3b496775d893047cf9b58",
+      "bytes": 79365992
+    },
+    "record-order-baseline-v1-inputs.json": {
+      "sha256": "dc319906d670e6de3e79d5411e708c29c5326621a66d3e25a80ebb2a515d6bf2",
+      "bytes": 51244
+    },
+    "record-order-baseline-v1-result.json": {
+      "sha256": "82d76b87b5ebf92b2cfd48bf12c17f12aea8e58770425c9f30f6c69f0408adf0",
+      "bytes": 412
+    },
+    "record-order-baseline-v1-source.zip": {
+      "sha256": "341b38f6ae606d26b73eb69842694f783e8db54536c8790980876a45b25aaa1a",
+      "bytes": 2509450
+    },
+    "record-order-baseline-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "record-order-baseline-v1.log": {
+      "sha256": "18792af23ed36c106b8d4328ae94cbd8b5213823e3f11ffc1ec73c6803fc1fcc",
+      "bytes": 6013
+    },
+    "record-order-baseline-v2-inputs.json": {
+      "sha256": "13ac760d1f50a6101884ce1f4dee337da14a130e4773d46aeeed68e4099c1472",
+      "bytes": 51244
+    },
+    "record-order-baseline-v2-result.json": {
+      "sha256": "82d76b87b5ebf92b2cfd48bf12c17f12aea8e58770425c9f30f6c69f0408adf0",
+      "bytes": 412
+    },
+    "record-order-baseline-v2-source.zip": {
+      "sha256": "75d70e681918699d1b47397a7c8918fe60deba6c38890909d2b14d5a0930336d",
+      "bytes": 2509476
+    },
+    "record-order-baseline-v2.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "record-order-baseline-v2.log": {
+      "sha256": "5cebb0ae1c1c79d6b1ccbc39c5762bb37f4ebf0aedca0b0318db84068d8751ca",
+      "bytes": 8716
+    },
+    "record-sequence-checks-v1-captures/bulk_write_commands-mako.json": {
+      "sha256": "10b6202233527a719d1ef5e6e1c254ce2e5e75c5ed2297855b1a1848d38f98e0",
+      "bytes": 539674
+    },
+    "record-sequence-checks-v1-captures/bulk_write_commands-reference.json": {
+      "sha256": "10d6348465fe2fb95b491c51e12e87be62364b50c7e08595f64e981a025f68ad",
+      "bytes": 539674
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-mako-0.log": {
+      "sha256": "5e295d0ec52c2c31ce1bf003b2443717df6853586e3cda12661001ecff186c8e",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-mako-1.log": {
+      "sha256": "1060e6680508875e7f5fb033add316c39d029a3cb081816e0eec5bd096515ec9",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-mako-2.log": {
+      "sha256": "1240da14139717e1004bbb2027cb3f43515ae7c405433367ed9a5f97e1257d67",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-mako-3.log": {
+      "sha256": "c11ba2c9e5fd2422787307e86207eb5e7076350d1e0bae0dd98769733edc7d65",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-reference-0.log": {
+      "sha256": "b7f2af584f0abcb7adc03b723a19e78e557b46090cacbf840c359a3185479d66",
+      "bytes": 129873
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-reference-1.log": {
+      "sha256": "987cb7a4d8f5755555b677f1f120ffe9fdbdaed4f0774de513856e2d301cffca",
+      "bytes": 114064
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-reference-2.log": {
+      "sha256": "b58e772abea5e4c2f7fb179d0875f41bbdd8fbf37e7dba04808d421b8b654b88",
+      "bytes": 65546
+    },
+    "record-sequence-checks-v1-captures/fresh/record-order-reference-3.log": {
+      "sha256": "efeaf5178e4cb933c8f998b38da1360a9199f655f2d41e5317ecc00bdf573080",
+      "bytes": 63225
+    },
+    "record-sequence-checks-v1-captures/record_order_fresh-mako.json": {
+      "sha256": "fd57b06fb74f2c75cd485184c92db1180be3073166b9e7eab80b45552b20f1c0",
+      "bytes": 235855
+    },
+    "record-sequence-checks-v1-captures/record_order_fresh-reference.json": {
+      "sha256": "5bcb17ecd855c834a0beaaf8df1913066425357f7f1f03f7cc4cd75dbc88738a",
+      "bytes": 235855
+    },
+    "record-sequence-checks-v1-captures/record_order_upgrade-mako.json": {
+      "sha256": "fd57b06fb74f2c75cd485184c92db1180be3073166b9e7eab80b45552b20f1c0",
+      "bytes": 235855
+    },
+    "record-sequence-checks-v1-captures/record_order_upgrade-reference.json": {
+      "sha256": "5bcb17ecd855c834a0beaaf8df1913066425357f7f1f03f7cc4cd75dbc88738a",
+      "bytes": 235855
+    },
+    "record-sequence-checks-v1-captures/statement_hints-mako.json": {
+      "sha256": "247891b4035eb93d4441d7bc73b989bacb79bc9c4074a4ba0d11da8ef0476825",
+      "bytes": 423511
+    },
+    "record-sequence-checks-v1-captures/statement_hints-reference.json": {
+      "sha256": "a0d7d0397515cef3f60be33ed5161a13e085c971f7ee3764e0dd9c6a78629f70",
+      "bytes": 423511
+    },
+    "record-sequence-checks-v1-captures/statement_options-mako.json": {
+      "sha256": "82d7f7e99b2d90a1c11cfd5a7e5f5d8f1139b105f7306d1bf32a28dc599c05c5",
+      "bytes": 577333
+    },
+    "record-sequence-checks-v1-captures/statement_options-reference.json": {
+      "sha256": "4cd5bc7b8818886a5bd0ecd4728bcd1e8b5af9e87fead363ff338d0a8c2ae8e5",
+      "bytes": 577333
+    },
+    "record-sequence-checks-v1-captures/statement_scans-mako.json": {
+      "sha256": "9d202f29f801a7580bcfb07055231233b1da21b255f2522a7901195dc1b86fbf",
+      "bytes": 2005383
+    },
+    "record-sequence-checks-v1-captures/statement_scans-reference.json": {
+      "sha256": "99c08259f3944f01180832bc43c7185386e0c5366e683f6c5e3072e167827042",
+      "bytes": 2007955
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-mako-0.log": {
+      "sha256": "81c23916c806987df296822b3f13361c641427e1c15e81a4fc1ff1f395f9a75f",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-mako-1.log": {
+      "sha256": "5df20a76c15a5e2249130930cfd7a4602977eea296c5ebe5d42e506250c533e1",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-mako-2.log": {
+      "sha256": "eb1540a6afebff401e9f42345e2d03886a14186c23875c701e47b9b2335bf1de",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-mako-3.log": {
+      "sha256": "2f3455795290e0b7876a8f62c11422d50f9d5fe5a6c969f7e1727b2c0cbe45e5",
+      "bytes": 36
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-reference-0.log": {
+      "sha256": "62d7934012206ea0e0db47151745be8ffa67fd6a8484e1f7252e6ca8357be509",
+      "bytes": 131075
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-reference-1.log": {
+      "sha256": "153ec4c4fa5df0a6ab8b33485530090cce16bdedeb9f059c35afe81e766dbc8b",
+      "bytes": 114121
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-reference-2.log": {
+      "sha256": "d4f05d8c69284d4a7838212c76e9036b71cb43eae1ad65de43c329d4bc966c70",
+      "bytes": 65556
+    },
+    "record-sequence-checks-v1-captures/upgrade/record-order-reference-3.log": {
+      "sha256": "80f1c637193946d9e700e1f3b181d94d89ce6ef07d142fd2f77c29f913333c37",
+      "bytes": 63227
+    },
+    "record-sequence-checks-v1-captures/upsert_unrelated_write_progress-mako.json": {
+      "sha256": "5fffad40edacce909dcf56907f3c053c94e59e0a6b3cadfb3c65c08253fe3b39",
+      "bytes": 4311
+    },
+    "record-sequence-checks-v1-captures/upsert_unrelated_write_progress-reference.json": {
+      "sha256": "c456615c77f36de844f9a1c8e09de347ba54a98eab47a46eec3fdddd57c8be0a",
+      "bytes": 4306
+    },
+    "record-sequence-checks-v1-inputs.json": {
+      "sha256": "f53dff519b9f07ae1aacfe5ca76bde806697b949d653f244bfbb66b1599fb5ab",
+      "bytes": 44766
+    },
+    "record-sequence-checks-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "record-sequence-checks-v1-reference.log": {
+      "sha256": "3c61e3d11b775e178ac32c212281059ce2371168d4da44f1e4c669247915a154",
+      "bytes": 19217438
+    },
+    "record-sequence-checks-v1-result.json": {
+      "sha256": "85fd661d81c041969e8eee1ae65dcf0e35a3d91eba7d6ca8cd8dcc8464dbe5d1",
+      "bytes": 275
+    },
+    "record-sequence-checks-v1-results.json": {
+      "sha256": "58313bb48564108a4d211e55b31f659c4d9f35863cc3eb5af903b46170b1ede9",
+      "bytes": 211
+    },
+    "record-sequence-checks-v1-source.zip": {
+      "sha256": "33d312fa6f067d618a410d39e7f6b27bdc7b50588077a07bc34d1cc7aa6e8200",
+      "bytes": 878835
+    },
+    "record-sequence-checks-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "record-sequence-checks-v1.log": {
+      "sha256": "eefb8a3bc35b897d0ec92b319248481dd58de156b00351c547190b687bd25432",
+      "bytes": 385
+    },
+    "record-sequence-native-v1-inputs.json": {
+      "sha256": "bed081f0eae8666f8792416fd10f3c9c47c16f266f9040a2d5187000a1c77a06",
+      "bytes": 51492
+    },
+    "record-sequence-native-v1-result.json": {
+      "sha256": "c9f5de3d43e641fefd2d04d10fc831046ccb33fa952964dcbb731fc76cb9820c",
+      "bytes": 1020
+    },
+    "record-sequence-native-v1-source.zip": {
+      "sha256": "836054d44c7e92efdadcd28d81fe82a0a9b11cddccdfa27be6c97dc5b99a4ed0",
+      "bytes": 2513448
+    },
+    "record-sequence-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "record-sequence-native-v1.log": {
+      "sha256": "159a5b47691775b2be5df93c91cfec65decf4ee10e60d927c48864328479c040",
+      "bytes": 39814
+    },
+    "record-sequence-node-v1.log": {
+      "sha256": "9df73eed937f928319d47236a103c18f6c62163f3c0507b5502a5a7dafcfc8a5",
+      "bytes": 4298
+    },
+    "record-sequence-node-v1_inputs.json": {
+      "sha256": "27b446bc0c7fa5933f591a836178e28c432422cd7454534005ccde1f1775c814",
+      "bytes": 43711
+    },
+    "record-sequence-node-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "record-sequence-node-v1_results.json": {
+      "sha256": "a677c8515d24224721d0167d430da6452563c1f79c6477c2c88f13f11950be76",
+      "bytes": 27
+    },
+    "run_operation_node_all_v1.py": {
+      "sha256": "23f342624c07388075f9b9dc6f4af43f8baa871f9bd83d8c4f234d53ea17c84a",
+      "bytes": 2079
+    },
+    "run_record_order_baseline_v1.py": {
+      "sha256": "9168f48c4a2b151cf7c4b10017ad4bbd553704fc93270083a1c048e076b362f0",
+      "bytes": 1871
+    },
+    "run_record_order_baseline_v2.py": {
+      "sha256": "fb507ffd10796c70e57db9bece8b55f634e1422a2acbf084d188bfd0a8f85ffb",
+      "bytes": 1871
+    },
+    "run_record_sequence_checks_v1.py": {
+      "sha256": "0750d08e8a8aad8db20f3dc5067412315ddefedf5563e5a6c37444583173fec3",
+      "bytes": 3819
+    },
+    "run_record_sequence_native_v1.py": {
+      "sha256": "aac610d7449c25481e80932cff0e3a51d9efee393d9cbb5404c47dfa3297027a",
+      "bytes": 2300
+    }
+  }
+}
