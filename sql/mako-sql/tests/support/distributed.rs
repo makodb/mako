@@ -48,7 +48,9 @@ fn values(row: &turso_core::connection::Row) -> Vec<Value> {
             mako_sql::Value::Null => Value::Null,
             mako_sql::Value::Numeric(mako_sql::Numeric::Integer(v)) => json!(v),
             mako_sql::Value::Numeric(mako_sql::Numeric::Float(v)) => json!(f64::from(*v)),
-            mako_sql::Value::Text(v) => json!(v.as_str()),
+            mako_sql::Value::Text(v) => {
+                json!(v.as_str().expect("JSON fixture projection requires UTF-8"))
+            }
             mako_sql::Value::Blob(v) => json!(v.as_slice()),
         })
         .collect()

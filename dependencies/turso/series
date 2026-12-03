@@ -84,3 +84,7 @@
 0083-implement-table-metadata-and-schema-cache-recovery.patch
 0084-match-sqlite-aggregate-error-statement-journals.patch
 0085-preserve-structured-constraint-codes-in-c-api.patch
+0086-retain-c-blob-connection-ownership-and-diagnostics.patch
+0087-execute-incremental-blob-operations-through-logical-cursors.patch
+0088-preserve-sqlite-text-bytes-through-sql-and-bindings.patch
+0089-reopen-incremental-blob-handles-through-logical-cursors.patch

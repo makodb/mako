@@ -68,7 +68,9 @@ fn values(row: &turso_core::connection::Row) -> Vec<Value> {
             turso_core::Value::Null => Value::Null,
             turso_core::Value::Numeric(turso_core::Numeric::Integer(v)) => json!(v),
             turso_core::Value::Numeric(turso_core::Numeric::Float(v)) => json!(f64::from(*v)),
-            turso_core::Value::Text(v) => json!(v.as_str()),
+            turso_core::Value::Text(v) => {
+                json!(v.as_str().expect("JSON fixture projection requires UTF-8"))
+            }
             turso_core::Value::Blob(v) => json!(v.as_slice()),
         })
         .collect()

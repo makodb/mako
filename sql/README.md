@@ -128,6 +128,15 @@ failures and the current 262,144-reference bookkeeping limit remain execution
 errors, never `ok`. This checks logical SQL storage; Mako's engine and journal
 recovery checks remain separate.
 
+`Value::Text` preserves its original bytes, including invalid UTF-8 and embedded
+NUL characters. Use `as_bytes()` for byte access and `as_str()` for a checked
+Rust string conversion. C text APIs and SQL operations retain the TEXT storage
+class. The CLI documents its distinct JSON representation for invalid TEXT.
+Incremental BLOB reads, writes and reopen use the same logical records and
+transaction ownership as SQL statements. See the
+[BLOB checkpoint](../docs/testing/turso-sql/blob-raw-text.md) for expiry,
+rollback and retained-reader behavior.
+
 `Row::get` returns an argument error when a column index is outside the row.
 `Row::get_value` panics on an invalid index. Both check before accessing row
 memory, and a rejected index does not advance the statement. See the

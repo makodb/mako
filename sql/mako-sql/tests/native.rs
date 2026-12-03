@@ -393,7 +393,7 @@ fn statement_rows(stmt: &mut turso_core::Statement) -> Vec<Vec<Value>> {
                     turso_core::Value::Numeric(turso_core::Numeric::Float(v)) => {
                         json!(f64::from(*v))
                     }
-                    turso_core::Value::Text(v) => json!(v.as_str()),
+                    turso_core::Value::Text(v) => json!(v.as_str().expect("JSON fixture projection requires UTF-8")),
                     turso_core::Value::Blob(v) => json!(v.as_slice()),
                 })
                 .collect(),
@@ -1298,3 +1298,10 @@ mod schema_rename;
 
 #[path = "support/catalog_names.rs"]
 mod catalog_names;
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/blob.rs"]
+mod blob;
+
+#[path = "support/raw_json.rs"]
+mod raw_json;

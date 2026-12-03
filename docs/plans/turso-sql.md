@@ -171,12 +171,16 @@ histories in total and their CLI raw-TEXT restart checks. The 89-patch replay
 reconstructs candidate tree `34e900f08fe52536ad58029c6c9ac5409ab10c06` exactly.
 The full frontend corpus passes 24,208 cases with 873 existing skips. Both
 engines pass the direct cursor checks after participant restart. Native C
-fixtures and retained callback histories are running. Two downstream test
-compilation fixes are prepared for the next source checkpoint. These changes remain separate from the integrated 85-patch
-metadata source, whose three logical BLOB C modes still fail.
+fixtures and retained callback histories are running. All 188 C fixture checks
+pass on RocksDB, and all 27 new reopen modes pass on both engines. The worktree
+now includes all 89 patches and the provider changes. The two consumer test
+compilation fixes pass in the raw-TEXT draft and are included here; root-source
+checks pass on both engines, including strict owned Clippy and production
+dependency checks. A following fixture-import fix passes the corpus-unit
+suite and strict Clippy on both engines, but remains isolated for now.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
-160 missing functions and three missing globals against the current pinned
-reference build, nine aborting stubs, and 46 declaration differences.
+159 missing functions and three missing globals against the current pinned
+reference build, nine aborting stubs, and 43 declaration differences.
 
 Independent overlapping ordinary writers still return BUSY. Some out-of-order
 cleanup scenarios also hit assertions in pinned SQLite; their release and debug

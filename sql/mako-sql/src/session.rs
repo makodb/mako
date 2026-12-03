@@ -1,5 +1,8 @@
 #[path = "attachment.rs"]
 mod attachment;
+#[path = "blob.rs"]
+mod blob;
+pub(crate) use blob::BlobPin;
 #[path = "catalogs.rs"]
 mod catalogs;
 #[path = "journal.rs"]
@@ -325,6 +328,7 @@ struct State {
     marks: Vec<(u64, Option<Savepoint>)>,
     next_mark: u64,
     generation: u64,
+    blob_pins: Vec<std::sync::Weak<BlobPin>>,
     last_error: Option<Error>,
     fenced: Option<Error>,
 }
@@ -419,7 +423,10 @@ impl View<'_> {
         match self {
             Self::Active(writer) => {
                 let alias = writer.alias().clone();
-                writer.session.validate_catalog_alias(&alias).map_err(Failure::Kv)
+                writer
+                    .session
+                    .validate_catalog_alias(&alias)
+                    .map_err(Failure::Kv)
             }
             Self::Retained(_) => Ok(false),
         }
@@ -732,6 +739,21 @@ impl Session {
         &self,
         f: impl FnOnce(&mut Writer, Catalog) -> mako_sql_storage::Result<T, Failure>,
     ) -> Result<T> {
+        self.write_with_blob_invalidation(None, f)
+    }
+    pub(crate) fn write_row<T>(
+        &self,
+        tree: i64,
+        rowid: Option<i64>,
+        f: impl FnOnce(&mut Writer, Catalog) -> mako_sql_storage::Result<T, Failure>,
+    ) -> Result<T> {
+        self.write_with_blob_invalidation(Some((tree, rowid)), f)
+    }
+    fn write_with_blob_invalidation<T>(
+        &self,
+        row: Option<(i64, Option<i64>)>,
+        f: impl FnOnce(&mut Writer, Catalog) -> mako_sql_storage::Result<T, Failure>,
+    ) -> Result<T> {
         let mut state = self.lock_state()?;
         state.healthy()?;
         if self.readonly {
@@ -739,10 +761,18 @@ impl Session {
         }
         state.advance()?;
         self.capture(&mut state)?;
-        let Source::Active(s) = &mut state.source else {
+        if !matches!(state.source, Source::Active(_)) {
             return Err(LimboError::InternalError(
                 "logical write requires writer admission".into(),
             ));
+        }
+        if let Some((tree, rowid)) = row {
+            // Notify under the same lock as the mutation. A BLOB byte write
+            // uses write() and therefore leaves sibling BLOB pins valid.
+            state.expire_blob_row(self.catalog_id, tree, rowid);
+        }
+        let Source::Active(s) = &mut state.source else {
+            unreachable!("active source checked");
         };
         let result = f(s, self.database.catalog);
         result.map_err(|e| {
@@ -897,11 +927,13 @@ impl logical::Catalog for Session {
     }
     fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
         Ok(IOResult::Done(
-            self.write(|s, db| db.tree(tree).destroy(s))?,
+            self.write_row(tree, None, |s, db| db.tree(tree).destroy(s))?,
         ))
     }
     fn clear_tree(&self, tree: i64) -> IOResultOr<u64> {
-        Ok(IOResult::Done(self.write(|s, db| db.tree(tree).clear(s))?))
+        Ok(IOResult::Done(
+            self.write_row(tree, None, |s, db| db.tree(tree).clear(s))?,
+        ))
     }
     fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
         if matches!(cookie, Cookie::FreePageCount) {

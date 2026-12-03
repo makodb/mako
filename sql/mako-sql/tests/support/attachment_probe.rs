@@ -12,7 +12,7 @@ fn schema_names(pending: &dyn Attachment) -> Vec<String> {
         .map(|bytes| {
             let record = turso_core::types::ImmutableRecord::from_bin_record(bytes.clone());
             match record.get_values().unwrap()[1] {
-                turso_core::types::ValueRef::Text(name) => name.as_str().to_owned(),
+                turso_core::types::ValueRef::Text(name) => name.as_str().expect("fixture schema name is UTF-8").to_owned(),
                 _ => panic!("schema object name is not text"),
             }
         })

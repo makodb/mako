@@ -27,6 +27,91 @@ macro_rules! fixtures {
 }
 
 fixtures! {
+    blob_reopen_readers: "blob-reopen-readers" {
+        reader_rollback: "reader-rollback",
+        reader_savepoint: "reader-savepoint",
+        reader_commit: "reader-commit",
+        close_v2: "close-v2",
+    },
+    blob_reopen_more: "blob-reopen-more" {
+        range_error: "range-error",
+        readonly_error: "readonly-error",
+        busy_close: "busy-close",
+        same_row: "same-row",
+        same_row_expired: "same-row-expired",
+        zero: "zero",
+        negative: "negative",
+    },
+    blob_reopen: "blob-reopen" {
+        size: "size",
+        missing: "missing",
+        integer: "integer",
+        null: "null",
+        expired_unobserved: "expired-unobserved",
+        expired_observed: "expired-observed",
+        rollback: "rollback",
+        visibility: "visibility",
+    },
+    blob_reopen_failures: "blob-reopen-failures" {
+        missing_auto: "missing-auto",
+        integer_auto: "integer-auto",
+        null_auto: "null-auto",
+        missing_explicit_commit: "missing-explicit-commit",
+        missing_explicit_rollback: "missing-explicit-rollback",
+        missing_sibling: "missing-sibling",
+        missing_readonly: "missing-readonly",
+        integer_readonly: "integer-readonly",
+    },
+    raw_text: "raw-text" {
+        blob: "blob",
+        cast: "cast",
+        bind: "bind",
+    },
+    raw_format: "raw-format" {
+        all: "all",
+    },
+    raw_callback: "raw-callback" {
+        all: "all",
+    },
+    blob_lifecycle: "blob-lifecycle" {
+        basic: "basic",
+        readonly: "readonly",
+        text: "text",
+        sql_update: "sql-update",
+        identical_update: "identical-update",
+        other_row: "other-row",
+        sibling_blob_write: "sibling-blob-write",
+        zero_after_update: "zero-after-update",
+        close: "close",
+        close_v2: "close-v2",
+        rollback: "rollback",
+        savepoint: "savepoint",
+        default_value: "default-value",
+        temp: "temp",
+        attached: "attached",
+    },
+
+    blob_rollback: "blob-rollback" {
+        readonly_rollback: "readonly-rollback",
+        readonly_savepoint: "readonly-savepoint",
+        extended_rollback: "extended-rollback",
+        extended_savepoint: "extended-savepoint",
+        commit: "commit",
+        release: "release",
+        readonly_commit: "readonly-commit",
+        readonly_release: "readonly-release",
+    },
+
+    blob_open_contexts: "blob-open-contexts" {
+        cold: "cold",
+        foreign_add: "foreign-add",
+        foreign_rename: "foreign-rename",
+        foreign_recreate: "foreign-recreate",
+        null_db: "null-db",
+        generated_other: "generated-other",
+        generated_target: "generated-target",
+    },
+
     callbacks: "callbacks" {
         default: "default",
         full: "full",

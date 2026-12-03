@@ -89,7 +89,10 @@ async fn corpus_databases_use_mako_and_isolate_state() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        row.get_values().map(value).collect::<Vec<_>>(),
+        row.get_values()
+            .map(value)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
         vec!["1", "kept"]
     );
     assert!(statement

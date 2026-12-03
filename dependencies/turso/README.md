@@ -301,3 +301,19 @@ execution-count and concurrency regressions. Clippy diagnostics match the
 unchanged upstream baseline; its existing `collapsible_if` and `cmp_owned`
 warnings are recorded. SQL processing and Mako storage code are unchanged.
 See the [runner evidence](../../docs/testing/turso-sql/runner-dispatch.md).
+
+
+Patches 0086–0089 add retained C BLOB handles, logical incremental BLOB I/O,
+byte-preserving TEXT and BLOB reopen. Reopen repositions the original statement
+without changing transaction ownership. Missing rows and wrong value types
+expire the handle while preserving preceding writes. The public header declares
+all six BLOB APIs. TEXT remains bytes through records, comparisons, JSON,
+formatting and the C binding; Rust string conversions check UTF-8.
+The resulting tree is `34e900f08fe52536ad58029c6c9ac5409ab10c06`.
+
+The frontend passes 24,208 SQL cases with 873 existing skips, 1,884 core tests
+with nine existing ignores, 184 logical models and 48 BLOB integration cases
+with I/O yields. Both Mako engines pass the scoped SQL/restart checks and all 27
+new C reopen modes. The complete native C regression runs remain in progress.
+The [BLOB checkpoint](../../docs/testing/turso-sql/blob-raw-text.md) records their
+status and the remaining compatibility and recovery work.

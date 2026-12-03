@@ -3148,6 +3148,7 @@ dependencies = [
  "libloading",
  "libm",
  "loom",
+ "memchr",
  "miette",
  "num-bigint",
  "num-traits",

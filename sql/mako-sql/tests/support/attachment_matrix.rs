@@ -27,7 +27,7 @@ fn value(value: &SqlValue) -> Value {
         SqlValue::Numeric(Numeric::Float(n)) => {
             json!(["real", format!("{:016x}", f64::from(*n).to_bits())])
         }
-        SqlValue::Text(text) => json!(["text", hex(text.as_str().as_bytes())]),
+        SqlValue::Text(text) => json!(["text", hex(text.as_bytes())]),
         SqlValue::Blob(blob) => json!(["blob", hex(blob)]),
     }
 }

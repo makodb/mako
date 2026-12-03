@@ -267,5 +267,157 @@
     "guard": "CONSTRAINT_CODES_STANDALONE",
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "blob-lifecycle",
+    "file": "sqlite3_blob_lifecycle_tests.c",
+    "guard": "BLOB_LIFECYCLE_STANDALONE",
+    "paths": 1,
+    "void": false,
+    "modes": {
+      "basic": 7,
+      "readonly": 8,
+      "text": 7,
+      "sql-update": 7,
+      "identical-update": 7,
+      "other-row": 7,
+      "sibling-blob-write": 8,
+      "zero-after-update": 7,
+      "close": 5,
+      "close-v2": 4,
+      "rollback": 8,
+      "savepoint": 8,
+      "default-value": 1,
+      "temp": 7,
+      "attached": 7
+    }
+  },
+  {
+    "name": "blob-rollback",
+    "file": "sqlite3_blob_rollback_tests.c",
+    "guard": "BLOB_ROLLBACK_STANDALONE",
+    "paths": 1,
+    "void": false,
+    "modes": {
+      "readonly-rollback": 8,
+      "readonly-savepoint": 8,
+      "extended-rollback": 8,
+      "extended-savepoint": 8,
+      "commit": 8,
+      "release": 8,
+      "readonly-commit": 8,
+      "readonly-release": 8
+    }
+  },
+  {
+    "name": "blob-open-contexts",
+    "file": "sqlite3_blob_open_contexts_tests.c",
+    "guard": "BLOB_OPEN_CONTEXTS_STANDALONE",
+    "paths": 1,
+    "void": false,
+    "modes": {
+      "cold": 3,
+      "foreign-add": 3,
+      "foreign-rename": 1,
+      "foreign-recreate": 3,
+      "null-db": 3,
+      "generated-other": 1,
+      "generated-target": 1
+    }
+  },
+  {
+    "name": "raw-text",
+    "file": "sqlite3_raw_text_tests.c",
+    "modes": {
+      "blob": 13,
+      "cast": 14,
+      "bind": 15
+    },
+    "guard": "RAW_TEXT_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "raw-format",
+    "file": "sqlite3_raw_format_tests.c",
+    "modes": {
+      "all": 176
+    },
+    "guard": "RAW_TEXT_JSON",
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "raw-callback",
+    "file": "sqlite3_raw_callback_tests.c",
+    "modes": {
+      "all": 14
+    },
+    "guard": "RAW_TEXT_JSON",
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "blob-reopen",
+    "file": "sqlite3_blob_reopen_tests.c",
+    "modes": {
+      "size": 8,
+      "missing": 8,
+      "integer": 8,
+      "null": 8,
+      "expired-unobserved": 8,
+      "expired-observed": 9,
+      "rollback": 8,
+      "visibility": 9
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "blob-reopen-failures",
+    "file": "sqlite3_blob_reopen_failure_tests.c",
+    "modes": {
+      "missing-auto": 15,
+      "integer-auto": 15,
+      "null-auto": 15,
+      "missing-explicit-commit": 16,
+      "missing-explicit-rollback": 16,
+      "missing-sibling": 17,
+      "missing-readonly": 14,
+      "integer-readonly": 14
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "blob-reopen-more",
+    "file": "sqlite3_blob_reopen_more_tests.c",
+    "modes": {
+      "range-error": 9,
+      "readonly-error": 8,
+      "busy-close": 9,
+      "same-row": 8,
+      "same-row-expired": 8,
+      "zero": 8,
+      "negative": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "blob-reopen-readers",
+    "file": "sqlite3_blob_reopen_reader_tests.c",
+    "modes": {
+      "reader-rollback": 6,
+      "reader-savepoint": 6,
+      "reader-commit": 6,
+      "close-v2": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

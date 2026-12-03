@@ -230,3 +230,6 @@ fn positioned_record_checks_owner_separate_from_tree_metadata() {
     assert!(reader.record().is_err(), "uncached read must reach the restarted owner");
     assert!(cached_failed, "local metadata hid lost remote record authority");
 }
+
+#[path = "blob_cursor.rs"]
+mod blob_cursor;

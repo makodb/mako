@@ -213,21 +213,21 @@ impl Instance {
         while let Some((mut statement, consumed)) = self.connection.consume_stmt(remaining)? {
             assert!(consumed > 0 && consumed <= remaining.len());
             while let Some(row) = statement.run_one_step_blocking(|| Ok(()), || Ok(()))? {
-                rows.push(row.get_values().map(value).collect());
+                rows.push(row.get_values().map(value).collect::<Result<_, _>>()?);
             }
             remaining = &remaining[consumed..];
         }
         Ok(rows)
     }
 }
-fn value(value: &Value) -> String {
-    match value {
+fn value(value: &Value) -> Result<String, mako_sql::LimboError> {
+    Ok(match value {
         Value::Null => String::new(),
         Value::Numeric(Numeric::Integer(n)) => n.to_string(),
         Value::Numeric(Numeric::Float(n)) => sqltest::format_real::format_real(f64::from(*n)),
-        Value::Text(text) => text.as_str().to_owned(),
+        Value::Text(text) => text.as_str()?.to_owned(),
         Value::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-    }
+    })
 }
 fn framework_error(
     storage: Option<mako_kv::Error>,

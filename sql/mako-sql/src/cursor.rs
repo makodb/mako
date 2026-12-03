@@ -1,11 +1,11 @@
 use crate::kv::sql_error;
 use crate::record;
-use crate::session::{ReadStamp, Session};
+use crate::session::{BlobPin, ReadStamp, Session};
 use mako_sql_storage::{decode_rowid, rowid_key, Record, Seek};
 use std::sync::Arc;
 use turso_core::storage::logical::{
     BTreeKey, Catalog as _, CursorTrait, IOResult, IOResultOr, ImmutableRecord, IndexInfo, SeekKey,
-    SeekOp, SeekResult, Tree,
+    SeekOp, SeekResult, Session as _, Tree,
 };
 use turso_core::{LimboError, Register, Result, Value};
 
@@ -18,6 +18,7 @@ pub(crate) struct Cursor {
     stamp: Option<ReadStamp>,
     valid: bool,
     null: bool,
+    blob_pin: Option<Arc<BlobPin>>,
 }
 impl Cursor {
     pub fn new(session: Arc<Session>, tree: i64, kind: Tree) -> Self {
@@ -34,6 +35,7 @@ impl Cursor {
             stamp: None,
             valid: false,
             null: false,
+            blob_pin: None,
         }
     }
     fn position(&mut self, row: Option<Record>) {
@@ -121,6 +123,32 @@ impl Cursor {
         }
         Ok(())
     }
+    fn blob_pin(&mut self) -> Result<Arc<BlobPin>> {
+        if self.info.is_some() {
+            return Err(LimboError::InternalError(
+                "incremental blob I/O requires a rowid table".into(),
+            ));
+        }
+        if let Some(pin) = &self.blob_pin {
+            return Ok(pin.clone());
+        }
+        let key = self.anchor.as_ref().ok_or(LimboError::BlobHandleExpired)?;
+        let rowid = decode_rowid(key).map_err(sql_error)?;
+        let pin = self.session.pin_blob(self.tree, rowid)?;
+        self.blob_pin = Some(pin.clone());
+        Ok(pin)
+    }
+    fn blob_record(&mut self) -> Result<&ImmutableRecord> {
+        let pin = self.blob_pin()?;
+        let key = self.anchor.as_ref().ok_or(LimboError::BlobHandleExpired)?;
+        let (row, stamp) = self.session.read_stamped(|s, db, _| {
+            pin.check()?;
+            blob_row(db.tree(self.tree), s, key)
+        })?;
+        self.position(Some(row));
+        self.stamp = Some(stamp);
+        Ok(self.record.as_ref().expect("BLOB row is present"))
+    }
     fn advance(&mut self, reverse: bool) -> IOResultOr<()> {
         if let Some(key) = self.anchor.clone() {
             self.find(&key, if reverse { SeekOp::LT } else { SeekOp::GT })?;
@@ -129,6 +157,51 @@ impl Cursor {
     }
 }
 impl CursorTrait for Cursor {
+    fn blob_reset(&mut self) -> Result<()> {
+        self.session.check_connection()?;
+        self.blob_pin = None;
+        Ok(())
+    }
+    fn blob_column_len(&mut self, column: usize) -> IOResultOr<usize> {
+        let record = self.blob_record()?;
+        let range = turso_core::storage::logical::blob_column_range(record.get_payload(), column)?;
+        Ok(IOResult::Done(range.len()))
+    }
+    fn blob_read_column(
+        &mut self,
+        column: usize,
+        off: usize,
+        len: usize,
+        out: &mut turso_core::ValueBlob,
+    ) -> IOResultOr<()> {
+        let record = self.blob_record()?;
+        let range = turso_core::storage::logical::blob_column_range(record.get_payload(), column)?;
+        let selected = blob_byte_range(range, off, len)?;
+        out.clear();
+        out.try_reserve(len)?;
+        out.extend_from_slice(&record.get_payload()[selected]);
+        Ok(IOResult::Done(()))
+    }
+    fn blob_write_column(&mut self, column: usize, off: usize, data: &[u8]) -> IOResultOr<()> {
+        let pin = self.blob_pin()?;
+        let key = self.anchor.as_ref().ok_or(LimboError::BlobHandleExpired)?;
+        let row = self.session.write(|s, db| {
+            pin.check()?;
+            let tree = db.tree(self.tree);
+            let mut row = blob_row(tree, s, key)?;
+            let range = turso_core::storage::logical::blob_column_range(&row.value, column)
+                .map_err(|e| mako_sql_storage::Error::Backend(crate::kv::Failure::Sql(e)))?;
+            let selected = blob_byte_range(range, off, data.len())
+                .map_err(|e| mako_sql_storage::Error::Backend(crate::kv::Failure::Sql(e)))?;
+            // Preserve the serialized header, raw TEXT bytes, and every other
+            // column. The ordinary tree put retains the same row identity.
+            row.value[selected].copy_from_slice(data);
+            tree.put(s, key, &row.value, |a, b| record::compare(a, b, None))?;
+            Ok(row)
+        })?;
+        self.position(Some(row));
+        Ok(IOResult::Done(()))
+    }
     fn last(&mut self) -> IOResultOr<()> {
         self.null = false;
         let (row, stamp) = self
@@ -230,7 +303,12 @@ impl CursorTrait for Cursor {
         } else {
             payload
         };
-        self.session.write(|s, db| {
+        let rowid = if self.info.is_none() {
+            key.maybe_rowid()
+        } else {
+            None
+        };
+        self.session.write_row(self.tree, rowid, |s, db| {
             db.tree(self.tree).put(s, &ordering_key, &value, |a, b| {
                 record::compare(a, b, self.info.as_deref())
             })
@@ -246,7 +324,12 @@ impl CursorTrait for Cursor {
             .anchor
             .as_ref()
             .ok_or_else(|| LimboError::Corrupt("delete on unpositioned SQL cursor".into()))?;
-        self.session.write(|s, db| {
+        let rowid = if self.info.is_none() {
+            Some(decode_rowid(key).map_err(sql_error)?)
+        } else {
+            None
+        };
+        self.session.write_row(self.tree, rowid, |s, db| {
             db.tree(self.tree)
                 .delete(s, key, |a, b| record::compare(a, b, self.info.as_deref()))
         })?;
@@ -317,4 +400,28 @@ impl CursorTrait for Cursor {
     fn get_null_flag(&self) -> bool {
         self.null
     }
+}
+
+fn blob_row<S: mako_sql_storage::Read<Error = crate::kv::Failure>>(
+    tree: mako_sql_storage::Tree,
+    reader: &mut S,
+    key: &[u8],
+) -> mako_sql_storage::Result<Record, crate::kv::Failure> {
+    tree.seek(reader, key, Seek::Ge, |a, b| record::compare(a, b, None))?
+        .filter(|row| row.key == key)
+        .ok_or(mako_sql_storage::Error::Backend(crate::kv::Failure::Sql(
+            LimboError::BlobHandleExpired,
+        )))
+}
+
+fn blob_byte_range(
+    range: std::ops::Range<usize>,
+    off: usize,
+    len: usize,
+) -> Result<std::ops::Range<usize>> {
+    let end = off
+        .checked_add(len)
+        .filter(|end| *end <= range.len())
+        .ok_or_else(|| LimboError::InternalError("blob access out of range".into()))?;
+    Ok(range.start + off..range.start + end)
 }

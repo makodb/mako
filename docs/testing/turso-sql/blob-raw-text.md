@@ -6,13 +6,13 @@ owns table records, row expiry, connection authority and commit decisions.
 Persistent SQL still uses shared KV transactions and is independent of the
 RocksDB facade.
 
-This checkpoint is not yet integrated. The feature branch still has 85 frontend
-patches. Four candidate patches reconstruct tree
-`34e900f08fe52536ad58029c6c9ac5409ab10c06` exactly from the pinned upstream revision.
-They cover C handle ownership, logical BLOB operations, raw TEXT, and reopen.
-The full native C comparison is running; integration follows its results and
-the downstream compilation fixes described below. Full SQLite compatibility
-and the remaining recovery checks are open.
+The feature worktree now contains 89 frontend patches, reconstructing tree
+`34e900f08fe52536ad58029c6c9ac5409ab10c06` from the pinned upstream revision.
+The four new patches cover C handle ownership, logical BLOB operations, raw
+TEXT, and reopen. The feature-branch integration includes the provider and
+consumer changes. Full native C regression runs continue in unchanged isolated
+checkouts; this integration does not claim their pending results. Full SQLite
+compatibility and the remaining recovery checks are open.
 
 ## Behavior
 
@@ -74,11 +74,32 @@ zero failures and the same 873 existing skips. This run tests Turso storage;
 the full applicable corpus over Mako remains required.
 
 Downstream compilation caught a missing optional argument in the new differential
-test and an unchecked-string assertion in a corpus unit test. Their corrections
-are prepared separately while qualification keeps its source fixed. Both
-consumer Clippy runs retain these failures. Native adapter Clippy still needs
-the corrected differential target. No SQL semantic failure has been attributed
-to these compilation errors.
+test and an unchecked-string assertion in a corpus unit test. The corrected
+raw-TEXT draft passes the index/ordering/rollback differential test and all-target
+corpus compilation on both engines. Strict owned adapter, C API, CLI and corpus
+Clippy passes on both engines. The feature worktree includes these two test-only
+fixes; the frozen combined candidate retains the original compilation failure.
+The integrated worktree passes the raw-TEXT differential test and strict
+owned Clippy for all four SQL packages on both engines. Production dependency
+checks pass. Source hashes confirm that its frontend and C/provider production
+code match the isolated candidate; only the two test fixes and SQL README differ.
+
+All 188 combined native C fixture checks pass on RocksDB, with 1,379 observations.
+The older RocksDB suite also passes all 64 checks, including attachment
+ownership, with 4,309 retained C observations. Both engines pass all 27 new
+reopen modes; the remaining Masstree fixtures and callback/ownership suite
+are still running. The candidate symbol audit
+finds 119 function exports on each engine, 159 missing reference functions,
+three missing public globals, nine aborting stubs and 43 declaration differences.
+Declaration presence and these scoped passes do not establish full compatibility.
+
+The following isolated fixture-import change removes a remaining UTF-8 rejection.
+Its new native regression first failed at that rejection, and the failed runtime
+history is archived. The importer now retains TEXT bytes and storage class.
+Both engines pass the complete two-test corpus-unit suite and strict corpus
+Clippy, including WAL source capture, indexed lookup, rollback, invalid string
+projection and read-only template isolation. That test-tool change is not yet
+part of this worktree integration.
 
 ## Reproduction records
 
@@ -104,10 +125,16 @@ commands, logs and artifact hashes. Original failures remain available.
 | `sql-raw-text-corpus-failures-reference-01.json` | SQLite byte expectations |
 | `sql-raw-text-corpus-failures-after-01.json` | 823 affected SQL cases |
 | `sql-mako-raw-text-consumers-result-01.json` | CLI restart passes and retained test compilation failures |
-| `sql-consumer-compile-fix-01.json` | Prepared test corrections |
+| `sql-consumer-compile-fix-01.json` | Test compilation corrections |
+| `sql-mako-raw-text-consumers-result-02.json` | Corrected differential, target compilation and strict owned Clippy on both engines |
+| `sql-raw-fixture-import-before-01.json`, `sql-raw-fixture-import-before-history-01.json` | Retained import failure and durable history |
+| `sql-raw-fixture-import-after-01.json`, `sql-raw-fixture-import-qualified-01.json` | Corrected fixture importer and source archive |
+| `sql-blob-reopen-root-applied-01.json` | 89-patch worktree integration and exact frontend verification |
+| `sql-blob-reopen-root-qualified-result-01.json` | Integrated differential, strict owned Clippy and production dependency checks |
+| `sql-blob-reopen-root-equivalence-01.json` | Production source correspondence with the isolated C candidate |
 | `sql-blob-reopen-corpus-result-02.json` | Full frontend corpus, 24,208 passes and 873 existing skips |
 | `sql-blob-reopen-cursor-authority-result-02.json` | Four direct cursor checks after participant restart |
-| `sql-blob-reopen-mainline-02.json` | Latest fetch, already integrated mainline `ad12db5ee44e65f4ed26704054bb92e2a2c49ccb` |
+| `sql-blob-reopen-mainline-03.json` | Latest fetch, already integrated mainline `ad12db5ee44e65f4ed26704054bb92e2a2c49ccb` |
 
 The ongoing runs are `sql-blob-reopen-native-capi` and
 `sql-blob-reopen-retained-native`. Their terminal records must be checked before

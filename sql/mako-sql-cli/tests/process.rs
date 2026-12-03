@@ -619,3 +619,24 @@ fn constraint_errors_report_extended_codes_and_roll_back_batch_work() {
         );
     }
 }
+
+#[test]
+fn raw_text_rows_preserve_bytes_and_storage_class_after_restart() {
+    let mut f = Fixture::new();
+    f.execute(true, "CREATE TABLE t(v TEXT); INSERT INTO t VALUES(CAST(x'610062' AS TEXT)),(CAST(x'61FF0062' AS TEXT)),(CAST(x'EDA0BD' AS TEXT)),('é');").success();
+    f.configure(false);
+    let out = f.execute(
+        false,
+        "SELECT v,typeof(v),hex(v),CAST(v AS BLOB) FROM t ORDER BY rowid;",
+    );
+    out.success();
+    assert_eq!(
+        out.rows(),
+        vec![
+            json!(["a\u{0000}b", "text", "610062", {"blob":"610062"}]),
+            json!([{"text_hex":"61ff0062"}, "text", "61FF0062", {"blob":"61ff0062"}]),
+            json!([{"text_hex":"eda0bd"}, "text", "EDA0BD", {"blob":"eda0bd"}]),
+            json!(["é", "text", "C3A9", {"blob":"c3a9"}]),
+        ]
+    );
+}

@@ -205,17 +205,22 @@ fn value(value: &Value) -> serde_json::Value {
                 json!({"real":if n.is_sign_negative() { "-Infinity" } else { "+Infinity" }})
             }
         }
-        Value::Text(text) => json!(text.as_str()),
-        Value::Blob(bytes) => {
-            let mut hex = String::with_capacity(bytes.len() * 2);
-            for byte in bytes.iter() {
-                use std::fmt::Write;
-                write!(&mut hex, "{byte:02x}").unwrap();
-            }
-            json!({"blob":hex})
-        }
+        Value::Text(text) => match text.as_str() {
+            Ok(text) => json!(text),
+            Err(_) => json!({"text_hex":hex(text.as_bytes())}),
+        },
+        Value::Blob(bytes) => json!({"blob":hex(bytes)}),
     }
 }
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut hex, "{byte:02x}").unwrap();
+    }
+    hex
+}
+
 fn emit(output: &mut impl Write, value: serde_json::Value) -> Result<(), Failure> {
     writeln!(output, "{value}").map_err(Failure::io)?;
     output.flush().map_err(Failure::io)

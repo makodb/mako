@@ -178,7 +178,7 @@ fn value(value: &SqlValue) -> Value {
         SqlValue::Numeric(Numeric::Float(n)) => {
             json!(["real", format!("{:016x}", f64::from(*n).to_bits())])
         }
-        SqlValue::Text(text) => json!(["text", hex(text.as_str().as_bytes())]),
+        SqlValue::Text(text) => json!(["text", hex(text.as_bytes())]),
         SqlValue::Blob(blob) => json!(["blob", hex(blob)]),
     }
 }
@@ -1444,5 +1444,22 @@ fn stored_create_text_and_temp_metadata_match_sqlite() {
         "PRAGMA temp_store='file'", "PRAGMA temp_store",
         "SELECT name FROM temp.sqlite_schema ORDER BY name",
         "PRAGMA temp.user_version", "SELECT * FROM v",
+    ], None);
+}
+
+#[test]
+fn raw_text_records_and_index_comparisons_match_sqlite() {
+    compare(&[
+        "CREATE TABLE t(v TEXT COLLATE NOCASE)",
+        "INSERT INTO t VALUES(CAST(x'FF' AS TEXT)),(CAST(x'610062' AS TEXT)),('A'),('a'),(CAST(x'410063' AS TEXT))",
+        "CREATE INDEX by_value ON t(v)",
+        "SELECT v,typeof(v),hex(v) FROM t ORDER BY v,rowid",
+        "SELECT v FROM t INDEXED BY by_value WHERE v=CAST(x'FF' AS TEXT)",
+        "SELECT v FROM t INDEXED BY by_value WHERE v=CAST(x'610062' AS TEXT) ORDER BY rowid",
+        "BEGIN",
+        "UPDATE t SET v=CAST(x'FE00' AS TEXT) WHERE rowid=1",
+        "SELECT v FROM t ORDER BY v,rowid",
+        "ROLLBACK",
+        "SELECT v FROM t ORDER BY v,rowid",
     ], None);
 }

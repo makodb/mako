@@ -53,7 +53,10 @@ Each stdout line is a JSON event:
 
 Rows stream as they are produced. Column names are a separate array, so repeated
 names remain distinguishable. Integers, finite reals, strings and NULL use JSON
-values. Blobs use `{"blob":"00ff"}` with hexadecimal bytes. Infinite reals use
+values. TEXT that is not valid UTF-8 uses `{"text_hex":"61ff0062"}` so every
+byte survives and remains distinguishable from a BLOB. Valid UTF-8 TEXT,
+including embedded NUL characters, remains a JSON string. Blobs use
+`{"blob":"00ff"}` with hexadecimal bytes. Infinite reals use
 `{"real":"+Infinity"}` or `{"real":"-Infinity"}`.
 
 `done` means that statement finished. `autocommit: false` means an explicit
