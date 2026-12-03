@@ -290,3 +290,77 @@ fn large_identifiers_survive_reopen_and_the_inline_key_boundary_is_paginated() {
             .unwrap();
     }
 }
+
+#[test]
+fn automatic_sorted_cursors_reopen_indexes_and_stream_committed_rows() {
+    use mako_mongodb::document::{Context, Engine};
+    let directory = tempfile::tempdir().unwrap();
+    {
+        let mut context =
+            Context::new(Engine::new(Store::open(directory.path()).unwrap())).unwrap();
+        let inserted = context.execute(
+            &doc! {
+                "insert":"rows", "$db":"automatic", "documents":[
+                    {"_id":3,"k":[3,13],"n":0},
+                    {"_id":1,"k":[1,11],"n":1},
+                    {"_id":2,"k":[2,12],"n":1}
+                ]
+            },
+            1,
+        );
+        assert_eq!(inserted.get_f64("ok").unwrap(), 1.0);
+        let created = context.execute(
+            &doc! {
+                "createIndexes":"rows", "$db":"automatic",
+                "indexes":[{"key":{"k":1},"name":"candidate"}]
+            },
+            1,
+        );
+        assert_eq!(created.get_f64("ok").unwrap(), 1.0);
+    }
+    let engine = Engine::new(Store::open(directory.path()).unwrap());
+    let mut context = Context::new(engine).unwrap();
+    for aggregate in [false, true] {
+        let query = doc! {"$expr":{"$gt":[{"$divide":[1,"$n"]},0]}};
+        let opening = if aggregate {
+            doc! {"aggregate":"rows", "$db":"automatic", "pipeline":[
+                {"$match":query}, {"$sort":{"k":1}}, {"$project":{"_id":1,"n":1}}
+            ], "cursor":{"batchSize":1}}
+        } else {
+            doc! {"find":"rows", "$db":"automatic", "filter":query,
+            "sort":{"k":1}, "projection":{"_id":1,"n":1}, "batchSize":1}
+        };
+        let first = context.execute(&opening, 1);
+        let cursor = first.get_document("cursor").unwrap();
+        assert_eq!(
+            cursor.get_array("firstBatch").unwrap(),
+            &vec![Bson::Document(doc! {"_id":1,"n":1})]
+        );
+        let id = cursor.get_i64("id").unwrap();
+        let updated = context.execute(
+            &doc! {
+                "update":"rows", "$db":"automatic",
+                "updates":[{"q":{"_id":2},"u":{"$set":{"n":2}}}]
+            },
+            1,
+        );
+        assert_eq!(updated.get_f64("ok").unwrap(), 1.0);
+        let more = doc! {"getMore":id,"collection":"rows","$db":"automatic","batchSize":1};
+        let second = context.execute(&more, 1);
+        assert_eq!(
+            second
+                .get_document("cursor")
+                .unwrap()
+                .get_array("nextBatch")
+                .unwrap(),
+            &vec![Bson::Document(doc! {"_id":2,"n":2})]
+        );
+        let failure = context.execute(&more, 1);
+        assert_eq!(failure.get_i32("code").unwrap(), 2);
+        assert_eq!(
+            failure.get_str("errmsg").unwrap(),
+            "Executor error during getMore :: caused by :: can't $divide by zero"
+        );
+        assert_eq!(context.execute(&more, 1).get_i32("code").unwrap(), 43);
+    }
+}

@@ -3446,3 +3446,48 @@ Behavior was compared with MongoDB 8.0.38 and its
 [cursor continuation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/commands/getmore_cmd.cpp),
 [cold plan selection](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/multi_plan.cpp)
 and [cached-plan execution](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/cached_plan.cpp).
+
+
+### Automatic sorted secondary scans
+
+- Find and aggregation now inspect ready, visible secondary indexes when no
+  explicit hint or identifier plan takes precedence. A single eligible ordinary
+  index can provide the requested order, including equality prefixes, reverse
+  traversal and merged suffix ranges. The selected cursor uses the existing
+  index incarnation, key validation and planned multikey deduplication rules.
+- The six `find_error_auto_sort` regressions now pass. The candidate also passes
+  1,408 new comparisons covering both commands, computed filters/projections,
+  errors before or after the opening batch, limits/skips, scalar/multikey
+  values, writes between batches, index drop/recreation and hidden/sparse catalog
+  exclusions. QueryPlanKilled text contains server-generated identities, so the
+  lifetime checks compare its code, name and cursor cleanup. Invalid-hint
+  catalog checks compare code/name; their six exact diagnostics remain a
+  separate pending test.
+- Rust validation passed 174 library and 25 native integration tests, formatting
+  and Clippy. A new native test reopens the store and verifies that persisted
+  multikey indexes support sorted cursors which observe later committed writes
+  and report errors during continuation. All 47 Node scenarios pass, including
+  a new driver test for streaming errors, range merges and index replacement.
+  All 10,537 query, 780 diagnostic and 34,338 sort/secondary-index regressions
+  also pass. This candidate's total is 47,069 Python comparisons, 199 Rust tests
+  and 47 Node scenarios.
+- Automatic selection remains partial. The retained `automatic_sort_competing`
+  matrix has 288 cases and 164 mismatches: identifier alternatives, bounded
+  multikey alternatives, multiple sorted indexes and sparse-index eligibility.
+  These cases, the six exact invalid-hint diagnostics and sixteen `collMod`
+  index-hiding cases are excluded from passing totals. The initial hiding test
+  reached Mako's unimplemented-command error, code 59. All failed captures are
+  preserved for the subsequent planner and catalog work.
+- The suite registers 1,414 new Python comparisons and one Node scenario. The
+  expected full counts become 1,149,153 Python checks including 24 separate
+  safety cases, 683 Rust tests/doctests and 47 Node scenarios. The existing full
+  run remains frozen on `5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`; it passed 682
+  Rust tests/doctests and continues its earlier 1,147,739-check Python suite.
+  Its outcome will not be presented as validation of these newer changes.
+
+The reference-plan captures and MongoDB 8.0.38's
+[sort candidate enumeration](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/query_planner.cpp)
+guide this increment. General automatic trials, cache promotion/replanning,
+covered/intersection plans, remaining commands/operators and operational support
+remain part of the complete compatibility goal. Complete and inventory-audited
+status remain false.

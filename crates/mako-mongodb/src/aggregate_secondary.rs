@@ -286,14 +286,36 @@ impl Pipeline {
         hint: &Hint,
         exists: bool,
     ) -> Result<()> {
-        if !self.secondary_hint {
-            return hint.validate_collection(exists);
-        }
-        let Hint::Index(value) = hint else {
-            unreachable!()
+        let query = match self.stages.first() {
+            Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
+            _ => Query::parse(&Document::new())?,
         };
-        let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
-            return Ok(());
+        let sort = self
+            .source_sort
+            .and_then(|position| match &self.stages[position] {
+                Stage::Sort(sort) => sort.index_pattern(),
+                _ => unreachable!(),
+            });
+        let index = if self.secondary_hint {
+            let Hint::Index(value) = hint else {
+                unreachable!()
+            };
+            tx.resolve_secondary_hint(database, collection, value)?
+        } else if exists
+            && !hint.explicit()
+            && !self.point_sort_elided()
+            && self.source_bounds.is_none()
+            && !query.trivially_false()
+        {
+            match sort {
+                Some(sort) => tx.automatic_sort_index(database, collection, &query, sort)?,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let Some(index) = index else {
+            return hint.validate_collection(exists);
         };
         for stage in &mut self.stages[..self.source_end] {
             if let Stage::Match(query) = stage {

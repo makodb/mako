@@ -9,6 +9,72 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    /// Resolve a single sorted secondary plan without changing an explicit
+    /// hint. Competing access paths require a trial executor; retain the
+    /// existing planner for those shapes until it can compare their work.
+    pub(crate) fn automatic_sort_index(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &crate::query::Query,
+        sort: &crate::sort::Sort,
+    ) -> Result<Option<crate::secondary_scan::Index>> {
+        if sort.sorts_identifier() || query.identifier_bounds()?.is_some() {
+            return Ok(None);
+        }
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(None);
+        };
+        let mut selected = None;
+        let mut candidates = 0;
+        for entry in metadata.indexes {
+            if entry.build.is_some() || entry.spec.get_bool("hidden").unwrap_or(false) {
+                continue;
+            }
+            let mut tree =
+                Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
+            if !tree.root()?.is_some_and(|root| root.ready) {
+                continue;
+            }
+            let index = crate::secondary_scan::Index {
+                id: entry.id,
+                spec: entry.spec,
+                paths: tree.multikey_paths()?,
+            };
+            let leading = index
+                .spec
+                .get_document("key")
+                .expect("normalized index")
+                .keys()
+                .next()
+                .expect("nonempty index");
+            let bounded = query
+                .secondary_scoped_bounds(leading, index.paths.as_ref().map(|paths| &paths[0]))?
+                .bounds
+                .is_some();
+            if query.secondary_trial_plans(&index)?.is_some() {
+                // Automatic alternatives also need cache promotion and trials
+                // against other access paths. The hinted trial is not a
+                // substitute for that planner.
+                return Ok(None);
+            }
+            let plan = crate::secondary_bounds::Plan::new(&index, query)?;
+            let ordered = !index.spec.get_bool("sparse").unwrap_or(false)
+                && (crate::secondary_scan::index_order(&index, sort, &plan)?.is_some()
+                    || crate::secondary_merge::Merge::plan(&index, &plan, sort).is_some());
+            if bounded || ordered {
+                candidates += 1;
+                if candidates > 1 {
+                    return Ok(None);
+                }
+            }
+            if ordered {
+                selected = Some(index);
+            }
+        }
+        Ok(selected)
+    }
+
     pub(crate) fn fetch_secondary_reference(
         &mut self,
         index: &crate::secondary_scan::Index,

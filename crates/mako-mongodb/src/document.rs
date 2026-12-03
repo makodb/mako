@@ -1257,8 +1257,35 @@ impl Context {
         };
         let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
             cursor.generation = tx.collection_generation(database, collection)?;
+            if !hint.explicit() && direction.is_none() && !plan_eof {
+                if let CursorSource::Data {
+                    query,
+                    projection,
+                    sort: Some(sort),
+                    allow_disk,
+                    bounds: None,
+                    ..
+                } = &cursor.source
+                {
+                    if let Some(index) =
+                        tx.automatic_sort_index(database, collection, query, sort)?
+                    {
+                        let mut source = crate::secondary_scan::Cursor::new(
+                            query.clone(),
+                            (**projection).clone(),
+                            Some((**sort).clone()),
+                            *allow_disk,
+                            false,
+                        );
+                        source.resolve_index(index)?;
+                        cursor.source = CursorSource::Secondary(Box::new(source));
+                    }
+                }
+            }
             if let CursorSource::Secondary(source) = &mut cursor.source {
-                source.resolve(tx, database, collection, &hint)?;
+                if secondary {
+                    source.resolve(tx, database, collection, &hint)?;
+                }
             } else {
                 hint.validate_collection(cursor.generation.is_some())?;
             }

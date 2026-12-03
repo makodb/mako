@@ -1,0 +1,24 @@
+{
+  "reference": "MongoDB Community 8.0.38",
+  "focused_comparisons": 1414,
+  "pending_competing_cases": 288,
+  "pending_competing_differences": 164,
+  "pending_exact_hint_errors": 6,
+  "pending_index_hiding_cases": 16,
+  "comparison_notes": [
+    "QueryPlanKilled diagnostics compare code/name and cursor cleanup; messages include server-generated identities.",
+    "Catalog invalid-hint errors compare code/name; exact text remains a separate pending test.",
+    "Other focused expression diagnostics include full message byte length, SHA256 and boundary excerpts."
+  ],
+  "sources": {
+    "probe_automatic_sort_plans_v1.json": "9841fd3eb5c9e17803654b124582c39a69b890bc31b3a2600443fd469587138e",
+    "automatic_sort_baseline_v1_observations.json": "ba7a977a38bd265dacff2da0d5695e72b255c2654fdb7cbf7b0bc07dff156fc2",
+    "automatic_sort_baseline_v1.log": "3c1bc020c9034935f95626e45e2d7ecca732172617e356444cf1a54b8dab03bb",
+    "automatic_sort_baseline_v2_observations.json": "030baa58d86236d086d4abd77c6c9a8708910b2102edcda8dd82b77111d797c2",
+    "automatic_sort_baseline_v2.log": "11c1c1175fc2ce86f71c0185349c78b8e826aaf059ce13783c10f21f42c3660d",
+    "automatic_sort_focused_v1_observations.json": "e60c55402a036eafb06bee24fca356453e5035c2d44697a1970276eece5e3225",
+    "automatic_sort_focused_v2_observations.json": "bb7c8d0ded3a8aa70dac53df667d846139c903a5daa54f77ab942444500bf768",
+    "automatic_sort_pending_v2_observations.json": "f7b5580d6f4b843e31f19fe5e1fb08f7a5637f214ac7fc94898929eadbb227c7",
+    "automatic_sort_pending_v2.log": "89958f822b9c056d1f7882e4e7459a285c35f7379858040f3369118ba6c0a40b"
+  }
+}

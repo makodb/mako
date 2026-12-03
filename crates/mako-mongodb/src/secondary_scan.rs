@@ -1,4 +1,4 @@
-//! Explicit secondary-index scans retain their catalog identity and the
+//! Secondary-index scans retain their catalog identity and the
 //! multikey deduplication decision made when the query was planned.
 use crate::{
     cursor_batch::Budget,
@@ -81,6 +81,10 @@ impl Cursor {
         let Some(index) = tx.resolve_secondary_hint(database, collection, value)? else {
             return Ok(());
         };
+        self.resolve_index(index)
+    }
+
+    pub fn resolve_index(&mut self, index: Index) -> Result<()> {
         if index
             .paths
             .as_ref()

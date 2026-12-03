@@ -14,6 +14,7 @@ const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 const NULL: Bson = Bson::Null;
 const UNDEFINED: Bson = Bson::Undefined;
 
+#[derive(Clone)]
 pub(crate) struct Sort {
     pub(crate) fields: Vec<(Vec<String>, bool)>,
     /// A natural sort selects the collection scan direction instead of a sorter.
