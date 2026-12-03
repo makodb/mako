@@ -218,6 +218,11 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
         }
     }
     if command.get_bool("apiStrict") == Ok(true)
+        && command.keys().next().is_some_and(|name| name == "distinct")
+    {
+        return Err(Error::new(323, "APIStrictError", "Provided apiStrict:true, but the command distinct is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api."));
+    }
+    if command.get_bool("apiStrict") == Ok(true)
         && command
             .keys()
             .next()

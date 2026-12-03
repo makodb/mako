@@ -9,6 +9,40 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn distinct_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+        field: &str,
+    ) -> Result<Vec<crate::secondary_scan::Index>> {
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(Vec::new());
+        };
+        let mut indexes = Vec::new();
+        for entry in metadata.indexes {
+            if entry.build.is_some()
+                || entry.spec.get_bool("hidden").unwrap_or(false)
+                || !entry
+                    .spec
+                    .get_document("key")
+                    .expect("normalized index")
+                    .contains_key(field)
+            {
+                continue;
+            }
+            let mut tree =
+                Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
+            if tree.root()?.is_some_and(|root| root.ready) {
+                indexes.push(crate::secondary_scan::Index {
+                    id: entry.id,
+                    spec: entry.spec,
+                    paths: tree.multikey_paths()?,
+                });
+            }
+        }
+        Ok(indexes)
+    }
+
     /// Resolve a single sorted secondary plan without changing an explicit
     /// hint. Competing access paths require a trial executor; retain the
     /// existing planner for those shapes until it can compare their work.

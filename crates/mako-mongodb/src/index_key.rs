@@ -86,8 +86,37 @@ impl Pattern {
             values: BTreeSet::new(),
             multikey: self.empty_paths(),
         };
-        self.expand(cursors, &mut keys)?;
+        self.expand(cursors, &mut keys.multikey, &mut |key, _| {
+            keys.values.insert(key);
+            Ok(true)
+        })?;
         Ok(keys)
+    }
+
+    /// Recover the BSON representation of a component from a live document.
+    /// Ordered keys deliberately merge numeric types. The first generated
+    /// tuple preserves the type chosen when duplicate array keys are removed.
+    pub fn value_for_key(&self, document: &Document, key: &[u8], field: usize) -> Result<Bson> {
+        let end = key
+            .len()
+            .checked_sub(12)
+            .ok_or_else(|| Error::new(1, "InternalError", "invalid secondary index key"))?;
+        let mut found = None;
+        self.expand(
+            vec![Cursor::Object(Some(document), 0); self.fields.len()],
+            &mut self.empty_paths(),
+            &mut |candidate, cursors| {
+                if candidate == key[..end] {
+                    let Cursor::Value(value) = cursors[field] else {
+                        unreachable!("complete index tuple")
+                    };
+                    found = Some(value.unwrap_or(&Bson::Null).clone());
+                    return Ok(false);
+                }
+                Ok(true)
+            },
+        )?;
+        found.ok_or_else(|| Error::new(1, "InternalError", "index key has no document value"))
     }
 
     fn resolve<'a>(&self, field: usize, cursor: Cursor<'a>) -> Cursor<'a> {
@@ -111,12 +140,17 @@ impl Pattern {
         Cursor::Value(None)
     }
 
-    fn expand(&self, mut cursors: Vec<Cursor<'_>>, keys: &mut Keys) -> Result<()> {
+    fn expand(
+        &self,
+        mut cursors: Vec<Cursor<'_>>,
+        paths: &mut MultikeyPaths,
+        visitor: &mut impl FnMut(Vec<u8>, &[Cursor<'_>]) -> Result<bool>,
+    ) -> Result<bool> {
         let mut array: Option<&Vec<Bson>> = None;
         for (field, cursor) in cursors.iter_mut().enumerate() {
             *cursor = self.resolve(field, *cursor);
             if let Cursor::Array(values, offset) = cursor {
-                keys.multikey[field].insert(*offset - 1);
+                paths[field].insert(*offset - 1);
                 if array.is_some_and(|other| !std::ptr::eq(other, *values)) {
                     return Err(Error::new(
                         171,
@@ -142,7 +176,7 @@ impl Pattern {
                     .iter()
                     .all(|cursor| matches!(cursor, Cursor::Value(None)))
             {
-                return Ok(());
+                return Ok(true);
             }
             let mut key = Vec::new();
             for (field, cursor) in cursors.iter().enumerate() {
@@ -157,8 +191,7 @@ impl Pattern {
                 }
                 key.extend(component);
             }
-            keys.values.insert(key);
-            return Ok(());
+            return visitor(key, &cursors);
         };
         // An empty terminal array has an undefined key; an empty array before
         // the end of a path has a missing field. Nested terminal arrays remain
@@ -181,9 +214,11 @@ impl Pattern {
                     cursor => cursor,
                 })
                 .collect();
-            self.expand(next, keys)?;
+            if !self.expand(next, paths, visitor)? {
+                return Ok(false);
+            }
         }
-        Ok(())
+        Ok(true)
     }
 }
 

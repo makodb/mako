@@ -401,8 +401,24 @@
       ]
     },
     "distinct": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/",
+      "gaps": [
+        "general automatic competing-index selection, trials, cache behavior, DISTINCT_SCAN skipping and explain",
+        "nonbinary collation, views, time series and unsupported index families",
+        "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
+        "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/distinct.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_paths.tsv",
+        "tests/mongodb/distinct_cases.py",
+        "tests/mongodb/distinct_edge_cases.py",
+        "tests/mongodb/distinct_driver.mjs",
+        "tests/mongodb/distinct_observations_provenance.json"
+      ]
     },
     "drop": {
       "status": "partial",

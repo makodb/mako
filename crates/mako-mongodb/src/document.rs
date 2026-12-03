@@ -351,7 +351,9 @@ impl Context {
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
             return command::execute(command, connection_id);
         }
-        let help = if matches!(name, "planCacheClear" | "count") {
+        let help = if name == "distinct" {
+            crate::distinct::help_requested(command)
+        } else if matches!(name, "planCacheClear" | "count") {
             crate::plan_cache_clear::help_requested(command)
         } else {
             Ok(false)
@@ -359,6 +361,9 @@ impl Context {
         help.and_then(|help| {
             validate_api(command)?;
             if help {
+                if name == "distinct" {
+                    return Ok(doc! {"help": "help for: distinct { distinct : 'collection name' , key : 'a.b' , query : {} }", "ok": 1.0});
+                }
                 let help = if name == "count" {
                     "help for: count count objects in collection"
                 } else {
@@ -387,6 +392,7 @@ impl Context {
             "update" => self.update(command),
             "find" => self.find(command),
             "count" => self.count(command),
+            "distinct" => self.distinct(command),
             "aggregate" => self.aggregate(command),
             "getMore" => self.get_more(command),
             "killCursors" => self.kill_cursors(command),
@@ -422,6 +428,31 @@ impl Context {
                 format!("no such command: '{name}'"),
             )),
         }
+    }
+
+    fn distinct(&mut self, command: &Document) -> Result<Document> {
+        let target = crate::distinct::target(command)?;
+        let database = string(command, "$db")?;
+        let context = self.engine.store.expression_context().for_query();
+        let values = self.engine.store.transaction(&mut self.worker, |tx| {
+            let collection = tx
+                .resolve_collection_name(database, &target)
+                .map_err(|error| {
+                    if error.code == 26 {
+                        if let crate::index_catalog::Target::Uuid(uuid) = &target {
+                            return Error::new(
+                                26,
+                                "NamespaceNotFound",
+                                format!("Unable to resolve {uuid}"),
+                            );
+                        }
+                    }
+                    error
+                })?;
+            let request = crate::distinct::Request::parse(command, &context)?;
+            request.execute(tx, database, collection.as_deref())
+        })?;
+        Ok(doc! {"values": values, "ok": 1.0})
     }
 
     fn count(&mut self, command: &Document) -> Result<Document> {

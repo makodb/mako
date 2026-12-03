@@ -46,7 +46,7 @@ or advertised wire version does not establish complete compatibility.
 | --- | --- | --- | --- |
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
-| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, collection lifecycle and database drops pass; options and namespace audits remain |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Pending |
@@ -3655,3 +3655,61 @@ full-run result. The ongoing full run remains frozen at commit
 nonbinary collation, remaining command/operator/protocol and operational work,
 and the complete canonicalization/error-order/resource audits remain open.
 Complete and inventory-audited status remain false.
+
+### Distinct reads, typed index values and response bounds
+
+The `distinct` command now supports natural and identifier scans, explicit
+secondary hints and eligible automatic secondary scans. Empty queries choose
+the shortest eligible leading-field index. Covered reads reconstruct a BSON
+component from the live document and its encoded index tuple, preserving numeric
+types without changing the stored index format. The same key traversal still
+drives insertion, deletion and multikey metadata.
+
+Natural and covered reads use separate extraction paths. Natural scans omit
+missing fields and empty arrays. Covered index values retain null for missing
+fields and undefined for empty arrays, and expand a nested array index value
+once more. Numeric path components select exact array positions; other
+components visit child objects without recursively flattening nested arrays.
+The final set uses BSON ordering and numeric equality while retaining the first
+representation observed by the selected executor.
+
+Command parsing includes the tested namespace/UUID errors, required key,
+query/hint/collation options, help and validation precedence. `distinct` is
+excluded from Stable API 1, matching the reference. Positive `maxTimeMS` values
+start a deadline checked between scan steps; yielding, interruption inside
+expensive operations and complete deadline behavior remain unfinished.
+
+Both size checks are implemented. The approximate unique-element budget counts
+the original element names. The final check includes the shared OP_MSG buffer
+framing used by the reference before it appends `ok` and the outer BSON
+terminator. Thirty-two boundary cases verify both error codes, execution
+context and the exact successful response bytes.
+
+The V3 candidate passes 2,565 new Python comparisons: 221 command cases, 1,584
+index cases, 32 numeric-update scenarios, 168 dotted-path cases, 528 validation
+cases and 32 response-size cases. It also passes 24,687 shared-index regression comparisons,
+for 27,252 passing Python comparisons on this candidate. All 202 Rust tests,
+formatting, Clippy and 50 Node scenarios pass. The native path test retains
+168 captured BSON fixtures; the driver test exercises the collection API,
+hints, typed values, deadlines and Stable API exclusion.
+
+The old candidate fails all 1,837 baseline scenarios with CommandNotFound.
+V1 passes the indexed and numeric-update matrices but exposes five diagnostic,
+ten nested-array, 160 validation/help and one response-limit differences. V2
+stops at Clippy because a test module precedes production items. V3 corrects
+these issues and passes the fourteen additional size-boundary cases. Captures,
+failed runs, source snapshots and binary hashes remain separate in
+`distinct_observations_provenance.json` and the external evidence record.
+
+Registration adds 2,565 Python comparisons, one Rust fixture test and one Node
+scenario. Expected full counts become 1,156,947 Python checks including the
+24 separate safety checks, 686 Rust tests/doctests and 50 Node scenarios. These
+are expected suite counts, not a full-run result for this candidate. The ongoing
+full run remains frozen at `5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`.
+
+Distinct remains partial. General competing-index trials/cache behavior,
+index-value skipping, explain, nonbinary collation, other index families,
+views/time series, sessions/transactions, authorization, distributed execution
+and complete namespace, option, legacy-BSON and resource audits remain open.
+The complete MongoDB 8.0 goal remains active; complete and inventory-audited
+status remain false.

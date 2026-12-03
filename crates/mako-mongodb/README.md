@@ -70,6 +70,16 @@ no logical session timeout. This negotiation does not claim full API support.
 
 ## Implemented subset
 
+- `distinct` over natural and identifier scans, explicit secondary hints and
+  eligible automatic secondary indexes. Results use BSON ordering and numeric
+  equality while preserving the first value's BSON representation. Covered
+  index reads preserve missing/null/undefined and nested-array behavior.
+  Dotted paths, numeric array positions, tested validation order, help, UUID
+  resolution and both response-size checks match the reference matrices.
+  `distinct` is excluded from Stable API 1, as in MongoDB 8.0. General competing
+  plans, index skipping, yielding, complete deadlines, other collations and the
+  remaining command audits are still open.
+
 - Byte-preserving planner errors for invalid and ambiguous index hints in
   `find`, `aggregate` and `count`. Covered diagnostics include normalized query
   trees, source sort/projection and cardinality options, collation, and the

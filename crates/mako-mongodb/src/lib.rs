@@ -14,6 +14,7 @@ pub mod command;
 mod compare;
 mod count;
 mod cursor_batch;
+mod distinct;
 pub mod document;
 pub mod error;
 mod expression;
