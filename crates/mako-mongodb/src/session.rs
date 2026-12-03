@@ -31,7 +31,7 @@ pub(crate) fn routing(command: &Document) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) struct Id {
     uuid: [u8; 16],
     uid: [u8; 32],
@@ -91,13 +91,13 @@ fn uuid(path: &str, value: &Bson) -> Result<[u8; 16]> {
 }
 
 impl Id {
-    fn parse(value: &Bson) -> Result<Self> {
+    pub(crate) fn parse_at(value: &Bson, prefix: &str) -> Result<Self> {
         let doc = value
             .as_document()
-            .ok_or_else(|| wrong_type("request.lsid", value, "object"))?;
+            .ok_or_else(|| wrong_type(prefix, value, "object"))?;
         let (mut id, mut uid, mut txn_number, mut txn_uuid) = (None, None, None, None);
         for (key, value) in doc {
-            let path = format!("request.lsid.{key}");
+            let path = format!("{prefix}.{key}");
             if !["id", "uid", "txnNumber", "txnUUID"].contains(&key.as_str()) {
                 return Err(Error::new(
                     40415,
@@ -133,11 +133,58 @@ impl Id {
             }
         }
         Ok(Self {
-            uuid: id.ok_or_else(|| missing("request.lsid.id"))?,
+            uuid: id.ok_or_else(|| missing(&format!("{prefix}.id")))?,
             uid: uid.unwrap_or_else(|| Sha256::digest([]).into()),
             txn_number,
             txn_uuid,
         })
+    }
+
+    pub(crate) fn new() -> Self {
+        Self {
+            uuid: Uuid::new().bytes(),
+            uid: Sha256::digest([]).into(),
+            txn_number: None,
+            txn_uuid: None,
+        }
+    }
+
+    pub(crate) fn parent(&self) -> Self {
+        Self {
+            txn_number: None,
+            txn_uuid: None,
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn is_child(&self) -> bool {
+        self.txn_uuid.is_some()
+    }
+
+    pub(crate) fn validate_pair(&self) -> Result<()> {
+        if self.txn_number.is_some() && self.txn_uuid.is_none() {
+            return Err(invalid(
+                "Cannot specify txnNumber in lsid without specifying txnUUID",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn to_document(&self) -> Document {
+        let mut result = bson::doc! {"id": Uuid::from_bytes(self.uuid), "uid": bson::Binary {
+            subtype: BinarySubtype::Generic, bytes: self.uid.to_vec()
+        }};
+        if let Some(number) = self.txn_number {
+            result.insert("txnNumber", number);
+        }
+        if let Some(uuid) = self.txn_uuid {
+            result.insert("txnUUID", Uuid::from_bytes(uuid));
+        }
+        result
+    }
+
+    pub(crate) fn to_client(&self) -> Document {
+        bson::doc! {"id": Uuid::from_bytes(self.uuid)}
     }
 
     pub fn validate_continuation(
@@ -211,7 +258,7 @@ impl Metadata {
             }
             let path = format!("request.{key}");
             match key.as_str() {
-                "lsid" => out.id = Some(Id::parse(value)?),
+                "lsid" => out.id = Some(Id::parse_at(value, "request.lsid")?),
                 "txnNumber" => {
                     out.txn_number = Some(match value {
                         Bson::Int64(number) => *number,
@@ -250,7 +297,10 @@ impl Metadata {
     }
 
     pub fn validate(&self, name: &str) -> Result<()> {
-        if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
+        if matches!(
+            name,
+            "hello" | "isMaster" | "ismaster" | "ping" | "refreshLogicalSessionCacheNow"
+        ) {
             if self.autocommit.is_some() {
                 return Err(Error::new(
                     263,
@@ -279,6 +329,7 @@ impl Metadata {
                     "Internal sessions are not supported outside of transactions",
                 ));
             }
+            crate::session_cache::attach(id)?;
         } else if self.txn_number.is_some() {
             return Err(invalid(
                 "Transaction number requires a session ID to also be specified",

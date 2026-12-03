@@ -60,6 +60,7 @@ impl Drop {
         command::validate_generic_fields(command)?;
         let selection = selection.ok_or_else(|| missing("dropIndexes.index"))?;
         let collection = collection(command, "dropIndexes")?.to_owned();
+        crate::session::validate(command)?;
         no_deadline(command)?;
         crate::index_catalog::local_read_concern(command, "dropIndexes")?;
         crate::write_concern::parse(command)?;
@@ -103,6 +104,7 @@ impl Create {
                     "commitQuorum",
                     "maxTimeMS",
                     "ignoreUnknownIndexOptions",
+                    "help",
                 ],
             )?;
             match (field.as_str(), value) {
@@ -160,6 +162,10 @@ impl Create {
         command::validate_generic_fields(command)?;
         let indexes = indexes.ok_or_else(|| missing("createIndexes.indexes"))?;
         let collection = collection(command, "createIndexes")?.to_owned();
+        crate::session::validate(command)?;
+        if command.contains_key("help") {
+            return Err(Error::unsupported("createIndexes help is not implemented"));
+        }
         no_deadline(command)?;
         crate::index_catalog::local_read_concern(command, "createIndexes")?;
         crate::write_concern::parse(command)?;

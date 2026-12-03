@@ -71,6 +71,7 @@ impl Request {
             .get_str("$db")
             .expect("validated database")
             .to_owned();
+        crate::session::validate(command)?;
         let help = crate::distinct::help_requested(command)?;
         if help {
             return Ok(Self {

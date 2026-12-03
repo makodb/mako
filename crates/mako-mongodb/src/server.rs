@@ -42,22 +42,43 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     listener.set_nonblocking(true)?;
     let next_connection = AtomicI64::new(1);
     let response_id = Arc::new(AtomicI32::new(1));
-    let maintenance = config
-        .engine
-        .as_ref()
-        .map(|engine| {
+    let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
+    if let Some(engine) = &config.engine {
+        for sessions in [false, true] {
             let engine = Arc::clone(engine);
-            let shutdown = Arc::clone(&shutdown);
-            thread::Builder::new()
-                .name("mongo-cleanup".into())
+            let stopping = Arc::clone(&shutdown);
+            let worker = thread::Builder::new()
+                .name(
+                    if sessions {
+                        "mongo-sessions"
+                    } else {
+                        "mongo-cleanup"
+                    }
+                    .into(),
+                )
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn(move || {
-                    if let Err(error) = engine.maintain(&shutdown) {
-                        eprintln!("MongoDB collection cleanup: {error}");
+                    let result = if sessions {
+                        engine.maintain_sessions(&stopping)
+                    } else {
+                        engine.maintain(&stopping)
+                    };
+                    if let Err(error) = result {
+                        eprintln!("MongoDB background maintenance: {error}");
                     }
-                })
-        })
-        .transpose()?;
+                });
+            match worker {
+                Ok(worker) => maintenance.push(worker),
+                Err(error) => {
+                    shutdown.store(true, Ordering::Release);
+                    for worker in maintenance {
+                        let _ = worker.join();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+    }
     let mut workers: Vec<(TcpStream, JoinHandle<()>)> = Vec::new();
     let result = (|| {
         while !shutdown.load(Ordering::Acquire) {
@@ -112,8 +133,8 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     for (_, worker) in workers {
         let _ = worker.join();
     }
-    if let Some(maintenance) = maintenance {
-        let _ = maintenance.join();
+    for worker in maintenance {
+        let _ = worker.join();
     }
     result
 }

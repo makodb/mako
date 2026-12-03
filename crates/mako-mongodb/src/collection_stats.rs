@@ -121,6 +121,7 @@ impl Request {
                 "Invalid namespace specified: {name}"
             )));
         }
+        crate::session::validate(command)?;
         let help = crate::distinct::help_requested(command)?;
         let deadline = if help {
             None

@@ -714,8 +714,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/enablesharding/"
     },
     "endSessions": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/endsessions/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/endsessions/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_command.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/storage/sessions.rs",
+        "crates/mako-mongodb/tests/fixtures/session_lifecycle.tsv",
+        "tests/mongodb/session_lifecycle_cases.py",
+        "tests/mongodb/session_activity_cases.py",
+        "tests/mongodb/session_cache_cases.py",
+        "tests/mongodb/session_background_cases.py",
+        "tests/mongodb/session_cache_suite.py",
+        "tests/mongodb/session_cache_observations_provenance.json"
+      ],
+      "gaps": [
+        "authenticated user binding, distributed session handling and complete command/option/validation audit",
+        "operation cancellation, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit"
+      ]
     },
     "explain": {
       "status": "pending",
@@ -1248,8 +1265,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refinecollectionshardkey/"
     },
     "refreshSessions": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refreshsessions/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refreshsessions/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_command.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/storage/sessions.rs",
+        "crates/mako-mongodb/tests/fixtures/session_lifecycle.tsv",
+        "tests/mongodb/session_lifecycle_cases.py",
+        "tests/mongodb/session_activity_cases.py",
+        "tests/mongodb/session_cache_cases.py",
+        "tests/mongodb/session_background_cases.py",
+        "tests/mongodb/session_cache_suite.py",
+        "tests/mongodb/session_cache_observations_provenance.json"
+      ],
+      "gaps": [
+        "authenticated user binding, distributed session handling and complete command/option/validation audit",
+        "operation cancellation, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit"
+      ]
     },
     "reIndex": {
       "status": "pending",
@@ -1418,8 +1452,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/split/"
     },
     "startSession": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/startsession/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/startsession/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_command.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/storage/sessions.rs",
+        "crates/mako-mongodb/tests/fixtures/session_lifecycle.tsv",
+        "tests/mongodb/session_lifecycle_cases.py",
+        "tests/mongodb/session_activity_cases.py",
+        "tests/mongodb/session_cache_cases.py",
+        "tests/mongodb/session_background_cases.py",
+        "tests/mongodb/session_cache_suite.py",
+        "tests/mongodb/session_cache_observations_provenance.json"
+      ],
+      "gaps": [
+        "authenticated user binding, distributed session handling and complete command/option/validation audit",
+        "operation cancellation, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit"
+      ]
     },
     "top": {
       "status": "pending",
@@ -4532,7 +4583,8 @@
     "compression": "pending",
     "TLS": "pending",
     "connection_lifetime": "partial",
-    "logical_session_metadata": "partial"
+    "logical_session_metadata": "partial",
+    "logical_session_lifecycle": "partial"
   },
   "notes": [
     "Statuses record implementation scope, not a full compatibility claim.",
@@ -4540,7 +4592,7 @@
     "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs.",
     "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open.",
     "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
-    "Client lsid metadata and cursor ownership are implemented for ordinary, aggregate, catalog and bulk-write cursors, with standalone transaction rejection and captured field-order checks. Session negotiation remains disabled: lifecycle commands, expiration (including replacement of the existing cursor TTL), cache persistence, active-operation cancellation, authentication binding, retries, transactions and the complete generic/command validation-phase audit remain pending. See crates/mako-mongodb/src/session.rs and tests/mongodb/session_metadata_observations_provenance.json."
+    "Client lsid metadata and cursor ownership are implemented for ordinary, aggregate, catalog and bulk-write cursors. startSession, endSessions and refreshSessions now use a cache persisted to config.system.sessions, with periodic refresh, deferred ending, ordinary TTL expiration and session-based cursor cleanup. Unsessioned cursors retain their ten-minute idle TTL. Session negotiation remains disabled pending killSessions and active-operation cancellation. Authentication binding, retries, transactions, causal consistency, distributed sessions and the complete validation/resource/concurrency audit remain pending. See tests/mongodb/session_cache_observations_provenance.json and session_metadata_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

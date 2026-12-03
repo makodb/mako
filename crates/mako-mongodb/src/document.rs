@@ -28,6 +28,8 @@ mod write_statement;
 pub struct Engine {
     store: Arc<Store>,
     cursors: Mutex<Cursors>,
+    sessions: Arc<crate::session_cache::Cache>,
+    session_options: crate::session_options::Options,
 }
 
 struct Cursors {
@@ -319,8 +321,17 @@ impl Cursor {
 
 impl Engine {
     pub fn new(store: Arc<Store>) -> Arc<Self> {
+        Self::with_session_options(store, crate::session_options::Options::default())
+    }
+
+    pub fn with_session_options(
+        store: Arc<Store>,
+        options: crate::session_options::Options,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
+            sessions: crate::session_cache::Cache::new(options.maximum),
+            session_options: options,
             cursors: Mutex::new(Cursors {
                 active: HashMap::new(),
             }),
@@ -336,7 +347,9 @@ impl Engine {
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
                 .active
-                .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
+                .retain(|_, cursor| {
+                    cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL
+                });
             let reclaimed = self.store.reclaim_batch(&mut worker)?;
             let mut expiring = false;
             if Instant::now() >= next_expiration {
@@ -363,6 +376,72 @@ impl Engine {
         }
         Ok(())
     }
+
+    pub(crate) fn maintain_sessions(&self, shutdown: &AtomicBool) -> Result<()> {
+        if self.session_options.disable_refresh {
+            return Ok(());
+        }
+        let mut worker = self.store.attach_worker()?;
+        let mut next = Instant::now() + self.session_options.refresh_interval;
+        while !shutdown.load(Ordering::Acquire) {
+            if Instant::now() >= next {
+                if let Err(error) = self.refresh_sessions(&mut worker, None, Some(shutdown)) {
+                    if !shutdown.load(Ordering::Acquire) {
+                        eprintln!("MongoDB session refresh: {error}");
+                    }
+                }
+                next = Instant::now() + self.session_options.refresh_interval;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    fn refresh_sessions(
+        &self,
+        worker: &mut Worker,
+        deadline: Option<Instant>,
+        shutdown: Option<&AtomicBool>,
+    ) -> Result<()> {
+        let refreshed = self.sessions.refresh(
+            &self.store,
+            worker,
+            self.session_options.timeout_minutes,
+            bson::DateTime::now(),
+            || {
+                crate::read_metadata::check_deadline(deadline)?;
+                if shutdown.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                    return Err(Error::new(
+                        11600,
+                        "InterruptedAtShutdown",
+                        "interrupted at shutdown",
+                    ));
+                }
+                Ok(())
+            },
+            || {
+                Ok(self
+                    .cursors
+                    .lock()
+                    .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+                    .active
+                    .values()
+                    .filter_map(|cursor| cursor.session.as_ref().map(crate::session::Id::parent))
+                    .collect())
+            },
+        )?;
+        self.cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+            .active
+            .retain(|_, cursor| {
+                !cursor
+                    .session
+                    .as_ref()
+                    .is_some_and(|id| refreshed.killed.contains(&id.parent()))
+            });
+        refreshed.error.map_or(Ok(()), Err)
+    }
 }
 
 pub struct Context {
@@ -377,7 +456,16 @@ impl Context {
     }
 
     pub fn execute(&mut self, command: &Document, connection_id: i64) -> Document {
+        let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let name = command.keys().next().map(String::as_str).unwrap_or("");
+        if matches!(name, "startSession" | "endSessions" | "refreshSessions")
+            || (name == "refreshLogicalSessionCacheNow"
+                && self.engine.session_options.enable_test_commands)
+        {
+            return self
+                .session_command(command, name)
+                .unwrap_or_else(|error| error.response());
+        }
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
             return command::execute(command, connection_id);
         }
@@ -430,7 +518,10 @@ impl Context {
             crate::session::routing(command)?;
             // Typed commands initialize session semantics after their IDL
             // fields. Legacy commands do so before their run-time parsers.
-            if !matches!(name, "find" | "insert" | "update" | "delete" | "dataSize" | "datasize") {
+            if !matches!(name, "find" | "insert" | "update" | "delete" | "dataSize" | "datasize"
+                | "dbStats" | "dbstats" | "collStats" | "collstats" | "listDatabases"
+                | "aggregate" | "listCollections" | "listIndexes" | "createIndexes" | "dropIndexes"
+                | "create" | "drop" | "dropDatabase") {
                 session.validate(name)?;
             }
             if help {
@@ -452,6 +543,42 @@ impl Context {
         .unwrap_or_else(|error| error.response())
     }
 
+    fn session_command(&mut self, command: &Document, name: &str) -> Result<Document> {
+        let request = crate::session_command::Request::parse(command, name)?;
+        if request.help {
+            return Ok(crate::session_command::help(name));
+        }
+        crate::read_metadata::check_deadline(request.deadline)?;
+        match name {
+            "startSession" => {
+                let id = crate::session::Id::new();
+                self.engine.sessions.touch(&id, bson::DateTime::now())?;
+                return Ok(
+                    doc! {"id":id.to_client(),"timeoutMinutes":self.engine.session_options.timeout_minutes,"ok":1.0},
+                );
+            }
+            "endSessions" => self.engine.sessions.end(request.ids)?,
+            "refreshSessions" => {
+                for id in request.ids {
+                    crate::read_metadata::check_deadline(request.deadline)?;
+                    self.engine.sessions.touch(&id, bson::DateTime::now())?;
+                }
+            }
+            "refreshLogicalSessionCacheNow" => {
+                if let Err(error) =
+                    self.engine
+                        .refresh_sessions(&mut self.worker, request.deadline, None)
+                {
+                    if error.code != 11000 {
+                        return Err(error);
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(doc! {"ok":1.0})
+    }
+
     fn dispatch(&mut self, command: &Document, name: &str) -> Result<Document> {
         match name {
             "bulkWrite" => self.bulk_write(command),
@@ -459,6 +586,7 @@ impl Context {
             "create" => {
                 crate::ddl_request::fields(command, "create", &["create", "writeConcern"])?;
                 let collection = crate::ddl_request::collection(command, "create")?;
+                crate::session::validate(command)?;
                 crate::write_concern::parse(command)?;
                 let database = string(command, "$db")?;
                 self.engine.store.transaction(&mut self.worker, |tx| {
@@ -621,6 +749,7 @@ impl Context {
     fn drop_database(&mut self, command: &Document) -> Result<Document> {
         crate::ddl_request::fields(command, "dropDatabase", &["dropDatabase", "writeConcern"])?;
         crate::ddl_request::drop_database_type(command)?;
+        crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
         drop_database_parameter(command.get("dropDatabase"))?;
         let database = string(command, "$db")?;
@@ -638,8 +767,20 @@ impl Context {
     }
 
     fn drop_collection(&mut self, command: &Document) -> Result<Document> {
-        crate::ddl_request::fields(command, "drop", &["drop", "writeConcern"])?;
+        crate::ddl_request::fields(
+            command,
+            "drop",
+            &["drop", "writeConcern", "readConcern", "maxTimeMS", "help"],
+        )?;
         let collection = crate::ddl_request::collection(command, "drop")?;
+        crate::session::validate(command)?;
+        for key in ["readConcern", "maxTimeMS", "help"] {
+            if command.contains_key(key) {
+                return Err(Error::unsupported(format!(
+                    "drop option {key} is not implemented"
+                )));
+            }
+        }
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
         let indexes = self.engine.store.transaction(&mut self.worker, |tx| {
@@ -668,6 +809,7 @@ impl Context {
     }
 
     fn list_collections(&mut self, command: &Document) -> Result<Document> {
+        crate::read_metadata::generic(command)?;
         validate_fields(
             command,
             &[
@@ -676,6 +818,10 @@ impl Context {
                 "nameOnly",
                 "authorizedCollections",
                 "cursor",
+                "readConcern",
+                "writeConcern",
+                "maxTimeMS",
+                "help",
             ],
         )?;
         let database = string(command, "$db")?;
@@ -692,6 +838,14 @@ impl Context {
             Some(Bson::Document(options)) => cursor_batch_size(options, usize::MAX)?,
             _ => return Err(type_error("cursor", "object")),
         };
+        crate::session::validate(command)?;
+        for key in ["readConcern", "writeConcern", "maxTimeMS", "help"] {
+            if command.contains_key(key) {
+                return Err(Error::unsupported(format!(
+                    "listCollections option {key} is not implemented"
+                )));
+            }
+        }
         let snapshot = self.engine.store.transaction(&mut self.worker, |tx| {
             tx.list_collections(database, filter, name_only)
         })?;
@@ -1016,6 +1170,7 @@ impl Context {
     }
 
     fn aggregate(&mut self, command: &Document) -> Result<Document> {
+        crate::read_metadata::generic(command)?;
         validate_fields(
             command,
             &[
@@ -1027,6 +1182,10 @@ impl Context {
                 "hint",
                 "let",
                 "collation",
+                "readConcern",
+                "writeConcern",
+                "maxTimeMS",
+                "help",
             ],
         )?;
         let database = string(command, "$db")?;
@@ -1052,6 +1211,9 @@ impl Context {
         // contents or parsing pipeline stages. Preserve request field order.
         for (field, value) in command {
             match field.as_str() {
+                "maxTimeMS" => {
+                    crate::read_metadata::deadline(command)?;
+                }
                 "pipeline" => {
                     let stages = value.as_array().ok_or_else(|| type_error(field, "array"))?;
                     if stages.iter().any(|value| value.as_document().is_none()) {
@@ -1084,6 +1246,14 @@ impl Context {
         }
         let values =
             values.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?;
+        crate::session::validate(command)?;
+        for key in ["readConcern", "writeConcern", "maxTimeMS", "help"] {
+            if command.contains_key(key) {
+                return Err(Error::unsupported(format!(
+                    "aggregate option {key} is not implemented"
+                )));
+            }
+        }
         if command.get_bool("explain").unwrap_or(false) {
             return Err(Error::unsupported("aggregation explain is not implemented"));
         }
@@ -1519,9 +1689,9 @@ impl Context {
                 .cursors
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
-            cursors
-                .active
-                .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
+            cursors.active.retain(|_, cursor| {
+                cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL
+            });
             // Sort executors enforce their own memory budgets. An aggregate
             // registry cap would reject valid cursors based on unrelated work.
             let id = loop {
@@ -1584,7 +1754,7 @@ impl Context {
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
         cursors
             .active
-            .retain(|_, cursor| cursor.touched.elapsed() < CURSOR_TTL);
+            .retain(|_, cursor| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL);
         let cursor = cursors
             .active
             .get_mut(&id)

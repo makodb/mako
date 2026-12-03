@@ -61,6 +61,7 @@ impl Request {
                 _ => (),
             }
         }
+        crate::session::validate(command)?;
         let help = crate::distinct::help_requested(command)?;
         if help {
             return Ok(Self {

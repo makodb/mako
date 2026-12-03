@@ -4469,3 +4469,81 @@ Registered expectations are 1,194,937 Python checks including 24 safety checks,
 not a new full-suite pass. The older frozen full run at
 `492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. Command inventory counts
 remain 26 partial and 134 pending; complete and inventory-audit flags remain false.
+
+### Stage 5: session cache persistence and lifecycle (2026-12-03)
+
+`startSession`, `endSessions` and `refreshSessions` now maintain local logical
+sessions. Valid session metadata vivifies the parent session at the command's
+session-initialization phase, including later-failing commands. The cache keeps
+recent activity, pending endings and running-operation references separately.
+A refresh writes ordinary durable records to `config.system.sessions`, using the
+flush time for `lastUse` and preserving other record fields. The cache creates
+`lsidTTLIndex` and repairs its expiration duration through the internal catalog;
+this does not implement the public `collMod` command.
+
+Ending a session records an intent. The next refresh deletes its persistent row
+and closes matching cursors. Activity before that refresh does not cancel the
+ending, and clients may reuse the identifier afterward. Missing persistent rows
+also expire cursors, except for sessions newly vivified during the refresh.
+Explicit session cursors now follow this lifecycle instead of the ten-minute
+cursor idle timeout. Cursors without sessions retain that timeout. The existing
+TTL worker expires old persistent session rows through the `lastUse` index.
+Running-operation references keep long operations active across cache flushes;
+interrupting those operations is still pending.
+
+A dedicated worker refreshes sessions every five minutes by default, independently
+of TTL and dropped-collection cleanup. Each session write or removal uses a short
+native transaction. An unordered flush continues after individual write failures,
+restores pending activity when needed, and still processes endings. Refreshes
+serialize without holding the activity or cursor mutex during storage work.
+Deadline and shutdown checks occur between records and while waiting for a flush.
+Startup options include `logicalSessionRefreshMillis`,
+`localLogicalSessionTimeoutMinutes`, `maxSessions`,
+`disableLogicalSessionCacheRefresh` and `enableTestCommands`.
+`refreshLogicalSessionCacheNow` is available only with test commands enabled.
+Default timeout and recent-cache capacity are thirty minutes and one million.
+Runtime parameter commands and full startup-option equivalence remain pending.
+
+The final frozen executable is `mako-mongodb-session-cache-v4`, SHA-256
+`86c90a1618163774508de3424fb866d363234a22588ae50d790a42c025209474`.
+It is byte-identical to V3, which ran the live comparisons. V4 changes only three
+unit-test slice constructions requested by Clippy. Container validation passed
+5,400 distinct Python checks: 348 full lifecycle-command replies, 161 session
+activity/validation-phase checks, twelve persistent-cache/cursor scenarios, five
+periodic-refresh scenarios, four capacity scenarios, 3,479 existing session
+checks, and 1,391 affected catalog/statistics/DDL regressions. The new integrated
+launcher separately passed its 530 checks using three isolated startup settings.
+All 226 adapter Rust tests passed; the six cache tests passed again after the
+Clippy-only test edits. Formatting and Clippy passed. No new Node run was needed
+for this checkpoint; driver session negotiation remains disabled.
+
+The 348 lifecycle fixtures preserve complete validation errors. Activity checks
+compare whether a session is persisted, with raw command replies retained;
+they do not claim full support for currently unsupported command options.
+Generated session UUIDs, timestamps and cursor IDs are checked by type/identity
+relationships rather than compared across deployments. Persistent identifiers
+and TTL definitions are compared as exact BSON. Native checks also cover restart,
+custom-field preservation, active-operation references, interrupted and partially
+failed flushes, cache restoration, and TTL expiration followed by cursor cleanup.
+Evidence and retained failed attempts are indexed in
+`tests/mongodb/session_cache_observations_provenance.json`.
+
+The first candidate had five activity-order differences, fixed before V2. The
+first broad runner had one cache assertion failure without a traceback; the
+isolated diagnostic passed. Its wall-clock lower bound compared microseconds to
+BSON milliseconds, so the bound was corrected to millisecond precision. Subsequent
+focused and registered runs passed. The original failure and captures remain
+preserved. Initial compilation and Clippy failures are also retained.
+
+The handshake still omits `logicalSessionTimeoutMinutes`. Next work is
+`killSessions`, active-operation cancellation, then driver negotiation. Further
+gaps include authenticated session ownership, causal consistency, retryable
+writes, transactions, distributed sessions, arbitrary command validation phases,
+cache/flush/cursor concurrency and resource auditing, and specialized TTL and
+replica-set-state behavior. This checkpoint establishes partial lifecycle support.
+
+Registered expectations are now 1,195,467 Python checks including 24 safety
+checks, 710 Rust tests/doctests and 60 Node scenarios. These are coverage
+expectations, not a new full-suite pass. The older frozen full run at
+`492390926815d4fced9ef959ebbc0ea2cce9e7eb` remains active. Command inventory counts
+are 29 partial and 131 pending. Complete and inventory-audit flags remain false.

@@ -35,6 +35,7 @@ mod index_drop;
 #[cfg(test)]
 mod index_multikey;
 mod index_read;
+mod sessions;
 pub(crate) mod ttl;
 
 const TABLE: &str = "mako.mongodb.v1";

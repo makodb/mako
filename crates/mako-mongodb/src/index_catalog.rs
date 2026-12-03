@@ -33,6 +33,7 @@ impl Request {
                     "readConcern",
                     "writeConcern",
                     "maxTimeMS",
+                    "help",
                 ],
             )?;
             match field.as_str() {
@@ -82,6 +83,10 @@ impl Request {
             }
             _ => return Err(type_error("listIndexes", "string or UUID")),
         };
+        crate::session::validate(command)?;
+        if command.contains_key("help") {
+            return Err(Error::unsupported("listIndexes help is not implemented"));
+        }
         // A zero time limit disables the deadline. Positive deadlines need a
         // shared interruptible command context before they can be accepted.
         if let Some(value) = command.get("maxTimeMS") {
