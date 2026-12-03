@@ -33,6 +33,7 @@ from automatic_sparse_cases import (automatic_sparse_selection, automatic_sparse
     automatic_sparse_duplicates)
 from automatic_sparse_api_cases import (automatic_sparse_api_reads, automatic_sparse_api_counts,
     automatic_sparse_api_create)
+from read_collation_cases import (read_collation_parser, read_collation_phases, read_collation_binary)
 from arithmetic_cases import arithmetic_cases
 from field_update_cases import field_update_cases
 from array_update_cases import array_update_cases
@@ -699,6 +700,9 @@ def main():
                                         + automatic_sparse_api_reads(addresses, client)
                                         + automatic_sparse_api_counts(addresses, client)
                                         + automatic_sparse_api_create(addresses, client))
+                    read_collations = (read_collation_parser(addresses, client)
+                                       + read_collation_phases(addresses, client)
+                                       + read_collation_binary(addresses, client))
                     arithmetic = arithmetic_cases(addresses, client)
                     fields = field_update_cases(addresses, client)
                     arrays = array_update_cases(addresses, client)
@@ -1233,7 +1237,7 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs", "expression_planner_driver.mjs", "expression_planner_bytes_driver.mjs", "expression_string_driver.mjs", "expression_string_position_driver.mjs", "expression_trim_driver.mjs", "expression_replace_one_driver.mjs", "expression_replace_all_driver.mjs", "expression_regex_driver.mjs", "expression_sqrt_driver.mjs", "expression_cast_driver.mjs", "write_reply_driver.mjs", "find_error_driver.mjs", "automatic_sort_driver.mjs", "automatic_sparse_driver.mjs"]:
+                    for driver in ["driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs", "expression_planner_driver.mjs", "expression_planner_bytes_driver.mjs", "expression_string_driver.mjs", "expression_string_position_driver.mjs", "expression_trim_driver.mjs", "expression_replace_one_driver.mjs", "expression_replace_all_driver.mjs", "expression_regex_driver.mjs", "expression_sqrt_driver.mjs", "expression_cast_driver.mjs", "write_reply_driver.mjs", "find_error_driver.mjs", "automatic_sort_driver.mjs", "automatic_sparse_driver.mjs", "read_collation_driver.mjs"]:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -1254,6 +1258,7 @@ def main():
                               "python_find_error_cases": find_errors,
                               "python_automatic_sort_cases": automatic_sorts,
                               "python_automatic_sparse_cases": automatic_sparse,
+                              "python_read_collation_cases": read_collations,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,
                               "python_array_update_cases": arrays,
@@ -1333,7 +1338,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

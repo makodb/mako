@@ -70,6 +70,11 @@ no logical session timeout. This negotiation does not claim full API support.
 
 ## Implemented subset
 
+- Explicit simple binary collation in `find` and `aggregate`, including empty
+  specifications, cursor continuation and strict Stable API reads. Find rejects
+  explicit null; aggregation treats it as omitted. Validation follows request
+  field order before query or pipeline parsing. Locale-sensitive collations and
+  exact collation error messages remain unfinished.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
   checksum validation, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with

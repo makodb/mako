@@ -947,6 +947,7 @@ impl Context {
                 "allowDiskUse",
                 "hint",
                 "let",
+                "collation",
             ],
         )?;
         let database = string(command, "$db")?;
@@ -962,29 +963,54 @@ impl Context {
             }
             _ => return Err(type_error("aggregate", "collection name")),
         };
-        let values = command
-            .get("pipeline")
-            .ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?
-            .as_array()
-            .ok_or_else(|| type_error("pipeline", "array"))?;
-        if values.iter().any(|value| value.as_document().is_none()) {
-            return Err(type_error("pipeline stage", "object"));
-        }
-        for field in ["explain", "allowDiskUse"] {
-            if command
-                .get(field)
-                .is_some_and(|value| !matches!(value, Bson::Boolean(_)))
-            {
-                return Err(type_error(field, "boolean"));
+        let empty = Document::new();
+        let mut values = None;
+        let mut batch_size = None;
+        let mut hint = Hint::None;
+        let mut variables = &empty;
+        let mut collation = None;
+        // IDL checks each supplied field before validating the collation
+        // contents or parsing pipeline stages. Preserve request field order.
+        for (field, value) in command {
+            match field.as_str() {
+                "pipeline" => {
+                    let stages = value.as_array().ok_or_else(|| type_error(field, "array"))?;
+                    if stages.iter().any(|value| value.as_document().is_none()) {
+                        return Err(type_error("pipeline stage", "object"));
+                    }
+                    values = Some(stages);
+                }
+                "explain" | "allowDiskUse" => {
+                    if !matches!(value, Bson::Boolean(_)) {
+                        return Err(type_error(field, "boolean"));
+                    }
+                }
+                "cursor" => {
+                    let options = value
+                        .as_document()
+                        .ok_or_else(|| type_error(field, "object"))?;
+                    batch_size = Some(cursor_batch_size(options, 101)?);
+                }
+                "hint" => hint = Hint::parse(Some(value))?,
+                "let" => {
+                    variables = match value {
+                        Bson::Document(spec) => spec,
+                        Bson::Null | Bson::Undefined => &empty,
+                        _ => return Err(type_error(field, "object")),
+                    };
+                }
+                "collation" => collation = crate::collation::read_option(Some(value), false)?,
+                _ => (),
             }
         }
+        let values =
+            values.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?;
         if command.get_bool("explain").unwrap_or(false) {
             return Err(Error::unsupported("aggregation explain is not implemented"));
         }
-        let empty = Document::new();
-        let options = match command.get("cursor") {
-            Some(Bson::Document(options)) => options,
-            None if command.contains_key("explain") => &empty,
+        let batch_size = match batch_size {
+            Some(value) => value,
+            None if command.contains_key("explain") => 101,
             None => {
                 return Err(Error::new(
                     9,
@@ -992,15 +1018,10 @@ impl Context {
                     "aggregate requires a cursor option",
                 ))
             }
-            _ => return Err(type_error("cursor", "object")),
         };
-        let batch_size = cursor_batch_size(options, 101)?;
-        let hint = Hint::parse(command.get("hint"))?;
-        let variables = match command.get("let") {
-            Some(Bson::Document(variables)) => variables,
-            None | Some(Bson::Null | Bson::Undefined) => &empty,
-            _ => return Err(type_error("let", "object")),
-        };
+        if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
+            crate::collation::binary(spec)?;
+        }
         crate::pipeline_stage::validate_envelope(values)?;
         let context = self
             .engine
@@ -1058,37 +1079,62 @@ impl Context {
                 "batchSize",
                 "singleBatch",
                 "let",
+                "collation",
             ],
         )?;
         let database = string(command, "$db")?;
         let collection = string(command, "find")?;
         let empty = Document::new();
-        let filter = match command.get("filter") {
-            Some(Bson::Document(filter)) => filter,
-            None => &empty,
-            _ => return Err(type_error("filter", "object")),
-        };
-        let variables = match command.get("let") {
-            Some(Bson::Document(variables)) => variables,
-            None | Some(Bson::Null | Bson::Undefined) => &empty,
-            _ => return Err(type_error("let", "object")),
-        };
-        let projection_spec = match command.get("projection") {
-            None => &empty,
-            Some(Bson::Document(document)) => document,
-            _ => return Err(type_error("projection", "object")),
-        };
-        let sort_spec = match command.get("sort") {
-            None => None,
-            Some(Bson::Document(spec)) => Some(spec),
-            _ => return Err(type_error("sort", "object")),
-        };
-        let limit = find_count(command, "limit", 0)?;
-        let skip = find_count(command, "skip", 0)?;
-        let allow_disk = boolean(command, "allowDiskUse", true)?;
-        let hint = Hint::parse(command.get("hint"))?;
-        let batch_size = find_count(command, "batchSize", 101)?;
-        let single_batch = boolean(command, "singleBatch", false)?;
+        let mut filter = &empty;
+        let mut variables = &empty;
+        let mut projection_spec = &empty;
+        let mut sort_spec = None;
+        let mut collation = None;
+        let mut limit = 0;
+        let mut skip = 0;
+        let mut batch_size = 101;
+        let mut allow_disk = true;
+        let mut single_batch = false;
+        let mut hint = Hint::None;
+        for (field, value) in command {
+            match field.as_str() {
+                "filter" => {
+                    filter = value
+                        .as_document()
+                        .ok_or_else(|| type_error(field, "object"))?
+                }
+                "projection" => {
+                    projection_spec = value
+                        .as_document()
+                        .ok_or_else(|| type_error(field, "object"))?
+                }
+                "sort" => {
+                    sort_spec = Some(
+                        value
+                            .as_document()
+                            .ok_or_else(|| type_error(field, "object"))?,
+                    )
+                }
+                "let" => {
+                    variables = match value {
+                        Bson::Document(spec) => spec,
+                        Bson::Null | Bson::Undefined => &empty,
+                        _ => return Err(type_error(field, "object")),
+                    };
+                }
+                "collation" => collation = crate::collation::read_option(Some(value), true)?,
+                "limit" => limit = find_count(command, field, 0)?,
+                "skip" => skip = find_count(command, field, 0)?,
+                "batchSize" => batch_size = find_count(command, field, 101)?,
+                "allowDiskUse" => allow_disk = boolean(command, field, true)?,
+                "singleBatch" => single_batch = boolean(command, field, false)?,
+                "hint" => hint = Hint::parse(Some(value))?,
+                _ => (),
+            }
+        }
+        if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
+            crate::collation::binary(spec)?;
+        }
         // Envelope validation precedes binding; binding precedes parsing the
         // sort, filter and projection expressions, even for an empty source.
         let context = self

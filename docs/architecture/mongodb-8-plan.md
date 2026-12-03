@@ -3561,3 +3561,52 @@ Reference planning rules were checked against
 `r8.0.38/src/mongo/db/query/planner_ixselect.cpp` and the pinned server. Full
 compatibility, general automatic planning, caches, covered/intersection plans,
 other index families and the remaining command/operational audits are still open.
+
+
+### Explicit binary collation on reads
+
+Find and aggregation now accept empty or explicit `locale: "simple"` collation
+objects. The existing binary comparator also governs requests containing valid
+collation options such as strength, normalization and numeric ordering, matching
+the pinned server's treatment of the simple locale. Find rejects explicit null
+and undefined; aggregation treats them as omitted. Envelope fields are parsed
+in request order, and collation contents are validated before binding variables
+or parsing query and pipeline expressions.
+
+The V2 candidate passes 1,470 new differential comparisons: 414 parser cases,
+84 validation-phase cases and 972 read/cursor traces. These include missing and
+empty collections, Unicode strings, numeric-looking strings, regex and expression
+predicates, natural and secondary hints, and initial/continuation batches.
+All 199 Rust tests, formatting, Clippy and 49 Node scenarios pass. The new driver
+uses both strict and non-strict Stable API requests. Parser failures currently
+compare code/name; exact IDL diagnostic text remains open.
+
+The baseline had 1,316 differences in these 1,470 comparisons. The first candidate
+passed parser and read cases but retained four reversed-field error-order
+mismatches. V2 fixes those by visiting envelope fields in request order. Both
+candidates, captures and failures remain preserved in the evidence directory.
+
+The retained hint diagnostic matrix now has matching code/name in all 478 cases,
+including the formerly rejected simple-collation request. Every exact diagnostic
+still differs. Typed BSON fixtures are preserved in `hint_diagnostic_cases.py`,
+unregistered and excluded from passing counts. Canonical query trees, BSON debug
+formatting and ambiguous-index descriptions are the next implementation work.
+
+Regular suite registration adds 1,470 Python checks and one Node scenario.
+Expected full counts are 1,153,127 Python checks including 24 separate safety
+checks, 683 Rust tests/doctests and 49 Node scenarios. These totals describe the
+registered suite; the ongoing full run remains frozen at the earlier
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98` commit. Nonbinary collation, exact
+validation messages, the broader parser/order audit and all other tracked
+compatibility gaps remain part of the full goal. Complete and inventory-audited
+status remain false.
+
+The completed targeted regression run adds 32,179 comparisons, bringing this
+candidate to 33,649 passing Python comparisons. It covers existing command
+variable binding, aggregation parsing and cursor boundaries, sorts, hints,
+preparation/execution error phases, automatic sorted scans and sparse/Stable API
+behavior. The runner accidentally repeated a lifecycle fixture already included
+in `aggregate_cases`; that extra invocation hit a reference duplicate-key error.
+The failed log is retained, the repeated invocation is excluded from totals, and
+only the unrun suffix resumed. `read_collation_observations_provenance.json`
+records the captures, source hashes and this runner correction.

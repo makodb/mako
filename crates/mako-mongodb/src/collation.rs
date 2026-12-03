@@ -2,6 +2,26 @@
 use crate::error::{Error, Result};
 use bson::{Bson, Document};
 
+/// Find requires an object even for an explicit null. The aggregation IDL
+/// treats null and undefined as an omitted optional object. Validate the
+/// object's contents only after the remaining command envelope is parsed.
+pub(crate) fn read_option(value: Option<&Bson>, find: bool) -> Result<Option<&Document>> {
+    match value {
+        None => Ok(None),
+        Some(Bson::Document(spec)) => Ok(Some(spec)),
+        Some(Bson::Null | Bson::Undefined) if !find => Ok(None),
+        _ => Err(Error::new(
+            14,
+            "TypeMismatch",
+            if find {
+                "Expected field collationto be of type object"
+            } else {
+                "collation must be an object"
+            },
+        )),
+    }
+}
+
 fn type_error(field: &str) -> Error {
     Error::new(
         14,
