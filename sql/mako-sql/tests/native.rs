@@ -79,6 +79,8 @@ mod rollback_policy;
 mod rollback_variants;
 #[path = "support/schema_cookie.rs"]
 mod schema_cookie;
+#[path = "support/analyze.rs"]
+mod analyze;
 // Share the established process ownership and failed-directory preservation.
 #[path = "support/recovery_local.rs"]
 mod recovery_local;

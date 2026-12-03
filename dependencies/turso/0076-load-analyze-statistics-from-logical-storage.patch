@@ -1,0 +1,93 @@
+diff --git a/core/stats.rs b/core/stats.rs
+index c56ab89c04454d2c8a05cdd0edf6ac5f0cec0cd8..444f08f6afbbe09c58e00343623dd5c2dcde80b1 100644
+--- a/core/stats.rs
++++ b/core/stats.rs
+@@ -173,7 +173,11 @@ fn refresh_analyze_stats_nonblock_inner(
+     loop {
+         match st {
+             RefreshAnalyzeStatsState::Start => {
+-                if !conn.is_db_initialized() || conn.is_nested_stmt() {
++                // Logical databases keep rows in the provider and never initialize
++                // the native pager. Their catalog determines whether stats exist.
++                if (conn.logical_session.is_none() && !conn.is_db_initialized())
++                    || conn.is_nested_stmt()
++                {
+                     return Ok(IOResult::Done(()));
+                 }
+                 if matches!(conn.get_tx_state(), TransactionState::Write { .. }) {
+diff --git a/docs/sql-reference/statements/analyze.mdx b/docs/sql-reference/statements/analyze.mdx
+index b415a2630075e8ef3b9f76d77a7f47d53e403e1c..f098ba4d2c4df65f0db0f7c52afcf0e6eef4b4e8 100644
+--- a/docs/sql-reference/statements/analyze.mdx
++++ b/docs/sql-reference/statements/analyze.mdx
+@@ -24,6 +24,10 @@ The ANALYZE statement gathers statistics about the distribution of values in ind
+ - The order in which to process tables in a join
+ - Whether to use an index or a full table scan
+
++For logical transactional storage, an autocommit `ANALYZE` refreshes the
++statistics used by subsequent query plans. Reopening the logical database also
++loads its stored `sqlite_stat1` rows for planning.
++
+ ### Forms
+
+ | Form | Description |
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 93507f35c3881b3e88ec951b5fc1f0333a272302..e2da4736b39e7fa9484194fcd373d7f231f1e5d0 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -8643,3 +8643,56 @@ fn logical_callback_retained_writer_releases_only_its_statement_mark() {
+         }
+     }
+ }
++
++
++// The logical main database has no initialized native pager. ANALYZE must
++// still read its statistics through logical cursors, including after reopen.
++#[test]
++fn logical_analyze_uses_statistics_without_a_native_pager() {
++    logical_analyze_statistics_history(false);
++}
++
++#[test]
++fn logical_analyze_reopen_loads_statistics_without_a_native_pager() {
++    logical_analyze_statistics_history(true);
++}
++
++fn logical_analyze_statistics_history(reopen: bool) {
++    use rusqlite::types::Value::Text;
++    for (table, first_index, second_index, records) in [
++        ("t", "ia", "ib", "('t','ia','2000 2000'),('t','ib','2000 1')"),
++        ("t", "ia", "ib", "(123,'x','10 1'),(1.5,'x','10 1'),(X'fffe','x','10 1'),('t','ia','2000 2000'),('t','ib','2000 1')"),
++        ("123", "ia", "ib", "(123,'ia','2000 2000'),(123,'ib','2000 1')"),
++        ("1.5", "ia", "ib", "(1.5,'ia','2000 2000'),(1.5,'ib','2000 1')"),
++        ("t", "111", "222", "('t',111,'2000 2000'),('t',222,'2000 1')"),
++        ("t", "ia", "ib", "(X'74',X'6961',X'323030302032303030'),(X'74',X'6962',X'323030302031')"),
++    ] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup = format!(
++            "CREATE TABLE \"{table}\"(a,b); CREATE INDEX \"{first_index}\" ON \"{table}\"(a); CREATE INDEX \"{second_index}\" ON \"{table}\"(b); CREATE TABLE other(x); ANALYZE; INSERT INTO sqlite_stat1 VALUES {records}; ANALYZE other"
++        );
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        let conn = if reopen {
++            drop(conn);
++            model.open()
++        } else {
++            conn
++        };
++        let query = format!("EXPLAIN QUERY PLAN SELECT * FROM \"{table}\" WHERE a=1 AND b>5");
++        let actual = super::common::limbo_exec_rows(&conn, &query);
++        let reference = super::common::sqlite_exec_rows(&sqlite, &query);
++        let detail = |rows: &[Vec<rusqlite::types::Value>]| match &rows[0][3] {
++            Text(value) => value.clone(),
++            other => panic!("expected query-plan detail, got {other:?}"),
++        };
++        assert_eq!(detail(&actual), detail(&reference), "reopen={reopen}: {records}");
++        assert!(detail(&actual).contains(&format!("USING INDEX {second_index} (b>?)")));
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT tbl,idx,stat FROM sqlite_stat1 ORDER BY rowid"),
++            super::common::sqlite_exec_rows(&sqlite, "SELECT tbl,idx,stat FROM sqlite_stat1 ORDER BY rowid")
++        );
++    }
++}

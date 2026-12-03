@@ -70,6 +70,14 @@ its saved Commit resolves on a copied history and a full recheck passes, but
 transport liveness remains open. See the
 [cursor work](../testing/turso-sql/cursor-record-reuse.md).
 
+The next full RocksDB run reached 822 passes and stopped on an ANALYZE query
+plan mismatch. Patch 0076 fixes a statistics loader that required Turso's unused
+native pager to be initialized. All 181 logical models pass. Both Mako engines
+pass the two new current/reopened-frontend histories, all seven unchanged stat1
+SQL cases and strict adapter Clippy. See the
+[statistics checkpoint](../testing/turso-sql/analyze-statistics.md). Resume the
+unchanged full corpus from this source; the other cases remain unqualified.
+
 The next checkpoint is the full applicable SQL corpus over actual Mako storage.
 Run all upstream directories and owned SQL regressions on RocksDB with the
 runner's fail-fast option, retain the first failing SQL and its native history,
@@ -88,6 +96,12 @@ The new
 [C API symbol inventory](../testing/turso-sql/c-api-symbols.md) records 155
 missing reference functions, three missing public globals, ten aborting stubs
 and 47 declaration differences requiring review.
+Separate serialization, parameter-evaluation, binding-ownership and column-name
+cache drafts now pass their standalone component and C comparisons. Their
+prepared patch chain still needs native Mako integration. Table-column metadata
+is a separate unqualified draft: one first-savepoint history and four attached
+schema-cache histories still differ from SQLite.
+
 Independent overlapping writers still return BUSY. Some out-of-order cleanup
 scenarios also hit assertions in pinned SQLite; their release and debug results
 are retained for contract review. The recursive registration destructor-count

@@ -74,3 +74,4 @@
 0073-support-sqlite-aggregate-callbacks.patch
 0074-support-sqlite-window-callbacks.patch
 0075-bound-sql-corpus-task-dispatch.patch
+0076-load-analyze-statistics-from-logical-storage.patch
