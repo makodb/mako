@@ -277,7 +277,7 @@ impl Collector<'_> {
 
 // Only identities whose complete operands are represented may coalesce.
 // Equal bounds alone do not imply equal predicates (for example two regexes).
-fn predicate_identity(value: &Condition) -> Result<Option<Vec<u8>>> {
+pub(super) fn predicate_identity(value: &Condition) -> Result<Option<Vec<u8>>> {
     let mut key = vec![condition_order(value)];
     match value {
         Condition::Compare(_, operand) => key.extend(crate::ordered_key::encode(operand)?),

@@ -69,34 +69,7 @@ impl SourcePlan {
                 sort.dependencies(&mut dependencies);
             }
         }
-        let mut exhaustive = false;
-        for stage in &mut stages[end..] {
-            exhaustive = match stage {
-                Stage::Transform(transform) => transform.dependencies(&mut dependencies),
-                Stage::Match(query) => {
-                    query.dependencies(&mut dependencies);
-                    false
-                }
-                Stage::Count { .. } => true,
-                Stage::Group(group) => {
-                    group.dependencies(&mut dependencies);
-                    true
-                }
-                Stage::Sort(sort) => {
-                    sort.dependencies(&mut dependencies);
-                    false
-                }
-                Stage::Unwind(unwind) => {
-                    unwind.dependencies(&mut dependencies);
-                    false
-                }
-                Stage::Skip(_) | Stage::Limit(_) => false,
-            };
-            if exhaustive {
-                break;
-            }
-        }
-        dependencies.whole |= !exhaustive;
+        residual_dependencies(&mut stages[end..], &mut dependencies);
         if !dependencies.whole && dependencies.paths.is_empty() {
             plan.empty = true;
         } else if matches!(&stages[end], Stage::Transform(transform)
@@ -114,4 +87,35 @@ impl SourcePlan {
         }
         Ok(plan)
     }
+}
+
+pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dependencies) {
+    let mut exhaustive = false;
+    for stage in stages {
+        exhaustive = match stage {
+            Stage::Transform(transform) => transform.dependencies(dependencies),
+            Stage::Match(query) => {
+                query.dependencies(dependencies);
+                false
+            }
+            Stage::Count { .. } => true,
+            Stage::Group(group) => {
+                group.dependencies(dependencies);
+                true
+            }
+            Stage::Sort(sort) => {
+                sort.dependencies(dependencies);
+                false
+            }
+            Stage::Unwind(unwind) => {
+                unwind.dependencies(dependencies);
+                false
+            }
+            Stage::Skip(_) | Stage::Limit(_) => false,
+        };
+        if exhaustive {
+            break;
+        }
+    }
+    dependencies.whole |= !exhaustive;
 }

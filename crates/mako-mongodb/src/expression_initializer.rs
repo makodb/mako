@@ -4,10 +4,7 @@ use super::{
     control::{self, Control},
     inspection, Expression, Scope,
 };
-use crate::{
-    error::{Error, Result},
-    expression_value::Value,
-};
+use crate::{error::Result, expression_value::Value};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Position {
@@ -24,7 +21,7 @@ impl Expression {
         self.group_initializer_value(&Scope::new(root), Position::Root)
             .map_err(|failure| {
                 if failure.code == 40066 {
-                    Error::new(7158303, "Location7158303", failure.message)
+                    failure.with_code(7158303, "Location7158303")
                 } else {
                     failure
                 }

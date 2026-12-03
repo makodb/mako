@@ -3610,3 +3610,48 @@ in `aggregate_cases`; that extra invocation hit a reference duplicate-key error.
 The failed log is retained, the repeated invocation is excluded from totals, and
 only the unrun suffix resumed. `read_collation_observations_provenance.json`
 records the captures, source hashes and this runner correction.
+
+### Exact hint diagnostics and byte-preserving errors
+
+Find, aggregation and count now construct canonical query diagnostics when a
+hint fails to resolve. The error includes normalized predicates, source sort and
+projection, applicable batch/skip/limit and collation options. Ambiguous key
+patterns describe the first two eligible catalog entries, including multikey,
+sparse and unique flags. Strict API filtering still occurs before selection.
+The formatter runs only on a tagged planning failure and does not alter the
+executable matcher or the plan cache.
+
+Error messages now retain bytes through context wrapping, code remapping, write
+replies and BSON serialization. This preserves embedded NUL and malformed UTF-8,
+including strings truncated halfway through a character. BSON and expression
+value diagnostics have separate formatting rules for legacy binary values,
+negative NaN, code with scope, DBPointer, numeric precision and nesting limits.
+
+The final V6 candidate passes 478 original typed comparisons and 771 expanded
+comparisons: 165 normalization, 124 byte/value, 62 option and 420 catalog cases.
+The added matrices compare complete error bytes and successful cursor traces.
+All 201 Rust tests, formatting, Clippy and 49 Node scenarios pass. The broader
+Python regression run passes 40,736 comparisons, including the six earlier
+exact hidden-index cases. This candidate has 41,985 passing Python comparisons.
+Regressions cover source projections and cardinality, count plans, cursor-error
+phases and limits, write truncation and rollback, automatic/sparse index choices,
+Stable API filtering, group initializer remapping and explicit binary collation.
+
+The expanded baseline had 42 normalization, five value-format, eleven option and
+210 catalog differences. The initial expanded runner stopped before comparisons
+because the driver's client constructor rejects `surrogateescape`; passing
+explicit command codec options fixes that setup while preserving raw bytes.
+V3 exposed unique-index description field order. V5 passed the expanded matrix
+but the original matrix caught one regression: empty `$nin` retains its explicit
+NOT node, while NOR over an empty membership simplifies to true. V6 preserves
+that distinction. Each failed run, candidate snapshot and corrected result is
+retained separately in `hint_diagnostic_observations_provenance.json`.
+
+Registration adds 1,255 Python comparisons and two Rust tests. Expected full
+counts become 1,154,382 Python checks including 24 separate safety checks,
+685 Rust tests/doctests and 49 Node scenarios. These are suite counts, not a new
+full-run result. The ongoing full run remains frozen at commit
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`. General planner competition,
+nonbinary collation, remaining command/operator/protocol and operational work,
+and the complete canonicalization/error-order/resource audits remain open.
+Complete and inventory-audited status remain false.

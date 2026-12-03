@@ -12,6 +12,8 @@ use crate::{
 use bson::{Bson, Document};
 use std::sync::Arc;
 
+#[path = "aggregate_diagnostic.rs"]
+mod diagnostic;
 #[path = "aggregate_group.rs"]
 mod grouping;
 #[path = "aggregate_plan.rs"]

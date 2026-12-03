@@ -70,6 +70,14 @@ no logical session timeout. This negotiation does not claim full API support.
 
 ## Implemented subset
 
+- Byte-preserving planner errors for invalid and ambiguous index hints in
+  `find`, `aggregate` and `count`. Covered diagnostics include normalized query
+  trees, source sort/projection and cardinality options, collation, and the
+  first two matching index descriptions. Abbreviated BSON strings preserve raw
+  bytes even when truncation splits a UTF-8 sequence. Diagnostic text is built
+  only after hint resolution fails. The complete normalization, validation-order
+  and diagnostic resource audits remain open.
+
 - Explicit simple binary collation in `find` and `aggregate`, including empty
   specifications, cursor continuation and strict Stable API reads. Find rejects
   explicit null; aggregation treats it as omitted. Validation follows request

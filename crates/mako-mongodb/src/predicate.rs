@@ -4,7 +4,11 @@ use crate::key::{numeric_integer, numeric_truncated_integer};
 use bson::{spec::BinarySubtype, Binary, Bson};
 
 #[derive(Clone)]
-pub(crate) struct Types(u32);
+pub(crate) struct Types {
+    mask: u32,
+    explicit: u32,
+    numeric_alias: bool,
+}
 
 impl Types {
     pub fn parse(value: &Bson) -> Result<Self> {
@@ -20,11 +24,12 @@ impl Types {
             ));
         }
         let mut mask = 0;
+        let mut numeric_alias = false;
         for value in values {
             let code = match value {
                 Bson::String(name) => match name.as_str() {
                     "number" => {
-                        mask |= (1 << 1) | (1 << 16) | (1 << 18) | (1 << 19);
+                        numeric_alias = true;
                         continue;
                     }
                     "double" => 1,
@@ -70,7 +75,16 @@ impl Types {
             };
             mask |= 1 << bit;
         }
-        Ok(Self(mask))
+        Ok(Self {
+            mask: mask
+                | if numeric_alias {
+                    (1 << 1) | (1 << 16) | (1 << 18) | (1 << 19)
+                } else {
+                    0
+                },
+            explicit: mask,
+            numeric_alias,
+        })
     }
 
     pub fn matches_code(&self, code: u8) -> bool {
@@ -79,7 +93,28 @@ impl Types {
             127 => 20,
             code => u32::from(code),
         };
-        self.0 & (1 << bit) != 0
+        self.mask & (1 << bit) != 0
+    }
+
+    pub fn diagnostic(&self) -> bson::Document {
+        let mut values = Vec::new();
+        if self.numeric_alias {
+            values.push(Bson::String("number".into()));
+        }
+        for bit in 0..=20 {
+            if self.explicit & (1 << bit) != 0 {
+                values.push(Bson::Int32(match bit {
+                    0 => -1,
+                    20 => 127,
+                    value => value,
+                }));
+            }
+        }
+        values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect()
     }
 }
 
@@ -90,6 +125,12 @@ pub(crate) struct Modulo {
 }
 
 impl Modulo {
+    pub fn diagnostic(&self, output: &mut Vec<u8>) {
+        output.extend_from_slice(
+            format!("mod {} % x == {}", self.divisor, self.remainder).as_bytes(),
+        );
+    }
+
     pub fn predicate_identity(&self) -> Vec<u8> {
         let mut output = self.divisor.to_le_bytes().to_vec();
         output.extend(self.remainder.to_le_bytes());
@@ -132,6 +173,36 @@ enum BitMask {
 }
 
 impl Bits {
+    pub fn diagnostic(&self, output: &mut Vec<u8>) {
+        let name = match (self.all, self.set) {
+            (true, true) => "$bitsAllSet",
+            (true, false) => "$bitsAllClear",
+            (false, true) => "$bitsAnySet",
+            (false, false) => "$bitsAnyClear",
+        };
+        output.extend_from_slice(name.as_bytes());
+        output.extend_from_slice(b": [");
+        let positions: Vec<u32> = match &self.mask {
+            BitMask::Positions(values) => values.clone(),
+            BitMask::Bytes(bytes) => bytes
+                .iter()
+                .enumerate()
+                .flat_map(|(index, byte)| {
+                    (0..8)
+                        .filter(move |bit| byte & (1 << bit) != 0)
+                        .map(move |bit| index as u32 * 8 + bit)
+                })
+                .collect(),
+        };
+        for (index, value) in positions.iter().enumerate() {
+            if index != 0 {
+                output.extend_from_slice(b", ");
+            }
+            output.extend_from_slice(value.to_string().as_bytes());
+        }
+        output.push(b']');
+    }
+
     pub fn position_order(&self) -> u8 {
         u8::from(!self.all) * 2 + u8::from(!self.set)
     }

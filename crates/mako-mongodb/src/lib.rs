@@ -6,6 +6,7 @@ mod aggregate;
 mod aggregation_names;
 mod arithmetic;
 mod branch_rows;
+mod bson_diagnostic;
 mod catalog;
 mod codec;
 mod collation;

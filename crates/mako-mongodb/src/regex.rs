@@ -12,6 +12,13 @@ pub(crate) struct Regex {
 }
 
 impl Regex {
+    pub fn diagnostic(&self, output: &mut Vec<u8>) {
+        output.push(b'/');
+        output.extend_from_slice(self.compiled.as_str().as_bytes());
+        output.push(b'/');
+        output.extend_from_slice(self.options.as_bytes());
+    }
+
     pub fn predicate_identity(&self) -> Vec<u8> {
         let pattern = self.compiled.as_str().as_bytes();
         let mut output = (pattern.len() as u64).to_le_bytes().to_vec();

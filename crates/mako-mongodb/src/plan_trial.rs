@@ -179,6 +179,13 @@ pub(crate) struct Executor {
 }
 
 impl Executor {
+    pub fn diagnostic_query(&self) -> &Query {
+        match &self.output {
+            Output::Find { query, .. } => query,
+            _ => unreachable!("find diagnostic on a pipeline executor"),
+        }
+    }
+
     pub fn with_replay(mut self, replay: bool) -> Self {
         self.replay = replay;
         self

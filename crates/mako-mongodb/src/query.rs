@@ -17,6 +17,9 @@ use std::sync::Arc;
 pub(crate) mod bounds;
 #[path = "query_cache.rs"]
 mod cache;
+#[path = "query_diagnostic.rs"]
+mod diagnostic;
+pub(crate) use diagnostic::{PlanContext, ProjectionSpec};
 #[path = "query_membership.rs"]
 mod membership;
 #[path = "query_paths.rs"]

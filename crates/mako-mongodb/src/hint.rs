@@ -96,9 +96,10 @@ impl Hint {
         if found {
             Ok(())
         } else {
-            Err(Error::bad_value(
-                "hint does not correspond to an existing index",
-            ))
+            Err(
+                Error::bad_value("hint provided does not correspond to an existing index")
+                    .planning(),
+            )
         }
     }
 }

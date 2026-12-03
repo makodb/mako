@@ -45,7 +45,7 @@
         "command let supports sequential constants, CURRENT rebinding and dotted traversal; full expression availability, error payload, resource and cross-command variable audit remains open",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
-        "hint_diagnostic_cases.py retains 478 unregistered exact hint-message comparisons, all currently differing; error codes/names now match including explicit simple collation; the six earlier automatic-sort hint diagnostics also remain pending",
+        "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open"
       ],
       "evidence": [
@@ -140,7 +140,12 @@
         "tests/mongodb/read_collation_cases.py",
         "tests/mongodb/read_collation_driver.mjs",
         "tests/mongodb/read_collation_observations_provenance.json",
-        "tests/mongodb/hint_diagnostic_cases.py"
+        "tests/mongodb/hint_diagnostic_cases.py",
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "tests/mongodb/hint_diagnostic_observations_provenance.json",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/bson_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv"
       ]
     },
     "analyzeShardKey": {
@@ -265,7 +270,8 @@
         "general OR/intersection plans, full index-tightness, plan caching and candidate/resource/concurrency audits",
         "positive maxTimeMS cancellation, causal read concerns, nonbinary collation, sessions, transactions, authorization and distributed counts",
         "queryable encryption and query-analysis sampling options",
-        "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open"
+        "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
+        "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open"
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -284,7 +290,13 @@
         "tests/mongodb/automatic_sparse_observations_provenance.json",
         "tests/mongodb/read_collation_cases.py",
         "tests/mongodb/read_collation_driver.mjs",
-        "tests/mongodb/read_collation_observations_provenance.json"
+        "tests/mongodb/read_collation_observations_provenance.json",
+        "tests/mongodb/hint_diagnostic_cases.py",
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "tests/mongodb/hint_diagnostic_observations_provenance.json",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/bson_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv"
       ]
     },
     "create": {
@@ -510,7 +522,7 @@
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
         "remaining diagnostic payload and phase audit beyond tested scans, explicit index plans, cold/cached trials and cursor continuations",
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
-        "hint_diagnostic_cases.py retains 478 unregistered exact hint-message comparisons, all currently differing; error codes/names now match including explicit simple collation; the six earlier automatic-sort hint diagnostics also remain pending",
+        "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open"
       ],
       "evidence": [
@@ -618,7 +630,12 @@
         "tests/mongodb/read_collation_cases.py",
         "tests/mongodb/read_collation_driver.mjs",
         "tests/mongodb/read_collation_observations_provenance.json",
-        "tests/mongodb/hint_diagnostic_cases.py"
+        "tests/mongodb/hint_diagnostic_cases.py",
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "tests/mongodb/hint_diagnostic_observations_provenance.json",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/bson_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv"
       ]
     },
     "findAndModify": {

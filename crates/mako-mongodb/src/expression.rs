@@ -4,6 +4,10 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::Bson;
 
+pub(crate) fn diagnostic_date(millis: i64) -> String {
+    string_format::date(millis, true).unwrap_or_else(|_| "illegal date".into())
+}
+
 #[path = "expression_accumulator.rs"]
 mod accumulators;
 #[path = "expression_array.rs"]

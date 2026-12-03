@@ -1,4 +1,4 @@
-"""Pending exact hint diagnostics. Unregistered until every case passes.
+"""Exact hint diagnostics against the pinned MongoDB 8.0 reference.
 
 Keep typed BSON fixtures intact; relaxed Extended JSON loses integer widths and
 out-of-range date representations needed by the diagnostic formatter.

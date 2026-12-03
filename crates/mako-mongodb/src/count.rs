@@ -33,7 +33,8 @@ pub(crate) fn target(command: &Document) -> Result<Target> {
     }
 }
 
-pub(crate) struct Request {
+pub(crate) struct Request<'a> {
+    collation: Option<&'a Document>,
     query: Query,
     hint: Hint,
     skip: u64,
@@ -53,8 +54,8 @@ fn object<'a>(value: &'a Bson, field: &str) -> Result<Option<&'a Document>> {
     }
 }
 
-impl Request {
-    pub fn parse(command: &Document, context: &crate::expression::Context) -> Result<Self> {
+impl<'a> Request<'a> {
+    pub fn parse(command: &'a Document, context: &crate::expression::Context) -> Result<Self> {
         let mut query = Document::new();
         let mut skip = 0;
         let mut limit = None;
@@ -163,6 +164,10 @@ impl Request {
             query.prepare_expression_constants(bounded);
         }
         Ok(Self {
+            collation: command
+                .get_document("collation")
+                .ok()
+                .filter(|spec| !spec.is_empty()),
             query,
             hint,
             skip,
@@ -194,8 +199,17 @@ impl Request {
             let Hint::Index(value) = &self.hint else {
                 unreachable!()
             };
-            let Some(index) =
-                tx.resolve_secondary_hint(database, collection, value, self.api_strict)?
+            let Some(index) = tx
+                .resolve_secondary_hint(database, collection, value, self.api_strict)
+                .map_err(|error| {
+                    error.with_plan_context(|| {
+                        crate::query::PlanContext {
+                            collation: self.collation,
+                            ..crate::query::PlanContext::new(database, collection, &self.query)
+                        }
+                        .format()
+                    })
+                })?
             else {
                 return Ok(0);
             };
@@ -259,7 +273,15 @@ impl Request {
             }
             return Ok(counter.count);
         }
-        self.hint.validate_collection(true)?;
+        self.hint.validate_collection(true).map_err(|error| {
+            error.with_plan_context(|| {
+                crate::query::PlanContext {
+                    collation: self.collation,
+                    ..crate::query::PlanContext::new(database, collection, &self.query)
+                }
+                .format()
+            })
+        })?;
         let natural = self.hint.natural_direction()?;
         let bounds = if natural.is_none() {
             self.query.identifier_bounds()?

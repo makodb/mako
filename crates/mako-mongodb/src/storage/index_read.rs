@@ -137,9 +137,10 @@ impl DocumentTransaction<'_> {
             }
         }
         match matching.len() {
-            0 => Err(Error::bad_value(
-                "hint does not correspond to an existing index",
-            )),
+            0 => Err(
+                Error::bad_value("hint provided does not correspond to an existing index")
+                    .planning(),
+            ),
             1 => {
                 let index = matching.remove(0);
                 let mut tree =
@@ -158,11 +159,55 @@ impl DocumentTransaction<'_> {
                     paths,
                 }))
             }
-            _ => Err(Error::new(
-                27,
-                "IndexNotFound",
-                "hint matches multiple indexes; identify by name",
-            )),
+            _ => {
+                let mut reason =
+                    b"Hint matched multiple indexes, must hint by index name. Matched: ".to_vec();
+                for (position, index) in matching.iter().take(2).enumerate() {
+                    if position != 0 {
+                        reason.extend_from_slice(b" and ");
+                    }
+                    reason.extend_from_slice(b"kp: ");
+                    crate::bson_diagnostic::document(
+                        &mut reason,
+                        index.spec.get_document("key").expect("normalized index"),
+                    )?;
+                    let paths =
+                        Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+                            .multikey_paths()?;
+                    if paths.is_none_or(|paths| paths.iter().any(|path| !path.is_empty())) {
+                        reason.extend_from_slice(b" multikey");
+                    }
+                    if index.spec.get_bool("sparse").unwrap_or(false) {
+                        reason.extend_from_slice(b" sparse");
+                    }
+                    if index.spec.get_bool("unique").unwrap_or(false) {
+                        reason.extend_from_slice(b" unique");
+                    }
+                    reason.extend_from_slice(b" name: '(");
+                    reason.extend_from_slice(
+                        index
+                            .spec
+                            .get_str("name")
+                            .expect("normalized index")
+                            .as_bytes(),
+                    );
+                    reason.extend_from_slice(b", )' io: ");
+                    let mut info =
+                        bson::doc! { "v": index.spec.get("v").expect("normalized index").clone() };
+                    if let Some(unique) = index.spec.get("unique") {
+                        info.insert("unique", unique.clone());
+                    }
+                    info.extend(
+                        index
+                            .spec
+                            .iter()
+                            .filter(|(field, _)| !matches!(field.as_str(), "v" | "unique"))
+                            .map(|(field, value)| (field.clone(), value.clone())),
+                    );
+                    crate::bson_diagnostic::document(&mut reason, &info)?;
+                }
+                Err(Error::from_bytes(27, "IndexNotFound", reason).planning())
+            }
         }
     }
 

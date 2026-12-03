@@ -41,6 +41,10 @@ pub(crate) struct Cursor {
 }
 
 impl Cursor {
+    pub fn diagnostic_query(&self) -> &Query {
+        &self.query
+    }
+
     pub fn new(
         query: Query,
         projection: Projection,

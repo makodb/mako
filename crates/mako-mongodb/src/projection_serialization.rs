@@ -4,6 +4,10 @@ use crate::{error::Result, expression::Expression, expression_value::Value};
 use bson::Bson;
 
 impl Projection {
+    pub fn diagnostic_spec(&self) -> Result<Value> {
+        self.root.serialize_for_plan()
+    }
+
     pub fn validate_serialization(&self, pipeline: bool) -> Result<()> {
         fn visit(node: &Node) -> Result<()> {
             if let Some(Action::Computed(expression)) = &node.action {

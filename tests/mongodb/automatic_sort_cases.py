@@ -127,7 +127,7 @@ def sort_catalog(addresses, client, exact_errors):
                 if not exact_errors:
                     for row in rows:
                         if row.get('code') == 2:
-                            # Detailed invalid-hint diagnostics have a separate pending check.
+                            # Detailed invalid-hint diagnostics have a separate exact check.
                             code = row['code']; name = row['codeName']; row.clear(); row.update(code=code, codeName=name)
                 actual.append(rows)
                 connection.drop_database(db.name)
@@ -166,5 +166,5 @@ def automatic_sort_catalog(addresses, client):
     return sort_catalog(addresses, client, False)
 
 
-def automatic_sort_hint_errors_pending(addresses, client):
+def automatic_sort_hint_errors(addresses, client):
     return sort_catalog(addresses, client, True)

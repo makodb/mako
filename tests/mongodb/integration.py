@@ -28,11 +28,14 @@ from find_error_cases import (find_error_auto_sort, find_error_context, find_err
 from find_error_plan_bounds_cases import find_error_plan_bounds
 from secondary_expression_trial_cases import secondary_expression_trials
 from automatic_sort_cases import (automatic_sort_single, automatic_sort_errors,
-    automatic_sort_lifetimes, automatic_sort_catalog, automatic_sort_bounds)
+    automatic_sort_lifetimes, automatic_sort_catalog, automatic_sort_bounds, automatic_sort_hint_errors)
 from automatic_sparse_cases import (automatic_sparse_selection, automatic_sparse_predicates,
     automatic_sparse_duplicates)
 from automatic_sparse_api_cases import (automatic_sparse_api_reads, automatic_sparse_api_counts,
     automatic_sparse_api_create)
+from hint_diagnostic_cases import hint_diagnostics
+from hint_diagnostic_edge_cases import (hint_diagnostic_normalization, hint_diagnostic_values,
+    hint_diagnostic_options, hint_diagnostic_catalog)
 from read_collation_cases import (read_collation_parser, read_collation_phases, read_collation_binary)
 from arithmetic_cases import arithmetic_cases
 from field_update_cases import field_update_cases
@@ -703,6 +706,12 @@ def main():
                     read_collations = (read_collation_parser(addresses, client)
                                        + read_collation_phases(addresses, client)
                                        + read_collation_binary(addresses, client))
+                    hint_diagnostics_count = (hint_diagnostics(addresses, client)
+                                              + hint_diagnostic_normalization(addresses, client)
+                                              + hint_diagnostic_values(addresses, client)
+                                              + hint_diagnostic_options(addresses, client)
+                                              + hint_diagnostic_catalog(addresses, client)
+                                              + automatic_sort_hint_errors(addresses, client))
                     arithmetic = arithmetic_cases(addresses, client)
                     fields = field_update_cases(addresses, client)
                     arrays = array_update_cases(addresses, client)
@@ -1259,6 +1268,7 @@ def main():
                               "python_automatic_sort_cases": automatic_sorts,
                               "python_automatic_sparse_cases": automatic_sparse,
                               "python_read_collation_cases": read_collations,
+                              "python_hint_diagnostic_cases": hint_diagnostics_count,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,
                               "python_array_update_cases": arrays,

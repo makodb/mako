@@ -322,7 +322,7 @@ impl State {
     pub fn add_row(&mut self, row: &Value, spec: &Spec) -> Result<()> {
         let value = spec.expression.evaluate(row, None).map_err(|failure| {
             if spec.initializer.is_some() && !spec.classic && failure.code == 40066 {
-                Error::new(7158303, "Location7158303", failure.message)
+                failure.with_code(7158303, "Location7158303")
             } else {
                 failure
             }

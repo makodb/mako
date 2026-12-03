@@ -1,4 +1,4 @@
-use bson::{doc, Document};
+use bson::{doc, Bson, Document};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -12,17 +12,48 @@ enum Phase {
 pub struct Error {
     pub code: i32,
     pub name: &'static str,
-    pub message: String,
+    pub message: Vec<u8>,
     phase: Phase,
+    planner: bool,
 }
 
 impl Error {
     pub fn new(code: i32, name: &'static str, message: impl Into<String>) -> Self {
+        Self::from_bytes(code, name, message.into().into_bytes())
+    }
+
+    pub(crate) fn from_bytes(code: i32, name: &'static str, message: Vec<u8>) -> Self {
         Self {
             code,
             name,
-            message: message.into(),
+            message,
             phase: Phase::Execution,
+            planner: false,
+        }
+    }
+
+    pub(crate) fn with_code(mut self, code: i32, name: &'static str) -> Self {
+        self.code = code;
+        self.name = name;
+        self
+    }
+
+    pub(crate) fn planning(mut self) -> Self {
+        self.planner = true;
+        self.before_execution()
+    }
+
+    pub(crate) fn with_plan_context(self, build: impl FnOnce() -> Result<Vec<u8>>) -> Self {
+        if !self.planner {
+            return self;
+        }
+        match build() {
+            Ok(mut text) => {
+                text.extend_from_slice(b" :: caused by :: ");
+                text.extend_from_slice(&self.message);
+                Self::from_bytes(self.code, self.name, text).before_execution()
+            }
+            Err(error) => error.before_execution(),
         }
     }
 
@@ -35,7 +66,10 @@ impl Error {
     }
 
     pub(crate) fn with_context(mut self, context: &str) -> Self {
-        self.message = format!("{context} :: caused by :: {}", self.message);
+        let mut message = context.as_bytes().to_vec();
+        message.extend_from_slice(b" :: caused by :: ");
+        message.extend_from_slice(&self.message);
+        self.message = message;
         self
     }
 
@@ -69,13 +103,19 @@ impl Error {
             )
             .response();
         }
-        doc! { "ok": 0.0, "errmsg": &self.message, "code": self.code, "codeName": self.name }
+        doc! { "ok": 0.0, "errmsg": Bson::from_string_bytes(self.message.clone()), "code": self.code, "codeName": self.name }
     }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({}): {}", self.name, self.code, self.message)
+        write!(
+            f,
+            "{} ({}): {}",
+            self.name,
+            self.code,
+            String::from_utf8_lossy(&self.message)
+        )
     }
 }
 
@@ -93,5 +133,25 @@ impl From<sto_rocksdb::Error> for Error {
             ),
             other => Self::new(1, "InternalError", format!("Mako storage: {other}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_bytes_survive_context_and_wire_serialization() {
+        let error = Error::from_bytes(2, "BadValue", b"a\xff\0z".to_vec())
+            .planning()
+            .with_plan_context(|| Ok(b"query".to_vec()))
+            .with_executor_context("must not wrap preparation");
+        let encoded = crate::codec::encode(&error.response()).unwrap();
+        let decoded = crate::codec::decode(&encoded).unwrap();
+        assert_eq!(
+            decoded["errmsg"].as_string_bytes(),
+            Some(b"query :: caused by :: a\xff\0z".as_slice())
+        );
+        assert_eq!(decoded.get_i32("code"), Ok(2));
     }
 }

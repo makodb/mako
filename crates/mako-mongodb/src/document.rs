@@ -69,6 +69,15 @@ enum CursorSource {
 }
 
 impl Cursor {
+    fn diagnostic_query(&self) -> &Query {
+        match &self.source {
+            CursorSource::Data { query, .. } | CursorSource::Sorted { query, .. } => query,
+            CursorSource::Secondary(source) => source.diagnostic_query(),
+            CursorSource::Trial(source) => source.diagnostic_query(),
+            _ => unreachable!("find diagnostic requires a find cursor"),
+        }
+    }
+
     fn data_page(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -1053,14 +1062,31 @@ impl Context {
             skip: 0,
             touched: Instant::now(),
         };
-        let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
-            cursor.generation = tx.collection_generation(database, collection)?;
-            let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
-                unreachable!()
-            };
-            pipeline.resolve_hint(tx, database, collection, &hint, cursor.generation.is_some())?;
-            cursor.data_page(tx, batch_size, true)
-        })?;
+        let (batch, more) = self
+            .engine
+            .store
+            .transaction(&mut self.worker, |tx| {
+                cursor.generation = tx.collection_generation(database, collection)?;
+                let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
+                    unreachable!()
+                };
+                pipeline.resolve_hint(
+                    tx,
+                    database,
+                    collection,
+                    &hint,
+                    cursor.generation.is_some(),
+                )?;
+                cursor.data_page(tx, batch_size, true)
+            })
+            .map_err(|error| {
+                error.with_plan_context(|| {
+                    let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
+                        unreachable!()
+                    };
+                    pipeline.hint_diagnostic(database, collection)
+                })
+            })?;
         self.first_batch(cursor, batch, more)
     }
 
@@ -1301,57 +1327,81 @@ impl Context {
             skip,
             touched: Instant::now(),
         };
-        let (batch, more) = self.engine.store.transaction(&mut self.worker, |tx| {
-            cursor.generation = tx.collection_generation(database, collection)?;
-            if !hint.explicit() && direction.is_none() && !plan_eof {
-                if let CursorSource::Data {
-                    query,
-                    projection,
-                    sort: Some(sort),
-                    allow_disk,
-                    bounds: None,
-                    ..
-                } = &cursor.source
-                {
-                    if let Some(index) = tx.automatic_sort_index(
-                        database,
-                        collection,
+        let (batch, more) = self
+            .engine
+            .store
+            .transaction(&mut self.worker, |tx| {
+                cursor.generation = tx.collection_generation(database, collection)?;
+                if !hint.explicit() && direction.is_none() && !plan_eof {
+                    if let CursorSource::Data {
                         query,
-                        sort,
-                        command.get_bool("apiStrict").unwrap_or(false),
-                    )? {
-                        let mut source = crate::secondary_scan::Cursor::new(
-                            query.clone(),
-                            (**projection).clone(),
-                            Some((**sort).clone()),
-                            *allow_disk,
-                            false,
-                        );
-                        source.resolve_index(index)?;
-                        cursor.source = CursorSource::Secondary(Box::new(source));
+                        projection,
+                        sort: Some(sort),
+                        allow_disk,
+                        bounds: None,
+                        ..
+                    } = &cursor.source
+                    {
+                        if let Some(index) = tx.automatic_sort_index(
+                            database,
+                            collection,
+                            query,
+                            sort,
+                            command.get_bool("apiStrict").unwrap_or(false),
+                        )? {
+                            let mut source = crate::secondary_scan::Cursor::new(
+                                query.clone(),
+                                (**projection).clone(),
+                                Some((**sort).clone()),
+                                *allow_disk,
+                                false,
+                            );
+                            source.resolve_index(index)?;
+                            cursor.source = CursorSource::Secondary(Box::new(source));
+                        }
                     }
                 }
-            }
-            if let CursorSource::Secondary(source) = &mut cursor.source {
-                if secondary {
-                    source.resolve(
-                        tx,
-                        database,
-                        collection,
-                        &hint,
-                        command.get_bool("apiStrict").unwrap_or(false),
-                    )?;
+                if let CursorSource::Secondary(source) = &mut cursor.source {
+                    if secondary {
+                        source.resolve(
+                            tx,
+                            database,
+                            collection,
+                            &hint,
+                            command.get_bool("apiStrict").unwrap_or(false),
+                        )?;
+                    }
+                } else {
+                    hint.validate_collection(cursor.generation.is_some())?;
                 }
-            } else {
-                hint.validate_collection(cursor.generation.is_some())?;
-            }
-            if cursor.generation.is_some() {
-                if let Some(error) = &serialization_error {
-                    return Err(error.clone());
+                if cursor.generation.is_some() {
+                    if let Some(error) = &serialization_error {
+                        return Err(error.clone());
+                    }
                 }
-            }
-            cursor.data_page(tx, batch_size, true)
-        })?;
+                cursor.data_page(tx, batch_size, true)
+            })
+            .map_err(|error| {
+                error.with_plan_context(|| {
+                    crate::query::PlanContext {
+                        batch_size: command
+                            .get("batchSize")
+                            .filter(|value| !matches!(value, Bson::Null | Bson::Undefined))
+                            .map(|_| batch_size),
+                        limit: (limit != 0).then_some(limit as u64),
+                        skip: skip as u64,
+                        sort: sort_spec,
+                        projection: Some(crate::query::ProjectionSpec::Bson(projection_spec)),
+                        collation: collation.filter(|spec| !spec.is_empty()),
+                        ..crate::query::PlanContext::new(
+                            database,
+                            collection,
+                            cursor.diagnostic_query(),
+                        )
+                    }
+                    .format()
+                })
+            })?;
         self.first_batch(cursor, batch, more && !single_batch)
     }
 
@@ -1678,7 +1728,7 @@ fn write_error(index: usize, mut error: Error, preceding_errors: usize) -> Docum
     if preceding_errors >= 2 && error.message.len() > 1024 * 1024 {
         error.message.clear();
     }
-    doc! { "index": index as i32, "code": error.code, "errmsg": error.message }
+    doc! { "index": index as i32, "code": error.code, "errmsg": Bson::from_string_bytes(error.message) }
 }
 
 fn write_response(count: i64, errors: Vec<Document>) -> Result<Document> {
