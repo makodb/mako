@@ -1,0 +1,25 @@
+{
+  "owner": 0,
+  "nodes": 1,
+  "listen": "127.0.0.1:0",
+  "workers": 4,
+  "tables": [
+    {
+      "id": 1,
+      "name": "sql",
+      "kind": "governed",
+      "warehouse": false,
+      "initial_owner": 0,
+      "access": "sql"
+    }
+  ],
+  "engine": {
+    "kind": "rocksdb",
+    "directory": "build_sql/example/data"
+  },
+  "persistence": {
+    "directory": "build_sql/example/log",
+    "create": true,
+    "sync_writes": true
+  }
+}
