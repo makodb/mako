@@ -37,7 +37,9 @@ def requests(namespace):
         'min':[None,1,[],{}, {'n':1}], 'max':[None,1,[],{}, {'n':4}],
         'keyPattern':[None,1,[],{}, {'n':1},{'missing':1},{'n':-1},{'n':0},{'n':True}],
         'readConcern':[None,1,{}, {'level':'local'},{'level':'majority'},{'level':'available'},{'level':'snapshot'},{'level':'linearizable'},{'level':'unknown'},{'afterClusterTime':Timestamp(1,1)}],
-        'writeConcern':[None,1,{}, {'w':1}], 'maxTimeMS':[None,-1,0,1.5,Decimal128('1.5'),5000],
+        'writeConcern':[None,1,{}, {'w':1}],
+        # Exercise Decimal truncation without requiring completion within one millisecond.
+        'maxTimeMS':[None,-1,0,1.5,Decimal128('60001.5'),5000],
         'help':[True,False,1,'x',None], 'unknown':[1], 'collation':[{}], 'comment':[{'note':1}],
         '$readPreference':[None,{}, {'mode':'primary'},{'mode':'secondary'}],
     }

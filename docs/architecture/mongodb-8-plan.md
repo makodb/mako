@@ -5396,3 +5396,54 @@ pass. This checkpoint requires its own frozen full run. Command statuses remain
 Replicated concerns, snapshot/causal/linearizable execution, default concern
 configuration, remaining generic arguments, full validation/resource audits,
 authentication, retryable writes and distributed execution remain open.
+
+
+### Full regression follow-up: metadata timing assertions
+
+The frozen read-deadline run on `3c3e95f13` passed the corrected database-listing
+assertion and ended at `database_stats` after 93 completed checks. All 1,782
+frozen inputs remain unchanged. The stopped reference and Mako databases are
+preserved with 1,867 file hashes in `full-read-deadline-failure-v1.json`.
+Four database states differed on Decimal128 `1.5` as `maxTimeMS`. That value
+becomes a one-millisecond deadline: Mako returned code 50, while MongoDB returned
+statistics. These parser cases required completion within that budget.
+
+A replay used independent copies of those stopped databases and the committed
+read-concern executable. It retained 198 replies across dbStats, collStats and
+dataSize, eleven database/collection states, three budgets and three repetitions
+on each engine. One-millisecond Mako requests alternated between success and
+expiration. collStats also returned its permitted namespace-only result while
+waiting for a lock. Every no-deadline and Decimal128 `60001.5` reply matched the
+same engine's normalized baseline; stored documents and indexes remained intact.
+The original stopped databases were verified unchanged before and after replay.
+
+The three argument matrices now use Decimal128 `60001.5`. They retain the
+Double `1.5` rejection and all other type/error checks. The full statistics
+suite then exposed a separate lock-timing assumption in its `waitForLock: false`
+case. MongoDB r8.0.38's storage_stats.cpp returns success without storage fields
+when nonblocking lock acquisition fails. That case now accepts only the exact
+namespace-only BSON reply or full statistics that match an independent waiting
+read. The two engines' waiting results still compare exactly after the existing
+physical-storage normalization. Other cases retain their original comparisons.
+Raw command/reply bytes are captured before validating this lock-option result.
+
+Validation on fresh copies of the failed-run databases passes all 3,311
+registered statistics, phase, lifecycle, range and record-size comparisons,
+plus 120 existing expiration/cursor-budget comparisons and all three statistics
+Node scenarios. This is 3,431 Python comparisons. Production Rust code did not
+change; the executable and its 267-test, strict-Clippy/build evidence are reused
+from the read-concern checkpoint with source hashes verified. No new native run
+is claimed. The first replay and first broader check attempt remain archived;
+their assertions required full collection statistics during lock contention.
+Evidence is indexed in `tests/mongodb/metadata_deadline_observations_provenance.json`.
+
+The first read-concern full-run launcher failed on an instrumentation import
+before any server or check started. Its 1,791 inputs were verified unchanged.
+The corrected version remains an independent frozen run and contains the older
+statistics assertions. The new full runner captures statistics replies and uses
+this checkpoint's corrected tests. Full-suite expectations remain 1,211,148
+Python checks including 24 safety checks and 66 Node scenarios; no full pass is
+claimed. Command statuses remain 36 partial and 124 pending, with completion and
+inventory-audit flags false. Ordinary read-preference option validation is the
+next implementation gap, followed by the remaining command/operator and
+operational work in this plan.

@@ -381,7 +381,8 @@
         "tests/mongodb/collection_stats_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/metadata_deadline_observations_provenance.json"
       ]
     },
     "commitReshardCollection": {
@@ -656,7 +657,8 @@
         "tests/mongodb/session_metadata_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/metadata_deadline_observations_provenance.json"
       ]
     },
     "dbHash": {
@@ -686,7 +688,8 @@
         "tests/mongodb/database_stats_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/metadata_deadline_observations_provenance.json"
       ]
     },
     "delete": {

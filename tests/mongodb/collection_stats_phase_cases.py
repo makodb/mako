@@ -1,7 +1,7 @@
 """Validation precedence, namespace construction and lock option types."""
 from bson import BSON, Decimal128, Int64
 from aggregate_cases import compare
-from bulk_write_cases import raw_command
+from bulk_write_cases import raw_command, canonical
 from collection_stats_cases import summary, setup, stored
 
 def observe(rows, reference):pass
@@ -31,13 +31,31 @@ def collection_stats_phases(addresses,client):
     expected=None
     for address in reversed(addresses):
         actual,labels,captures=[],[],[]
-        with client(address) as connection:
-            db=setup(connection,'populated');before=stored(db)
-            for label,command,database in requests():
-                name=database or db.name;reply=raw_command(address,name,command);value=summary(reply)
-                actual.append(value);labels.append(label)
-                captures.append({'case':label,'database':name,'command':BSON.encode(command).hex(),'reply':reply.raw.hex(),'summary':value})
-            after=stored(db);assert after==before
-            connection.drop_database(db.name)
-        observe(captures,expected is None);compare(actual,expected,labels);expected=actual
+        try:
+            with client(address) as connection:
+                db=setup(connection,'populated');before=stored(db)
+                for label,command,database in requests():
+                    name=database or db.name;reply=raw_command(address,name,command)
+                    row={'case':label,'database':name,'command':BSON.encode(command).hex(),'reply':reply.raw.hex()}
+                    captures.append(row)
+                    if command.get('waitForLock') is False:
+                        waited_command={'collStats':'rows','waitForLock':True}
+                        waited=raw_command(address,name,waited_command)
+                        row.update(waited_command=BSON.encode(waited_command).hex(),waited_reply=waited.raw.hex())
+                        full=summary(waited)
+                        # Nonblocking lock acquisition can return only the namespace.
+                        if set(reply)=={'ns','ok'}:
+                            assert canonical(reply)==canonical({'ns':name+'.rows','ok':1.0})
+                        else:
+                            assert summary(reply)==full
+                        value=['valid nonblocking statistics',full]
+                    else:
+                        value=summary(reply)
+                    row['summary']=value
+                    actual.append(value);labels.append(label)
+                after=stored(db);assert after==before
+                connection.drop_database(db.name)
+        finally:
+            observe(captures,expected is None)
+        compare(actual,expected,labels);expected=actual
     return len(actual)
