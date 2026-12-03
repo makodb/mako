@@ -171,8 +171,8 @@ histories in total and their CLI raw-TEXT restart checks. The 89-patch replay
 reconstructs candidate tree `34e900f08fe52536ad58029c6c9ac5409ab10c06` exactly.
 The full frontend corpus passes 24,208 cases with 873 existing skips. Both
 engines pass the direct cursor checks after participant restart. All 188 native
-C fixture checks pass on each engine; the older Masstree callback histories
-are still running. All 27 new reopen modes pass on both engines. The worktree
+C fixture checks pass on each engine. The older suite also passes all 64 checks
+and 4,309 C observations on each engine. All 27 new reopen modes pass on both engines. The worktree
 now includes all 89 patches and the provider changes. The two consumer test
 compilation fixes pass in the raw-TEXT draft and are included here; root-source
 checks pass on both engines, including strict owned Clippy and production
@@ -182,6 +182,15 @@ corpus Clippy on both engines, after a retained failure at the old UTF-8 check.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
 159 missing functions and three missing globals against the current pinned
 reference build, nine aborting stubs, and 43 declaration differences.
+
+The next isolated draft addresses `sqlite3_limit`. Twelve probe groups against
+pinned SQLite 3.50.4 retain boundary and connection-isolation observations;
+the integrated frontend aborts in every group at the unimplemented API.
+Per-connection settings and the first structural/runtime checks are under
+development. Acceptance of a limit setting alone is not enforcement, and this
+draft is not integrated. SQL text/value sizes, expression depth, function
+arguments, pattern lengths and instruction budgets still need implementation
+and qualification. The baseline is `sql-runtime-limits-before-01.json`.
 
 Independent overlapping ordinary writers still return BUSY. Some out-of-order
 cleanup scenarios also hit assertions in pinned SQLite; their release and debug
