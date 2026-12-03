@@ -252,7 +252,8 @@
         "remaining query and update operators, locale-sensitive collations and index families",
         "schema validation, concern variants and command option combinations",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
-        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
+        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
       ],
       "evidence": [
         "crates/mako-mongodb/src/bulk_write.rs",
@@ -287,7 +288,9 @@
         "tests/mongodb/session_option_cases.py",
         "tests/mongodb/session_metadata_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "tests/mongodb/upsert_progress_cases.py",
+        "tests/mongodb/upsert_progress_observations_provenance.json"
       ]
     },
     "checkMetadataConsistency": {
@@ -1013,7 +1016,8 @@
         "remaining query, update and projection operators",
         "schema validation, document validation bypass and write concern variants",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
-        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
+        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -1032,7 +1036,9 @@
         "tests/mongodb/shared_concern_driver.mjs",
         "tests/mongodb/shared_concern_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "tests/mongodb/upsert_progress_cases.py",
+        "tests/mongodb/upsert_progress_observations_provenance.json"
       ]
     },
     "flushRouterConfig": {
@@ -1682,7 +1688,8 @@
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
         "ordinary and bulk writes share index-aware selection; remaining competing planner alternatives, cache/explain, yielding, interruption and concurrency/resource audits remain open",
         "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
-        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
+        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -1742,7 +1749,9 @@
         "tests/mongodb/session_option_cases.py",
         "tests/mongodb/session_metadata_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "tests/mongodb/upsert_progress_cases.py",
+        "tests/mongodb/upsert_progress_observations_provenance.json"
       ]
     },
     "updateRole": {

@@ -58,6 +58,7 @@ impl DocumentTransaction<'_> {
             self.remove_secondary_indexes(&metadata, &old, &key)?;
             self.inner.put(self.table, &key, &bytes)?;
             self.insert_secondary_indexes("config", "system.sessions", &metadata, &new, &key)?;
+            self.touch_collection(&metadata.id)?;
         } else {
             self.insert(
                 "config",
@@ -66,5 +67,56 @@ impl DocumentTransaction<'_> {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_refresh_invalidates_only_its_collection_guard_and_rolls_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let id = Id::parse_at(
+            &Bson::Document(doc! {"id": bson::Uuid::from_bytes([1; 16])}),
+            "lsid",
+        )
+        .unwrap();
+        let now = bson::DateTime::from_millis;
+        store
+            .transaction(&mut worker, |tx| {
+                tx.refresh_session(&id, now(1))?;
+                tx.insert("target", "rows", &doc! {"_id":1})?;
+                Ok(())
+            })
+            .unwrap();
+        let (session, other) = store
+            .read_transaction(&mut worker, |tx| {
+                Ok((
+                    tx.write_guard("config", "system.sessions", None, None)?,
+                    tx.write_guard("target", "rows", None, None)?,
+                ))
+            })
+            .unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.refresh_session(&id, now(2))?;
+            Err(Error::bad_value("abort session refresh"))
+        });
+        assert!(aborted.is_err());
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx.matches_write_guard("config", "system.sessions", &session)?);
+                tx.refresh_session(&id, now(3))
+            })
+            .unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                assert!(!tx.matches_write_guard("config", "system.sessions", &session)?);
+                assert!(tx.matches_write_guard("target", "rows", &other)?);
+                Ok(())
+            })
+            .unwrap();
     }
 }

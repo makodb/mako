@@ -606,9 +606,14 @@ selection evaluate queries and update expressions outside the gate. Their commit
 transactions recheck the collection generation, record incarnation and stored
 BSON before mutating documents and indexes. Changed candidates are refetched;
 multi-write cursors retain their progress. Empty upsert selections are rescanned
-after an intervening commit. Delete batches validate every candidate before
-applying any removal. Index maintenance and native write certification still
-hold the gate. Full yield, DDL and storage-failure concurrency audits remain open.
+after a document mutation in the same collection. A durable collection revision
+changes atomically with inserts, updates, removals, TTL expiration and stored
+session refreshes. Writes and cleanup in unrelated collections do not invalidate
+an empty selection. Older stores acquire a revision on their first mutation;
+dropped-collection cleanup reclaims it with the other records. Delete batches
+validate every candidate before applying any removal. Index maintenance and
+native write certification still hold the gate. Same-collection progress and
+full yield, DDL and storage-failure concurrency audits remain open.
 
 The MongoDB store uses 1 KiB target RocksDB blocks with early boundaries,
 indexes containing each block's full first and last keys, and whole-key Bloom

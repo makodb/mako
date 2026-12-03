@@ -45,6 +45,7 @@ const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
 const RECORD_GENERATION_KIND: u8 = 7;
 const RECORD_LOCATOR_ID_KIND: u8 = 8;
 pub(crate) const RECORD_LOCATOR_KIND: u8 = 9;
+const COLLECTION_REVISION_KIND: u8 = 11;
 
 #[cfg(test)]
 pub(crate) struct UpdateStep {
@@ -1099,6 +1100,7 @@ impl DocumentTransaction<'_> {
         self.inner.delete(self.table, record)?;
         self.inner
             .delete(self.table, &record_generation_key(record)?)?;
+        self.touch_collection(&metadata.id)?;
         Ok(())
     }
 
@@ -1188,6 +1190,7 @@ impl DocumentTransaction<'_> {
         )?;
         Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
         self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key)?;
+        self.touch_collection(&metadata.id)?;
         Ok(id)
     }
 
@@ -1699,6 +1702,7 @@ impl DocumentTransaction<'_> {
                 self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
                 self.insert_secondary_indexes(database, collection, metadata, &new.document, &key)?;
+                self.touch_collection(&metadata.id)?;
             }
             return Ok(Some(UpdateStep {
                 continuation: Some((metadata.unwrap().generation, key)),

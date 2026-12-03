@@ -42,6 +42,7 @@ from update_let_cases import update_command_let, binding_error_contexts
 from bulk_write_cases import bulk_write_commands
 from bulk_write_phase_cases import bulk_write_phases
 from statement_hint_cases import statement_hints
+from upsert_progress_cases import upsert_unrelated_write_progress
 from statement_option_cases import statement_options
 from statement_scan_cases import statement_scans
 from write_envelope_cases import write_envelopes
@@ -786,6 +787,7 @@ def main():
                                          + find_modify_field_order(addresses, client))
                     update_let_count = (update_command_let(addresses, client)
                                         + binding_error_contexts(addresses, client))
+                    upsert_progress_count = upsert_unrelated_write_progress(addresses, client)
                     statement_write_count = (statement_hints(addresses, client)
                                              + statement_options(addresses, client)
                                              + statement_scans(addresses, client))
@@ -1405,6 +1407,7 @@ def main():
                               "python_update_command_let_cases": update_let_count,
                               "python_bulk_write_cases": bulk_write_count,
                               "python_statement_write_cases": statement_write_count,
+                              "python_upsert_progress_cases": upsert_progress_count,
                               "python_write_envelope_cases": write_envelope_count,
                               "python_shared_concern_cases": shared_concern_count,
                               "python_ddl_concern_cases": ddl_concern_count,

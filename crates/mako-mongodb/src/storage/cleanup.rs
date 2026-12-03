@@ -2,7 +2,7 @@
 //! through the same deleted index prefixes in every transaction.
 use super::*;
 
-const KINDS: [u8; 7] = [
+const KINDS: [u8; 8] = [
     1,
     identifier_index::NODE_KIND,
     identifier_index::ENTRY_KIND,
@@ -10,6 +10,7 @@ const KINDS: [u8; 7] = [
     RECORD_LOCATOR_ID_KIND,
     RECORD_LOCATOR_KIND,
     identifier_index::MULTIKEY_KIND,
+    COLLECTION_REVISION_KIND,
 ];
 const VERSION: u8 = 1;
 
@@ -85,7 +86,7 @@ mod tests {
         let mut expected = Vec::new();
         // Deliberately include namespace roots, ordinary records and a maximum
         // key ending in FF. Its successor crosses directly to the next kind.
-        for kind in [1, 5, 6, 7, 8, 9, 10] {
+        for kind in [1, 5, 6, 7, 8, 9, 10, 11] {
             expected.push(identifier_index::prefix(kind, &id));
             for suffix in [0, 1, 8, 255] {
                 let mut key = identifier_index::prefix(kind, &id);
@@ -107,7 +108,7 @@ mod tests {
                     for key in &all {
                         tx.inner.put(tx.table, key, b"old")?;
                     }
-                    for kind in [1, 5, 6, 7, 8, 9, 10] {
+                    for kind in [1, 5, 6, 7, 8, 9, 10, 11] {
                         tx.inner.put(
                             tx.table,
                             &identifier_index::prefix(kind, &[8; 12]),
@@ -154,7 +155,7 @@ mod tests {
                             expected.contains(key)
                         );
                     }
-                    for kind in [1, 5, 6, 7, 8, 9, 10] {
+                    for kind in [1, 5, 6, 7, 8, 9, 10, 11] {
                         assert_eq!(
                             tx.inner
                                 .get(tx.table, &identifier_index::prefix(kind, &[8; 12]))?,

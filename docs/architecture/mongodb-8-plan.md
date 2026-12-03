@@ -5100,3 +5100,46 @@ and 1,745 immutable inputs; this diagnostic implementation is outside that run.
 Ordinary-read deadlines, authentication, retryable writes, replicated transactions,
 distributed execution and the remaining command/operator and operational audits
 are still open.
+
+### Checkpoint: upserts progress during unrelated writes and cleanup
+
+The frozen full run on `a2cca1e28` terminated with status 1. All 1,745 frozen
+inputs still matched their hashes. Its 311th statement-hint case timed out after
+120 seconds: an unordered multi-upsert with a forward natural hint. Thread
+samples showed the cleanup worker continuing to commit while the upsert retried.
+The empty-selection guard compared the global native commit position, so any
+unrelated write could force another scan.
+
+A reproduction using the captured command kept writing another collection. The
+reference finished while those writes continued. The old Mako executable stayed
+pending for the eight-second observation window and completed only after the
+writer stopped. The new registered regression covers that command, a single
+update upsert, findAndModify and bulkWrite. The reference passes all four; the
+old executable fails the first bounded-progress assertion. Commands, replies,
+stored BSON, timings, thread stacks and failed attempts are retained.
+
+Empty-selection guards now compare a durable collection revision. Each document
+mutation writes its native snapshot position under key kind 11 and the collection
+data identifier, in the same transaction as the document and index changes.
+Inserts, ordinary and bulk updates/deletes, TTL removal and stored-session
+refreshes participate. Selected-record guards and index identity checks retain
+their existing behavior. Legacy stores without revisions remain readable; the
+first mutation creates the stamp. Dropped-collection cleanup reclaims it.
+
+Native checks cover unrelated cleanup, rollback, insert/delete ABA, same-size
+updates, legacy records, restart and session refresh. Review found the direct
+session-refresh mutation after the initial candidate passed; the final candidate
+includes that path and repeats validation. It passes 4,276 write comparisons,
+9,094 registered session checks, all 247 adapter Rust tests and 63 Node scenarios
+across 60 driver files. Formatting, Clippy and the build pass. The four new cases
+are included in the write count. Final candidate `mako-mongodb-upsert-progress-v4`
+has SHA-256 `e26266eac984f8ca067deb7a845d7f3159e9dbb5923bf54465b32d53d93ec7d0`.
+
+Evidence is indexed in
+`tests/mongodb/upsert_progress_observations_provenance.json`. Registered full-suite
+expectations become 1,204,036 Python checks including 24 safety checks and 63 Node
+scenarios. They are not a new full-suite pass. The next full run freezes this
+commit, executable and test inputs. Operation-inspection work remains preserved
+separately and will resume after the fix is integrated. Same-collection upsert
+retries remain conservative. The command inventory stays at 34 partial and 126
+pending; completion and inventory-audit flags remain false.
