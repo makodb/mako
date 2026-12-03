@@ -3713,3 +3713,52 @@ views/time series, sessions/transactions, authorization, distributed execution
 and complete namespace, option, legacy-BSON and resource audits remain open.
 The complete MongoDB 8.0 goal remains active; complete and inventory-audited
 status remain false.
+
+### Distinct query plans and constant-false expressions
+
+Distinct now distinguishes exact count bounds from covered distinct bounds.
+Null predicates that require document filtering use FETCH, preserving the
+difference between absent and explicitly null values. Automatic fallback reads
+can use an index whose fields do not include the distinct key. Competing bounded
+secondary indexes and multikey bound alternatives use the existing cold trial
+executor, including its work budget, buffered results and tie ranking. Eligible
+indexed OR branches execute in catalog tag order and deduplicate record locators.
+
+Constant-false `$expr` match nodes retain their expression representation after
+optimization. This preserves canonical diagnostics and evaluation order when an
+earlier sibling can fail. Constant-true match expressions still simplify away.
+The change applies to find, count, aggregate and distinct; 56 captured BSON
+fixtures also check the native diagnostic formatter.
+
+The V2 candidate passes 16,320 distinct query comparisons across four document
+layouts, ten index catalogs, three output paths, four hint choices and 34 query
+forms. It also passes 1,120 cross-command constant-expression comparisons,
+203 Rust tests (178 library and 25 integration), formatting, Clippy and 50 Node
+scenarios. It also passes 57,652 shared-code regression comparisons, for
+75,092 passing Python comparisons on this candidate. Regression totals count
+executed checks, including overlapping parent/child selections. The evidence
+record retains each selected function's result separately.
+
+The initial query baseline had 89 differences: 24 constant-expression
+diagnostics, 58 FETCH/null results and seven numeric representation choices.
+V1 resolves those cases but exposes two competing-index choices that retain a
+different numeric BSON type. V2 runs the competing fallback plans through the
+trial executor and passes the matrix. The constant-expression baseline has
+176 diagnostic and 88 evaluation differences. An earlier version of that test
+also compared cursor-envelope field ordering; the corrected test canonicalizes
+only the envelope and preserves each user document's raw BSON. Original and
+corrected captures, failed candidates and source snapshots remain separate in
+`distinct_query_observations_provenance.json` and the external evidence record.
+
+Registration adds 17,440 Python comparisons and one Rust fixture test. Expected
+full counts become 1,174,387 Python checks including 24 separate safety checks,
+687 Rust tests/doctests and 50 Node scenarios. These are suite counts, not a
+full-run result for this candidate. The ongoing full run remains frozen at
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`.
+
+General competing plans, identifier competition, additional OR alternatives,
+cache behavior, distinct index skipping and explain remain unfinished. Other
+collations/index families, sessions, transactions, authorization, distributed
+execution, complete interruption and namespace/options/error/resource audits
+remain open. Distinct stays partial; complete and inventory-audited status
+remain false.

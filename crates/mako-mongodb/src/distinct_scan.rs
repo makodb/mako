@@ -39,7 +39,7 @@ impl Request<'_> {
             tx.resolve_secondary_hint(database, collection, value, false)
                 .map_err(|error| self.plan_error(error, database, collection))?
         } else if !self.hint.explicit() {
-            let mut indexes = tx.distinct_indexes(database, collection, self.key)?;
+            let mut indexes = tx.ordered_read_indexes(database, collection)?;
             if self.empty_query {
                 indexes.retain(|index| {
                     index
@@ -58,25 +58,50 @@ impl Request<'_> {
                         .len()
                 })
             } else {
-                let mut selected = None;
-                for index in indexes {
+                let mut fallback = Vec::new();
+                let mut covered = None;
+                for (position, index) in indexes.iter().enumerate() {
                     let bounded = self
                         .query
-                        .secondary_index_bounds(&index, 0)?
+                        .secondary_index_bounds(index, 0)?
                         .bounds
                         .is_some();
                     if bounded {
-                        selected = Some(index);
-                        break;
+                        fallback.push(position);
+                        let pattern = index.spec.get_document("key").expect("normalized index");
+                        let field = pattern.keys().position(|name| name == self.key);
+                        if field.is_some_and(|field| {
+                            index
+                                .paths
+                                .as_ref()
+                                .is_some_and(|paths| paths[field].is_empty())
+                        }) {
+                            let plan = crate::secondary_bounds::Plan::new(index, &self.query)?;
+                            if self.query.distinct_secondary_exact(&plan, index)? {
+                                covered = Some(position);
+                                break;
+                            }
+                        }
                     }
                 }
-                selected
+                if covered.is_none() && fallback.len() > 1 {
+                    self.competing_indexes(tx, database, collection, &indexes, &fallback, values)?;
+                    return Ok(());
+                }
+                if let Some(position) = covered.or_else(|| fallback.first().copied()) {
+                    Some(indexes.swap_remove(position))
+                } else {
+                    if self.indexed_disjunction(tx, &indexes, values)? {
+                        return Ok(());
+                    }
+                    None
+                }
             }
         } else {
             None
         };
         if let Some(index) = index {
-            return self.secondary(tx, &index, values);
+            return self.secondary(tx, database, collection, &index, values);
         }
         self.hint
             .validate_collection(true)
@@ -119,9 +144,107 @@ impl Request<'_> {
         Ok(())
     }
 
+    fn indexed_disjunction(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        indexes: &[Index],
+        values: &mut Values,
+    ) -> Result<bool> {
+        let Some(branches) = self.query.distinct_disjuncts()? else {
+            return Ok(false);
+        };
+        let mut assignments = Vec::new();
+        for mut branch in branches {
+            let mut selected = None;
+            for (position, index) in indexes.iter().enumerate() {
+                if branch.secondary_index_bounds(index, 0)?.bounds.is_some() {
+                    selected = Some(position);
+                    break;
+                }
+            }
+            let Some(position) = selected else {
+                return Ok(false);
+            };
+            branch.prepare_secondary_expression_constants(&indexes[position])?;
+            assignments.push((position, branch));
+        }
+        // Indexed OR children are emitted in catalog tag order. A later
+        // branch must not revisit a record already accepted by an earlier one.
+        assignments.sort_by_key(|(position, _)| *position);
+        let mut seen = crate::record_set::RecordSet::new();
+        for (position, branch) in assignments {
+            let index = &indexes[position];
+            let plan = crate::secondary_bounds::Plan::new(index, &branch)?;
+            let mut scan = crate::secondary_step::Scan::new(plan, false, true, 0);
+            let mut slots = crate::merge_slots::Slots::new(1);
+            loop {
+                self.check_deadline()?;
+                match scan.work(tx, index, &mut slots)? {
+                    Step::Advanced((key, record)) => {
+                        let Some(document) = tx.fetch_secondary_reference(index, &key, &record)?
+                        else {
+                            continue;
+                        };
+                        if branch.matches(&document)?
+                            && seen.insert(key[key.len() - 12..].to_vec())?
+                        {
+                            values.document(&document, &self.path)?;
+                        }
+                    }
+                    Step::NeedTime => (),
+                    Step::Eof => break,
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn competing_indexes(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        indexes: &[Index],
+        positions: &[usize],
+        values: &mut Values,
+    ) -> Result<()> {
+        let mut plans = Vec::new();
+        let mut assignments = Vec::new();
+        for position in positions {
+            let index = &indexes[*position];
+            let mut query = self.query.clone();
+            query.prepare_secondary_expression_constants(index)?;
+            for (plan, prefix, filter) in query.secondary_fetch_plans(index)? {
+                plans.push((plan, prefix, false, filter));
+                assignments.push(*position);
+            }
+        }
+        let output = crate::plan_trial::Output::Pipeline {
+            transform: None,
+            projection: None,
+            empty: false,
+            materialized: false,
+        };
+        let mut trial =
+            crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new())
+                .with_index_positions(&assignments);
+        trial.prepare_across(tx, indexes, database, collection)?;
+        while let Some(value) = trial.next_across(tx, indexes)? {
+            self.check_deadline()?;
+            let Bson::Document(document) = value.materialize(crate::insert::MAX_STORED_BYTES)?
+            else {
+                unreachable!("document scan")
+            };
+            values.document(&document, &self.path)?;
+        }
+        Ok(())
+    }
+
     fn secondary(
         &self,
         tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
         index: &Index,
         values: &mut Values,
     ) -> Result<()> {
@@ -135,7 +258,7 @@ impl Request<'_> {
             .expect("normalized index")
             .keys()
             .position(|field| field == self.key);
-        let exact = query.count_secondary_exact(&plan, index)?;
+        let exact = query.distinct_secondary_exact(&plan, index)?;
         let covered = field.is_some_and(|field| {
             if self.empty_query {
                 field == 0
@@ -147,6 +270,33 @@ impl Request<'_> {
                         .is_some_and(|paths| paths[field].is_empty())
             }
         });
+        if !covered {
+            if let Some(plans) = query.secondary_trial_plans(index)? {
+                let plans = plans
+                    .into_iter()
+                    .map(|(plan, prefix, filter)| (plan, prefix, false, filter))
+                    .collect();
+                let output = crate::plan_trial::Output::Pipeline {
+                    transform: None,
+                    projection: None,
+                    empty: false,
+                    materialized: false,
+                };
+                let mut trial =
+                    crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new());
+                trial.prepare(tx, index, database, collection, 0, None)?;
+                while let Some(value) = trial.next(tx, index)? {
+                    self.check_deadline()?;
+                    let Bson::Document(document) =
+                        value.materialize(crate::insert::MAX_STORED_BYTES)?
+                    else {
+                        unreachable!("document scan")
+                    };
+                    values.document(&document, &self.path)?;
+                }
+                return Ok(());
+            }
+        }
         let mut scan = crate::secondary_step::Scan::new(plan, false, !covered, 0);
         let mut positions = crate::merge_slots::Slots::new(1);
         loop {

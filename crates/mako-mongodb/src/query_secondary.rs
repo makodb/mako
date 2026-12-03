@@ -20,18 +20,55 @@ pub(crate) struct FieldBounds {
 }
 
 impl Query {
+    pub fn distinct_disjuncts(&self) -> Result<Option<Vec<Query>>> {
+        let root = self.root.clone().normalize_membership()?;
+        let Expression::Or(children) = root else {
+            return Ok(None);
+        };
+        Ok(Some(
+            children
+                .into_iter()
+                .map(|root| Query {
+                    root,
+                    literal_id: false,
+                    classic_group: self.classic_group,
+                })
+                .collect(),
+        ))
+    }
+
+    /// Counting matching null keys can be exact without reconstructing a
+    /// document. A covered distinct plan must also preserve missing fields,
+    /// so null predicates still require FETCH.
+    pub fn distinct_secondary_exact(
+        &self,
+        plan: &crate::secondary_bounds::Plan,
+        index: &crate::secondary_scan::Index,
+    ) -> Result<bool> {
+        self.secondary_exact(plan, index, false)
+    }
+
     pub fn count_secondary_exact(
         &self,
         plan: &crate::secondary_bounds::Plan,
         index: &crate::secondary_scan::Index,
     ) -> Result<bool> {
-        fn condition_exact(value: &Condition, multikey: bool) -> bool {
+        self.secondary_exact(plan, index, true)
+    }
+
+    fn secondary_exact(
+        &self,
+        plan: &crate::secondary_bounds::Plan,
+        index: &crate::secondary_scan::Index,
+        count: bool,
+    ) -> Result<bool> {
+        fn condition_exact(value: &Condition, multikey: bool, count: bool) -> bool {
             match value {
                 Condition::And(children) | Condition::In(children) => children
                     .iter()
-                    .all(|value| condition_exact(value, multikey)),
+                    .all(|value| condition_exact(value, multikey, count)),
                 Condition::Not(_) if multikey => false,
-                Condition::Compare(super::Comparison::Eq, bson::Bson::Null) => true,
+                Condition::Compare(super::Comparison::Eq, bson::Bson::Null) if count => true,
                 Condition::Compare(operator, value @ (bson::Bson::MinKey | bson::Bson::MaxKey))
                     if multikey =>
                 {
@@ -48,12 +85,13 @@ impl Query {
             value: &Expression,
             plan: &crate::secondary_bounds::Plan,
             index: &crate::secondary_scan::Index,
+            count: bool,
         ) -> Result<bool> {
             Ok(match value {
                 Expression::Always(true) => true,
                 Expression::And(children) => {
                     for child in children {
-                        if !exact(child, plan, index)? {
+                        if !exact(child, plan, index, count)? {
                             return Ok(false);
                         }
                     }
@@ -71,7 +109,7 @@ impl Query {
                             .paths
                             .as_ref()
                             .is_none_or(|paths| !paths[i].is_empty());
-                        condition_exact(condition, multikey)
+                        condition_exact(condition, multikey, count)
                             && field.logical.intersect(&bounds) == field.logical
                     } else {
                         false
@@ -83,7 +121,7 @@ impl Query {
         if !plan.components.is_empty() && self.secondary_index_bounds(index, 0)?.bounds.is_none() {
             return Ok(self.match_all());
         }
-        exact(&self.root, plan, index)
+        exact(&self.root, plan, index, count)
     }
 
     pub(crate) fn secondary_residual(&self, plan: &crate::secondary_bounds::Plan) -> Result<Query> {

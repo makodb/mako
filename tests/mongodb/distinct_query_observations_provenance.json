@@ -1,0 +1,49 @@
+{
+  "reference": "MongoDB 8.0.38",
+  "candidate_sha256": "78fbb0cd08a4d72b8f0c70a4a9719e549849f8345757d0a2b7372f764cbfd93a",
+  "reference_sources": [
+    "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/query/get_executor.cpp",
+    "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/query/query_planner.cpp",
+    "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/query/canonical_distinct.cpp"
+  ],
+  "captures": {
+    "probe_distinct_query_plans_v1.json": "34072491f501ed82aa8980237cf7351283fd8989a10908261c72e895001bd256",
+    "distinct_queries_baseline_v1_observations.json": "006e4877241e533c4f45e0a4a4112fcc1532c8d25e7cc16ad3ad3222c83099e0",
+    "distinct_queries_focused_v1_observations.json": "9e5704304d9d398ab10a6daa29be8d1c12dbf2f9b161e547c98258f87573ef44",
+    "distinct_queries_focused_v2_observations.json": "f6090cf221ba76d191e51f28c5830707d99e713ebc4d6062f2155e83a8513aaa",
+    "query_constant_false_baseline_v1_observations.json": "8b14d49b327133b56358f8ae26ba44cb1809e878efe9215b027834d3d27a9f76",
+    "query_constant_false_baseline_v2_observations.json": "0e3936785f2c866216cd1cf52e00a83b34ff8f4eb3fa8185cfab954c456bb2f8",
+    "query_constant_false_focused_v1_observations.json": "d526145c665669140284a3b848b6ccab0da84b3c4b8b19ecd1bc966cfdb0d4ca",
+    "query_constant_false_focused_v2_observations.json": "d526145c665669140284a3b848b6ccab0da84b3c4b8b19ecd1bc966cfdb0d4ca"
+  },
+  "fixture": {
+    "path": "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
+    "rows": 56,
+    "sha256": "cabf139ec6620af2f682a66d79e6654bdcd4f33357c56cc4af5c4fb8e2133287",
+    "generator_sha256": "8318a5e81c00e01f5c5bbe22862e891c9954c3cf650788d5d69bd4c871356278"
+  },
+  "passing": {
+    "focused_python": 17440,
+    "regression_python": 57652,
+    "rust": 203,
+    "node": 50
+  },
+  "historical_differences": {
+    "distinct_queries_baseline_v1": {
+      "distinct_query_plans": 89
+    },
+    "distinct_queries_focused_v1": {
+      "distinct_query_plans": 2
+    },
+    "query_constant_false_baseline_v1": {
+      "query_constant_false_diagnostics": 176,
+      "query_constant_false_evaluation": 380
+    },
+    "query_constant_false_baseline_v2": {
+      "query_constant_false_diagnostics": 176,
+      "query_constant_false_evaluation": 88
+    }
+  },
+  "runner_correction": "The initial constant-expression test compared cursor-envelope field order. The corrected test canonicalizes only that envelope and retains user documents as raw BSON. Both captures are retained.",
+  "remaining": "General competing plans and OR alternatives, identifier competition, cache, distinct index skipping, explain, full errors/resources/options and other collations/deployments remain incomplete."
+}

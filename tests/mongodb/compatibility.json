@@ -145,7 +145,9 @@
         "tests/mongodb/hint_diagnostic_observations_provenance.json",
         "crates/mako-mongodb/src/query_diagnostic.rs",
         "crates/mako-mongodb/src/bson_diagnostic.rs",
-        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv"
+        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv",
+        "tests/mongodb/query_constant_false_cases.py",
+        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv"
       ]
     },
     "analyzeShardKey": {
@@ -296,7 +298,9 @@
         "tests/mongodb/hint_diagnostic_observations_provenance.json",
         "crates/mako-mongodb/src/query_diagnostic.rs",
         "crates/mako-mongodb/src/bson_diagnostic.rs",
-        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv"
+        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv",
+        "tests/mongodb/query_constant_false_cases.py",
+        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv"
       ]
     },
     "create": {
@@ -404,7 +408,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/",
       "gaps": [
-        "general automatic competing-index selection, trials, cache behavior, DISTINCT_SCAN skipping and explain",
+        "remaining competing-index and OR plan alternatives, identifier competition, cache behavior, DISTINCT_SCAN skipping and explain; bounded secondary FETCH cold trials and eligible indexed OR are covered by the query matrix",
         "nonbinary collation, views, time series and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits"
@@ -417,7 +421,11 @@
         "tests/mongodb/distinct_cases.py",
         "tests/mongodb/distinct_edge_cases.py",
         "tests/mongodb/distinct_driver.mjs",
-        "tests/mongodb/distinct_observations_provenance.json"
+        "tests/mongodb/distinct_observations_provenance.json",
+        "tests/mongodb/distinct_query_cases.py",
+        "tests/mongodb/query_constant_false_cases.py",
+        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
+        "tests/mongodb/distinct_query_observations_provenance.json"
       ]
     },
     "drop": {
@@ -651,7 +659,9 @@
         "tests/mongodb/hint_diagnostic_observations_provenance.json",
         "crates/mako-mongodb/src/query_diagnostic.rs",
         "crates/mako-mongodb/src/bson_diagnostic.rs",
-        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv"
+        "crates/mako-mongodb/tests/fixtures/bson_diagnostic.tsv",
+        "tests/mongodb/query_constant_false_cases.py",
+        "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv"
       ]
     },
     "findAndModify": {

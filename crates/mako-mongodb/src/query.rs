@@ -721,8 +721,10 @@ impl Expression {
         Ok(match self {
             Self::Computed(expression) => {
                 let expression = expression.optimize()?;
-                if expression.is_constant() {
-                    Self::Always(expression.evaluate_bool(&Value::object(Vec::new()))?)
+                if expression.is_constant()
+                    && expression.evaluate_bool(&Value::object(Vec::new()))?
+                {
+                    Self::Always(true)
                 } else {
                     Self::Computed(expression)
                 }

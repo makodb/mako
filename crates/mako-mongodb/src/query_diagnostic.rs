@@ -426,3 +426,35 @@ fn rewritten_comparison(value: &Value) -> Result<Option<Node>> {
     bson_text::shared_element(&mut text, constant)?;
     Ok(Some(Node::leaf(50, Some(path.into()), text, None)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_false_expressions_retain_reference_plan_nodes() {
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/query_constant_false.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let (number, text) = line.split_once('\t').unwrap();
+            let bytes: Vec<_> = text
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            let fixture = crate::codec::decode(&bytes).unwrap();
+            let query = Query::parse(fixture.get_document("query").unwrap()).unwrap();
+            assert_eq!(
+                PlanContext::new("query_constant_false", "rows", &query)
+                    .format()
+                    .unwrap(),
+                fixture.get_str("expected").unwrap().as_bytes(),
+                "case {number}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 56);
+    }
+}

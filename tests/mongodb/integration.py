@@ -36,6 +36,8 @@ from automatic_sparse_api_cases import (automatic_sparse_api_reads, automatic_sp
 from hint_diagnostic_cases import hint_diagnostics
 from distinct_cases import distinct_commands, distinct_indexes, distinct_numeric_updates
 from distinct_edge_cases import distinct_paths, distinct_validation, distinct_response_limits
+from distinct_query_cases import distinct_query_plans
+from query_constant_false_cases import query_constant_false_diagnostics, query_constant_false_evaluation
 from hint_diagnostic_edge_cases import (hint_diagnostic_normalization, hint_diagnostic_values,
     hint_diagnostic_options, hint_diagnostic_catalog)
 from read_collation_cases import (read_collation_parser, read_collation_phases, read_collation_binary)
@@ -719,7 +721,10 @@ def main():
                                  + distinct_numeric_updates(addresses, client)
                                  + distinct_paths(addresses, client)
                                  + distinct_validation(addresses, client)
-                                 + distinct_response_limits(addresses, client))
+                                 + distinct_response_limits(addresses, client)
+                                 + distinct_query_plans(addresses, client))
+                    constant_false = (query_constant_false_diagnostics(addresses, client)
+                                      + query_constant_false_evaluation(addresses, client))
                     arithmetic = arithmetic_cases(addresses, client)
                     fields = field_update_cases(addresses, client)
                     arrays = array_update_cases(addresses, client)
@@ -1278,6 +1283,7 @@ def main():
                               "python_read_collation_cases": read_collations,
                               "python_hint_diagnostic_cases": hint_diagnostics_count,
                               "python_distinct_cases": distincts,
+                              "python_query_constant_false_cases": constant_false,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,
                               "python_array_update_cases": arrays,

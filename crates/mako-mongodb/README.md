@@ -74,11 +74,18 @@ no logical session timeout. This negotiation does not claim full API support.
   eligible automatic secondary indexes. Results use BSON ordering and numeric
   equality while preserving the first value's BSON representation. Covered
   index reads preserve missing/null/undefined and nested-array behavior.
+  Null predicates that need document filtering use FETCH. Bounded fallback
+  reads can use other fields' indexes, compare competing indexes and multikey
+  bounds through cold trials, and combine eligible indexed OR branches.
   Dotted paths, numeric array positions, tested validation order, help, UUID
   resolution and both response-size checks match the reference matrices.
   `distinct` is excluded from Stable API 1, as in MongoDB 8.0. General competing
   plans, index skipping, yielding, complete deadlines, other collations and the
   remaining command audits are still open.
+
+- Constant-false `$expr` match nodes retain their diagnostic form and evaluation
+  order across `find`, `count`, `aggregate` and `distinct`. This preserves errors
+  in earlier siblings; constant-true match expressions still simplify away.
 
 - Byte-preserving planner errors for invalid and ambiguous index hints in
   `find`, `aggregate` and `count`. Covered diagnostics include normalized query

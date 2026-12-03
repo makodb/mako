@@ -23,6 +23,7 @@ const MIN_WORKS: usize = 10_000;
 const MAX_RESULTS: usize = 101;
 
 struct Candidate {
+    index_position: usize,
     scan: Scan,
     filter: Query,
     prefix: u64,
@@ -147,6 +148,7 @@ impl Executor {
                 .into_iter()
                 .enumerate()
                 .map(|(slot, (plan, prefix, reverse, filter))| Candidate {
+                    index_position: 0,
                     scan: Scan::new(plan, reverse, dedup, slot),
                     filter,
                     prefix,
@@ -173,6 +175,34 @@ impl Executor {
         self.replay = Some(self.candidates[0].cardinality.clone());
     }
 
+    pub fn with_index_positions(mut self, positions: &[usize]) -> Self {
+        assert_eq!(positions.len(), self.candidates.len());
+        for (candidate, position) in self.candidates.iter_mut().zip(positions) {
+            candidate.index_position = *position;
+        }
+        self
+    }
+
+    pub fn prepare_across(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        indexes: &[Index],
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
+        let indexes: Vec<_> = indexes.iter().collect();
+        self.prepare_inner(tx, &indexes, database, collection, 0, None)
+            .map_err(Error::before_execution)
+    }
+
+    pub fn next_across(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        indexes: &[Index],
+    ) -> Result<Option<Value>> {
+        self.next(tx, &indexes[self.candidates[0].index_position])
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -183,7 +213,7 @@ impl Executor {
         skip: usize,
         limit: Option<usize>,
     ) -> Result<()> {
-        self.prepare_inner(tx, index, database, collection, skip, limit)
+        self.prepare_inner(tx, &[index], database, collection, skip, limit)
             .map_err(Error::before_execution)
     }
 
@@ -191,7 +221,7 @@ impl Executor {
     fn prepare_inner(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
-        index: &Index,
+        indexes: &[&Index],
         database: &str,
         collection: &str,
         skip: usize,
@@ -200,7 +230,7 @@ impl Executor {
         if self.prepared {
             return Ok(());
         }
-        self.run_trials(tx, index, database, collection, skip, limit)
+        self.run_trials(tx, indexes, database, collection, skip, limit)
             .map_err(|error| {
                 error.with_context("error while multiplanner was selecting best plan")
             })?;
@@ -235,7 +265,7 @@ impl Executor {
     fn run_trials(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
-        index: &Index,
+        indexes: &[&Index],
         database: &str,
         collection: &str,
         skip: usize,
@@ -257,7 +287,12 @@ impl Executor {
                 if candidate.failed {
                     continue;
                 }
-                match candidate.work(tx, index, &mut self.slots, &self.output) {
+                match candidate.work(
+                    tx,
+                    indexes[candidate.index_position],
+                    &mut self.slots,
+                    &self.output,
+                ) {
                     Ok(Step::Advanced(value)) => {
                         candidate.results.push_back(self.rows.push(&value)?);
                         done |= candidate.results.len() >= result_budget;
@@ -499,7 +534,7 @@ mod tests {
                         query,
                         Projection::parse(&doc! {"_id":1})?,
                     );
-                    executor.run_trials(tx, &index, "trials", &collection, 0, None)?;
+                    executor.run_trials(tx, &[&index], "trials", &collection, 0, None)?;
                     let actual: Vec<_> = executor
                         .candidates
                         .iter()

@@ -9,25 +9,17 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn distinct_indexes(
+    pub(crate) fn ordered_read_indexes(
         &mut self,
         database: &str,
         collection: &str,
-        field: &str,
     ) -> Result<Vec<crate::secondary_scan::Index>> {
         let Some(metadata) = self.lookup_collection(database, collection)? else {
             return Ok(Vec::new());
         };
         let mut indexes = Vec::new();
         for entry in metadata.indexes {
-            if entry.build.is_some()
-                || entry.spec.get_bool("hidden").unwrap_or(false)
-                || !entry
-                    .spec
-                    .get_document("key")
-                    .expect("normalized index")
-                    .contains_key(field)
-            {
+            if entry.build.is_some() || entry.spec.get_bool("hidden").unwrap_or(false) {
                 continue;
             }
             let mut tree =

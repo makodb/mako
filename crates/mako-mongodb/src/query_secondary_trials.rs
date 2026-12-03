@@ -11,6 +11,19 @@ use bson::Bson;
 use std::collections::BTreeMap;
 
 impl Query {
+    pub(crate) fn secondary_fetch_plans(&self, index: &Index) -> Result<Vec<(Plan, u64, Query)>> {
+        if let Some(plans) = self.secondary_trial_plans(index)? {
+            return Ok(plans);
+        }
+        let mut score = 0;
+        if let Some(assignments) = self.secondary_assignment_details(index)? {
+            if assignments.len() == 1 {
+                score = prefix_score(&assignments[0])?.unwrap_or(0);
+            }
+        }
+        Ok(vec![(Plan::new(index, self)?, score, self.clone())])
+    }
+
     pub(crate) fn secondary_trial_plans(
         &self,
         index: &Index,
