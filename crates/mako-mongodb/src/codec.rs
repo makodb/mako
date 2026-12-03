@@ -13,6 +13,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Document> {
     raw::decode(bytes).map_err(Error::bad_value)
 }
 
+pub(crate) fn decode_fields(bytes: &[u8]) -> Result<Vec<(String, Bson)>> {
+    raw::decode_fields(bytes).map_err(Error::bad_value)
+}
+
 pub(crate) fn encode(document: &Document) -> Result<Vec<u8>> {
     raw::encode(document).map_err(Error::bad_value)
 }

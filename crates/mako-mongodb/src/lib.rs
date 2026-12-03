@@ -52,6 +52,8 @@ mod query;
 mod read_metadata;
 mod record_set;
 mod regex;
+mod request_fields;
+mod request_metadata;
 mod secondary_bounds;
 mod secondary_merge;
 mod secondary_scan;

@@ -59,7 +59,7 @@ fn subtype(value: BinarySubtype) -> &'static str {
     }
 }
 
-fn binary<'a>(path: &str, value: &'a Bson, expected: BinarySubtype) -> Result<&'a [u8]> {
+pub(crate) fn binary<'a>(path: &str, value: &'a Bson, expected: BinarySubtype) -> Result<&'a [u8]> {
     let Bson::Binary(value) = value else {
         return Err(wrong_type(path, value, "binData"));
     };
@@ -77,7 +77,7 @@ fn binary<'a>(path: &str, value: &'a Bson, expected: BinarySubtype) -> Result<&'
     Ok(&value.bytes)
 }
 
-fn uuid(path: &str, value: &Bson) -> Result<[u8; 16]> {
+pub(crate) fn uuid(path: &str, value: &Bson) -> Result<[u8; 16]> {
     binary(path, value, BinarySubtype::Uuid)?
         .try_into()
         .map_err(|_| {
@@ -94,8 +94,17 @@ impl Id {
         let doc = value
             .as_document()
             .ok_or_else(|| wrong_type(prefix, value, "object"))?;
+        Self::parse_ordered(&crate::request_fields::Fields::borrowed(doc), prefix)
+    }
+
+    pub(crate) fn parse_ordered(
+        doc: &crate::request_fields::Fields<'_>,
+        prefix: &str,
+    ) -> Result<Self> {
         let (mut id, mut uid, mut txn_number, mut txn_uuid) = (None, None, None, None);
-        for (key, value) in doc {
+        let mut seen = std::collections::HashSet::new();
+        for field in &doc.0 {
+            let (key, value) = (&field.name, field.value.as_ref());
             let path = format!("{prefix}.{key}");
             if !["id", "uid", "txnNumber", "txnUUID"].contains(&key.as_str()) {
                 return Err(Error::new(
@@ -107,6 +116,19 @@ impl Id {
             if matches!(value, Bson::Null | Bson::Undefined) {
                 continue;
             }
+            match key.as_str() {
+                "id" | "txnUUID" => {
+                    binary(&path, value, BinarySubtype::Uuid)?;
+                }
+                "uid" => {
+                    binary(&path, value, BinarySubtype::Generic)?;
+                }
+                "txnNumber" if !matches!(value, Bson::Int64(_)) => {
+                    return Err(wrong_type(&path, value, "long"))
+                }
+                _ => (),
+            }
+            field.check_duplicate(&mut seen, prefix)?;
             match key.as_str() {
                 "id" => id = Some(uuid(&path, value)?),
                 "uid" => {
@@ -251,62 +273,65 @@ impl Metadata {
         Self::parse_fields(command, false)
     }
 
-    pub fn parse_with_help(command: &Document) -> Result<Self> {
-        Self::parse_fields(command, true)
-    }
-
     fn parse_fields(command: &Document, parse_help: bool) -> Result<Self> {
         let mut out = Self::default();
-        // These generic request fields share the first, field-ordered IDL pass
-        // with session metadata. Command-specific parsing happens separately.
         for (key, value) in command {
-            if matches!(value, Bson::Null | Bson::Undefined) {
-                continue;
-            }
-            let path = format!("request.{key}");
-            match key.as_str() {
-                "lsid" => out.id = Some(Id::parse_at(value, "request.lsid")?),
-                "txnNumber" => {
-                    out.txn_number = Some(match value {
-                        Bson::Int64(number) => *number,
-                        _ => return Err(wrong_type(&path, value, "long")),
-                    })
-                }
-                "txnRetryCounter" if !matches!(value, Bson::Int32(_)) => {
-                    return Err(wrong_type(&path, value, "int"))
-                }
-                "autocommit"
-                | "startTransaction"
-                | "startOrContinueTransaction"
-                | "coordinator"
-                | "apiStrict"
-                | "apiDeprecationErrors" => {
-                    let flag = value
-                        .as_bool()
-                        .ok_or_else(|| wrong_type(&path, value, "bool"))?;
-                    match key.as_str() {
-                        "autocommit" => out.autocommit = Some(flag),
-                        "startTransaction" => out.start = Some(flag),
-                        "startOrContinueTransaction" => out.start_or_continue = Some(flag),
-                        _ => (),
-                    }
-                }
-                "readConcern" if !matches!(value, Bson::Document(_)) => {
-                    return Err(wrong_type(&path, value, "object"))
-                }
-                "apiVersion"
-                    if !matches!(value, Bson::String(_))
-                        && !(parse_help && matches!(value, Bson::RawString(_))) =>
-                {
-                    return Err(wrong_type(&path, value, "string"))
-                }
-                "help" if parse_help => {
-                    crate::distinct::help_requested(command)?;
-                }
-                _ => (),
-            }
+            out.parse_field(key, value, parse_help)?;
         }
         Ok(out)
+    }
+
+    pub(crate) fn parse_field(&mut self, key: &str, value: &Bson, parse_help: bool) -> Result<()> {
+        if matches!(value, Bson::Null | Bson::Undefined) {
+            return Ok(());
+        }
+        let path = format!("request.{key}");
+        match key {
+            "lsid" => self.id = Some(Id::parse_at(value, "request.lsid")?),
+            "txnNumber" => {
+                self.txn_number = Some(match value {
+                    Bson::Int64(number) => *number,
+                    _ => return Err(wrong_type(&path, value, "long")),
+                })
+            }
+            "txnRetryCounter" if !matches!(value, Bson::Int32(_)) => {
+                return Err(wrong_type(&path, value, "int"))
+            }
+            "autocommit"
+            | "startTransaction"
+            | "startOrContinueTransaction"
+            | "coordinator"
+            | "apiStrict"
+            | "apiDeprecationErrors" => {
+                let flag = value
+                    .as_bool()
+                    .ok_or_else(|| wrong_type(&path, value, "bool"))?;
+                match key {
+                    "autocommit" => self.autocommit = Some(flag),
+                    "startTransaction" => self.start = Some(flag),
+                    "startOrContinueTransaction" => self.start_or_continue = Some(flag),
+                    _ => (),
+                }
+            }
+            "readConcern" if !matches!(value, Bson::Document(_)) => {
+                return Err(wrong_type(&path, value, "object"))
+            }
+            "apiVersion"
+                if !matches!(value, Bson::String(_))
+                    && !(parse_help && matches!(value, Bson::RawString(_))) =>
+            {
+                return Err(wrong_type(&path, value, "string"))
+            }
+            "help" if parse_help => {
+                crate::write_concern::safe_bool(
+                    "request.help",
+                    value,
+                    "long, double, decimal, bool, int",
+                )?;
+            }
+            _ => (),
+        }
+        Ok(())
     }
 
     pub fn validate(&self, name: &str) -> Result<()> {

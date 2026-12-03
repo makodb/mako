@@ -16,6 +16,9 @@ from transaction_command_cases import transaction_commands
 from transaction_command_raw_cases import transaction_raw_commands
 from transaction_command_session_cases import transaction_session_effects, transaction_driver
 from transaction_shared_metadata_cases import transaction_shared_metadata
+from transaction_generic_cases import transaction_generic_commands
+from transaction_generic_edge_cases import transaction_generic_edges
+from transaction_generic_wire_cases import transaction_generic_wire
 from functools import partial
 
 
@@ -29,7 +32,8 @@ def session_cache_suite(binary, mongod, results, client, process, wait_ready):
           session_kill_commands, session_kill_cursors, session_kill_persistence,
           session_interrupt_operations, session_interrupt_cursors, session_refresh_concurrency,
           session_write_concurrency, session_driver, transaction_commands, transaction_raw_commands,
-          transaction_session_effects, transaction_driver, transaction_shared_metadata]),
+          transaction_session_effects, transaction_driver, transaction_shared_metadata,
+          transaction_generic_commands, transaction_generic_edges, transaction_generic_wire]),
         ('background', ['logicalSessionRefreshMillis=200'], [session_startup, session_background]),
         ('capacity', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true', 'maxSessions=2'],
          [partial(session_startup, disabled=True), session_capacity]),

@@ -18,7 +18,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aborttransaction/",
       "gaps": [
         "replicated transaction commit/abort, recovery and distributed semantics",
-        "remaining generic arguments including statement and operation identifiers, cluster metadata, complete wire/namespace validation, authentication and cancellation/resource audits"
+        "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited"
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -30,7 +30,15 @@
         "tests/mongodb/transaction_command_session_cases.py",
         "tests/mongodb/transaction_command_driver.mjs",
         "tests/mongodb/transaction_shared_metadata_cases.py",
-        "tests/mongodb/transaction_command_observations_provenance.json"
+        "tests/mongodb/transaction_command_observations_provenance.json",
+        "crates/mako-mongodb/src/request_fields.rs",
+        "crates/mako-mongodb/src/request_metadata.rs",
+        "crates/mako-mongodb/tests/fixtures/transaction_generic.tsv",
+        "crates/mako-mongodb/tests/fixtures/transaction_generic_edges.tsv",
+        "tests/mongodb/transaction_generic_cases.py",
+        "tests/mongodb/transaction_generic_edge_cases.py",
+        "tests/mongodb/transaction_generic_wire_cases.py",
+        "tests/mongodb/transaction_generic_observations_provenance.json"
       ]
     },
     "abortUnshardCollection": {
@@ -332,7 +340,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/committransaction/",
       "gaps": [
         "replicated transaction commit/abort, recovery and distributed semantics",
-        "remaining generic arguments including statement and operation identifiers, cluster metadata, complete wire/namespace validation, authentication and cancellation/resource audits"
+        "remaining internal generic arguments, complete wire/namespace validation, authentication and cancellation/resource audits; duplicate-field behavior in other commands remains unaudited"
       ],
       "evidence": [
         "tests/mongodb/session_negotiation_observations_provenance.json",
@@ -344,7 +352,15 @@
         "tests/mongodb/transaction_command_session_cases.py",
         "tests/mongodb/transaction_command_driver.mjs",
         "tests/mongodb/transaction_shared_metadata_cases.py",
-        "tests/mongodb/transaction_command_observations_provenance.json"
+        "tests/mongodb/transaction_command_observations_provenance.json",
+        "crates/mako-mongodb/src/request_fields.rs",
+        "crates/mako-mongodb/src/request_metadata.rs",
+        "crates/mako-mongodb/tests/fixtures/transaction_generic.tsv",
+        "crates/mako-mongodb/tests/fixtures/transaction_generic_edges.tsv",
+        "tests/mongodb/transaction_generic_cases.py",
+        "tests/mongodb/transaction_generic_edge_cases.py",
+        "tests/mongodb/transaction_generic_wire_cases.py",
+        "tests/mongodb/transaction_generic_observations_provenance.json"
       ]
     },
     "compact": {

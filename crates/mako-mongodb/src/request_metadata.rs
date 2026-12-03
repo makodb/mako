@@ -1,0 +1,234 @@
+//! Generic request parsing before typed command fields and session attachment.
+use crate::{
+    ddl_request::{missing, wrong_type, wrong_types},
+    error::{Error, Result},
+    request_fields::{Field, Fields},
+    session::{Id, Metadata},
+};
+use bson::{spec::BinarySubtype, Bson, Document};
+use std::collections::HashSet;
+
+pub(crate) const FIELDS: &[&str] = &[
+    "$db",
+    "$readPreference",
+    "$clusterTime",
+    "clientOperationKey",
+    "stmtId",
+    "apiVersion",
+    "apiStrict",
+    "apiDeprecationErrors",
+    "comment",
+    "help",
+    "maxTimeMS",
+    "readConcern",
+    "writeConcern",
+    "lsid",
+    "txnNumber",
+    "txnRetryCounter",
+    "autocommit",
+    "startTransaction",
+    "startOrContinueTransaction",
+    "coordinator",
+];
+
+pub(crate) struct Request {
+    pub session: Metadata,
+    pub command: Document,
+    pub database: Vec<u8>,
+}
+
+pub(crate) fn parse(fields: &Fields<'_>) -> Result<Request> {
+    let mut session = Metadata::default();
+    let mut seen = HashSet::new();
+    let mut command = Document::new();
+    let mut database = None;
+    for field in &fields.0 {
+        let key = field.name.as_str();
+        let value = field.value.as_ref();
+        if !FIELDS.contains(&key) || key == "stmtId" {
+            command.insert(key, value.clone());
+            continue;
+        }
+        if field.is_null()
+            && !matches!(
+                key,
+                "comment" | "maxTimeMS" | "writeConcern" | "$readPreference"
+            )
+        {
+            continue;
+        }
+        let path = format!("request.{key}");
+        // IDL checks an element's BSON type before its duplicate bit, then
+        // deserializes nested structures and validates the resulting value.
+        match key {
+            "$db" => {
+                value
+                    .as_string_bytes()
+                    .ok_or_else(|| wrong_type(&path, value, "string"))?;
+            }
+            "clientOperationKey" => {
+                crate::session::binary(&path, value, BinarySubtype::Uuid)?;
+            }
+            "$clusterTime" | "lsid" => {
+                if !matches!(value, Bson::Document(_)) {
+                    return Err(wrong_type(&path, value, "object"));
+                }
+            }
+            _ => session.parse_field(key, value, true)?,
+        }
+        field.check_duplicate(&mut seen, "request")?;
+        match key {
+            "$db" => {
+                let bytes = value
+                    .as_string_bytes()
+                    .ok_or_else(|| wrong_type(&path, value, "string"))?;
+                database_name(bytes)?;
+                database = Some(bytes.to_vec());
+            }
+            "clientOperationKey" => {
+                crate::session::uuid(&path, value)?;
+            }
+            "$clusterTime" => {
+                cluster_time(&field.document(&path)?, &path)?;
+            }
+            "lsid" => session.id = Some(Id::parse_ordered(&field.document(&path)?, &path)?),
+            _ => (),
+        }
+        command.insert(key, value.clone());
+    }
+    Ok(Request {
+        session,
+        command,
+        database: database.ok_or_else(|| missing("request.$db"))?,
+    })
+}
+
+fn database_name(bytes: &[u8]) -> Result<()> {
+    let length = bytes
+        .iter()
+        .position(|byte| *byte == b'.')
+        .unwrap_or(bytes.len());
+    if length > 63 {
+        return Err(Error::new(
+            73,
+            "InvalidNamespace",
+            format!("db name must be at most 63 characters, found: {length}"),
+        ));
+    }
+    if bytes.contains(&0) {
+        return Err(Error::new(
+            73,
+            "InvalidNamespace",
+            "namespace cannot have embedded null characters",
+        ));
+    }
+    if bytes.contains(&b'.') {
+        let mut message = b"'.' is an invalid character in a db name: ".to_vec();
+        message.extend_from_slice(bytes);
+        return Err(Error::from_bytes(73, "InvalidNamespace", message));
+    }
+    Ok(())
+}
+
+fn cluster_time(fields: &Fields<'_>, path: &str) -> Result<()> {
+    let mut seen = HashSet::new();
+    let mut timestamp = false;
+    for field in &fields.0 {
+        let key = field.name.as_str();
+        if field.is_null() && matches!(key, "clusterTime" | "signature") {
+            continue;
+        }
+        let field_path = format!("{path}.{key}");
+        match key {
+            "clusterTime" if !matches!(*field.value, Bson::Timestamp(_)) => {
+                return Err(wrong_type(&field_path, &field.value, "timestamp"))
+            }
+            "signature" if !matches!(*field.value, Bson::Document(_)) => {
+                return Err(wrong_type(&field_path, &field.value, "object"))
+            }
+            _ => (),
+        }
+        field.check_duplicate(&mut seen, path)?;
+        let path = field_path;
+        match key {
+            "clusterTime" => {
+                if !matches!(*field.value, Bson::Timestamp(_)) {
+                    return Err(wrong_type(&path, &field.value, "timestamp"));
+                }
+                timestamp = true;
+            }
+            "signature" => signature(&field.document(&path)?, &path)?,
+            _ => (),
+        }
+    }
+    if !timestamp {
+        return Err(missing(&format!("{path}.clusterTime")));
+    }
+    Ok(())
+}
+
+fn signature(fields: &Fields<'_>, path: &str) -> Result<()> {
+    let mut seen = HashSet::new();
+    let (mut hash, mut key_id) = (false, false);
+    for field in &fields.0 {
+        let key = field.name.as_str();
+        if field.is_null() && matches!(key, "hash" | "keyId") {
+            continue;
+        }
+        let field_path = format!("{path}.{key}");
+        match key {
+            "hash" => {
+                crate::session::binary(&field_path, &field.value, BinarySubtype::Generic)?;
+            }
+            "keyId"
+                if !matches!(
+                    *field.value,
+                    Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+                ) =>
+            {
+                return Err(wrong_types(
+                    &field_path,
+                    &field.value,
+                    "decimal, long, int, double",
+                ))
+            }
+            _ => (),
+        }
+        field.check_duplicate(&mut seen, path)?;
+        let path = field_path;
+        match key {
+            "hash" => {
+                crate::session::binary(&path, &field.value, BinarySubtype::Generic)?;
+                hash = true;
+            }
+            "keyId" => {
+                if !matches!(
+                    *field.value,
+                    Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+                ) {
+                    return Err(wrong_types(
+                        &path,
+                        &field.value,
+                        "decimal, long, int, double",
+                    ));
+                }
+                key_id = true;
+            }
+            _ => (),
+        }
+    }
+    if !hash {
+        return Err(missing(&format!("{path}.hash")));
+    }
+    if !key_id {
+        return Err(missing(&format!("{path}.keyId")));
+    }
+    Ok(())
+}
+
+pub(crate) fn optional_field<'a, 'b>(fields: &'a Fields<'b>, name: &str) -> Option<&'a Field<'b>> {
+    fields
+        .0
+        .iter()
+        .find(|field| field.name == name && !field.is_null())
+}

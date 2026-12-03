@@ -3,6 +3,7 @@
 use crate::{
     command::bson_type_name,
     error::{Error, Result},
+    request_fields::{Field, Fields},
 };
 use bson::{Bson, Document};
 
@@ -44,11 +45,47 @@ pub(crate) fn parse(command: &Document) -> Result<Concern> {
             ),
         )
     })?;
+    parse_ordered(&Fields::borrowed(document))
+}
+
+pub(crate) fn parse_field(field: &Field<'_>) -> Result<Concern> {
+    if !matches!(*field.value, Bson::Document(_)) {
+        let mut command = Document::new();
+        command.insert("writeConcern", field.value.as_ref().clone());
+        return parse(&command);
+    }
+    parse_ordered(&field.document("writeConcern")?)
+}
+
+fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
     let mut count = 1;
     let mut mode = None;
     let mut journal = false;
     let mut fsync = false;
-    for (field, value) in document {
+    let mut seen = std::collections::HashSet::new();
+    for element in &document.0 {
+        let (field, value) = (&element.name, element.value.as_ref());
+        if element.is_null() && matches!(field.as_str(), "j" | "fsync" | "provenance") {
+            continue;
+        }
+        match field.as_str() {
+            "j" | "fsync" => {
+                safe_bool(
+                    &format!("WriteConcernOptions.{field}"),
+                    value,
+                    "long, decimal, int, double, bool",
+                )?;
+            }
+            "provenance" if value.as_string_bytes().is_none() => {
+                return Err(crate::ddl_request::wrong_type(
+                    "WriteConcernOptions.provenance",
+                    value,
+                    "string",
+                ))
+            }
+            _ => (),
+        }
+        element.check_duplicate(&mut seen, "WriteConcernOptions")?;
         match field.as_str() {
             "w" => match value {
                 Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => {

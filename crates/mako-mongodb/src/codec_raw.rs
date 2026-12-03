@@ -11,6 +11,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Document> {
     document(RawDocument::from_bytes(bytes).map_err(error)?, 0)
 }
 
+pub(super) fn decode_fields(bytes: &[u8]) -> Result<Vec<(String, Bson)>> {
+    values(RawDocument::from_bytes(bytes).map_err(error)?, 0)
+}
+
 fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(String, Bson)>> {
     if depth > 200 {
         return Err("BSON depth exceeds 200".into());

@@ -1,8 +1,9 @@
 //! Read routing, consistency and deadlines shared by metadata commands.
 use crate::{
     command::bson_type_name,
-    ddl_request::{missing, wrong_type},
+    ddl_request::{missing, wrong_type, wrong_types},
     error::{Error, Result},
+    request_fields::{Field, Fields},
 };
 use bson::{doc, Bson, Document, Timestamp};
 
@@ -48,15 +49,58 @@ pub(crate) fn read_preference(value: &Bson) -> Result<()> {
             ),
         )
     })?;
+    read_preference_ordered(&Fields::borrowed(preference))
+}
+
+pub(crate) fn read_preference_field(field: &Field<'_>) -> Result<()> {
+    if !matches!(*field.value, Bson::Document(_)) {
+        return read_preference(&field.value);
+    }
+    read_preference_ordered(&field.document("readPreference")?)
+}
+
+fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
     let mut mode = None;
     let mut tags = None;
     let mut hedge = None;
     let mut staleness = 0;
     let mut pretargeted = None;
-    for (key, value) in preference {
-        if matches!(value, Bson::Null | Bson::Undefined) {
+    let mut seen = std::collections::HashSet::new();
+    for field in &preference.0 {
+        let (key, value) = (&field.name, field.value.as_ref());
+        if field.is_null()
+            && matches!(
+                key.as_str(),
+                "mode" | "tags" | "hedge" | "maxStalenessSeconds" | "$_isPretargeted"
+            )
+        {
             continue;
         }
+        let path = format!("readPreference.{key}");
+        match key.as_str() {
+            "mode" if value.as_string_bytes().is_none() => {
+                return Err(wrong_type(&path, value, "string"))
+            }
+            "tags" if !matches!(value, Bson::Array(_)) => {
+                return Err(wrong_type(&path, value, "array"))
+            }
+            "hedge" if !matches!(value, Bson::Document(_)) => {
+                return Err(wrong_type(&path, value, "object"))
+            }
+            "$_isPretargeted" if !matches!(value, Bson::Boolean(_)) => {
+                return Err(wrong_type(&path, value, "bool"))
+            }
+            "maxStalenessSeconds"
+                if !matches!(
+                    value,
+                    Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+                ) =>
+            {
+                return Err(wrong_types(&path, value, "int, long, decimal, double"))
+            }
+            _ => (),
+        }
+        field.check_duplicate(&mut seen, "readPreference")?;
         match key.as_str() {
             "mode" => {
                 mode = enumeration(
@@ -79,11 +123,11 @@ pub(crate) fn read_preference(value: &Bson) -> Result<()> {
                 )
             }
             "hedge" => {
-                let document = value
-                    .as_document()
-                    .ok_or_else(|| wrong_type("readPreference.hedge", value, "object"))?;
+                let document = field.document("readPreference.hedge")?;
                 let mut enabled = true;
-                for (key, value) in document {
+                let mut seen = std::collections::HashSet::new();
+                for field in &document.0 {
+                    let (key, value) = (&field.name, field.value.as_ref());
                     if key != "enabled" {
                         return Err(unknown("readPreference.hedge", key));
                     }
@@ -91,12 +135,13 @@ pub(crate) fn read_preference(value: &Bson) -> Result<()> {
                         enabled = value.as_bool().ok_or_else(|| {
                             wrong_type("readPreference.hedge.enabled", value, "bool")
                         })?;
+                        field.check_duplicate(&mut seen, "readPreference.hedge")?;
                     }
                 }
                 hedge = Some(enabled);
             }
             "maxStalenessSeconds" => {
-                staleness = crate::key::numeric_integer(value)?.ok_or_else(|| {
+                staleness = crate::key::numeric_i64(value)?.ok_or_else(|| {
                     Error::bad_value("maxStalenessSeconds must be a non-negative integer")
                 })?;
                 if staleness < 0 {
@@ -155,12 +200,25 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
     let Ok(concern) = command.get_document("readConcern") else {
         return Ok(());
     };
+    read_concern_ordered(&Fields::borrowed(concern), name)
+}
+
+pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<()> {
     let mut level = None;
     let mut provenance = None;
     let mut after = None;
     let mut at = None;
     let mut op_time = None;
-    for (key, value) in concern {
+    let mut seen = std::collections::HashSet::new();
+    for field in &concern.0 {
+        let (key, value) = (&field.name, field.value.as_ref());
+        if field.is_null() && matches!(key.as_str(), "level" | "provenance") {
+            continue;
+        }
+        if matches!(key.as_str(), "level" | "provenance") && value.as_string_bytes().is_none() {
+            return Err(wrong_type(&format!("readConcern.{key}"), value, "string"));
+        }
+        field.check_duplicate(&mut seen, "readConcern")?;
         match key.as_str() {
             "level" => {
                 level = enumeration(
@@ -203,16 +261,40 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
                 }
             }
             "afterOpTime" => {
-                let document = value.as_document().ok_or_else(|| {
+                value.as_document().ok_or_else(|| {
                     Error::new(
                         10065,
                         "Location10065",
                         "invalid parameter: expected an object (afterOpTime)",
                     )
                 })?;
+                let document = field.document("afterOpTime")?;
                 let mut ts = None;
                 let mut term = None;
-                for (key, value) in document {
+                let mut seen = std::collections::HashSet::new();
+                for field in &document.0 {
+                    let (key, value) = (&field.name, field.value.as_ref());
+                    if field.is_null() && matches!(key.as_str(), "ts" | "t") {
+                        continue;
+                    }
+                    match key.as_str() {
+                        "ts" if !matches!(value, Bson::Timestamp(_)) => {
+                            return Err(wrong_type("OpTimeBase.ts", value, "timestamp"))
+                        }
+                        "t" if !matches!(
+                            value,
+                            Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+                        ) =>
+                        {
+                            return Err(wrong_types(
+                                "OpTimeBase.t",
+                                value,
+                                "double, decimal, long, int",
+                            ))
+                        }
+                        _ => (),
+                    }
+                    field.check_duplicate(&mut seen, "OpTimeBase")?;
                     match (key.as_str(), value) {
                         (_, Bson::Null | Bson::Undefined) => (),
                         ("ts", Bson::Timestamp(value)) => ts = Some(*value),
@@ -220,10 +302,12 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
                             return Err(wrong_type("OpTimeBase.ts", value, "timestamp"))
                         }
                         ("t", value) => {
-                            term = Some(
-                                crate::key::numeric_integer(value)?
-                                    .ok_or_else(|| wrong_type("OpTimeBase.t", value, "long"))?,
-                            )
+                            let Some(value_integer) = crate::key::numeric_integer(value)? else {
+                                let mut message = b"Expected an integer: t: ".to_vec();
+                                crate::bson_diagnostic::value(&mut message, value)?;
+                                return Err(Error::from_bytes(9, "FailedToParse", message));
+                            };
+                            term = Some(value_integer);
                         }
                         _ => (),
                     }

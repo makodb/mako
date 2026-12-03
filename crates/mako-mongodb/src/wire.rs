@@ -26,9 +26,13 @@ pub struct Request {
     pub command: Document,
     pub reply: ReplyKind,
     pub more_to_come: bool,
+    /// Reply with CRC-32C when the client supplied a checksummed OP_MSG.
+    pub checksum: bool,
     /// Framing succeeded, but BSON validation rejected the command before it
     /// could be decoded into owned values. Never execute its partial document.
     pub command_error: Option<Error>,
+    /// Original fields for commands whose typed parsers preserve duplicates.
+    pub(crate) ordered_command: Option<Vec<u8>>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -100,6 +104,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 input.0 = &input.0[..input.0.len() - 4];
             }
             let mut body = None;
+            let mut ordered_command = None;
             let mut sequences = Vec::new();
             let mut names = HashSet::new();
             while !input.0.is_empty() {
@@ -108,7 +113,8 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                         if body.is_some() {
                             return Err(invalid("multiple OP_MSG bodies"));
                         }
-                        body = Some(input.document(&mut command_error)?);
+                        body =
+                            Some(input.document(&mut command_error, Some(&mut ordered_command))?);
                     }
                     1 => {
                         let length = input.i32()?;
@@ -125,7 +131,8 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                             if documents.len() >= MAX_WRITE_BATCH_SIZE {
                                 return Err(invalid("too many documents in sequence"));
                             }
-                            documents.push(Bson::Document(sequence.document(&mut command_error)?));
+                            documents
+                                .push(Bson::Document(sequence.document(&mut command_error, None)?));
                         }
                         sequences.push((name, documents));
                     }
@@ -137,6 +144,11 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 if command.contains_key(&name) {
                     return Err(invalid("sequence conflicts with body field"));
                 }
+                // Transaction-ending commands parse the body, without an IDL
+                // document-sequence field. The reference ignores these sections.
+                if ordered_command.is_some() {
+                    continue;
+                }
                 command.insert(name, documents);
             }
             Ok(Request {
@@ -144,7 +156,9 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 command,
                 reply: ReplyKind::Message,
                 more_to_come: flags & 2 != 0,
+                checksum: flags & 1 != 0,
                 command_error,
+                ordered_command,
             })
         }
         OP_QUERY => {
@@ -160,7 +174,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
             if input.i32()? != 0 || !matches!(input.i32()?, -1 | 1) {
                 return Err(invalid("invalid legacy handshake query"));
             }
-            let mut command = input.document(&mut command_error)?;
+            let mut command = input.document(&mut command_error, None)?;
             if !input.0.is_empty() {
                 return Err(invalid("trailing legacy query data"));
             }
@@ -184,7 +198,9 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 command,
                 reply: ReplyKind::Legacy,
                 more_to_come: false,
+                checksum: false,
                 command_error,
+                ordered_command: None,
             })
         }
         _ => Err(invalid(format!("unsupported opcode {opcode}"))),
@@ -209,7 +225,8 @@ pub fn write_response(
     } else {
         5
     };
-    let mut length = 16 + extra + document.len();
+    let checksum_bytes = if request.checksum { 4 } else { 0 };
+    let mut length = 16 + extra + document.len() + checksum_bytes;
     if length > MAX_WIRE_BSON_BYTES {
         let failure = Error::new(
             10334,
@@ -220,7 +237,7 @@ pub fn write_response(
         );
         document = crate::codec::encode(&failure.response())
             .map_err(|error| invalid(error.to_string()))?;
-        length = 16 + extra + document.len();
+        length = 16 + extra + document.len() + checksum_bytes;
     }
     let opcode = if request.reply == ReplyKind::Legacy {
         OP_REPLY
@@ -237,10 +254,14 @@ pub fn write_response(
         frame.extend_from_slice(&0i32.to_le_bytes());
         frame.extend_from_slice(&1i32.to_le_bytes());
     } else {
-        frame.extend_from_slice(&0i32.to_le_bytes());
+        frame.extend_from_slice(&i32::from(request.checksum).to_le_bytes());
         frame.push(0);
     }
     frame.extend_from_slice(&document);
+    if request.checksum {
+        let checksum = crc32c::crc32c(&frame);
+        frame.extend_from_slice(&checksum.to_le_bytes());
+    }
     writer.write_all(&frame)
 }
 
@@ -266,7 +287,11 @@ impl<'a> Input<'a> {
         let bytes = self.take(end + 1)?;
         std::str::from_utf8(&bytes[..end]).map_err(|_| invalid("invalid UTF-8 cstring"))
     }
-    fn document(&mut self, command_error: &mut Option<Error>) -> io::Result<Document> {
+    fn document(
+        &mut self,
+        command_error: &mut Option<Error>,
+        ordered: Option<&mut Option<Vec<u8>>>,
+    ) -> io::Result<Document> {
         if self.0.len() < 4 {
             return Err(invalid("truncated BSON length"));
         }
@@ -277,7 +302,16 @@ impl<'a> Input<'a> {
         let bytes = self.take(length as usize)?;
         let raw =
             bson::RawDocument::from_bytes(bytes).map_err(|error| invalid(error.to_string()))?;
-        if !validate_document(raw, 0)? {
+        let preserve_duplicates = ordered.is_some()
+            && matches!(
+                raw.iter_elements()
+                    .next()
+                    .transpose()
+                    .map_err(|error| invalid(error.to_string()))?
+                    .map(|field| field.key()),
+                Some("commitTransaction" | "abortTransaction")
+            );
+        if !validate_document(raw, 0, preserve_duplicates)? {
             *command_error = Some(Error::new(
                 15,
                 "Overflow",
@@ -285,30 +319,41 @@ impl<'a> Input<'a> {
             ));
             return Ok(Document::new());
         }
+        if preserve_duplicates {
+            *ordered.expect("body capture requested") = Some(bytes.to_vec());
+        }
         crate::codec::decode(bytes).map_err(|error| invalid(error.to_string()))
     }
 }
 
 // Validate before the owned BSON decoder recurses. The wire envelope can add
 // levels around a user document; the storage layer enforces its separate limit.
-fn validate_document(document: &bson::RawDocument, depth: usize) -> io::Result<bool> {
+fn validate_document(
+    document: &bson::RawDocument,
+    depth: usize,
+    preserve_duplicates: bool,
+) -> io::Result<bool> {
     if depth > MAX_WIRE_DEPTH {
         return Ok(false);
     }
     let mut fields = HashSet::new();
     for element in document.iter_elements() {
         let element = element.map_err(|error| invalid(error.to_string()))?;
-        if !fields.insert(element.key()) {
+        if !preserve_duplicates && !fields.insert(element.key()) {
             return Err(invalid("duplicate BSON field"));
         }
-        if !validate_element(element, depth)? {
+        if !validate_element(element, depth, preserve_duplicates)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-fn validate_element(element: bson::raw::RawElement<'_>, depth: usize) -> io::Result<bool> {
+fn validate_element(
+    element: bson::raw::RawElement<'_>,
+    depth: usize,
+    preserve_duplicates: bool,
+) -> io::Result<bool> {
     // Raw iteration validates lengths and terminators without interpreting
     // string payload bytes as UTF-8. Names and other text keep their checks.
     if element.element_type() == bson::spec::ElementType::String {
@@ -319,12 +364,19 @@ fn validate_element(element: bson::raw::RawElement<'_>, depth: usize) -> io::Res
             .value()
             .map_err(|error| invalid(error.to_string()))?,
         depth,
+        preserve_duplicates,
     )
 }
 
-fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<bool> {
+fn validate_value(
+    value: bson::RawBsonRef<'_>,
+    depth: usize,
+    preserve_duplicates: bool,
+) -> io::Result<bool> {
     match value {
-        bson::RawBsonRef::Document(document) => validate_document(document, depth + 1),
+        bson::RawBsonRef::Document(document) => {
+            validate_document(document, depth + 1, preserve_duplicates)
+        }
         bson::RawBsonRef::Array(array) => {
             // The array itself counts, even when it contains no elements.
             if depth >= MAX_WIRE_DEPTH {
@@ -336,6 +388,7 @@ fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<bool>
                 if !validate_element(
                     element.map_err(|error| invalid(error.to_string()))?,
                     depth + 1,
+                    preserve_duplicates,
                 )? {
                     return Ok(false);
                 }
@@ -343,7 +396,9 @@ fn validate_value(value: bson::RawBsonRef<'_>, depth: usize) -> io::Result<bool>
             Ok(true)
         }
         // The BSON validator counts the code wrapper and its scope separately.
-        bson::RawBsonRef::JavaScriptCodeWithScope(code) => validate_document(code.scope, depth + 2),
+        bson::RawBsonRef::JavaScriptCodeWithScope(code) => {
+            validate_document(code.scope, depth + 2, preserve_duplicates)
+        }
         _ => Ok(true),
     }
 }

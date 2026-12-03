@@ -4991,3 +4991,55 @@ source, executable and tools; its process must be consumed to a terminal result.
 Authentication, causal consistency, retryable writes, replicated transactions,
 distributed execution and complete wire, namespace, cancellation, storage-failure
 and resource/concurrency audits remain open.
+
+### Checkpoint: ordered transaction metadata and wire replies
+
+Transaction-ending commands now accept the ignored `stmtId` and validate
+`clientOperationKey` and `$clusterTime`. Database names retain their BSON string
+bytes in namespace and admin-database diagnostics. The request parser preserves
+field order and nested duplicate fields until each typed parser reaches them.
+Optional nulls do not always count as fields: the captured rules distinguish
+nullable IDL fields, custom parsers and opaque values. Declared BSON types are
+checked before duplicate detection; nested parsing and value constraints follow
+it. This closes the previous checkpoint's 102 recorded generic, database and
+duplicate-field differences.
+
+The wire decoder retains the original transaction command body after structural,
+size and depth validation. These commands ignore document-sequence sections,
+matching the reference. Duplicate command fields now return BSON errors and leave
+the connection usable. Checksummed OP_MSG requests receive checksummed replies;
+`moreToCome` still suppresses replies, including error replies. Other commands'
+duplicate-field behavior remains an open audit.
+
+Added 2,000 generic/database/duplicate cases, 522 validation-order edge cases and
+72 persistent-socket cases. Native fixtures include the original 102 differences
+and compare full reply bytes. The edge cases exposed 62 additional differences,
+including numeric conversion and error text in read metadata. The first socket
+capture failed because its reader assumed replies never contain a checksum.
+The corrected reader validates response CRC-32C and records reply flags; its
+reference capture and candidate comparison pass. Failed inputs and logs remain
+preserved alongside the final captures.
+
+Validation passed on `mako-mongodb-transaction-generic-v1`, SHA-256
+`2fc212bd51fd1fc86348f5ced5aa3f13e2b4c1ca0a0ca53047e78bded7124b92`.
+Passed 12,442 Python checks: 7,133 registered session-suite checks and 5,309
+protocol/session/shared-concern regressions. Passed all 243 adapter Rust tests,
+62 Node scenarios across 59 driver files, formatting and repository Clippy.
+The registered suite adds 2,594 checks. All 428 build inputs are archived.
+
+The frozen full run at `2fff04132` ended with exit 1 while waiting for a raw
+statement-hint reply. It did not produce a passing integration report. Repeating
+the unchanged 432-case statement-hint suite against that run's frozen binary and
+reference passed; all 1,726 frozen inputs were verified first. This does not
+resolve the timeout. The next full run will capture each top-level test boundary,
+the statement request and endpoint, process/thread state and temporary-storage
+usage. Keep that diagnostic run separate from checkpoint validation.
+
+Evidence is indexed in
+`tests/mongodb/transaction_generic_observations_provenance.json`. Inventory remains
+32 partial commands and 128 pending, with completion and audit flags false.
+Registered expectations are 1,202,071 Python checks including 24 safety checks
+and 62 Node scenarios. They are not a full-suite pass. Internal generic arguments,
+authentication, causal consistency, retryable writes, replicated transactions,
+distributed execution and complete validation, cancellation, storage-failure and
+resource/concurrency audits remain open.

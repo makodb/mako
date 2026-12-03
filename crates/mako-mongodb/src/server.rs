@@ -152,7 +152,11 @@ fn connection(
     while let Some(request) = wire::read_request(&mut stream)? {
         let response = match (&request.command_error, &mut context) {
             (Some(error), _) => error.response(),
-            (None, Some(context)) => context.execute(&request.command, connection_id),
+            (None, Some(context)) => context.execute_with_raw(
+                &request.command,
+                request.ordered_command.as_deref(),
+                connection_id,
+            ),
             (None, None) => command::execute(&request.command, connection_id),
         };
         wire::write_response(

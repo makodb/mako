@@ -136,7 +136,7 @@ not claim full API support.
   field order before query or pipeline parsing. Locale-sensitive collations and
   exact collation error messages remain unfinished.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
-  checksum validation, message limits, and the default 200-level BSON wire
+  checksum validation and checksummed replies, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with
   scope adds two levels. Overflow is rejected before owned decoding and returns
   a command error without closing the connection, including legacy handshakes.
@@ -1043,6 +1043,15 @@ still refresh session activity. `abortTransaction` accepts majority read concern
 snapshot read concern still requires replication. Replicated commit, abort,
 recovery and distributed transaction execution remain pending, along with the
 remaining generic arguments and complete validation and resource audits.
+
+These transaction commands also parse `clientOperationKey` and `$clusterTime`,
+accept the ignored `stmtId`, and preserve raw database-name bytes in errors.
+Ordered BSON fields retain duplicate diagnostics, including nested session,
+recovery-token and concern fields. Invalid command fields return BSON errors
+without closing the connection. Optional nulls and BSON type checks follow the
+captured reference order. Document sequences are ignored by these two commands
+after framing validation. Internal generic arguments and duplicate handling for
+other commands still need an audit.
 
 Session start/end/refresh/kill commands, persisted session records, ordinary TTL
 expiration and cooperative operation cancellation are implemented in the local

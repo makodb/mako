@@ -87,11 +87,64 @@ fn checksum_is_verified_and_unknown_required_flags_are_rejected() {
     bytes[..4].copy_from_slice(&length.to_le_bytes());
     let checksum = crc32c::crc32c(&bytes);
     bytes.extend(checksum.to_le_bytes());
-    assert!(wire::decode(&bytes).is_ok());
+    let request = wire::decode(&bytes).unwrap();
+    let mut reply = Vec::new();
+    wire::write_response(&mut reply, &request, 73, &doc! {"ok":1.0}).unwrap();
+    assert_eq!(
+        i32::from_le_bytes(reply[..4].try_into().unwrap()) as usize,
+        reply.len()
+    );
+    assert_eq!(&reply[16..20], &1u32.to_le_bytes());
+    let split = reply.len() - 4;
+    assert_eq!(
+        u32::from_le_bytes(reply[split..].try_into().unwrap()),
+        crc32c::crc32c(&reply[..split])
+    );
+    assert_eq!(
+        Document::from_reader(&mut &reply[21..split]).unwrap(),
+        doc! {"ok":1.0}
+    );
     bytes[27] ^= 1;
     assert!(wire::decode(&bytes).is_err());
     assert!(wire::decode(&message(doc! { "ping": 1 }, 4)).is_err());
     assert!(wire::decode(&message(doc! { "ping": 1 }, 1 << 23)).is_ok());
+}
+
+#[test]
+fn transaction_duplicate_fields_keep_structural_and_depth_validation() {
+    let mut fields = bson::to_vec(&doc! {"help":false}).unwrap();
+    let extra = fields[4..fields.len() - 1].to_vec();
+    fields.pop();
+    fields.extend(extra);
+    fields.push(0);
+    let length = fields.len() as i32;
+    fields[..4].copy_from_slice(&length.to_le_bytes());
+    let command = |name: &str, fields: &[u8]| {
+        let mut raw = bson::to_vec(&doc! {name:1,"$db":"admin"}).unwrap();
+        raw.pop();
+        raw.extend_from_slice(&fields[4..]);
+        let length = raw.len() as i32;
+        raw[..4].copy_from_slice(&length.to_le_bytes());
+        let mut payload = vec![0; 5];
+        payload.extend(raw);
+        frame(OP_MSG, &payload)
+    };
+    assert!(wire::decode(&command("commitTransaction", &fields))
+        .unwrap()
+        .command_error
+        .is_none());
+    assert!(wire::decode(&command("abortTransaction", &fields))
+        .unwrap()
+        .command_error
+        .is_none());
+    assert!(wire::decode(&command("ping", &fields)).is_err());
+    let deep = nested_frame(2000);
+    let rejected = wire::decode(&command("commitTransaction", &deep[21..])).unwrap();
+    assert_eq!(rejected.command_error.unwrap().code, 15);
+    assert!(rejected.command.is_empty());
+    let mut truncated = command("commitTransaction", &fields);
+    truncated.pop();
+    assert!(wire::decode(&truncated).is_err());
 }
 
 #[test]
