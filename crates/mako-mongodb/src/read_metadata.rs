@@ -59,6 +59,27 @@ pub(crate) fn read_preference_field(field: &Field<'_>) -> Result<()> {
     read_preference_ordered(&field.document("readPreference")?)
 }
 
+pub(crate) fn command_preference(command: &Document, raw: Option<&[u8]>) -> Result<()> {
+    if !command.contains_key("$readPreference") {
+        return Ok(());
+    }
+    let fields = match raw {
+        Some(bytes) => Fields::raw(
+            bson::RawDocument::from_bytes(bytes)
+                .map_err(|error| Error::bad_value(error.to_string()))?,
+        )?,
+        None => Fields::borrowed(command),
+    };
+    if let Some(field) = fields
+        .0
+        .iter()
+        .find(|field| field.name == "$readPreference")
+    {
+        read_preference_field(field)?;
+    }
+    Ok(())
+}
+
 fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
     let mut mode = None;
     let mut tags = None;
@@ -149,6 +170,11 @@ fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
                         "maxStalenessSeconds must be a non-negative integer",
                     ));
                 }
+                if staleness == i64::MAX {
+                    return Err(Error::bad_value(
+                        "maxStalenessSeconds value cannot exceed 9223372036854775807",
+                    ));
+                }
                 if staleness != 0 && staleness < 90 {
                     return Err(Error::new(
                         160,
@@ -209,6 +235,23 @@ pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<(
 
 pub(crate) fn collection_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
     command_concern(command, name, raw, true)
+}
+
+/// Distinct checks a nullish legacy concern after parsing its query. Concern
+/// objects instead pass through the generic command initialization first.
+pub(crate) fn distinct_concern_is_null(command: &Document, raw: Option<&[u8]>) -> Result<bool> {
+    let fields = match raw {
+        Some(raw) => Fields::raw(
+            bson::RawDocument::from_bytes(raw)
+                .map_err(|error| Error::bad_value(error.to_string()))?,
+        )?,
+        None => Fields::borrowed(command),
+    };
+    Ok(fields
+        .0
+        .iter()
+        .find(|field| field.name == "readConcern")
+        .is_some_and(|field| field.is_null()))
 }
 
 pub(crate) fn local_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {

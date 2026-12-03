@@ -347,12 +347,12 @@ impl<'a> Input<'a> {
                         "find" | "aggregate" | "count" | "distinct" | "getMore"
                     )
                 });
-        let mut read_concern = false;
+        let mut ordered_metadata = false;
         if collection_read {
             for field in raw.iter_elements() {
                 let field = field.map_err(|error| invalid(error.to_string()))?;
-                if field.key() == "readConcern" {
-                    read_concern = true;
+                if matches!(field.key(), "readConcern" | "$readPreference") {
+                    ordered_metadata = true;
                     if field.element_type() == bson::spec::ElementType::EmbeddedDocument {
                         let document = field
                             .value()
@@ -378,7 +378,7 @@ impl<'a> Input<'a> {
             ));
             return Ok(Document::new());
         }
-        if preserve_duplicates || !ordered_documents.is_empty() || read_concern {
+        if preserve_duplicates || !ordered_documents.is_empty() || ordered_metadata {
             *ordered.expect("body capture requested") = Some(bytes.to_vec());
         }
         crate::codec::decode(bytes).map_err(|error| invalid(error.to_string()))
@@ -392,7 +392,7 @@ fn validate_document(
     depth: usize,
     preserve_duplicates: bool,
     ordered_documents: &[&bson::RawDocument],
-    read_concern_duplicate: bool,
+    read_metadata_duplicates: bool,
 ) -> io::Result<bool> {
     if depth > MAX_WIRE_DEPTH {
         return Ok(false);
@@ -406,7 +406,8 @@ fn validate_document(
         let element = element.map_err(|error| invalid(error.to_string()))?;
         if !preserve_duplicates
             && !fields.insert(element.key())
-            && !(read_concern_duplicate && element.key() == "readConcern")
+            && !(read_metadata_duplicates
+                && matches!(element.key(), "readConcern" | "$readPreference"))
         {
             return Err(invalid("duplicate BSON field"));
         }

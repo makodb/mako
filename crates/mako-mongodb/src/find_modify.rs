@@ -425,12 +425,15 @@ impl<'a> Request<'a> {
                 store.prepare_replacement(update)?;
             }
         }
-        let mut query = Query::parse_with_context(self.query.unwrap_or(&empty), &context.for_query(), self.upsert).map_err(|mut error| {
-            if error.code == 2 && error.message.starts_with(b"unknown top level operator: ") {
-                error.message.extend_from_slice(b". If you have a field name that starts with a '$' symbol, consider using $getField or $setField.");
-            }
+        let mut query = Query::parse_with_context(
+            self.query.unwrap_or(&empty),
+            &context.for_query(),
+            self.upsert,
+        )
+        .map_err(|mut error| {
             if error.code == 224 && self.upsert {
-                error.message = b"$expr is not allowed in the query predicate for an upsert".to_vec();
+                error.message =
+                    b"$expr is not allowed in the query predicate for an upsert".to_vec();
             }
             error
         })?;

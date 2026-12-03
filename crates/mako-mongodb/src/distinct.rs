@@ -25,7 +25,7 @@ pub(crate) fn target(command: &Document) -> Result<Target> {
             "Command does not support writeConcern",
         ));
     }
-    crate::command::validate_generic_fields(command)?;
+    crate::command::validate_database_field(command)?;
     let value = command.get("distinct").expect("command name");
     match value {
         Bson::String(name) | Bson::Symbol(name) => {
@@ -130,7 +130,11 @@ fn object<'a>(field: &str, value: &'a Bson) -> Result<Option<&'a Document>> {
 }
 
 impl<'a> Request<'a> {
-    pub fn parse(command: &'a Document, context: &crate::expression::Context) -> Result<Self> {
+    pub fn parse(
+        command: &'a Document,
+        context: &crate::expression::Context,
+        raw: Option<&[u8]>,
+    ) -> Result<Self> {
         let mut key = None;
         let mut query = None;
         let mut collation = None;
@@ -246,12 +250,10 @@ impl<'a> Request<'a> {
         }
         let empty = Document::new();
         let query_doc = query.unwrap_or(&empty);
-        let mut query = Query::parse_with_context(query_doc, context, false).map_err(|mut error| {
-            if error.code == 2 && error.message.starts_with(b"unknown top level operator: ") {
-                error.message.extend_from_slice(b". If you have a field name that starts with a '$' symbol, consider using $getField or $setField.");
-            }
-            error
-        })?;
+        let mut query = Query::parse_with_context(query_doc, context, false)?;
+        if crate::read_metadata::distinct_concern_is_null(command, raw)? {
+            crate::read_metadata::collection_concern(command, "distinct", raw)?;
+        }
         let path = path(key)?;
         hint.natural_direction()?;
         if query.uses_expression() && !hint.secondary() {

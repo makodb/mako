@@ -213,7 +213,8 @@
         "tests/mongodb/read_concern_raw_cases.py",
         "tests/mongodb/read_concern_cursor_cases.py",
         "tests/mongodb/read_concern_driver.mjs",
-        "tests/mongodb/read_concern_observations_provenance.json"
+        "tests/mongodb/read_concern_observations_provenance.json",
+        "tests/mongodb/read_preference_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -517,7 +518,8 @@
         "tests/mongodb/read_concern_raw_cases.py",
         "tests/mongodb/read_concern_cursor_cases.py",
         "tests/mongodb/read_concern_driver.mjs",
-        "tests/mongodb/read_concern_observations_provenance.json"
+        "tests/mongodb/read_concern_observations_provenance.json",
+        "tests/mongodb/read_preference_observations_provenance.json"
       ]
     },
     "create": {
@@ -800,7 +802,8 @@
         "tests/mongodb/read_concern_raw_cases.py",
         "tests/mongodb/read_concern_cursor_cases.py",
         "tests/mongodb/read_concern_driver.mjs",
-        "tests/mongodb/read_concern_observations_provenance.json"
+        "tests/mongodb/read_concern_observations_provenance.json",
+        "tests/mongodb/read_preference_observations_provenance.json"
       ]
     },
     "drop": {
@@ -1124,7 +1127,8 @@
         "tests/mongodb/read_concern_raw_cases.py",
         "tests/mongodb/read_concern_cursor_cases.py",
         "tests/mongodb/read_concern_driver.mjs",
-        "tests/mongodb/read_concern_observations_provenance.json"
+        "tests/mongodb/read_concern_observations_provenance.json",
+        "tests/mongodb/read_preference_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -2042,7 +2046,8 @@
         "tests/mongodb/read_concern_raw_cases.py",
         "tests/mongodb/read_concern_cursor_cases.py",
         "tests/mongodb/read_concern_driver.mjs",
-        "tests/mongodb/read_concern_observations_provenance.json"
+        "tests/mongodb/read_concern_observations_provenance.json",
+        "tests/mongodb/read_preference_observations_provenance.json"
       ]
     }
   },

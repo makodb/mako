@@ -5447,3 +5447,50 @@ claimed. Command statuses remain 36 partial and 124 pending, with completion and
 inventory-audit flags false. Ordinary read-preference option validation is the
 next implementation gap, followed by the remaining command/operator and
 operational work in this plan.
+
+
+### Ordinary read preferences and distinct concern ordering
+
+The ordinary read dispatcher now validates `$readPreference` after generic
+arguments and Stable API checks, before command-specific fields and help.
+`find`, `aggregate`, `count`, `distinct` and `getMore` share the ordered parser.
+The wire decoder retains root and nested duplicates instead of closing valid
+frames or silently replacing fields. Unknown preference fields are allowed once;
+repeated unknown fields return the reference duplicate-field error. Known
+null/undefined optional fields retain the reference omission rules.
+
+All five modes, arbitrary tag-array elements, primary-mode restrictions, hedging,
+maximum staleness and `$_isPretargeted` match the captured standalone behavior.
+Staleness conversion includes fractional doubles, Decimal128 ties, infinities,
+NaN and signed-64-bit bounds. The shared validator now rejects the maximum Int64
+value. New native fixtures retain 2,546 typed and 307 raw command/reply pairs.
+The phase comparisons also exposed existing expression, query and count error
+wording differences; their shared error construction now matches the captures.
+
+The frozen read-concern full run on `c4114e5e3` failed after 66 completed checks
+at `distinct_validation`. Its 1,791 inputs and 117 stopped database files were
+verified and retained. The independent metadata-timing full run on `0afb2cef9`
+reached the same regression after 66 completed checks; its 1,792 inputs and 853
+stopped database files were also verified and preserved. Moving concern
+validation earlier had made null concerns
+precede distinct's command and query errors. Null concerns now validate after
+query parsing and before field-path construction, while concern objects keep
+their earlier phase. The first candidate run narrowed this regression from 44
+to four empty-path combinations; the final run passes all 528 existing distinct
+validation comparisons. Raw observations preserve both failed and passing runs.
+
+Validation passes 269 Rust tests, strict Clippy and the executable build.
+The final candidate passes 37,323 targeted Python comparisons,
+10,204 session comparisons and all 67 official Node scenarios. The two Python
+runners share 991 operation comparisons, giving 46,536 distinct comparisons.
+Of these, 7,569 are newly registered read-preference checks covering populated,
+empty and missing collections, error precedence, raw BSON, OP_MSG flags and
+live cursor continuation histories. Evidence is indexed in
+`tests/mongodb/read_preference_observations_provenance.json`.
+
+Full-suite expectations are now 1,218,717 Python checks including 24 safety
+checks and 67 Node scenarios. These are registered expectations, not a claimed
+full-suite pass. Command status remains 36 partial and 124 pending, and both
+completion and inventory-audit flags remain false. Replicated routing, hedging
+and staleness enforcement remain pending, along with the broader command,
+operator, security, topology and operational stages above.

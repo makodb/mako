@@ -27,6 +27,14 @@ pub(crate) fn fields(command: &Document, name: &str, allowed: &[&str]) -> Result
     command::validate_generic_fields(command)
 }
 
+/// Read commands validate routing metadata before their command-specific fields.
+pub(crate) fn read_fields(command: &Document, name: &str, allowed: &[&str]) -> Result<()> {
+    for key in command.keys() {
+        field(name, key, allowed)?;
+    }
+    command::validate_database_field(command)
+}
+
 pub(crate) fn missing(path: &str) -> Error {
     Error::new(
         40414,

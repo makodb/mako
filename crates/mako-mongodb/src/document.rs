@@ -661,10 +661,11 @@ impl Context {
         ) {
             return command::execute(command, connection_id);
         }
-        let prepared = if matches!(
+        let collection_read = matches!(
             name,
             "find" | "aggregate" | "count" | "distinct" | "getMore"
-        ) {
+        );
+        let prepared = if collection_read {
             let parse = || {
                 let fields = match raw {
                     Some(raw) => crate::request_fields::Fields::raw(
@@ -693,6 +694,14 @@ impl Context {
             .as_ref()
             .filter(|_| name != "distinct")
             .unwrap_or(command);
+        if collection_read {
+            let validation = crate::request_metadata::api(command)
+                .and_then(|_| validate_api(command))
+                .and_then(|_| crate::read_metadata::command_preference(command, raw));
+            if let Err(error) = validation {
+                return error.response();
+            }
+        }
         let help = if matches!(name, "distinct" | "findAndModify" | "findandmodify") {
             crate::distinct::help_requested(command)
         } else if matches!(name, "planCacheClear" | "count") {
@@ -706,7 +715,9 @@ impl Context {
             } else {
                 validate_api(command)?;
             }
-            crate::session::routing(command)?;
+            if !collection_read {
+                crate::session::routing(command)?;
+            }
             // Typed commands initialize session semantics after their IDL
             // fields. Legacy commands do so before their run-time parsers.
             if !matches!(name, "find" | "insert" | "update" | "delete" | "dataSize" | "datasize"
@@ -876,7 +887,10 @@ impl Context {
     fn distinct(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::session_cache::check_interrupt()?;
-        crate::read_metadata::collection_concern(command, "distinct", raw)?;
+        let deferred_concern = crate::read_metadata::distinct_concern_is_null(command, raw)?;
+        if !deferred_concern {
+            crate::read_metadata::collection_concern(command, "distinct", raw)?;
+        }
         let target = crate::distinct::target(command)?;
         let database = string(command, "$db")?;
         let context = self.engine.store.expression_context().for_query();
@@ -895,7 +909,7 @@ impl Context {
                     }
                     error
                 })?;
-            let request = crate::distinct::Request::parse(command, &context)?;
+            let request = crate::distinct::Request::parse(command, &context, raw)?;
             request.execute(tx, database, collection.as_deref())
         })?;
         Ok(doc! {"values": values, "ok": 1.0})
@@ -1414,8 +1428,7 @@ impl Context {
     }
 
     fn aggregate(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
-        crate::read_metadata::generic(command)?;
-        crate::ddl_request::fields(
+        crate::ddl_request::read_fields(
             command,
             "aggregate",
             &[
@@ -1735,7 +1748,7 @@ impl Context {
                 crate::ddl_request::field("FindCommandRequest", key, allowed)?;
             }
         }
-        command::validate_generic_fields(command)?;
+        command::validate_database_field(command)?;
         let database = string(command, "$db")?;
         let collection = string(command, "find")?;
         let empty = Document::new();
@@ -2140,7 +2153,7 @@ impl Context {
     }
 
     fn get_more(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
-        crate::ddl_request::fields(
+        crate::ddl_request::read_fields(
             command,
             "getMore",
             &[
@@ -2465,3 +2478,7 @@ mod read_deadline_tests;
 #[cfg(test)]
 #[path = "read_concern_tests.rs"]
 mod read_concern_tests;
+
+#[cfg(test)]
+#[path = "read_preference_tests.rs"]
+mod read_preference_tests;

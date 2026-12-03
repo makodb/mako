@@ -546,7 +546,7 @@ impl Expression {
                         _ => Err(Error::new(
                             168,
                             "InvalidPipelineOperator",
-                            format!("unrecognized expression {operator}"),
+                            format!("Unrecognized expression '{operator}'"),
                         )),
                     }
                 } else {

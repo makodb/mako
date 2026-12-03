@@ -1194,3 +1194,18 @@ Replicated concerns, snapshot and causal execution, default read/write concern
 configuration, remaining generic arguments and full validation/resource audits
 remain open. The inventory still has 36 partial and 124 pending commands; a
 complete-suite pass and the remaining implementation stages are required.
+
+
+## Ordinary read preferences
+
+`find`, `aggregate`, `count`, `distinct` and `getMore` validate all five
+`$readPreference` modes, tags, hedging, maximum staleness and the internal
+pretargeted flag. Validation preserves original BSON order, duplicate fields,
+null/undefined values and numeric conversions. API validation precedes routing
+metadata; routing metadata precedes command-specific parsing. Invalid cursor
+continuations preserve the cursor for a later valid request.
+
+This is standalone option validation. Replica selection, tag-based routing,
+hedged execution and enforcement of replica staleness require the replicated
+server work that remains pending. Evidence and exact executable hashes are in
+`tests/mongodb/read_preference_observations_provenance.json`.

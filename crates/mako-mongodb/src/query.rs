@@ -279,9 +279,6 @@ impl Query {
         parse_expression(document, 0, ParseMode::Catalog(context))
             .and_then(|root| Self::from_root(document, root))
             .map_err(|mut error| {
-                if error.code == 2 && error.message.starts_with(b"unknown top level operator: ") {
-                    error.message.extend_from_slice(b". If you have a field name that starts with a '$' symbol, consider using $getField or $setField.");
-                }
                 if error.code == 51091 {
                     if let Some(message) = std::str::from_utf8(&error.message).ok()
                         .and_then(|message| message.strip_prefix("regular expression is invalid: PCRE2: error compiling pattern at offset "))
@@ -537,7 +534,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                 }
                 _ => {
                     return Err(Error::bad_value(format!(
-                        "unknown top level operator: {name}"
+                        "unknown top level operator: {name}. If you have a field name that starts with a '$' symbol, consider using $getField or $setField."
                     )))
                 }
             }

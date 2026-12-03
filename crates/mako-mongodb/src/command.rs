@@ -239,6 +239,11 @@ pub(crate) fn validate_generic_fields(command: &Document) -> Result<()> {
             ));
         }
     }
+    validate_database_field(command)
+}
+
+/// Validate the database after the dispatcher has checked ordered routing metadata.
+pub(crate) fn validate_database_field(command: &Document) -> Result<()> {
     if let Some(database) = command.get("$db") {
         if !matches!(database, Bson::String(value) if !value.is_empty()) {
             return Err(Error::new(

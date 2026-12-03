@@ -1,7 +1,7 @@
 //! The count command keeps cardinality outside plan trials. Exact single-range
 //! index counts compare encoded keys and do not reconstruct BSON key values.
 use crate::{
-    command::{validate_field_name, validate_generic_fields},
+    command::validate_database_field,
     error::{Error, Result},
     hint::{Hint, ScanOrder},
     index_bounds::Bounds,
@@ -12,7 +12,7 @@ use crate::{
 use bson::{spec::BinarySubtype, Bson, Document, Uuid};
 
 pub(crate) fn target(command: &Document) -> Result<Target> {
-    validate_generic_fields(command)?;
+    validate_database_field(command)?;
     match command.get("count") {
         Some(Bson::String(name) | Bson::Symbol(name))
             if !name.is_empty() && !name.starts_with('.') && !name.contains(['\0', '$']) =>
@@ -46,10 +46,10 @@ fn object<'a>(value: &'a Bson, field: &str) -> Result<Option<&'a Document>> {
     match value {
         Bson::Null | Bson::Undefined => Ok(None),
         Bson::Document(value) => Ok(Some(value)),
-        _ => Err(Error::new(
-            14,
-            "TypeMismatch",
-            format!("{field} must be an object"),
+        _ => Err(crate::ddl_request::wrong_type(
+            &format!("count.{field}"),
+            value,
+            "object",
         )),
     }
 }
@@ -61,7 +61,8 @@ impl<'a> Request<'a> {
         let mut limit = None;
         let mut hint = Hint::None;
         for (field, value) in command {
-            validate_field_name(
+            crate::ddl_request::field(
+                "count",
                 field,
                 &[
                     "count",

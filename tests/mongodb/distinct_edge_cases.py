@@ -7,6 +7,8 @@ from aggregate_cases import compare
 from distinct_cases import reply
 import hashlib
 
+def observe(rows, reference): pass
+
 def distinct_paths(addresses,client):
     documents=[
         {'_id':0,'a':[{'0':'object-zero','01':'object-leading','b':[1,2]},[{'b':3}],{'b':[]}],'a.b':8},
@@ -47,6 +49,8 @@ def distinct_validation(addresses,client):
             db=connection.distinct_validation;connection.drop_database(db.name);db.rows.insert_one({'_id':1,'a':2})
             actual=[reply(db,command) for _,command in commands]
             connection.drop_database(db.name)
+            observe([{'case':label,'command':BSON.encode(command).hex(),'reply':response}
+                     for (label,command),response in zip(commands,actual)],expected is None)
             compare(actual,expected,[label for label,_ in commands]);expected=actual
     return len(actual)
 
