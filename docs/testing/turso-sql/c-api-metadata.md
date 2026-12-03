@@ -191,13 +191,11 @@ The native C fixture list now includes the five raw-byte modes. The combined
 run on both engines is pending. Broader callbacks, native recovery and the
 full compatibility gates remain open.
 
-`sqlite3_blob_reopen` is still missing. Its eight initial reference traces
-require the same transaction while moving between rows. Eight additional
-traces show that failed retargeting preserves preceding writes. Autocommit
-commits them when the failed handle's statement is the last active statement;
-an explicit transaction or sibling handle retains ownership. Bounds errors
-still precede ABORT after failure. Repeating reopen on an invalidated handle
-returns ABORT while retaining the connection's previous diagnostic.
+The later [BLOB and raw-TEXT candidate](blob-raw-text.md) implements reopen
+through the same logical cursor and transaction. Its 27 standalone reference
+traces and scoped Mako SQL histories pass. That checkpoint records the current
+candidate, ongoing native qualification, corpus findings and downstream
+compilation fixes. It remains separate from this integrated metadata source.
 
 Evidence under `/build/logs`:
 

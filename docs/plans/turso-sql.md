@@ -163,13 +163,17 @@ Checkpoint 06 retains this source and the provider archive. Native C fixtures
 now include the raw TEXT, formatting and callback probes; their combined run
 is still pending. Broader recovery and compatibility gates remain open.
 
-Incremental BLOB reopen is also pending. Sixteen reference traces cover success,
-expiry, rollback, missing and non-byte values, bounds precedence, and visibility.
-Reopen must retain the same transaction while moving to another row. A failed
-reopen finalizes its statement while preserving earlier writes, and later
-reopen calls return ABORT without replacing the connection's prior diagnostic. These drafts remain
-separate from the integrated metadata source, whose three logical BLOB C modes
-still fail.
+The [BLOB and raw-TEXT candidate](../testing/turso-sql/blob-raw-text.md) now
+implements reopen within the same transaction. All 27 standalone C traces
+match SQLite. The combined frontend passes 1,884 core tests, 184 models and 48
+BLOB integration cases with I/O yields. Both engines pass the 22 scoped SQL
+histories in total and their CLI raw-TEXT restart checks. The 89-patch replay
+reconstructs candidate tree `34e900f08fe52536ad58029c6c9ac5409ab10c06` exactly.
+The full frontend corpus passes 24,208 cases with 873 existing skips. Both
+engines pass the direct cursor checks after participant restart. Native C
+fixtures and retained callback histories are running. Two downstream test
+compilation fixes are prepared for the next source checkpoint. These changes remain separate from the integrated 85-patch
+metadata source, whose three logical BLOB C modes still fail.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
 160 missing functions and three missing globals against the current pinned
 reference build, nine aborting stubs, and 46 declaration differences.
