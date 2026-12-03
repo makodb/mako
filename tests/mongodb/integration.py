@@ -74,6 +74,10 @@ from data_size_phase_cases import data_size_phases
 from data_size_range_cases import data_size_ranges
 from data_size_lifecycle_cases import data_size_lifecycle
 from data_size_record_cases import data_size_records
+from session_metadata_cases import session_metadata
+from session_phase_cases import session_phases
+from session_cursor_cases import session_cursors
+from session_option_cases import session_options
 from bulk_multi_hint_cases import bulk_multi_hints
 from bulk_multi_scan_cases import bulk_multi_scans
 from bulk_multi_arithmetic_cases import bulk_multi_arithmetic
@@ -811,6 +815,10 @@ def main():
                                        + data_size_ranges(addresses, client)
                                        + data_size_lifecycle(addresses, client)
                                        + data_size_records(addresses, client))
+                    session_metadata_count = (session_metadata(addresses, client)
+                                              + session_phases(addresses, client)
+                                              + session_cursors(addresses, client)
+                                              + session_options(addresses, client))
                     bulk_write_count = (bulk_write_commands(addresses, client)
                                         + bulk_write_phases(addresses, client)
                                         + bulk_write_edges(addresses, client)
@@ -1397,6 +1405,7 @@ def main():
                               "python_database_stats_cases": database_stats_count,
                               "python_collection_stats_cases": collection_stats_count,
                               "python_data_size_cases": data_size_count,
+                              "python_session_metadata_cases": session_metadata_count,
                               "python_query_constant_false_cases": constant_false,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,

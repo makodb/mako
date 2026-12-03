@@ -35,6 +35,7 @@ impl<'a> Request<'a> {
             acknowledged: true,
         };
         let mut supplied = false;
+        let mut unsupported = None;
         for (field, value) in command {
             let path = format!("{kind}.{field}");
             match field.as_str() {
@@ -94,6 +95,17 @@ impl<'a> Request<'a> {
                     )))?;
                 }
                 "writeConcern" => (),
+                // These are recognized generic request fields. Their pending
+                // implementations must not mask an invalid transaction.
+                "readConcern" | "maxTimeMS" | "help" => {
+                    unsupported.get_or_insert_with(|| {
+                        Error::new(
+                            40415,
+                            "IDLUnknownField",
+                            format!("BSON field '{path}' is an unknown field."),
+                        )
+                    });
+                }
                 field if command::validate_field_name(field, &[kind]).is_ok() => (),
                 _ => {
                     return Err(Error::new(
@@ -110,6 +122,10 @@ impl<'a> Request<'a> {
                 "IDLFailedToParse",
                 format!("BSON field '{kind}.{batch}' is missing but a required field"),
             ));
+        }
+        crate::session::validate(command)?;
+        if let Some(error) = unsupported {
+            return Err(error);
         }
         let count = request.statements.len() + request.documents.len();
         if count == 0 || count > MAX_WRITE_BATCH_SIZE {

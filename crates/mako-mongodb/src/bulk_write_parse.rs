@@ -128,6 +128,7 @@ impl<'a> Request<'a> {
                 | "comment"
                 | "help"
                 | "maxTimeMS" => (),
+                field if crate::session::FIELDS.contains(&field) => (),
                 "ops" | "nsInfo" => {
                     if absent(value) {
                         continue;

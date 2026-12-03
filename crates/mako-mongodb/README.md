@@ -565,7 +565,7 @@ no logical session timeout. This negotiation does not claim full API support.
 Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
 remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
-sessions, transactions spanning requests,
+session lifecycle/expiration, transactions spanning requests,
 authentication, TLS, compression, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and
@@ -1008,3 +1008,19 @@ They can exceed 16 MiB while each batch remains bounded. Cursor exhaustion,
 explicit cancellation, expiry and process exit release the temporary file.
 Snapshots still hold the local storage gate while copying the catalog, and
 temporary disk capacity limits their size.
+
+
+Session metadata is accepted on implemented commands. The adapter validates
+logical session UUIDs, user digests, nested transaction identifiers and outer
+transaction fields, and binds find, aggregate, catalog and bulk-write cursors to
+their creating session. A rejected session continuation does not advance or
+close the cursor. Session identity is independent of the TCP connection.
+Transaction requests receive standalone-server errors before document mutation.
+
+This is a protocol foundation: `logicalSessionTimeoutMinutes` remains absent
+from the handshake. Session start/end/refresh/kill commands, session expiration,
+active-operation cancellation, authenticated user binding, retryable writes,
+transactions and session persistence remain required. Other command-specific
+validation phases and the general generic-field audit are still incomplete.
+The existing ten-minute cursor timeout remains in effect until session lifetime
+handling replaces it. See `session_*_cases.py` and the latest plan checkpoint.

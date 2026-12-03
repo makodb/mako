@@ -150,7 +150,13 @@
         "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
         "tests/mongodb/find_modify_diagnostic_cases.py",
         "tests/mongodb/update_let_cases.py",
-        "tests/mongodb/find_modify_observations_provenance.json"
+        "tests/mongodb/find_modify_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -230,7 +236,13 @@
         "tests/mongodb/concern_provenance_cases.py",
         "tests/mongodb/shared_concern_order_cases.py",
         "tests/mongodb/shared_concern_driver.mjs",
-        "tests/mongodb/shared_concern_observations_provenance.json"
+        "tests/mongodb/shared_concern_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "checkMetadataConsistency": {
@@ -460,7 +472,13 @@
         "tests/mongodb/data_size_lifecycle_cases.py",
         "tests/mongodb/data_size_record_cases.py",
         "tests/mongodb/data_size_driver.mjs",
-        "tests/mongodb/data_size_observations_provenance.json"
+        "tests/mongodb/data_size_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "dbHash": {
@@ -542,7 +560,13 @@
         "tests/mongodb/concern_provenance_cases.py",
         "tests/mongodb/shared_concern_order_cases.py",
         "tests/mongodb/shared_concern_driver.mjs",
-        "tests/mongodb/shared_concern_observations_provenance.json"
+        "tests/mongodb/shared_concern_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "distinct": {
@@ -832,7 +856,13 @@
         "crates/mako-mongodb/tests/fixtures/query_constant_false.tsv",
         "tests/mongodb/find_modify_diagnostic_cases.py",
         "tests/mongodb/update_let_cases.py",
-        "tests/mongodb/find_modify_observations_provenance.json"
+        "tests/mongodb/find_modify_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "findAndModify": {
@@ -929,7 +959,13 @@
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
         "tests/mongodb/integration.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "hostInfo": {
@@ -974,7 +1010,13 @@
         "tests/mongodb/concern_provenance_cases.py",
         "tests/mongodb/shared_concern_order_cases.py",
         "tests/mongodb/shared_concern_driver.mjs",
-        "tests/mongodb/shared_concern_observations_provenance.json"
+        "tests/mongodb/shared_concern_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "invalidateUserCache": {
@@ -1003,7 +1045,13 @@
       "evidence": [
         "tests/mongodb/integration.py",
         "tests/mongodb/driver.mjs",
-        "tests/mongodb/cursor_resource_cases.py"
+        "tests/mongodb/cursor_resource_cases.py",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "killOp": {
@@ -1031,7 +1079,13 @@
         "tests/mongodb/cursor_batch_cases.py",
         "crates/mako-mongodb/src/catalog.rs",
         "tests/mongodb/cursor_api_cases.py",
-        "tests/mongodb/cursor_api_lifetime_cases.py"
+        "tests/mongodb/cursor_api_lifetime_cases.py",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "listCommands": {
@@ -1080,7 +1134,13 @@
         "tests/mongodb/cursor_api_cases.py",
         "tests/mongodb/cursor_api_lifetime_cases.py",
         "crates/mako-mongodb/src/storage/index_build.rs",
-        "tests/mongodb/create_index_cases.py"
+        "tests/mongodb/create_index_cases.py",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "listShards": {
@@ -1441,7 +1501,13 @@
         "tests/mongodb/concern_provenance_cases.py",
         "tests/mongodb/shared_concern_order_cases.py",
         "tests/mongodb/shared_concern_driver.mjs",
-        "tests/mongodb/shared_concern_observations_provenance.json"
+        "tests/mongodb/shared_concern_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     },
     "updateRole": {
@@ -1543,7 +1609,13 @@
         "tests/mongodb/find_error_observations_provenance.json",
         "tests/mongodb/automatic_sort_cases.py",
         "tests/mongodb/automatic_sort_driver.mjs",
-        "tests/mongodb/automatic_sort_observations_provenance.json"
+        "tests/mongodb/automatic_sort_observations_provenance.json",
+        "crates/mako-mongodb/src/session.rs",
+        "tests/mongodb/session_metadata_cases.py",
+        "tests/mongodb/session_phase_cases.py",
+        "tests/mongodb/session_cursor_cases.py",
+        "tests/mongodb/session_option_cases.py",
+        "tests/mongodb/session_metadata_observations_provenance.json"
       ]
     }
   },
@@ -4454,14 +4526,16 @@
     "OP_QUERY initial handshake": "partial",
     "compression": "pending",
     "TLS": "pending",
-    "connection_lifetime": "partial"
+    "connection_lifetime": "partial",
+    "logical_session_metadata": "partial"
   },
   "notes": [
     "Statuses record implementation scope, not a full compatibility claim.",
     "Reference index contains some Enterprise and Atlas commands; classify each explicitly during the scope audit.",
     "Clean idle connections remain usable across socket I/O timeouts; partial-frame, connection admission and broader connection-control compatibility audits remain open. See tests/mongodb/connection_lifetime_cases.py and crates/mako-mongodb/tests/server.rs.",
     "Unbound SEARCH_META resolves as missing in query commands and find projections; aggregation/update pipelines retain their metadata validation. Covered in tests/mongodb/expression_context_cases.py; remaining variable and error-context audits are open.",
-    "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py."
+    "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
+    "Client lsid metadata and cursor ownership are implemented for ordinary, aggregate, catalog and bulk-write cursors, with standalone transaction rejection and captured field-order checks. Session negotiation remains disabled: lifecycle commands, expiration (including replacement of the existing cursor TTL), cache persistence, active-operation cancellation, authentication binding, retries, transactions and the complete generic/command validation-phase audit remain pending. See crates/mako-mongodb/src/session.rs and tests/mongodb/session_metadata_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

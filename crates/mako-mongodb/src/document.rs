@@ -38,6 +38,7 @@ struct Cursor {
     database: String,
     collection: String,
     api: command::ApiParameters,
+    session: Option<crate::session::Id>,
     generation: Option<[u8; 12]>,
     source: CursorSource,
     remaining: Option<usize>,
@@ -357,6 +358,43 @@ impl Context {
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
             return command::execute(command, connection_id);
         }
+        if !matches!(
+            name,
+            "bulkWrite"
+                | "findAndModify"
+                | "findandmodify"
+                | "create"
+                | "insert"
+                | "update"
+                | "find"
+                | "count"
+                | "distinct"
+                | "aggregate"
+                | "getMore"
+                | "killCursors"
+                | "delete"
+                | "listCollections"
+                | "listDatabases"
+                | "dbStats"
+                | "dbstats"
+                | "collStats"
+                | "collstats"
+                | "dataSize"
+                | "datasize"
+                | "listIndexes"
+                | "createIndexes"
+                | "dropIndexes"
+                | "planCacheClear"
+                | "drop"
+                | "dropDatabase"
+                | "renameCollection"
+        ) {
+            return command::execute(command, connection_id);
+        }
+        let session = match crate::session::Metadata::parse(command) {
+            Ok(session) => session,
+            Err(error) => return error.response(),
+        };
         let help = if matches!(name, "distinct" | "findAndModify" | "findandmodify") {
             crate::distinct::help_requested(command)
         } else if matches!(name, "planCacheClear" | "count") {
@@ -366,6 +404,12 @@ impl Context {
         };
         help.and_then(|help| {
             validate_api(command)?;
+            crate::session::routing(command)?;
+            // Typed commands initialize session semantics after their IDL
+            // fields. Legacy commands do so before their run-time parsers.
+            if !matches!(name, "find" | "insert" | "update" | "delete" | "dataSize" | "datasize") {
+                session.validate(name)?;
+            }
             if help {
                 if matches!(name, "findAndModify" | "findandmodify") {
                     return Ok(crate::find_modify::help());
@@ -632,6 +676,7 @@ impl Context {
             database: database.into(),
             collection: "$cmd.listCollections".into(),
             api: command::ApiParameters::from_validated(command),
+            session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
@@ -652,6 +697,7 @@ impl Context {
             database: database.into(),
             collection,
             api: command::ApiParameters::from_validated(command),
+            session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
@@ -1057,6 +1103,7 @@ impl Context {
             database: database.into(),
             collection: collection.into(),
             api: command::ApiParameters::from_validated(command),
+            session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             source: CursorSource::Aggregate(Box::new(pipeline)),
             remaining: None,
@@ -1092,23 +1139,47 @@ impl Context {
     }
 
     fn find(&mut self, command: &Document) -> Result<Document> {
-        validate_fields(
-            command,
-            &[
-                "find",
-                "filter",
-                "projection",
-                "sort",
-                "hint",
-                "skip",
-                "allowDiskUse",
-                "limit",
-                "batchSize",
-                "singleBatch",
-                "let",
-                "collation",
-            ],
-        )?;
+        let allowed = &[
+            "find",
+            "filter",
+            "projection",
+            "sort",
+            "hint",
+            "skip",
+            "allowDiskUse",
+            "limit",
+            "batchSize",
+            "singleBatch",
+            "let",
+            "collation",
+        ];
+        let mut unsupported = None;
+        for (key, value) in command {
+            if matches!(
+                key.as_str(),
+                "readConcern" | "writeConcern" | "maxTimeMS" | "help"
+            ) {
+                if key == "maxTimeMS" {
+                    if let Some(count) = crate::key::numeric_i64(value)? {
+                        if count < 0 {
+                            return Err(Error::bad_value(format!(
+                                "BSON field 'maxTimeMS' value must be >= 0, actual value '{count}'"
+                            )));
+                        }
+                    }
+                }
+                unsupported.get_or_insert_with(|| {
+                    Error::new(
+                        40415,
+                        "IDLUnknownField",
+                        format!("unsupported field '{key}'"),
+                    )
+                });
+            } else {
+                crate::ddl_request::field("FindCommandRequest", key, allowed)?;
+            }
+        }
+        command::validate_generic_fields(command)?;
         let database = string(command, "$db")?;
         let collection = string(command, "find")?;
         let empty = Document::new();
@@ -1158,6 +1229,10 @@ impl Context {
                 "hint" => hint = Hint::parse(Some(value))?,
                 _ => (),
             }
+        }
+        crate::session::validate(command)?;
+        if let Some(error) = unsupported {
+            return Err(error);
         }
         if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
             crate::collation::binary(spec)?;
@@ -1292,6 +1367,7 @@ impl Context {
             database: database.into(),
             collection: collection.into(),
             api: command::ApiParameters::from_validated(command),
+            session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             source: if secondary {
                 CursorSource::Secondary(Box::new(crate::secondary_scan::Cursor::new(
@@ -1490,6 +1566,11 @@ impl Context {
             .active
             .get_mut(&id)
             .ok_or_else(|| Error::new(43, "CursorNotFound", format!("cursor id {id} not found")))?;
+        crate::session::Id::validate_continuation(
+            cursor.session.as_ref(),
+            crate::session::Metadata::parse(command)?.id.as_ref(),
+            id,
+        )?;
         if cursor.database != database || cursor.collection != collection {
             return Err(Error::new(
                 13,

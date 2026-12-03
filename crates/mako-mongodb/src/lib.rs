@@ -60,6 +60,7 @@ mod secondary_trial;
 mod secondary_type_bounds;
 mod selection_order;
 pub mod server;
+mod session;
 mod sort;
 pub mod storage;
 mod update;

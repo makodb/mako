@@ -4352,3 +4352,59 @@ completion/audit flags false. Authorization, sessions, replication/sharding,
 specialized collections/indexes, nonbinary collation, remaining raw names and
 options/error-context validation, and the full concurrency/resource audit remain
 required under the unchanged complete-compatibility goal.
+
+### Session metadata and cursor ownership checkpoint
+
+The first stage-5 session increment accepts client `lsid` on implemented
+commands and validates UUID subtype/length, optional user digests, internal
+session fields and outer transaction flags. No-auth session identity includes
+the supplied digest, or SHA-256 of the empty username when omitted. This is not
+authentication support. The standalone endpoint rejects transaction requests
+before document mutations, including the tested unacknowledged-write cases.
+
+Find, aggregate, listCollections, listIndexes and bulkWrite cursors retain their
+creating session. Cross-connection getMore checks missing, added and different
+sessions with the captured MongoDB diagnostic codes and payloads. These checks
+precede namespace and cursor Stable API checks, and rejection preserves the
+cursor and its position. killCursors remains usable from another session on the
+unauthenticated endpoint. Request metadata types are checked in field order;
+ordinary writes, find and dataSize initialize session semantics after their
+implemented IDL checks. Other command-specific validation phases still require
+a full audit. Recognized but unsupported generic read options still fail rather
+than silently acquiring implementations through this change.
+
+The handshake still omits `logicalSessionTimeoutMinutes`. The existing cursor
+TTL remains ten minutes. Lifecycle/cache persistence, expiration, session
+start/end/refresh/kill commands, active-operation cancellation, authenticated
+ownership, implicit driver negotiation, causal consistency, retryable writes,
+transactions and distributed session handling remain required. These are the
+next stage-5 dependencies; this checkpoint does not establish complete sessions.
+
+Pinned MongoDB 8.0.38 captures cover 756 metadata commands, 1,274 validation-order
+combinations, 496 transaction/binary/write-concern combinations, and 953 cursor
+checks. Cursor checks cover seven execution/catalog paths and five session
+identities. listCollections order is unspecified: tests compare the complete
+catalog after sorting by name, then independently verify each server's cursor
+position against its own catalog order. Only dynamic cursor IDs, catalog UUIDs,
+hello deployment fields and dataSize elapsed time are normalized elsewhere.
+
+The frozen V3 executable is `mako-mongodb-session-metadata-v3`, SHA-256
+`e638363b4d005a6ca9042196744d31760dbe6ef7056e183b549fd45563d37c92`.
+Container validation passed 6,797 Python checks (3,479 focused and 3,318 query,
+write-envelope, dataSize and Stable API cursor regressions), 213 adapter Rust
+tests (187 library, including 672 captured metadata fixtures, plus 26 native),
+and all 60 Node scenarios across 57 driver files. Formatting and Clippy passed.
+The initial 96 metadata phase differences and bulkWrite field-list omission
+were fixed. Failed probes, harness attempts and earlier candidate captures are
+preserved in `session_metadata_observations_provenance.json`; they are not counted
+as passing validation. V1's source changed during its build and is not used as
+final compiled-source evidence. V3 production sources remained unchanged through
+final tests. Two Python fixtures were corrected after compilation and are bound
+to the final focused runner's input hashes. Integration registration followed the
+focused runs; imported integration helpers are unchanged.
+
+Registered expectations are now 1,194,678 Python checks including 24 safety
+checks, 697 Rust tests/doctests and 60 Node scenarios. This is not a new full-suite
+pass. The frozen older full run at `492390926815d4fced9ef959ebbc0ea2cce9e7eb`
+remains active. Command inventory totals remain 26 partial and 134 pending, and
+completion/audit flags remain false under the complete-compatibility goal.

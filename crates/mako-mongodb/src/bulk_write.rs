@@ -150,6 +150,7 @@ impl Context {
             database: "admin".into(),
             collection: "$cmd.bulkWrite".into(),
             api: command::ApiParameters::from_validated(command),
+            session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,

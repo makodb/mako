@@ -1,0 +1,343 @@
+//! Client session metadata and cursor ownership. Session negotiation remains
+//! disabled until cache lifetime and lifecycle commands are implemented.
+use crate::{
+    ddl_request::{missing, wrong_type},
+    error::{Error, Result},
+};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use bson::{spec::BinarySubtype, Bson, Document, Uuid};
+use sha2::{Digest, Sha256};
+
+pub(crate) const FIELDS: &[&str] = &[
+    "lsid",
+    "txnNumber",
+    "txnRetryCounter",
+    "autocommit",
+    "startTransaction",
+    "startOrContinueTransaction",
+    "coordinator",
+];
+
+pub(crate) fn validate(command: &Document) -> Result<()> {
+    Metadata::parse(command)?.validate(command.keys().next().map(String::as_str).unwrap_or(""))
+}
+
+pub(crate) fn routing(command: &Document) -> Result<()> {
+    if command.keys().any(|key| FIELDS.contains(&key.as_str())) {
+        if let Some(value) = command.get("$readPreference") {
+            crate::read_metadata::read_preference(value)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Id {
+    uuid: [u8; 16],
+    uid: [u8; 32],
+    txn_number: Option<i64>,
+    txn_uuid: Option<[u8; 16]>,
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new(72, "InvalidOptions", message)
+}
+
+fn subtype(value: BinarySubtype) -> &'static str {
+    match value {
+        BinarySubtype::Generic => "general",
+        BinarySubtype::Function => "function",
+        BinarySubtype::BinaryOld => "byte(deprecated)",
+        BinarySubtype::UuidOld => "UUID(deprecated)",
+        BinarySubtype::Uuid => "UUID",
+        BinarySubtype::Md5 => "MD5",
+        BinarySubtype::Encrypted => "encrypt",
+        BinarySubtype::Column => "column",
+        BinarySubtype::Sensitive => "sensitive",
+        BinarySubtype::Vector => "vector",
+        BinarySubtype::UserDefined(128) => "Custom",
+        _ => "invalid",
+    }
+}
+
+fn binary<'a>(path: &str, value: &'a Bson, expected: BinarySubtype) -> Result<&'a [u8]> {
+    let Bson::Binary(value) = value else {
+        return Err(wrong_type(path, value, "binData"));
+    };
+    if value.subtype != expected {
+        return Err(Error::new(
+            14,
+            "TypeMismatch",
+            format!(
+                "BSON field '{path}' is the wrong binData type '{}', expected type '{}'",
+                subtype(value.subtype),
+                subtype(expected)
+            ),
+        ));
+    }
+    Ok(&value.bytes)
+}
+
+fn uuid(path: &str, value: &Bson) -> Result<[u8; 16]> {
+    binary(path, value, BinarySubtype::Uuid)?
+        .try_into()
+        .map_err(|_| {
+            Error::new(
+                207,
+                "InvalidUUID",
+                "uuid must be a 16-byte binary field with UUID (4) subtype",
+            )
+        })
+}
+
+impl Id {
+    fn parse(value: &Bson) -> Result<Self> {
+        let doc = value
+            .as_document()
+            .ok_or_else(|| wrong_type("request.lsid", value, "object"))?;
+        let (mut id, mut uid, mut txn_number, mut txn_uuid) = (None, None, None, None);
+        for (key, value) in doc {
+            let path = format!("request.lsid.{key}");
+            if !["id", "uid", "txnNumber", "txnUUID"].contains(&key.as_str()) {
+                return Err(Error::new(
+                    40415,
+                    "IDLUnknownField",
+                    format!("BSON field '{path}' is an unknown field."),
+                ));
+            }
+            if matches!(value, Bson::Null | Bson::Undefined) {
+                continue;
+            }
+            match key.as_str() {
+                "id" => id = Some(uuid(&path, value)?),
+                "uid" => {
+                    let bytes = binary(&path, value, BinarySubtype::Generic)?;
+                    uid = Some(bytes.try_into().map_err(|_| {
+                        Error::new(
+                            12,
+                            "UnsupportedFormat",
+                            format!("Unsupported SHA256Block hash length: {}", bytes.len()),
+                        )
+                    })?);
+                }
+                "txnNumber" => {
+                    txn_number = Some(
+                        value
+                            .as_i64()
+                            .filter(|_| matches!(value, Bson::Int64(_)))
+                            .ok_or_else(|| wrong_type(&path, value, "long"))?,
+                    )
+                }
+                "txnUUID" => txn_uuid = Some(uuid(&path, value)?),
+                _ => unreachable!(),
+            }
+        }
+        Ok(Self {
+            uuid: id.ok_or_else(|| missing("request.lsid.id"))?,
+            uid: uid.unwrap_or_else(|| Sha256::digest([]).into()),
+            txn_number,
+            txn_uuid,
+        })
+    }
+
+    pub fn validate_continuation(
+        expected: Option<&Self>,
+        actual: Option<&Self>,
+        cursor: i64,
+    ) -> Result<()> {
+        let (code, suffix) = match (expected, actual) {
+            (None, Some(actual)) => (
+                50736,
+                format!("which was not created in a session, in session {actual}"),
+            ),
+            (Some(expected), None) => (
+                50737,
+                format!("which was created in session {expected}, without an lsid"),
+            ),
+            (Some(expected), Some(actual)) if expected != actual => (
+                50738,
+                format!("which was created in session {expected}, in session {actual}"),
+            ),
+            _ => return Ok(()),
+        };
+        let name = match code {
+            50736 => "Location50736",
+            50737 => "Location50737",
+            _ => "Location50738",
+        };
+        Err(Error::new(
+            code,
+            name,
+            format!("Cannot run getMore on cursor {cursor}, {suffix}"),
+        ))
+    }
+}
+
+impl std::fmt::Display for Id {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} - {} - {} - {}",
+            Uuid::from_bytes(self.uuid),
+            STANDARD.encode(self.uid),
+            self.txn_number.map(|n| n.to_string()).unwrap_or_default(),
+            self.txn_uuid
+                .map(|u| Uuid::from_bytes(u).to_string())
+                .unwrap_or_default()
+        )
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Metadata {
+    pub id: Option<Id>,
+    txn_number: Option<i64>,
+    autocommit: Option<bool>,
+    start: Option<bool>,
+    start_or_continue: Option<bool>,
+}
+
+impl Metadata {
+    pub fn parse(command: &Document) -> Result<Self> {
+        let mut out = Self::default();
+        if !command.keys().any(|key| FIELDS.contains(&key.as_str())) {
+            return Ok(out);
+        }
+        // These generic request fields share the first, field-ordered IDL pass
+        // with session metadata. Command-specific parsing happens separately.
+        for (key, value) in command {
+            if matches!(value, Bson::Null | Bson::Undefined) {
+                continue;
+            }
+            let path = format!("request.{key}");
+            match key.as_str() {
+                "lsid" => out.id = Some(Id::parse(value)?),
+                "txnNumber" => {
+                    out.txn_number = Some(match value {
+                        Bson::Int64(number) => *number,
+                        _ => return Err(wrong_type(&path, value, "long")),
+                    })
+                }
+                "txnRetryCounter" if !matches!(value, Bson::Int32(_)) => {
+                    return Err(wrong_type(&path, value, "int"))
+                }
+                "autocommit"
+                | "startTransaction"
+                | "startOrContinueTransaction"
+                | "coordinator"
+                | "apiStrict"
+                | "apiDeprecationErrors" => {
+                    let flag = value
+                        .as_bool()
+                        .ok_or_else(|| wrong_type(&path, value, "bool"))?;
+                    match key.as_str() {
+                        "autocommit" => out.autocommit = Some(flag),
+                        "startTransaction" => out.start = Some(flag),
+                        "startOrContinueTransaction" => out.start_or_continue = Some(flag),
+                        _ => (),
+                    }
+                }
+                "readConcern" if !matches!(value, Bson::Document(_)) => {
+                    return Err(wrong_type(&path, value, "object"))
+                }
+                "apiVersion" if !matches!(value, Bson::String(_)) => {
+                    return Err(wrong_type(&path, value, "string"))
+                }
+                _ => (),
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn validate(&self, name: &str) -> Result<()> {
+        if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
+            if self.autocommit.is_some() {
+                return Err(Error::new(
+                    263,
+                    "OperationNotSupportedInTransaction",
+                    "This command is not supported in transactions",
+                ));
+            }
+            if self.txn_number.is_some() {
+                return Err(Error::new(
+                    50889,
+                    "Location50889",
+                    "It is illegal to provide a txnNumber for this command",
+                ));
+            }
+        }
+        if let Some(id) = &self.id {
+            if id.txn_number.is_some() && id.txn_uuid.is_none() {
+                return Err(invalid(
+                    "Cannot specify txnNumber in lsid without specifying txnUUID",
+                ));
+            }
+            if id.txn_uuid.is_some()
+                && !(self.txn_number.is_some() && self.autocommit == Some(false))
+            {
+                return Err(invalid(
+                    "Internal sessions are not supported outside of transactions",
+                ));
+            }
+        } else if self.txn_number.is_some() {
+            return Err(invalid(
+                "Transaction number requires a session ID to also be specified",
+            ));
+        }
+        if self.txn_number.is_some() {
+            // This endpoint is a standalone. Never accept transaction metadata
+            // as an ordinary write, which could silently duplicate mutations.
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                "Transaction numbers are only allowed on a replica set member or mongos",
+            ));
+        }
+        if self.autocommit.is_some() {
+            return Err(invalid(
+                "'autocommit' field requires a transaction number to also be specified",
+            ));
+        }
+        if self.start.is_some() {
+            return Err(invalid(
+                "'startTransaction' field requires 'autocommit' field to also be specified",
+            ));
+        }
+        if self.start_or_continue.is_some() {
+            return Err(invalid("'startOrContinueTransaction' field requires 'autocommit' field to also be specified"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn decode(hex: &str) -> Document {
+        let bytes: Vec<u8> = hex
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        crate::codec::decode(&bytes).unwrap()
+    }
+
+    #[test]
+    fn metadata_matches_captured_standalone_responses() {
+        for (index, line) in include_str!("../tests/fixtures/session_metadata.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .enumerate()
+        {
+            let (command, expected) = line.split_once('\t').unwrap();
+            let command = decode(command);
+            let result = validate(&command);
+            let actual = match result {
+                Ok(()) => Document::new(),
+                Err(error) => bson::doc! {"code": error.code, "codeName": error.name,
+                "errmsg": String::from_utf8(error.message).unwrap()},
+            };
+            assert_eq!(actual, decode(expected), "fixture {index}: {command:?}");
+        }
+    }
+}

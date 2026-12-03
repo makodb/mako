@@ -90,7 +90,26 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
         .keys()
         .next()
         .ok_or_else(|| Error::bad_value("empty command"))?;
+    if !matches!(name.as_str(), "hello" | "isMaster" | "ismaster" | "ping") {
+        return Err(Error::new(
+            59,
+            "CommandNotFound",
+            format!("no such command: '{name}'"),
+        ));
+    }
+    let session = crate::session::Metadata::parse(command)?;
     validate_api(command)?;
+    crate::session::routing(command)?;
+    if name == "ping" {
+        for key in command.keys() {
+            crate::ddl_request::field(
+                "ping",
+                key,
+                &["ping", "readConcern", "writeConcern", "maxTimeMS", "help"],
+            )?;
+        }
+    }
+    session.validate(name)?;
     match name.as_str() {
         "hello" | "isMaster" | "ismaster" => {
             validate_fields(
@@ -165,7 +184,8 @@ pub(crate) fn validate_field_name(key: &str, allowed: &[&str]) -> Result<()> {
         "apiDeprecationErrors",
         "comment",
     ];
-    if !allowed.contains(&key) && !GENERIC.contains(&key) {
+    if !allowed.contains(&key) && !GENERIC.contains(&key) && !crate::session::FIELDS.contains(&key)
+    {
         return Err(Error::new(
             40415,
             "IDLUnknownField",
