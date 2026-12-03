@@ -166,16 +166,38 @@ existing ignores. All 171 new JSON queries and 1,365 existing cases still pass.
 
 The new Mako raw JSON history covers records, expression indexes, uniqueness,
 visibility and rollback. It passes on both engines, together with all six BLOB
-histories on each. An optional Serde probe fails bincode reads for both valid and
-raw TEXT, and raw CBOR round-trips. Its human-readable JSON cases pass. These
-serialization failures need repair. Byte-operation
-performance, broader callbacks, native recovery and the full compatibility
-gates remain to be checked before integration.
+histories on each. The optional Serde probe initially failed bincode reads and
+raw CBOR round-trips. Typed binary byte buffers fix those current-format cases.
+All six JSON/bincode/CBOR round-trips pass, as does legacy bincode reading.
+Legacy CBOR text tags need the documented conversion; that observation still
+fails and is retained. Two permanent Serde tests pass after the fix. Before it, one passed and
+one failed.
 
-`sqlite3_blob_reopen` is still missing. Eight reference traces establish its
-transaction and error behavior, including preserving uncommitted writes when
-moving the handle to another row. Replacing it with close followed by open would
-commit too early.
+Checkpoint 06 passes 1,884 core tests with Serde enabled and nine existing
+ignores, 184 logical models, 18 standalone and six provider C binding tests.
+The BLOB integration group initially passed 43 tests and failed an obsolete
+JSON replacement-character expectation. Sixteen SQLite queries verify the
+raw-byte expectation, and the updated group passes all 44 tests. Rust bindings
+and PostgreSQL frontend/server/CLI checks pass. Native run 04 repeats all seven
+scoped SQL histories on each engine. All scoped SQL and C comparisons pass,
+including 171 new JSON queries, 1,365 existing JSON cases, 182 existing printf
+cases, and 42/176/14 raw-text/formatting/callback C observations.
+
+A direct memchr dependency bounds long byte searches. The repeated-prefix
+512 KiB probe drops from 4.12 seconds to 0.30 seconds in single runs, with
+identical results. Clippy retains the same 104 errors and one warning as the
+BLOB baseline, with no new or removed findings. This is not a strict Clippy pass.
+The native C fixture list now includes the five raw-byte modes. The combined
+run on both engines is pending. Broader callbacks, native recovery and the
+full compatibility gates remain open.
+
+`sqlite3_blob_reopen` is still missing. Its eight initial reference traces
+require the same transaction while moving between rows. Eight additional
+traces show that failed retargeting preserves preceding writes. Autocommit
+commits them when the failed handle's statement is the last active statement;
+an explicit transaction or sibling handle retains ownership. Bounds errors
+still precede ABORT after failure. Repeating reopen on an invalidated handle
+returns ABORT while retaining the connection's previous diagnostic.
 
 Evidence under `/build/logs`:
 
@@ -283,3 +305,21 @@ Evidence under `/build/logs`:
 
 The complete SQL corpus, large records, failure recovery, sanitizers, performance
 and remaining SQLite application APIs still require qualification.
+
+Further records under `/build/logs`:
+
+- `sql-raw-text-frontend-result-04.json`: core/model/binding results and the
+  retained obsolete JSON integration assertion failure.
+- `sql-json-raw-key-integration-reference-01.json`: sixteen reference queries.
+- `sql-raw-text-consumers-result-01.json`: corrected 44-case BLOB group and
+  Rust/PostgreSQL consumer compilation.
+- `sql-raw-text-after-result-05.json`: SQL/C comparisons and search scaling.
+- `sql-raw-text-native-result-04.json`: seven SQL histories per engine.
+- `sql-raw-text-core-clippy-audit-02.json`: unchanged baseline diagnostics.
+- `sql-raw-text-serde-after-01.json`: current codecs and legacy observations.
+- `sql-text-serde-unit-after-01.json`: permanent typed-binary and JSON tests.
+- `sql-raw-text-checkpoint-06.json`: source and provider archive, with native
+  C qualification explicitly pending.
+- `sql-capi-blob-reopen-failures-before-01.json`: eight failure/visibility
+  traces; the frontend still has no reopen entry point.
+- `sql-raw-text-mainline-03.json`: fetched mainline was already included.

@@ -145,12 +145,29 @@ JSON key replacement expectation; SQLite confirms that the raw byte must remain.
 After correcting that expectation and formatting the changed code, all 1,881
 core tests pass with nine existing ignores; all JSON cases still pass. The new
 Mako history for JSON expression indexes, uniqueness and rollback passes on
-both engines, together with all six BLOB histories on each. An optional Serde
-probe exposes failed bincode reads and raw CBOR round-trips; repair is pending. Broader API and recovery qualification must be repeated for this
-changed source. Original failures and source snapshots are retained.
+both engines, together with all six BLOB histories on each.
 
-Incremental BLOB reopen is also pending; its eight reference traces require
-retaining the same transaction while moving to another row. These drafts remain
+The next checkpoint fixes optional Serde reads with typed binary byte buffers.
+Valid and raw TEXT round-trip through JSON, bincode and CBOR. Legacy bincode
+strings still load; legacy CBOR text tags require the documented conversion.
+The full core run with Serde passes 1,884 tests with nine existing ignores.
+The 184 logical models and both C binding profiles pass. An obsolete JSON
+integration assertion was updated after 16 SQLite reference queries confirmed
+raw key bytes; all 44 BLOB integration tests then passed. Rust and PostgreSQL
+consumers compile. Both engines repeat the seven scoped SQL histories. The
+SQL/C comparisons pass, including all JSON and formatting cases. Clippy adds
+no diagnostics to the existing 105-finding baseline; it is not a strict pass.
+The repeated-prefix byte-search probe falls from 4.12 seconds to 0.30 seconds
+at 512 KiB in single runs. This is a scaling check, not a release benchmark.
+Checkpoint 06 retains this source and the provider archive. Native C fixtures
+now include the raw TEXT, formatting and callback probes; their combined run
+is still pending. Broader recovery and compatibility gates remain open.
+
+Incremental BLOB reopen is also pending. Sixteen reference traces cover success,
+expiry, rollback, missing and non-byte values, bounds precedence, and visibility.
+Reopen must retain the same transaction while moving to another row. A failed
+reopen finalizes its statement while preserving earlier writes, and later
+reopen calls return ABORT without replacing the connection's prior diagnostic. These drafts remain
 separate from the integrated metadata source, whose three logical BLOB C modes
 still fail.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
