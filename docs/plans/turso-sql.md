@@ -204,27 +204,46 @@ each engine, along with strict owned SQL/C-API Clippy. The frontend corpus
 passes 24,208 cases with 873 existing skips. The public header also includes
 the missing declaration exposed by the new consumer, which compiles and passes
 against the corrected header.
-The next expression-depth draft matches the original expression group and all
-522 observations in its initial expression/query boundary set. It keeps
-SQLite's semantic height separate from Turso's stack guard, preserves error
-tails, and checks used CTEs and cached views during planning. An expanded
-1,170-observation set retains eleven differences involving deterministic
-singleton IN, a scalar view, and internal schema SQL. The default scalar-query
-boundary matches SQLite at the tested levels up to 99, but deeper input still hits
-Turso's earlier stack guard. Core tests pass with the existing nine ignores;
-core Clippy retains its 105-message baseline with no new diagnostics. Both
-engines pass the expanded 25-check native set with 791 C observations each and
-strict owned Clippy. The full frontend corpus again passes all 24,208 cases,
-with 873 existing skips. The stack suite retains a 15-pass/1-fail run caused by
-an expectation that SQLite itself rejects; the corrected case and an added
-scalar-limit regression pass in a focused rerun.
+The expression-depth draft now matches all 630 observations in its initial
+expression/query/schema set. It keeps SQLite's semantic height separate from
+Turso's stack guard, preserves construction error tails, and checks used CTEs
+and cached views during planning. Stored-view expansion preserves reduced-leaf
+heights; internal schema depth checks apply only when emitting an actual catalog
+change. The expanded expression set matches 1,169 of 1,170 observations. View
+creation passes all 484 observations; cold/primed window queries retain eight
+differences. Broader DDL tests retain 24 error-tail differences.
+
+The next expression work covers function-aware singleton IN and window query
+compilation. New function probes establish that stored views retain the depth
+calculated with their creation-time function flags. Recalculating that depth
+from the current function registry would be incorrect. Broader window cases
+show that a constant view-depth adjustment is insufficient. The default scalar
+boundary matches the tested levels through 99; deeper input still reaches
+Turso's earlier stack guard.
+
+RocksDB passes all 27 selected native checks and 1,383 C observations. Masstree
+passes 25 checks and 1,365 observations, but catalog initialization fails before
+the column-limit case can run. Participant 1 times out after a saved Commit.
+The failed history is retained; a copy resolves Commit twice, and an unchanged
+fresh column case passes all 13 observations. The original native run remains
+failed and the timeout remains unexplained. A second case encounters ENOSPC
+during a schema change after two observations. Its history is retained.
+Recovery on a copy returns UnknownCommit because registration is unavailable. The
+original outcome remains unresolved. The unchanged fresh case passes after
+obsolete compiler caches are removed. Both engines pass strict owned Clippy.
+
+The same frozen source passes 1,884 core tests, all 17 stack-depth regressions, 184 logical-storage models and the full frontend corpus
+of 24,208 cases with 873 existing skips. Parser, PostgreSQL and strict owned
+frontend checks pass. Core retains nine ignored tests and its unchanged
+105-message Clippy baseline. The earlier failed stack expectation remains in
+the evidence record.
 
 Value/record sizes, expression depth and instruction budgets remain unfinished.
 The draft is not integrated. Its complete patch, provider changes and evidence
-are saved in `sql-runtime-limits-checkpoint-04.json`. The checkpoint records
-the test-only change after production qualification. The latest mainline
-fetch, `sql-limits-mainline-04.json`, still finds `ad12db5ee` already included
-in the feature branch.
+are saved in `sql-runtime-limits-checkpoint-05.json`. Every qualification in this
+checkpoint uses the same frontend source. The latest mainline fetch,
+`sql-limits-mainline-05.json`, still finds `ad12db5ee` already included in the
+feature branch.
 
 Independent overlapping ordinary writers still return BUSY. Some out-of-order
 cleanup scenarios also hit assertions in pinned SQLite; their release and debug

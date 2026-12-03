@@ -71,13 +71,37 @@ resolution. Planning checks cover used CTEs, recursive CTEs and cached views.
 PostgreSQL overrides this SQLite policy. Unused CTEs retain parse-time checks
 without incurring resolution checks.
 
-All 288 ordinary-expression observations and 234 query observations in the
-first boundary set match SQLite. The extended set matches 1,159 of 1,170
-observations. Its eleven differences are one deterministic-function singleton
-IN case, one cached scalar-view case, and nine internal CREATE/ALTER schema
-cases. A separate fresh-connection view probe confirms the scalar-view gap
-both before and after priming the view. These failures remain part of the
-qualification record.
+All 630 expression, query and basic-schema observations in the first boundary
+set match SQLite. The extended set matches 1,169 of 1,170 observations; the
+remaining difference involves a deterministic function in a singleton IN list.
+
+Stored-view expansion now preserves SQLite's distinction between reduced
+expression leaves and their parents. SQLite clears a token-only leaf's height
+when it expands a stored view, but retains nonleaf heights. CTE definitions keep
+their ordinary heights because SQLite copies them without that reduction.
+The separate view suite matches 1,444 of 1,452 observations, including all 484
+view-creation observations. Eight window-query observations still differ.
+
+Actual catalog changes now check the depths of the internal SQL that SQLite
+compiles for them. The check runs when the compiler emits catalog changes, so
+an existing-object IF NOT EXISTS no-op bypasses it. All nine earlier basic
+schema failures are fixed. The broader DDL suite matches 504 of 528
+observations. The remaining differences are error-tail positions: 22 for
+creating an already existing table and two for WITHOUT ROWID at limit zero.
+
+Function probes retain 94 differences across 1,620 observations, including
+application functions, builtin overrides, parameters, row-value IN and schema
+expressions. A separate 198-observation probe shows that a stored view retains
+its creation-time depth after an application changes a function's flags. The
+next fix must preserve that parsed shape; looking up the current function flags
+while planning a cached view would give the wrong answer. SQLite accepts both
+deterministic and statement-stable scalar functions for this rewrite.
+
+The broader window probe retains 97 differences across 832 observations. It
+covers direct queries, FROM subqueries, views and enclosing expressions.
+Multiple windows and scalar subqueries also expose differences, including a
+non-depth error for a scalar subquery in a window-function argument. These
+results require work beyond adding a constant offset to view depths.
 
 Default-limit probes accept 43 nested scalar subqueries and reject 44 in both
 SQLite and the draft. Depths 98 and 99 also return the same error and tail.
@@ -85,19 +109,29 @@ Depths 100, 999 and 1,000 still hit Turso's earlier stack guard, which changes
 the diagnostic and consumed-input position. The default-limit probe therefore
 does not pass as a whole.
 
-Both Mako engines pass the expanded 25-check native set, with 791 C
-observations per engine, production and fixture builds, and strict owned
-SQL/C-API Clippy. The frontend corpus again passes all 24,208 cases with 873
-existing skips. The current production source also passes 1,884 core tests,
-184 logical-storage models, 45 parser tests, the PostgreSQL check, and strict
-AST/parser and C binding Clippy. Core retains nine existing ignored tests.
+RocksDB passes all 27 selected native checks and 1,383 C observations.
+Masstree passes 25 checks and 1,365 observations, but the column-limit case
+fails before any SQL observations. Catalog initialization saves Commit and then
+times out completing participant 1. The failed native run and all 52 history
+files are retained. The copied history resolves Commit twice, and the unchanged
+column case passes all 13 observations on a fresh cluster. This does not explain
+the timeout or turn the original native run into a pass. A separate schema
+reprepare case fails after two observations when a RocksDB WAL append runs out
+of disk space. Its 53-file history is retained. After clearing obsolete compiler
+caches, the unchanged fresh case passes all five observations. Resolution on
+the copied failed history returns UnknownCommit because transaction registration
+is unavailable. The original transaction outcome remains unresolved.
 
-The stack suite initially passes 15 cases and fails one because it expects 99
-nested scalar subqueries to succeed. The pinned reference rejects depths 44,
-98 and 99; the pre-expression draft incorrectly accepts them. The corrected
-test now uses 43 for the successful scalar-subquery case, and a new test checks
-rejection at 44 and 99. Both focused tests pass. Only this test file changed
-after the production qualification; the failed suite remains retained.
+Production and fixture builds and strict owned SQL/C-API Clippy pass for both
+engines. The frontend corpus passes all 24,208 cases with 873 existing skips. The same frozen source passes 1,884 core tests, all 17 stack-depth
+regressions, 184 logical-storage models, 45 parser tests, the PostgreSQL check,
+and strict AST/parser and C binding Clippy. Core retains nine existing ignored
+tests and its unchanged Clippy baseline of 104 errors and one warning.
+
+The earlier stack-suite result of 15 passes and one failure remains retained.
+It expected 99 nested scalar subqueries to succeed, which pinned SQLite rejects.
+The corrected success boundary of 43 and the added rejection tests at 44 and 99
+now pass as part of the complete 17-test suite.
 
 An additional reprepare probe found a SQL-length gap. The frontend trimmed SQL
 before storing the program, so leading and trailing spaces stopped counting when
@@ -180,5 +214,29 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-corpus-result-02.json` | Expression draft passes the full frontend corpus: 24,208 cases, 873 existing skips |
 | `sql-expression-default-depth-before-01.json` | Pre-expression draft incorrectly accepts scalar nesting levels 44, 98 and 99 |
 | `sql-limits-stack-expectation-result-01.json` | Corrected stack-boundary expectation and new scalar-limit regression both pass |
-| `sql-runtime-limits-checkpoint-04.json` | Current complete patch, provider files and evidence hashes; records the test-only source delta |
+| `sql-runtime-limits-checkpoint-04.json` | Previous complete patch and provider files; records the test-only source delta |
 | `sql-limits-mainline-04.json` | Mainline fetch still finds `ad12db5ee` already included |
+| `sql-expression-view-contexts-before-01.json` | Expanded view baseline, with 1,452 observations |
+| `sql-expression-schema-depth-before-01.json` | First DDL baseline; retains the disabled-experimental-feature setup error |
+| `sql-expression-schema-depth-before-02.json` | Corrected experimental-feature setup and 528 DDL observations |
+| `sql-runtime-limits-draft-result-09.json` | Stored-view fix; creation/internal-schema differences remain |
+| `sql-expression-limits-checkpoint-02.json` | Complete ninth-draft patch and source tree |
+| `sql-runtime-limits-draft-result-10.json` | View creation and basic schema sets pass; broader window and DDL-tail differences retained |
+| `sql-expression-limits-draft-03.json` | Extended set now matches 1,169 of 1,170 observations |
+| `sql-expression-constant-functions-before-01-failure.json` | Retained probe-link failure at missing sqlite3_result_value; no draft observations |
+| `sql-expression-constant-functions-before-02.json` | Corrected probe callback; 1,620 observations and 94 retained differences |
+| `sql-expression-function-flags-before-01.json` | 198 observations establish stored-view creation-time depth after function flag changes |
+| `sql-expression-window-depth-before-01.json` | Expanded window contexts retain 97 differences across 832 observations |
+| `sql-limits-native-capi-result-04.json` | RocksDB passes 27 checks; Masstree passes 25; columns initialization timeout and reprepare ENOSPC remain failed |
+| `sql-limits-frontend-result-03.json` | Core, all 17 stack tests, logical models and strict AST/parser Clippy pass |
+| `sql-limits-corpus-result-03.json` | Full frontend corpus passes 24,208 cases with 873 existing skips |
+| `sql-limits-core-clippy-audit-04.json` | Core diagnostic baseline unchanged; no new or removed diagnostics |
+| `sql-runtime-limits-checkpoint-05.json` | Complete current patch and provider files; all qualification uses identical frontend source |
+| `sql-limits-mainline-05.json` | Latest fetch still finds ad12db5ee already included |
+| `sql-limits-masstree-setup-failure-02.json` | Second saved-Commit initialization timeout, with 52 history files and fixture outputs retained |
+| `sql-limits-masstree-setup-recovery-03.json` | New failed history resolves Commit twice on a copy; original unchanged |
+| `sql-limits-masstree-columns-recheck-01.json` | Unchanged column-limit case passes 13 observations on a fresh cluster; original run remains failed |
+| `sql-limits-masstree-setup-failure-03.json` | Reprepare ENOSPC failure after two observations; 53 history files retained |
+| `sql-limits-masstree-setup-recovery-04.json` | ENOSPC transaction remains UnknownCommit on a copy because registration is unavailable |
+| `sql-limits-masstree-spaces-recheck-01.json` | Unchanged reprepare case passes five observations after cache cleanup |
+| `sql-runtime-limits-cache-cleanup-07.json` | Obsolete Turso compiler-cache removal; source, executables, shared libraries, native archives and evidence retained |
