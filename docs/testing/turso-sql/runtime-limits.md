@@ -257,6 +257,46 @@ Prepared statements, schema refresh, views/triggers, callback changes and
 default-limit boundaries need additional cases before integration. No full
 compatibility inventory entry is closed by this checkpoint.
 
+The CAST/COLLATE checkpoint corrects two SQLite expression-height rules. COLLATE
+retains a fixed height of one. CAST adds a level but does not immediately check
+its own height during parsing. Its children still undergo construction checks.
+The parser now retains completed expression roots for resolution, so a replaced
+child height does not leak into the statement's maximum. FROM subqueries share
+the enclosing scalar expression's resolution budget without increasing its
+construction height. Both parser regressions fail before the respective fixes.
+
+The expanded C probe matches 1,786 of 1,820 observations. Direct queries, FROM,
+CREATE VIEW and cached views match all 364 observations each. Enclosing queries
+over stored views retain 34 differences. The separate VALUES probe improves
+from 70 to 46 differences across 1,417 observations; all its cached-view and WITH
+cases now match. The earlier 550 parameter observations still pass, as do the
+implemented limits, SQL-length, reprepare, function and primed-peer checks. The
+broader row-value and arity probes retain their previous 90 and ten differences.
+
+Both native engines pass 14 selected checks and 3,462 observations per engine,
+including the four matching CAST/COLLATE modes. Production, fixture and test
+builds and strict owned SQL/C API Clippy pass. The fixture inventory has 237 tests,
+comprising 236 modes across 41 suites and one manifest check. The enclosing-view
+mode stays registered as an open compatibility failure.
+
+All 48 parser tests, PostgreSQL compilation and strict AST/parser/C-binding
+Clippy pass. The final source also passes 1,884 core tests with nine existing
+ignores, 17 stack tests, 184 logical models and all 24,215 frontend SQL cases
+with 873 existing skips. Core Clippy retains 104 errors and one warning, with
+no added or removed diagnostics. This is not a strict core Clippy pass.
+The focused build precedes a formatting-only reflow of two parser lines;
+`sql-cast-collate-format-01.json` verifies that exact delta. Native, core,
+stack, model and corpus qualification use the final formatted source.
+
+The next VALUES change must preserve SQLite's parse-time choice between a
+coroutine and UNION ALL, including first-row affinity, partial fallback,
+function flags, WITH clauses and schema parsing. A follow-up segment probe
+retains 143 differences across 2,327 observations. All its cached-view and WITH
+cases match; direct, FROM and CREATE VIEW cases remain open. Enclosing stored
+views need the caller's resolution budget; adding a constant view-depth offset
+is not sufficient. These checks do not close the full Mako corpus or
+compatibility gates.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -393,5 +433,23 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-runtime-limits-cache-cleanup-09.json` | Six obsolete compiler-cache files removed after native qualification; executable artifacts and histories retained |
 | `sql-runtime-limits-checkpoint-07.json` | Complete current draft and provider files; final qualification uses the same source |
 | `sql-limits-mainline-08.json` | Clean checkpoint fetch finds ad12db5 already included; no merge needed |
-| `sql-limits-mainline-09.json` | Latest fetch again finds ad12db5 already included; no merge needed |
+| `sql-limits-mainline-09.json` | Earlier fetch finds ad12db5 already included; no merge needed |
 | `sql-expression-values-before-01.json` | Expanded VALUES probe retains 70 differences among 1,417 observations, including CAST/COLLATE contexts |
+| `sql-expression-cast-collate-before-01.json` | Initial CAST/COLLATE context probe; original failures retained |
+| `sql-expression-cast-collate-before-02.json` | Expanded 1,820-observation baseline with 256 differences |
+| `sql-cast-collate-parser-before-01.json` | Fixed-height COLLATE regression fails before the fix |
+| `sql-cast-collate-edit-01.json` | CAST construction and COLLATE height changes with source hashes |
+| `sql-cast-collate-after-01.json` | First fix leaves 38 differences; nested FROM case remains |
+| `sql-from-resolution-parser-before-01.json` | Enclosing-budget regression fails before the FROM change |
+| `sql-from-resolution-edit-01.json` | FROM resolution tracking and five native fixture modes |
+| `sql-cast-collate-after-02.json` | Four complete matching modes; 34 enclosing-view differences retained; parser/PG/library lint pass |
+| `sql-cast-collate-format-01.json` | Exact two-line whitespace delta and preformat source tree/patch |
+| `sql-runtime-limits-draft-result-17.json` | Earlier implemented categories still pass; nine known differing groups unchanged |
+| `sql-limits-cast-native-result-01.json` | Both engines pass 14 selected checks and 3,462 observations, builds and strict owned Clippy |
+| `sql-runtime-limits-cache-cleanup-10.json` | Obsolete standalone core compiler caches removed after native qualification; evidence retained |
+| `sql-limits-frontend-result-06.json` | Final source passes core, stack, logical models and strict AST/parser lint |
+| `sql-limits-corpus-result-07.json` | Final source passes 24,215 frontend SQL cases with 873 existing skips |
+| `sql-limits-core-clippy-audit-07.json` | Core baseline unchanged; not a strict pass |
+| `sql-limits-mainline-10.json` | Checkpoint fetch; mainline already included |
+| `sql-expression-values-segments-before-01.json` | Expanded partial-coroutine and affinity probe; 143 differences across 2,327 observations |
+| `sql-runtime-limits-checkpoint-08.json` | Complete current patch, provider files, qualification identities and known gaps |

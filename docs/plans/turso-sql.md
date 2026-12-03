@@ -246,6 +246,25 @@ all 24,215 frontend SQL cases with 873 existing skips. Core Clippy retains
 its unchanged diagnostic baseline. These results qualify this parser checkpoint;
 the full Mako corpus and remaining compatibility gates are still open.
 
+The following CAST/COLLATE checkpoint gives COLLATE its fixed SQLite height,
+defers CAST's own construction check, and counts FROM subqueries against the
+enclosing scalar expression's resolution budget. Both new parser regressions
+fail before their fixes. All 1,456 observations for direct queries, FROM,
+CREATE VIEW and cached views match SQLite; 34 of 364 enclosing-view observations
+still differ. The expanded VALUES probe now has 46 differences among 1,417
+observations, down from 70. A larger probe covering mixed constant and
+nonconstant row segments records 143 differences among 2,327 observations.
+Existing parameter and row-value checks retain their previous results.
+Both native engines pass all 14 selected checks and 3,462
+observations, including the four new passing modes. Production and fixture
+builds and strict owned SQL/C API Clippy pass. The frontend passes 48 parser
+tests, PostgreSQL compilation, strict AST/parser/C-binding Clippy, 1,884 core
+tests, 17 stack tests, 184 logical-storage tests and all 24,215 SQL cases with
+873 existing skips. Core's baseline of 105 diagnostics remains unchanged.
+`sql-runtime-limits-checkpoint-08.json` retains the full patch, provider files
+and the two-line formatting delta between focused and broader qualification.
+The runtime-limit draft remains outside the integrated frontend patch series.
+
 The next expression work covers enclosing queries over views, cold schema
 loading, explicit multi-row VALUES, invalid-row/schema diagnostics and window
 compilation. Broader window cases show that a constant view-depth adjustment is
